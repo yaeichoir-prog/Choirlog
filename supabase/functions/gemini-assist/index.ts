@@ -1,0 +1,277 @@
+import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const VALID_CATEGORIES = [
+  "breath",
+  "core",
+  "stretch",
+  "voice",
+  "solfege",
+  "harmony",
+  "diction",
+  "other",
+];
+
+function jsonResp(payload: Record<string, unknown>, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
+  });
+}
+
+async function fetchUrlMetadata(rawUrl: string): Promise<string> {
+  const u = String(rawUrl || "").trim();
+  if (!/^https?:\/\//i.test(u)) return "";
+
+  // 1. YouTube oEmbed (fast, public, no API key required)
+  if (/youtu\.be\/|youtube\.com\//i.test(u)) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const res = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(u)}&format=json`,
+        { signal: ctrl.signal },
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = await res.json();
+        return `YouTubeタイトル: ${data.title || ""}\nチャンネル名: ${data.author_name || ""}`;
+      }
+    } catch (_) {
+      // ignore network/oembed errors
+    }
+  }
+
+  // 2. Generic Web page title / meta description (skip Drive binary previews)
+  if (!/drive\.google\.com/i.test(u)) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const res = await fetch(u, {
+        signal: ctrl.signal,
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; ChoirLogBot/1.0)" },
+      });
+      clearTimeout(timer);
+      if (res.ok && (res.headers.get("content-type") || "").includes("text/html")) {
+        const html = (await res.text()).slice(0, 35000);
+        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const descMatch =
+          html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
+          html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
+        const parts: string[] = [];
+        if (titleMatch?.[1]) parts.push(`Webページタイトル: ${titleMatch[1].replace(/\s+/g, " ").trim()}`);
+        if (descMatch?.[1]) parts.push(`ページ概要: ${descMatch[1].replace(/\s+/g, " ").trim()}`);
+        return parts.join("\n");
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+  return "";
+}
+
+async function callGeminiModel(apiKey: string, model: string, prompt: string) {
+  const endpoint =
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: "application/json",
+      },
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS_HEADERS });
+  }
+  if (req.method !== "POST") {
+    return jsonResp({ ok: false, error: "POSTリクエストのみ対応しています" }, 405);
+  }
+
+  try {
+    const authHeader = req.headers.get("Authorization") || "";
+    const jwt = authHeader.replace(/^Bearer\s+/i, "").trim();
+    if (!jwt) {
+      return jsonResp({ ok: false, error: "ログイン認証トークンが見つかりません" });
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const supabaseAdmin = createClient(supabaseUrl, serviceKey);
+
+    const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(jwt);
+    if (userErr || !userData?.user) {
+      return jsonResp({ ok: false, error: "ログインセッションが無効です。再ログインしてお試しください" });
+    }
+
+    const { data: prof, error: profErr } = await supabaseAdmin
+      .from("profiles")
+      .select("id, role, is_approved")
+      .eq("id", userData.user.id)
+      .maybeSingle();
+
+    const allowedRoles = ["advisor", "trainer", "accompanist", "exercise", "conductor"];
+    if (profErr || !prof?.is_approved || !allowedRoles.includes(prof.role)) {
+      return jsonResp({
+        ok: false,
+        error: "AI補完は顧問・ボイストレーナー・伴奏者・発声担当・学生指揮者のみ利用できます",
+      });
+    }
+
+    const { data: secretRow } = await supabaseAdmin
+      .from("app_secrets")
+      .select("value")
+      .eq("key", "gemini_api_key")
+      .maybeSingle();
+
+    const apiKey = String(secretRow?.value || "").trim();
+    if (!apiKey) {
+      return jsonResp({
+        ok: false,
+        code: "NO_API_KEY",
+        error: "Gemini APIキーが未設定です。顧問アカウントの「🤖 Gemini AI設定」からAPIキーを登録してください。",
+      });
+    }
+
+    const body = await req.json().catch(() => ({}));
+
+    if (body?.mode === "ping") {
+      const pingRes = await callGeminiModel(
+        apiKey,
+        "gemini-2.5-flash",
+        '{"ping":"ok"} とだけJSONで返してください。',
+      );
+      if (!pingRes.ok) {
+        const fallback = await callGeminiModel(
+          apiKey,
+          "gemini-2.0-flash",
+          '{"ping":"ok"} とだけJSONで返してください。',
+        );
+        if (!fallback.ok) {
+          const msg = fallback.data?.error?.message || pingRes.data?.error?.message || `HTTP ${pingRes.status}`;
+          return jsonResp({ ok: false, error: `Gemini API接続エラー: ${msg}` });
+        }
+      }
+      return jsonResp({ ok: true, message: "Gemini APIへの接続を確認しました" });
+    }
+
+    const inputTitle = String(body?.title || "").trim();
+    const inputUrl = String(body?.url || "").trim();
+    const inputSummary = String(body?.summary || "").trim();
+    const inputPoint = String(body?.point || "").trim();
+    const inputTags = Array.isArray(body?.tags) ? body.tags.map(String) : [];
+    const paletteTags = Array.isArray(body?.paletteTags) ? body.paletteTags.map(String) : [];
+
+    if (!inputTitle && !inputUrl && !inputSummary && !inputPoint) {
+      return jsonResp({
+        ok: false,
+        error: "タイトル、動画・資料URL、または簡単なメモのいずれかを入力してからAI補完を押してください",
+      });
+    }
+
+    const urlMeta = inputUrl ? await fetchUrlMetadata(inputUrl) : "";
+
+    const prompt = `あなたは高校・中高一貫校の合唱部（ChoirLog）のボイストレーニング・発声指導アシスタントです。
+部員全員が読んで実践しやすいよう、発声・体操・基礎練習の参考資料データを整理・補完し、適切なカテゴリとタグを付与してください。
+
+【入力情報】
+- 現在のタイトル: ${inputTitle || "（未入力）"}
+- URL: ${inputUrl || "（なし）"}
+${urlMeta ? `- URLから取得した情報:\n${urlMeta}` : ""}
+- 現在の「やり方・内容メモ」下書き: ${inputSummary || "（未入力）"}
+- 現在の「狙い・意識するポイント」下書き: ${inputPoint || "（未入力）"}
+- 現在選択中のタグ: ${inputTags.join(", ") || "（なし）"}
+
+【利用可能なカテゴリID一覧（1〜3個選択）】
+- breath : 呼吸・ブレス（腹式呼吸、支え、ロングトーン等）
+- core : 筋トレ・体幹（プランク、腹筋、ユニコーン等）
+- stretch : ストレッチ・姿勢（脱力、胸郭ほぐし、首肩等）
+- voice : 発声・共鳴（ハミング、母音統一、換声点、喉開け、倍音等）
+- solfege : 移動ド・音程（ソルフェージュ、ピッチ、音階等）
+- harmony : ハーモニー（純正律、カデンツ、3度・5度の響き等）
+- diction : 子音・滑舌（語頭、リップロール、タングトリル、言葉等）
+- other : 理論・その他
+
+【推奨タグ候補（当てはまるものを優先して選び、必要なら具体的な自由タグも追加して合計4〜8個にする）】
+${paletteTags.join(" / ")}
+
+【作成ルール】
+1. 下書きメモ（やり方・ポイント）が既に入力されている場合は、元の意図や用語を活かしつつ、高校生にも分かりやすく簡潔で実践的な文章に補修・肉付けしてください。未入力の場合はタイトルやURL情報から的確に作成してください。
+2. summary（やり方・内容メモ）は箇条書きまたは2〜4文程度で簡潔に手順・内容をまとめること。
+3. point（狙い・意識するポイント）は1〜2文で、合唱での効果や注意点を端的にまとめること。
+4. defaultMin は練習1回あたりの目安分数（3, 5, 10, 15, 20 のいずれかの整数）を推定すること。
+5. 以下のJSON形式のみを出力してください:
+{
+  "suggestedTitle": "タイトル（入力済みの場合はそれを整えたもの、未入力ならURL等から分かりやすい日本語タイトル）",
+  "categories": ["voice"],
+  "tags": ["ブレス持続", "母音統一"],
+  "defaultMin": 5,
+  "summary": "やり方・内容メモ",
+  "point": "狙い・意識するポイント"
+}`;
+
+    let gemRes = await callGeminiModel(apiKey, "gemini-2.5-flash", prompt);
+    if (!gemRes.ok) {
+      gemRes = await callGeminiModel(apiKey, "gemini-2.0-flash", prompt);
+    }
+    if (!gemRes.ok) {
+      const errMsg = gemRes.data?.error?.message || `HTTP ${gemRes.status}`;
+      return jsonResp({ ok: false, error: `Gemini API呼び出しエラー: ${errMsg}` });
+    }
+
+    const rawText =
+      gemRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (_) {
+      const m = String(rawText).match(/\{[\s\S]*\}/);
+      if (m) parsed = JSON.parse(m[0]);
+    }
+
+    const rawCats = Array.isArray(parsed.categories) ? parsed.categories.map(String) : [];
+    const categories = rawCats.filter((c) => VALID_CATEGORIES.includes(c)).slice(0, 3);
+    if (!categories.length) categories.push("voice");
+
+    const rawTags = Array.isArray(parsed.tags) ? parsed.tags : [];
+    const tags = [...new Set(
+      rawTags
+        .map((t) => String(t || "").replace(/^[#＃]+/, "").trim())
+        .filter(Boolean),
+    )].slice(0, 8);
+
+    const minNum = Number(parsed.defaultMin);
+    const defaultMin = Number.isFinite(minNum) && minNum >= 1 && minNum <= 60 ? Math.round(minNum) : 5;
+
+    return jsonResp({
+      ok: true,
+      result: {
+        suggestedTitle: String(parsed.suggestedTitle || inputTitle || "").trim(),
+        categories,
+        tags,
+        defaultMin,
+        summary: String(parsed.summary || inputSummary || "").trim(),
+        point: String(parsed.point || inputPoint || "").trim(),
+      },
+    });
+  } catch (err) {
+    return jsonResp({
+      ok: false,
+      error: `サーバー処理エラー: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
+});

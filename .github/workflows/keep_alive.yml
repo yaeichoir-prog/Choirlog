@@ -12,8 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
-      SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://vwjwrdavreykrfazbpsr.supabase.co' }}
-      SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY || 'sb_publishable_IFuMIHrWlZs7UivVAypQhA_-UjJhnoo' }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://hcqthvfcmbhyrhqacqwx.supabase.co' }}
+      SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhjcXRodmZjbWJoeXJocWFjcXd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk3ODQsImV4cCI6MjExMjUzNTc4NH0.UqwTrk_EvsNAlng9VWcceXQBiPt8y_F7X-b6vtquljo' }}
     steps:
       - name: Ping ChoirLog Supabase RPC (ping_choirlog)
         shell: bash

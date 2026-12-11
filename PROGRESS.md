@@ -1,0 +1,41 @@
+# ChoirLog 開発引き継ぎメモ（PROGRESS.md）
+
+最終更新: 2026-12-11（v19.8 / コミット `8fa7bbc` `origin/main` 反映済）
+
+## 1. プロジェクト・接続情報
+- **ローカルパス**: `C:\Users\souht\.gemini\antigravity\scratch\choirlog_v1`（ワークスペース未設定の場合はここを開く）
+- **GitHub**: `https://github.com/souhta0121/choirlog_v1`（`main` push で GitHub Pages 自動デプロイ）
+- **Supabase Project ID**: `hcqthvfcmbhyrhqacqwx`（合唱部専用アカウント移行対応済 / 旧: `vwjwrdavreykrfazbpsr`）
+- **構成**: Vanilla JS SPA（ビルド不要、`index.html` + `js/*.js` 全10ファイル、Tailwind CDN + Supabase JS v2）
+
+## 2. 現在の実装完了状況（〜v19.8）
+- **基本練習・時間帯対応**: 6限後 `15:35〜17:00` / 7限後 `16:35〜18:00` / 土日 `09:30〜12:30`、定休日 `(木)(日)`＋臨時練習・OFF日切替対応。
+- **7役職・権限・3段階合言葉**: `member`, `partLeader`, `exercise`, `conductor`, `accompanist`, `trainer`, `advisor`。部員用・指導伴奏スタッフ用・顧問用の3種パスコード分離管理（`manage_passcodes_for_advisor` RPC）、顧問BOXの生徒相談プライバシー隔離。
+- **実名登録・名簿・代交代・引退管理**: 初回実名フルネーム案内、氏名変更の過去履歴への動的反映（`resolveMemberDisplayName` Mapキャッシュ）、役職変更・期単位の一括引退／現役復帰（引退者は現役曲の未選択者から自動除外・過去曲履歴には `〇期卒` 保持）。顧問による部員仮PW再設定（`advisor_reset_member_password` RPC）。
+- **楽曲DB（147曲）・参考音源・過去曲アーカイブ**: `repertoire_items` 正規化移行済、お手本音源の複数登録＆インライン再生、過去曲（`active === false`）のマイルストーン・つぶやき履歴閲覧とオンデマンド取得。
+- **発声ライブラリ＆Gemini自動補完**: 3軸タグパレット＋`gemini-assist` Edge Function による説明・タグ自動提案（APIキーは `public.app_secrets` 保管）。
+- **録音保護・軽量化・競合防止（v19.8）**:
+  - 64kbps録音圧縮＋IndexedDB自動バックアップ＋端末ローカル保存。
+  - `app_meta` 旧巨大JSON削除（53.6KB → 17B）、`repertoire_items` の `localStorage` キャッシュ、O(1) Realtime差分パッチ（`applyRealtimePayloadToLocalDb`）、タブ復帰時の軽量デルタ同期。
+  - 楽曲DB（48件）・つぶやき一覧（40件）の段階描画、`WeakMap` メモ化、イベント委譲、予定承認・日誌追記の部分UPDATE化による同時編集競合防止。
+
+## 3. 主要ファイル対応表
+- `index.html`: シェル・認証画面・モーダル枠（スクリプト読込 `?v=19.8`）
+- `js/core.js`: 状態管理・Supabase同期・O(1) Realtimeパッチ・権限判定・録音IndexedDB保護
+- `js/app.js`: ルーター・サイドバー（差分キャッシュ）・プロフィール・名簿/引退・合言葉・Gemini設定モーダル
+- `js/today_plans.js`: 今日の練習計画・予定作成・顧問承認
+- `js/exercise_part.js`: 発声メニュー作成・パート練習作成（`save_part_plan_atomic` RPC）
+- `js/songs_events.js`: 現役曲/過去曲マイルストーン・パート割・お手本音源管理
+- `js/song_database.js`: 楽曲データベース（147曲・多軸検索・CSV/シート取込）
+- `js/library.js`: 発声・参考資料ライブラリ（3軸タグ・Gemini AI補助）
+- `js/record_diary.js`: つぶやき投稿/録音・みんなのつぶやき・練習日誌/過去検索
+- `js/events.js` / `js/absence_advisor.js`: 本番管理 / 欠席遅刻連絡・顧問BOX
+
+## 4. 次にやるべきこと（次セッション候補）
+1. **実機運用フィードバック対応**: GitHub Pages 実機（スマホ／タブレット）での部員・スタッフ登録、Gemini APIキー設定後の自動タグ付け動作、Google Drive GAS録音アップロードの疎通確認と微調整。
+2. **Supabase Auth 追加保護（任意）**: Supabase Dashboard 側での Leaked Password Protection 有効化検討、および複数Permissive RLSポリシーの統合整理（必要に応じて）。
+3. **新機能・UI改善要望の実装**: 実際の部活運用で出てきた追加要望（印刷/PDF出力、出欠集計、通知連携など）への対応。
+
+## 5. 最新作業ログ（2026-12-11 合唱部専用アカウント移行準備）
+- 変更点: Supabase接続先を `hcqthvfcmbhyrhqacqwx` へ切替（`js/core.js`, `index.html`, `.github/workflows/keep_alive.yml`）、新環境構築SQL（`docs/supabase_setup.sql`, `docs/supabase_seed_data.sql`）・Edge Function（`supabase/functions/gemini-assist/index.ts`）・手順書（`docs/MIGRATION_CHECKLIST.md`）を作成。
+- 次のタスク: `docs/MIGRATION_CHECKLIST.md` に従い、新SupabaseでのSQL実行・Edge Functionデプロイ・GitHub移管＆Secrets登録・顧問ログイン後の合言葉＆Gemini APIキー登録・動作確認を実施する。

@@ -10,8 +10,8 @@
 // ----------------------------------------------------------------------------
 const CFG_URL_KEY = 'choirlog_sb_url';
 const CFG_ANON_KEY = 'choirlog_sb_anon_key';
-const DEFAULT_SUPABASE_URL = 'https://vwjwrdavreykrfazbpsr.supabase.co';
-const DEFAULT_SUPABASE_KEY = 'sb_publishable_IFuMIHrWlZs7UivVAypQhA_-UjJhnoo';
+const DEFAULT_SUPABASE_URL = 'https://hcqthvfcmbhyrhqacqwx.supabase.co';
+const DEFAULT_SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhjcXRodmZjbWJoeXJocWFjcXd4Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk3ODQsImV4cCI6MjExMjUzNTc4NH0.UqwTrk_EvsNAlng9VWcceXQBiPt8y_F7X-b6vtquljo';
 const SCHOOL_EMAIL_DOMAIN = '@gl.pen-kanagawa.ed.jp';
 
 const PARTS = ['ソプラノ', 'アルト', 'テノール', 'バス'];

@@ -982,3 +982,12 @@ INSERT INTO public.app_meta (key, value) VALUES
   ('cohorts', '[7, 8, 9, 10]'::jsonb),
   ('gemini_ai_configured', 'false'::jsonb)
 ON CONFLICT (key) DO NOTHING;
+
+-- service_role 権限（新規プロジェクトで未付与のため Edge Function が profiles/app_secrets を読めない問題への対策）
+grant usage on schema public to service_role;
+grant all on all tables    in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant all on all functions in schema public to service_role;
+alter default privileges in schema public grant all on tables    to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
+alter default privileges in schema public grant all on functions to service_role;

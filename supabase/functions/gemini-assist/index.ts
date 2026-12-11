@@ -152,17 +152,17 @@ Deno.serve(async (req: Request) => {
     if (body?.mode === "ping") {
       const pingRes = await callGeminiModel(
         apiKey,
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
         '{"ping":"ok"} とだけJSONで返してください。',
       );
       if (!pingRes.ok) {
         const fallback = await callGeminiModel(
           apiKey,
-          "gemini-2.0-flash",
+          "gemini-flash-latest",
           '{"ping":"ok"} とだけJSONで返してください。',
         );
         if (!fallback.ok) {
-          const msg = fallback.data?.error?.message || pingRes.data?.error?.message || `HTTP ${pingRes.status}`;
+          const msg = pingRes.data?.error?.message || fallback.data?.error?.message || `HTTP ${pingRes.status}`;
           return jsonResp({ ok: false, error: `Gemini API接続エラー: ${msg}` });
         }
       }
@@ -224,9 +224,9 @@ ${paletteTags.join(" / ")}
   "point": "狙い・意識するポイント"
 }`;
 
-    let gemRes = await callGeminiModel(apiKey, "gemini-2.5-flash", prompt);
+    let gemRes = await callGeminiModel(apiKey, "gemini-3.8-flash", prompt);
     if (!gemRes.ok) {
-      gemRes = await callGeminiModel(apiKey, "gemini-2.0-flash", prompt);
+      gemRes = await callGeminiModel(apiKey, "gemini-flash-latest", prompt);
     }
     if (!gemRes.ok) {
       const errMsg = gemRes.data?.error?.message || `HTTP ${gemRes.status}`;

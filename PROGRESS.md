@@ -41,5 +41,9 @@
 - 次のタスク: `docs/MIGRATION_CHECKLIST.md` に従い、新SupabaseでのSQL実行・Edge Functionデプロイ・GitHub移管＆Secrets登録・顧問ログイン後の合言葉＆Gemini APIキー登録・動作確認を実施する。
 
 ## 6. 最新作業ログ（2026-12-11 新GitHub・新Supabase環境構築完了）
-- 変更点: 新リポジトリ `yaeichoir-prog/Choirlog` への push・Pages公開・Actions Secrets登録を完了し、新Supabase（`hcqthvfcmbhyrhqacqwx`）への全SQL実行（16テーブル・147曲等）・Auth設定（Confirm email OFF / Site URL）・`gemini-assist` Edge Function デプロイ（`verify_jwt: false`）を完了。
+- 変更点: 新リポジトリ `yaeichoir-prog/Choirlog` への push・Pages公開・Actions Secrets登録、新Supabase（`hcqthvfcmbhyrhqacqwx`）構築（全SQL・Auth・`gemini-assist`）に加え、旧Supabase（`vwjwrdavreykrfazbpsr`）一時停止・旧GitHub Pages＆Keep-Alive無効化を完了。
 - 次のタスク: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）で顧問アカウント新規登録 → 合言葉3種の本番変更 → Gemini APIキー登録＆接続テスト・実機疎通確認を実施する。
+
+## 7. 最新作業ログ（2026-12-12 顧問登録・Gemini接続テスト完了）
+- 変更点: 顧問登録・Gemini APIキー登録を完了。`service_role` 権限付与（`docs/supabase_setup.sql` 追記＆本番実行）と `gemini-assist` モデル更新（`gemini-3.8-flash` / `gemini-flash-latest` へ変更・Deploy）で接続確認済。
+- 次のタスク: 合言葉3種の本番変更、スマホ実機での部員テスト登録・録音・Realtime・顧問BOXの疎通確認。

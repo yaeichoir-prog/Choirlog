@@ -47,3 +47,7 @@
 ## 7. 最新作業ログ（2026-12-12 顧問登録・Gemini接続テスト完了）
 - 変更点: 顧問登録・Gemini APIキー登録を完了。`service_role` 権限付与（`docs/supabase_setup.sql` 追記＆本番実行）と `gemini-assist` モデル更新（`gemini-3.8-flash` / `gemini-flash-latest` へ変更・Deploy）で接続確認済。
 - 次のタスク: 合言葉3種の本番変更、スマホ実機での部員テスト登録・録音・Realtime・顧問BOXの疎通確認。
+
+## 8. 最新作業ログ（2026-12-12 曲追加モーダルと楽曲DBの双方向連携 v19.9）
+- 変更点: 曲追加/編集モーダル（`js/songs_events.js`・`js/events.js`）に楽曲DB検索・自動入力・一致候補サジェスト・楽譜/音源URL入力・楽曲DB同時登録（重複防止つき）を追加し、`repertoireId` 優先の双方向紐づけ（`js/song_database.js`・`js/core.js`）を実装。
+- 次のタスク: GitHub Pages へ push して実機で曲追加〜楽曲DB連動の動作確認、および合言葉3種の本番変更・部員疎通確認。

@@ -472,14 +472,112 @@ function inferSongPrefillFromRepertoire(rep) {
     ? 'piano'
     : (v.trim() ? 'acapella' : '');
 
+  const folderRaw = String(rep?.folderUrl || '').trim();
+  const refRaw = String(rep?.referenceUrl || '').trim();
+
   return {
+    repertoireId: String(rep?.id || '').trim(),
     title: cleanTitle || rawTitle,
     composer: String(rep?.composer || '').trim(),
     suiteName,
     suiteOrder,
     parts,
-    accompaniment
+    accompaniment,
+    folderUrl: /^https?:\/\//i.test(folderRaw) ? folderRaw : '',
+    referenceUrl: /^https?:\/\//i.test(refRaw) ? refRaw : ''
   };
+}
+
+/**
+ * 曲の使用パート配列と伴奏形態から楽曲DB用の編成文字列（例：「混声、ピアノ」「女声」）を推定する
+ */
+function inferRepertoireVoicingFromSong(parts, accompaniment) {
+  const pts = Array.isArray(parts) ? parts.join(' ') : '';
+  const hasMale = /テノール|バリトン|バス/.test(pts);
+  const hasFemale = /ソプラノ|メゾ|アルト/.test(pts);
+  const base = (hasFemale && !hasMale) ? '女声' : ((hasMale && !hasFemale) ? '男声' : '混声');
+  return accompaniment === 'piano' ? `${base}、ピアノ` : base;
+}
+
+/**
+ * 手入力で追加・編集された曲を楽曲データベース（repertoire_items）へ重複防止つきで登録または既存曲と紐づける
+ */
+async function upsertOrLinkSongToRepertoire(payload = {}) {
+  const rawTitle = String(payload.title || '').trim();
+  if (!rawTitle) return null;
+  const composer = String(payload.composer || '').trim();
+  const cleanComposer = composer === '未設定' ? '' : composer;
+  const lyricist = String(payload.lyricist || '').trim();
+  const suiteName = String(payload.suiteName || '').trim();
+  const suiteOrder = Number(payload.suiteOrder) > 0 ? Number(payload.suiteOrder) : null;
+  const accompaniment = String(payload.accompaniment || '').trim();
+  const parts = Array.isArray(payload.parts) ? payload.parts : [];
+  const folderUrl = /^https?:\/\//i.test(String(payload.folderUrl || '').trim()) ? String(payload.folderUrl).trim() : '';
+  const referenceUrl = /^https?:\/\//i.test(String(payload.referenceUrl || '').trim()) ? String(payload.referenceUrl).trim() : '';
+
+  const voicing = inferRepertoireVoicingFromSong(parts, accompaniment);
+  const baseVoicing = voicing.split('、')[0];
+  const titleKey = normalizeTitleKey(rawTitle);
+  const suiteKey = normalizeTitleKey(suiteName);
+
+  let resolvedItem = null;
+  let mode = 'added';
+
+  await mutateSongDatabaseInSupabase(cur => {
+    const matchIdx = cur.findIndex(rep => {
+      const { inferred, fullKey, shortKey } = getCachedRepertoireComputed(rep);
+      const nameHit = (fullKey && fullKey === titleKey) || (shortKey && shortKey === titleKey);
+      if (!nameHit) return false;
+      if (suiteKey && inferred.suiteName && normalizeTitleKey(inferred.suiteName) !== suiteKey) return false;
+      const rv = String(rep.voicing || '').trim();
+      if (rv && baseVoicing && !rv.includes(baseVoicing)) return false;
+      return true;
+    });
+
+    if (matchIdx >= 0) {
+      const prev = cur[matchIdx];
+      const next = {
+        ...prev,
+        composer: prev.composer || cleanComposer,
+        voicing: prev.voicing || voicing,
+        folderUrl: prev.folderUrl || folderUrl,
+        sheetStatus: (prev.folderUrl || folderUrl) ? 'drive' : prev.sheetStatus,
+        referenceUrl: prev.referenceUrl || referenceUrl
+      };
+      const changed = JSON.stringify(prev) !== JSON.stringify(next);
+      mode = changed ? 'updated' : 'linked';
+      resolvedItem = next;
+      if (!changed) return cur;
+      const copy = [...cur];
+      copy[matchIdx] = next;
+      return copy;
+    }
+
+    const repTitle = (suiteName && !rawTitle.includes(suiteName))
+      ? `${suiteOrder ? `${suiteOrder}. ` : ''}${rawTitle}（「${suiteName}」より）`
+      : rawTitle;
+
+    const newEntry = {
+      id: genId('rep'),
+      usage: '',
+      voicing,
+      title: repTitle,
+      composer: cleanComposer,
+      duration: '',
+      note: lyricist ? `作詩：${lyricist}` : '',
+      folderUrl,
+      sheetStatus: folderUrl ? 'drive' : '',
+      practiceAudio: '',
+      referenceUrl,
+      referenceLabel: '',
+      extraReferences: []
+    };
+    mode = 'added';
+    resolvedItem = newEntry;
+    return [newEntry, ...cur];
+  });
+
+  return resolvedItem ? { item: resolvedItem, mode } : null;
 }
 
 const repComputedWeakCache = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -514,9 +612,15 @@ function getCachedRepertoireComputed(rep) {
 
 function buildSongTitleLookupMap(pool) {
   const mp = new Map();
+  mp._byRepId = new Map();
   if (!Array.isArray(pool)) return mp;
   pool.forEach(s => {
-    const sk = normalizeTitleKey(s?.title);
+    if (!s) return;
+    const repId = typeof getSongAttrs === 'function' ? String(getSongAttrs(s.id).repertoireId || '').trim() : '';
+    if (repId && !mp._byRepId.has(repId)) {
+      mp._byRepId.set(repId, s);
+    }
+    const sk = normalizeTitleKey(s.title);
     if (!sk) return;
     if (!mp.has(sk)) mp.set(sk, []);
     mp.get(sk).push(s);
@@ -525,11 +629,19 @@ function buildSongTitleLookupMap(pool) {
 }
 
 function findPracticeSongFromLookup(rep, lookupMap) {
-  if (!rep?.title || !lookupMap || lookupMap.size === 0) return null;
+  if (!rep || !lookupMap) return null;
+  if (rep.id && lookupMap._byRepId && lookupMap._byRepId.has(rep.id)) {
+    return lookupMap._byRepId.get(rep.id);
+  }
+  if (!rep.title || lookupMap.size === 0) return null;
   const { fullKey, shortKey } = getCachedRepertoireComputed(rep);
   const c1 = fullKey ? (lookupMap.get(fullKey) || []) : [];
   const c2 = (shortKey && shortKey !== fullKey) ? (lookupMap.get(shortKey) || []) : [];
-  const candidates = c1.length && c2.length ? [...new Set([...c1, ...c2])] : (c1.length ? c1 : c2);
+  const rawCandidates = c1.length && c2.length ? [...new Set([...c1, ...c2])] : (c1.length ? c1 : c2);
+  const candidates = rawCandidates.filter(s => {
+    const sRepId = typeof getSongAttrs === 'function' ? String(getSongAttrs(s.id).repertoireId || '').trim() : '';
+    return !sRepId || sRepId === rep.id;
+  });
   if (!candidates.length) return null;
   if (candidates.length === 1) return candidates[0];
 
@@ -573,16 +685,23 @@ function findArchivedPracticeSongForRepertoire(rep) {
  * 逆に「🎼 曲・マイルストーン」の選択曲に対応するデジタル書庫レコード一覧を返す
  */
 function findRepertoireEntriesForSong(song) {
-  if (!song || !song.title) return [];
+  if (!song) return [];
+  const list = typeof getSongDatabaseList === 'function' ? getSongDatabaseList() : [];
+  const attrs = typeof getSongAttrs === 'function' ? getSongAttrs(song.id) : {};
+  const explicitRepId = String(attrs.repertoireId || '').trim();
+  if (explicitRepId) {
+    const exact = list.find(rep => rep && rep.id === explicitRepId);
+    if (exact) return [exact];
+  }
+  if (!song.title) return [];
   const sk = normalizeTitleKey(song.title);
   if (!sk) return [];
-  const suiteName = typeof getSongAttrs === 'function' ? getSongAttrs(song.id).suiteName : '';
+  const suiteName = attrs.suiteName || '';
   const suiteKey = normalizeTitleKey(suiteName);
   const pts = getSongParts(song).join(' ');
   const hasMale = /テノール|バリトン|バス/.test(pts);
   const hasFemale = /ソプラノ|メゾ|アルト/.test(pts);
 
-  const list = typeof getSongDatabaseList === 'function' ? getSongDatabaseList() : [];
   const hits = list.filter(rep => {
     const { inferred: inf, fullKey: fullK, shortKey: shortK } = getCachedRepertoireComputed(rep);
     if (fullK === sk || (shortK && shortK === sk)) {

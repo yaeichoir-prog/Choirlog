@@ -475,7 +475,12 @@ function cleanSingleSongAttr(attr) {
   const lyricist = String(attr.lyricist || '').trim();
   const accompaniment = String(attr.accompaniment || '').trim();
   const rawRefs = Array.isArray(attr.references) ? attr.references : (Array.isArray(attr.ref_links) ? attr.ref_links : []);
+  const metaItem = rawRefs.find(r => r && (r.id === '__meta__' || r.kind === 'meta')) || null;
+  const repertoireId = String(attr.repertoireId ?? attr.repertoire_id ?? metaItem?.repertoireId ?? '').trim();
+  const folderUrlRaw = String(attr.folderUrl ?? attr.folder_url ?? metaItem?.folderUrl ?? '').trim();
+  const folderUrl = /^https?:\/\//i.test(folderUrlRaw) ? folderUrlRaw : '';
   const references = rawRefs
+    .filter(r => r && r.id !== '__meta__' && r.kind !== 'meta')
     .map((r, idx) => ({
       id: String(r?.id || `sref_${idx + 1}`),
       label: String(r?.label || '').trim(),
@@ -483,8 +488,18 @@ function cleanSingleSongAttr(attr) {
       note: String(r?.note || '').trim()
     }))
     .filter(r => /^https?:\/\//i.test(r.url));
-  if (!suiteName && !suiteOrder && !lyricist && !accompaniment && !references.length) return null;
-  return { suiteName, suiteOrder, lyricist, accompaniment, references };
+  if (!suiteName && !suiteOrder && !lyricist && !accompaniment && !repertoireId && !folderUrl && !references.length) return null;
+  return { suiteName, suiteOrder, lyricist, accompaniment, repertoireId, folderUrl, references };
+}
+
+function serializeSongAttrRefLinks(cleaned) {
+  const refs = Array.isArray(cleaned?.references) ? [...cleaned.references] : [];
+  const repertoireId = String(cleaned?.repertoireId || '').trim();
+  const folderUrl = /^https?:\/\//i.test(String(cleaned?.folderUrl || '').trim()) ? String(cleaned.folderUrl).trim() : '';
+  if (repertoireId || folderUrl) {
+    refs.push({ id: '__meta__', kind: 'meta', repertoireId, folderUrl });
+  }
+  return refs;
 }
 
 const REP_CACHE_STORAGE_KEY = 'choirlog_rep_cache_v1';
@@ -875,7 +890,7 @@ async function saveSongAttrsToSupabase(nextMap) {
         suite_order: c.suiteOrder,
         lyricist: c.lyricist,
         accompaniment: c.accompaniment,
-        ref_links: c.references,
+        ref_links: serializeSongAttrRefLinks(c),
         updated_at: nowIso
       });
     }
@@ -914,7 +929,7 @@ async function updateSingleSongAttrInSupabase(songId, nextAttrOrNull) {
     suite_order: cleaned.suiteOrder,
     lyricist: cleaned.lyricist,
     accompaniment: cleaned.accompaniment,
-    ref_links: cleaned.references,
+    ref_links: serializeSongAttrRefLinks(cleaned),
     updated_at: new Date().toISOString()
   });
   if (error) throw error;
@@ -1544,6 +1559,7 @@ function getSongAttrs(songId) {
   const raw = (db.songAttrs && db.songAttrs[songId]) || {};
   const references = Array.isArray(raw.references)
     ? raw.references
+        .filter(r => r && r.id !== '__meta__' && r.kind !== 'meta')
         .map((r, idx) => ({
           id: String(r?.id || `sref_${idx + 1}`),
           label: String(r?.label || '').trim(),
@@ -1552,11 +1568,14 @@ function getSongAttrs(songId) {
         }))
         .filter(r => /^https?:\/\//i.test(r.url))
     : [];
+  const folderRaw = String(raw.folderUrl || '').trim();
   return {
     suiteName: String(raw.suiteName || '').trim(),
     suiteOrder: Number(raw.suiteOrder) > 0 ? Number(raw.suiteOrder) : null,
     lyricist: String(raw.lyricist || '').trim(),
     accompaniment: String(raw.accompaniment || '').trim(),
+    repertoireId: String(raw.repertoireId || '').trim(),
+    folderUrl: /^https?:\/\//i.test(folderRaw) ? folderRaw : '',
     references
   };
 }

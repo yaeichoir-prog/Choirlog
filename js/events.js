@@ -581,7 +581,7 @@ function renderManageEventsView() {
                 ${draft.useStages && activeStage ? `＋「${esc(activeStage.label || '選択中ステージ')}」へ曲を追加` : '＋ 曲を追加する'}
               </p>
               <div class="flex items-center gap-1">
-                <button type="button" id="ev-quick-add-song-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">🎼 新しい曲を登録</button>
+                <button type="button" id="ev-quick-add-song-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">🎼 新規・楽曲DBから登録</button>
                 <button type="button" id="ev-open-song-mgr-btn" class="px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">⚙️ 曲一覧・削除</button>
               </div>
             </div>

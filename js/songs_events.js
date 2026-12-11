@@ -202,7 +202,7 @@ function renderSongsView() {
           ` : ''}
           <button type="button" data-jump-tab="repertoire" class="jump-tab-btn px-4 py-2 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm">🗄️ 楽曲データベース（書庫）から探す</button>
           ${canEditPartPlan() ? `
-            <button type="button" id="empty-add-song-btn" class="px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">＋ 新しい曲を追加する</button>
+            <button type="button" id="empty-add-song-btn" class="px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">＋ 新しい曲を追加（楽曲DB・手入力）</button>
             <button type="button" id="open-song-mgr-btn" class="px-3 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">⚙️ 曲一覧・履歴移動</button>
           ` : ''}
         </div>
@@ -215,7 +215,7 @@ function renderSongsView() {
   const songAttrs = getSongAttrs(song.id);
   const accLabel = formatAccompanimentLabel(songAttrs.accompaniment);
   const linkedReps = typeof findRepertoireEntriesForSong === 'function' ? findRepertoireEntriesForSong(song) : [];
-  const repFolderUrl = linkedReps.find(x => x.folderUrl)?.folderUrl || '';
+  const repFolderUrl = songAttrs.folderUrl || linkedReps.find(x => x.folderUrl)?.folderUrl || '';
   const repRefUrl = linkedReps.find(x => x.referenceUrl)?.referenceUrl || '';
   const combinedRefs = getCombinedSongReferences(song);
   const nonSingingStaff = typeof isNonSingingStaffProfile === 'function' ? isNonSingingStaffProfile() : isAdvisor();
@@ -475,9 +475,9 @@ function renderSongsView() {
               }).join('')}
             </div>
           ` : ''}
-          ${linkedReps.length ? `
+          ${(linkedReps.length || repFolderUrl) ? `
             <div class="pt-1.5 border-t border-white/10 flex items-center gap-1.5 flex-wrap">
-              <span class="text-[10px] font-bold text-indigo-300">🗄️ デジタル書庫：</span>
+              <span class="text-[10px] font-bold text-indigo-300">🗄️ ${linkedReps.length ? 'デジタル書庫：' : '楽譜リンク：'}</span>
               ${repFolderUrl ? `
                 <a href="${esc(repFolderUrl)}" target="_blank" rel="noopener noreferrer"
                   class="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold transition">
@@ -490,10 +490,12 @@ function renderSongsView() {
                   ▶️ 参考音源 ↗
                 </a>
               ` : ''}
-              <button type="button" id="jump-song-rep-btn"
-                class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-indigo-100 text-[10px] font-extrabold transition">
-                🗄️ 書庫詳細を見る ›
-              </button>
+              ${linkedReps.length ? `
+                <button type="button" id="jump-song-rep-btn"
+                  class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-indigo-100 text-[10px] font-extrabold transition">
+                  🗄️ 書庫詳細を見る ›
+                </button>
+              ` : ''}
             </div>
           ` : ''}
         </section>
@@ -852,6 +854,7 @@ function bindSongsEvents() {
 
   document.getElementById('jump-song-rep-btn')?.addEventListener('click', () => {
     if (!song) return;
+    const linked = typeof findRepertoireEntriesForSong === 'function' ? findRepertoireEntriesForSong(song) : [];
     ui.repUsage = 'all';
     ui.repVoicing = 'all';
     ui.repAccomp = 'all';
@@ -859,7 +862,7 @@ function bindSongsEvents() {
     ui.repOnlySheet = false;
     ui.repOnlyPracticeAudio = false;
     ui.repOnlyRefAudio = false;
-    ui.repQuery = song.title || '';
+    ui.repQuery = linked[0]?.title || song.title || '';
     ui.tab = 'repertoire';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1332,11 +1335,34 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
         suiteName: String(prefill?.suiteName || '').trim(),
         suiteOrder: Number(prefill?.suiteOrder) > 0 ? Number(prefill.suiteOrder) : null,
         lyricist: String(prefill?.lyricist || '').trim(),
-        accompaniment: String(prefill?.accompaniment || '').trim()
+        accompaniment: String(prefill?.accompaniment || '').trim(),
+        repertoireId: String(prefill?.repertoireId || '').trim(),
+        folderUrl: String(prefill?.folderUrl || '').trim(),
+        references: []
       };
+
+  let linkedRepId = String(curAttrs.repertoireId || '').trim();
+  const findRepById = id => {
+    if (!id || typeof getSongDatabaseList !== 'function') return null;
+    return getSongDatabaseList().find(x => x && x.id === id) || null;
+  };
+  const initLinkedRep = findRepById(linkedRepId);
+
   const initTitle = existingSong ? (existingSong.title || '') : (prefill?.title || '');
   const initComposer = existingSong ? (existingSong.composer || '') : (prefill?.composer || '');
+  const existingCuratedRefs = Array.isArray(curAttrs.references) ? curAttrs.references : [];
+  const initFolderUrl = existingSong
+    ? (curAttrs.folderUrl || initLinkedRep?.folderUrl || '')
+    : (prefill?.folderUrl || initLinkedRep?.folderUrl || '');
+  const initRefUrl = existingSong
+    ? (existingCuratedRefs.length === 1
+        ? (existingCuratedRefs[0].url || '')
+        : (existingCuratedRefs.length === 0 ? (initLinkedRep?.referenceUrl || '') : ''))
+    : (prefill?.referenceUrl || initLinkedRep?.referenceUrl || '');
+
   const existingSuites = getAllSuiteNames();
+  const canEditRep = typeof canEditSongDatabase === 'function' ? canEditSongDatabase() : isAdvisor();
+  const hasRepModule = typeof getSongDatabaseList === 'function';
 
   openModal(`
     <div class="space-y-3">
@@ -1345,9 +1371,17 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
 
+      ${hasRepModule ? `
+        <!-- 楽曲データベース（147曲）検索・紐づけパネル -->
+        <div id="sf-rep-section" class="space-y-2"></div>
+      ` : ''}
+
       <form id="song-modal-form" class="space-y-2.5">
-        <input id="sf-title" type="text" required value="${esc(initTitle)}" placeholder="曲名 *（例：雨 / 信じる）"
-          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        <div class="space-y-1.5">
+          <input id="sf-title" type="text" required value="${esc(initTitle)}" placeholder="曲名 *（例：雨 / 信じる）"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <div id="sf-rep-auto-hint" class="hidden"></div>
+        </div>
 
         <div class="grid grid-cols-2 gap-1.5">
           <input id="sf-lyricist" type="text" value="${esc(curAttrs.lyricist || '')}" placeholder="作詩（任意）"
@@ -1379,6 +1413,22 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
           </select>
         </div>
 
+        <!-- 楽譜DriveフォルダURL・参考音源URL -->
+        <div class="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/90 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-[11px] font-extrabold text-amber-950">📁 楽譜フォルダ・参考音源リンク（任意）</p>
+            ${(existingSong && existingCuratedRefs.length >= 2) ? `
+              <span class="text-[10px] font-bold text-rose-700">🎧 個別音源${existingCuratedRefs.length}件登録済</span>
+            ` : ''}
+          </div>
+          <input id="sf-folder-url" type="url" value="${esc(initFolderUrl)}"
+            placeholder="📁 楽譜・音源GoogleドライブフォルダURL"
+            class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs">
+          <input id="sf-ref-url" type="url" value="${esc(initRefUrl)}"
+            placeholder="${(existingSong && existingCuratedRefs.length >= 2) ? '▶️ 追加する参考音源URL（YouTube・Drive等）' : '▶️ 参考音源URL（YouTube・Drive等）'}"
+            class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs">
+        </div>
+
         <!-- 使用パート編成 -->
         <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
           <div class="flex items-center justify-between">
@@ -1394,6 +1444,16 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
           </div>
           <div id="sf-groups-wrap" class="space-y-1.5"></div>
         </div>
+
+        ${canEditRep ? `
+          <label id="sf-register-rep-wrap" class="${linkedRepId ? 'hidden ' : ''}flex items-start gap-2 p-2.5 rounded-xl bg-slate-50 border border-indigo-200 text-xs font-bold text-slate-800 cursor-pointer">
+            <input id="sf-register-rep" type="checkbox" class="mt-0.5">
+            <span class="leading-snug">
+              🗄️ 楽曲データベース（書庫）にも登録する
+              <span class="block text-[10px] font-normal text-slate-500">※同名・同編成の曲がすでにある場合は重複作成せず自動で紐づけます</span>
+            </span>
+          </label>
+        ` : ''}
 
         ${existingSong ? `
           <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700 cursor-pointer">
@@ -1424,6 +1484,21 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
   `, root => {
     const groupsWrap = root.querySelector('#sf-groups-wrap');
     const extraBtn = root.querySelector('#sf-toggle-extra');
+    const repSection = root.querySelector('#sf-rep-section');
+    const autoHintEl = root.querySelector('#sf-rep-auto-hint');
+    const registerRepWrap = root.querySelector('#sf-register-rep-wrap');
+    const registerRepChk = root.querySelector('#sf-register-rep');
+    const titleInp = root.querySelector('#sf-title');
+    const compInp = root.querySelector('#sf-comp');
+    const suiteInp = root.querySelector('#sf-suite');
+    const suiteOrdInp = root.querySelector('#sf-suite-order');
+    const accSel = root.querySelector('#sf-acc');
+    const folderInp = root.querySelector('#sf-folder-url');
+    const refInp = root.querySelector('#sf-ref-url');
+
+    let repPickerOpen = false;
+    let repQuery = '';
+    let repVoicing = 'all';
 
     const orderedAllParts = () => {
       const flat = [];
@@ -1469,7 +1544,342 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
       }));
     };
 
+    const updateRegisterRepVisibility = () => {
+      if (!registerRepWrap) return;
+      if (linkedRepId) {
+        registerRepWrap.classList.add('hidden');
+        if (registerRepChk) registerRepChk.checked = false;
+      } else {
+        registerRepWrap.classList.remove('hidden');
+      }
+    };
+
+    const renderAutoMatchHint = () => {
+      if (!autoHintEl || !hasRepModule) return;
+      if (linkedRepId) {
+        autoHintEl.classList.add('hidden');
+        autoHintEl.innerHTML = '';
+        return;
+      }
+      const typed = String(titleInp?.value || '').trim();
+      const norm = typeof normalizeTitleKey === 'function' ? normalizeTitleKey(typed) : '';
+      if (!norm || norm.length < 1) {
+        autoHintEl.classList.add('hidden');
+        autoHintEl.innerHTML = '';
+        return;
+      }
+      const allRep = getSongDatabaseList();
+      const matches = allRep.filter(rep => {
+        if (!rep) return false;
+        if (typeof getCachedRepertoireComputed === 'function') {
+          const { fullKey, shortKey } = getCachedRepertoireComputed(rep);
+          return fullKey === norm || (shortKey && shortKey === norm);
+        }
+        return normalizeTitleKey(rep.title) === norm;
+      }).slice(0, 3);
+
+      if (!matches.length) {
+        autoHintEl.classList.add('hidden');
+        autoHintEl.innerHTML = '';
+        return;
+      }
+      autoHintEl.classList.remove('hidden');
+      autoHintEl.innerHTML = `
+        <div class="p-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-1.5 flex-wrap">
+          <span class="text-[10px] font-extrabold text-emerald-900">💡 楽曲DBに一致候補あり：</span>
+          ${matches.map(rep => `
+            <button type="button" data-sf-hint-rep="${esc(rep.id)}"
+              class="sf-hint-rep-btn px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold transition">
+              🔗 ${esc(rep.title)}${rep.voicing ? `（${esc(rep.voicing)}）` : ''}を紐づける
+            </button>
+          `).join('')}
+        </div>
+      `;
+      autoHintEl.querySelectorAll('.sf-hint-rep-btn').forEach(b => b.addEventListener('click', () => {
+        const rep = findRepById(b.dataset.sfHintRep);
+        if (rep) applyRepertoireSelection(rep, { keepExistingTitle: Boolean(existingSong) });
+      }));
+    };
+
+    const applyRepertoireSelection = (rep, opts = {}) => {
+      if (!rep) return;
+      const inf = typeof inferSongPrefillFromRepertoire === 'function'
+        ? inferSongPrefillFromRepertoire(rep)
+        : { title: rep.title || '', composer: rep.composer || '', suiteName: '', suiteOrder: null, parts: workingParts, accompaniment: '', folderUrl: rep.folderUrl || '', referenceUrl: rep.referenceUrl || '' };
+
+      linkedRepId = rep.id;
+      repPickerOpen = false;
+
+      if (titleInp && (!opts.keepExistingTitle || !titleInp.value.trim())) {
+        titleInp.value = inf.title || rep.title || '';
+      }
+      if (compInp && (inf.composer || rep.composer || !opts.keepExistingTitle)) {
+        compInp.value = inf.composer || rep.composer || '';
+      }
+      if (suiteInp && (inf.suiteName || !opts.keepExistingTitle)) {
+        suiteInp.value = inf.suiteName || '';
+      }
+      if (suiteOrdInp && (inf.suiteOrder || !opts.keepExistingTitle)) {
+        suiteOrdInp.value = inf.suiteOrder || '';
+      }
+      if (accSel && (inf.accompaniment || !opts.keepExistingTitle)) {
+        accSel.value = inf.accompaniment || '';
+      }
+      if (folderInp && (inf.folderUrl || !folderInp.value.trim())) {
+        folderInp.value = inf.folderUrl || '';
+      }
+      if (refInp && (inf.referenceUrl || (!existingSong && !refInp.value.trim()))) {
+        if (!existingSong || existingCuratedRefs.length <= 1) {
+          refInp.value = inf.referenceUrl || '';
+        }
+      }
+      if (!opts.keepExistingTitle && Array.isArray(inf.parts) && inf.parts.length) {
+        workingParts = [...inf.parts];
+        if (workingParts.some(p => p.includes('メゾ') || p.includes('バリトン'))) {
+          showExtraGroups = true;
+          if (extraBtn) extraBtn.textContent = 'メゾ・バリトンを隠す';
+        }
+        renderGroupBoxes();
+      }
+
+      updateRegisterRepVisibility();
+      renderAutoMatchHint();
+      renderRepSection();
+      showToast(`🗄️『${rep.title}』の情報を反映・紐づけました`, 'success');
+    };
+
+    const renderRepCandidatesHTML = () => {
+      const allRep = getSongDatabaseList();
+      const q = repQuery.trim().toLowerCase();
+      const words = q ? q.split(/[\s　]+/).filter(Boolean) : [];
+      const activePool = typeof getActiveSongs === 'function' ? getActiveSongs() : [];
+      const activeLookup = typeof buildSongTitleLookupMap === 'function' ? buildSongTitleLookupMap(activePool) : null;
+
+      const filtered = allRep.filter(it => {
+        if (!it) return false;
+        if (repVoicing !== 'all' && !String(it.voicing || '').includes(repVoicing)) return false;
+        if (words.length) {
+          const hay = typeof getCachedRepertoireComputed === 'function'
+            ? getCachedRepertoireComputed(it).hay
+            : `${it.title || ''} ${it.composer || ''} ${it.voicing || ''} ${it.usage || ''}`.toLowerCase();
+          if (!words.every(w => hay.includes(w))) return false;
+        }
+        return true;
+      });
+
+      const shown = filtered.slice(0, 30);
+      if (!shown.length) {
+        return `<p class="text-[11px] text-slate-400 text-center py-3">一致する楽曲が見つかりません（下のフォームから手入力で追加できます）</p>`;
+      }
+
+      return `
+        <div class="flex items-center justify-between text-[10px] text-slate-500 px-0.5">
+          <span>候補 ${filtered.length}曲${filtered.length > shown.length ? `（先頭${shown.length}曲）` : ''}</span>
+          <span>タップで自動入力</span>
+        </div>
+        <div class="space-y-1 max-h-44 overflow-y-auto pr-0.5">
+          ${shown.map(it => {
+            const activeHit = (activeLookup && typeof findPracticeSongFromLookup === 'function')
+              ? findPracticeSongFromLookup(it, activeLookup)
+              : null;
+            const isAlreadyActive = Boolean(activeHit && (!existingSong || activeHit.id !== existingSong.id));
+            return `
+              <div class="p-2 rounded-xl bg-white hover:bg-indigo-50/80 border ${linkedRepId === it.id ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-200'} flex items-center justify-between gap-2 transition">
+                <button type="button" data-sf-pick-rep="${esc(it.id)}" class="sf-pick-rep-btn min-w-0 flex-1 text-left">
+                  <div class="flex items-center gap-1 flex-wrap">
+                    <span class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title || '（無題）')}</span>
+                    ${it.voicing ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[9px] font-extrabold">${esc(it.voicing)}</span>` : ''}
+                    ${it.folderUrl ? '<span class="px-1 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[9px] font-extrabold">📁楽譜</span>' : ''}
+                    ${it.referenceUrl ? '<span class="px-1 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 text-[9px] font-extrabold">▶️音源</span>' : ''}
+                    ${isAlreadyActive ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">練習中</span>' : ''}
+                  </div>
+                  <p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(it.composer || '作曲者未記載')}${it.usage ? ` ／ ${esc(it.usage)}` : ''}</p>
+                </button>
+                <div class="flex items-center gap-1 shrink-0">
+                  ${(isAlreadyActive && !existingSong && typeof onDone === 'function') ? `
+                    <button type="button" data-sf-use-existing="${esc(activeHit.id)}"
+                      class="sf-use-existing-btn px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shadow-sm">
+                      そのまま追加
+                    </button>
+                  ` : `
+                    <button type="button" data-sf-pick-rep="${esc(it.id)}"
+                      class="sf-pick-rep-btn px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
+                      選択
+                    </button>
+                  `}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    };
+
+    const bindRepCandidateClicks = container => {
+      if (!container) return;
+      container.querySelectorAll('.sf-pick-rep-btn').forEach(b => b.addEventListener('click', () => {
+        const rep = findRepById(b.dataset.sfPickRep);
+        if (rep) applyRepertoireSelection(rep);
+      }));
+      container.querySelectorAll('.sf-use-existing-btn').forEach(b => b.addEventListener('click', () => {
+        const targetSong = (db.songs || []).find(s => s.id === b.dataset.sfUseExisting);
+        if (!targetSong) return;
+        closeModal();
+        if (typeof onDone === 'function') onDone(targetSong);
+        showToast(`✅ 登録済みの『${targetSong.title}』を追加しました`, 'success');
+      }));
+    };
+
+    const renderRepSection = () => {
+      if (!repSection || !hasRepModule) return;
+      const linkedRep = findRepById(linkedRepId);
+      const totalRepCount = getSongDatabaseList().length;
+
+      if (linkedRep && !repPickerOpen) {
+        repSection.innerHTML = `
+          <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="text-[10px] font-extrabold text-emerald-800">🔗 楽曲データベースと紐づけ中</p>
+              <p class="text-xs font-extrabold text-slate-900 truncate">
+                ${esc(linkedRep.title)}${linkedRep.voicing ? ` <span class="text-[10px] font-bold text-violet-800">（${esc(linkedRep.voicing)}）</span>` : ''}
+              </p>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="sf-rep-change-btn" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold">変更</button>
+              <button type="button" id="sf-rep-unlink-btn" class="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-extrabold">解除</button>
+            </div>
+          </div>
+        `;
+        repSection.querySelector('#sf-rep-change-btn')?.addEventListener('click', () => {
+          repPickerOpen = true;
+          renderRepSection();
+          repSection.querySelector('#sf-rep-search')?.focus();
+        });
+        repSection.querySelector('#sf-rep-unlink-btn')?.addEventListener('click', () => {
+          linkedRepId = '';
+          updateRegisterRepVisibility();
+          renderAutoMatchHint();
+          renderRepSection();
+          showToast('楽曲DBとの紐づけを解除しました', 'info');
+        });
+        return;
+      }
+
+      const showList = Boolean(repPickerOpen || repQuery.trim() || repVoicing !== 'all');
+      repSection.innerHTML = `
+        <div class="p-2.5 rounded-2xl bg-slate-50 border border-indigo-200/90 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold text-indigo-950">🗄️ 楽曲データベースから選んで自動入力（全${totalRepCount}曲）</span>
+            <button type="button" id="sf-rep-toggle-list" class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold shrink-0">
+              ${showList ? '▲ 閉じる' : '▼ 一覧から選ぶ'}
+            </button>
+          </div>
+          <div class="relative">
+            <input id="sf-rep-search" type="search" value="${esc(repQuery)}"
+              placeholder="🔍 曲名・作曲者・備考で検索（例：信長 / 風のうた）"
+              class="w-full pl-3 pr-8 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
+            <button type="button" id="sf-rep-clear" class="${repQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-extrabold">×</button>
+          </div>
+          <div id="sf-rep-expand-area" class="${showList ? '' : 'hidden '}space-y-2">
+            <div class="flex items-center gap-1 flex-wrap">
+              ${['all', '混声', '女声', '男声'].map(v => `
+                <button type="button" data-sf-rep-v="${v}"
+                  class="sf-rep-v-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${repVoicing === v ? 'bg-violet-600 text-white' : 'bg-white border border-slate-200 text-slate-600'}">
+                  ${v === 'all' ? '編成すべて' : v}
+                </button>
+              `).join('')}
+            </div>
+            <div id="sf-rep-candidates" class="space-y-1.5">
+              ${showList ? renderRepCandidatesHTML() : ''}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const searchEl = repSection.querySelector('#sf-rep-search');
+      const clearEl = repSection.querySelector('#sf-rep-clear');
+      const expandArea = repSection.querySelector('#sf-rep-expand-area');
+      const candWrap = repSection.querySelector('#sf-rep-candidates');
+      const toggleBtn = repSection.querySelector('#sf-rep-toggle-list');
+
+      bindRepCandidateClicks(candWrap);
+
+      toggleBtn?.addEventListener('click', () => {
+        if (showList) {
+          repPickerOpen = false;
+          repQuery = '';
+          repVoicing = 'all';
+        } else {
+          repPickerOpen = true;
+        }
+        renderRepSection();
+      });
+
+      repSection.querySelectorAll('.sf-rep-v-btn').forEach(b => b.addEventListener('click', () => {
+        repVoicing = b.dataset.sfRepV || 'all';
+        repPickerOpen = true;
+        renderRepSection();
+      }));
+
+      let isComposing = false;
+      const updatePickerQuery = val => {
+        repQuery = val;
+        clearEl?.classList.toggle('hidden', !val);
+        const openNow = Boolean(repPickerOpen || val.trim() || repVoicing !== 'all');
+        expandArea?.classList.toggle('hidden', !openNow);
+        if (toggleBtn) toggleBtn.textContent = openNow ? '▲ 閉じる' : '▼ 一覧から選ぶ';
+        if (openNow && candWrap) {
+          candWrap.innerHTML = renderRepCandidatesHTML();
+          bindRepCandidateClicks(candWrap);
+        }
+      };
+
+      searchEl?.addEventListener('focus', () => {
+        if (!repPickerOpen) {
+          repPickerOpen = true;
+          expandArea?.classList.remove('hidden');
+          if (toggleBtn) toggleBtn.textContent = '▲ 閉じる';
+          if (candWrap && !candWrap.innerHTML.trim()) {
+            candWrap.innerHTML = renderRepCandidatesHTML();
+            bindRepCandidateClicks(candWrap);
+          }
+        }
+      });
+      searchEl?.addEventListener('compositionstart', () => { isComposing = true; });
+      searchEl?.addEventListener('compositionend', e => {
+        isComposing = false;
+        updatePickerQuery(e.target.value);
+      });
+      searchEl?.addEventListener('input', e => {
+        if (isComposing || e.isComposing) return;
+        updatePickerQuery(e.target.value);
+      });
+
+      clearEl?.addEventListener('click', () => {
+        updatePickerQuery('');
+        if (searchEl) {
+          searchEl.value = '';
+          searchEl.focus();
+        }
+      });
+    };
+
     renderGroupBoxes();
+    renderRepSection();
+    renderAutoMatchHint();
+
+    if (hasRepModule && !db.songDatabaseInitialized && typeof fetchAndCacheRepertoireFromSupabase === 'function') {
+      fetchAndCacheRepertoireFromSupabase().then(updated => {
+        if (updated) {
+          renderRepSection();
+          renderAutoMatchHint();
+        }
+      });
+    }
+
+    titleInp?.addEventListener('input', () => {
+      renderAutoMatchHint();
+    });
 
     extraBtn?.addEventListener('click', () => {
       showExtraGroups = !showExtraGroups;
@@ -1479,17 +1889,15 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
 
     root.querySelectorAll('.sf-pick-suite').forEach(b => b.addEventListener('click', () => {
       const sn = b.dataset.pickSuite || '';
-      const inp = root.querySelector('#sf-suite');
-      const ordInp = root.querySelector('#sf-suite-order');
-      if (inp) inp.value = sn;
+      if (suiteInp) suiteInp.value = sn;
       // 曲順が空欄の場合は、その組曲の次の番号を自動補完
-      if (ordInp && !ordInp.value && sn) {
+      if (suiteOrdInp && !suiteOrdInp.value && sn) {
         const maxOrder = (db.songs || [])
           .filter(s => !existingSong || s.id !== existingSong.id)
           .map(s => getSongAttrs(s.id))
           .filter(a => a.suiteName === sn)
           .reduce((mx, a) => Math.max(mx, a.suiteOrder || 0), 0);
-        ordInp.value = String(maxOrder + 1);
+        suiteOrdInp.value = String(maxOrder + 1);
       }
     }));
 
@@ -1529,14 +1937,31 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
     root.querySelector('#song-modal-form').addEventListener('submit', async e => {
       e.preventDefault();
       if (!sb) return;
-      const title = root.querySelector('#sf-title').value.trim();
+      const title = titleInp?.value.trim() || '';
       if (!title) {
         showToast('曲名を入力してください', 'warn');
         return;
       }
-      const composer = root.querySelector('#sf-comp').value.trim() || '未設定';
+      const folderUrlRaw = folderInp?.value.trim() || '';
+      if (folderUrlRaw && !/^https?:\/\//i.test(folderUrlRaw)) {
+        showToast('楽譜フォルダURLは https:// から始まるリンクを入力してください', 'warn');
+        return;
+      }
+      const refUrlRaw = refInp?.value.trim() || '';
+      if (refUrlRaw && !/^https?:\/\//i.test(refUrlRaw)) {
+        showToast('参考音源URLは https:// から始まるリンクを入力してください', 'warn');
+        return;
+      }
+
+      const composer = compInp?.value.trim() || '未設定';
+      const lyricist = root.querySelector('#sf-lyricist')?.value.trim() || '';
+      const suiteName = suiteInp?.value.trim() || '';
+      const parsedOrder = parseInt(suiteOrdInp?.value || '', 10);
+      const suiteOrder = (suiteName && parsedOrder > 0) ? parsedOrder : null;
+      const accompaniment = accSel?.value || '';
       const activeChk = root.querySelector('#sf-active');
       const active = activeChk ? Boolean(activeChk.checked) : true;
+      const shouldRegisterRep = Boolean(!linkedRepId && canEditRep && registerRepChk?.checked && typeof upsertOrLinkSongToRepertoire === 'function');
 
       const submitBtn = root.querySelector('#sf-submit-btn');
       if (submitBtn) {
@@ -1588,15 +2013,74 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
         if (idx >= 0) db.songs[idx] = savedRow;
         else db.songs.push(savedRow);
 
-        const suiteName = root.querySelector('#sf-suite')?.value.trim() || '';
-        const parsedOrder = parseInt(root.querySelector('#sf-suite-order')?.value || '', 10);
-        const suiteOrder = (suiteName && parsedOrder > 0) ? parsedOrder : null;
+        let finalRepId = linkedRepId;
+        let repSyncResult = null;
+        if (shouldRegisterRep) {
+          try {
+            repSyncResult = await upsertOrLinkSongToRepertoire({
+              title,
+              composer,
+              lyricist,
+              suiteName,
+              suiteOrder,
+              parts: orderedParts,
+              accompaniment,
+              folderUrl: folderUrlRaw,
+              referenceUrl: refUrlRaw
+            });
+            if (repSyncResult?.item?.id) {
+              finalRepId = repSyncResult.item.id;
+            }
+          } catch (repErr) {
+            console.warn('[ChoirLog repertoire sync warning]', repErr);
+          }
+        }
+
+        const finalLinkedRep = findRepById(finalRepId);
+        const coveredByRep = Boolean(
+          refUrlRaw &&
+          finalLinkedRep &&
+          (typeof getRepertoireAllReferences === 'function'
+            ? getRepertoireAllReferences(finalLinkedRep).some(rr => rr.url === refUrlRaw)
+            : finalLinkedRep.referenceUrl === refUrlRaw)
+        );
+
+        let nextReferences = [];
+        if (existingSong) {
+          if (existingCuratedRefs.length === 1) {
+            if (refUrlRaw && !coveredByRep) {
+              nextReferences = refUrlRaw === existingCuratedRefs[0].url
+                ? [existingCuratedRefs[0]]
+                : [{ ...existingCuratedRefs[0], url: refUrlRaw }];
+            }
+          } else {
+            nextReferences = [...existingCuratedRefs];
+          }
+        }
+        if (refUrlRaw && !coveredByRep && !nextReferences.some(r => r.url === refUrlRaw)) {
+          const media = typeof parseRepertoireRefMedia === 'function'
+            ? parseRepertoireRefMedia(refUrlRaw)
+            : { label: '🎧 お手本参考音源' };
+          nextReferences.push({
+            id: genId('sref'),
+            label: media.label || '🎧 お手本参考音源',
+            url: refUrlRaw,
+            note: ''
+          });
+        }
+
+        const finalFolderUrl = (folderUrlRaw && (!finalLinkedRep || finalLinkedRep.folderUrl !== folderUrlRaw))
+          ? folderUrlRaw
+          : '';
+
         const singleAttr = {
           suiteName,
           suiteOrder,
-          lyricist: root.querySelector('#sf-lyricist')?.value.trim() || '',
-          accompaniment: root.querySelector('#sf-acc')?.value || '',
-          references: Array.isArray(curAttrs.references) ? curAttrs.references : []
+          lyricist,
+          accompaniment,
+          repertoireId: finalRepId,
+          folderUrl: finalFolderUrl,
+          references: nextReferences
         };
 
         let attrWarn = false;
@@ -1613,10 +2097,13 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
         ui.selectedSongId = active ? savedRow.id : (getActiveSongs()[0]?.id || '');
         closeModal();
         renderView();
+        const repMsg = repSyncResult?.mode === 'added'
+          ? '（楽曲DBにも登録しました）'
+          : ((repSyncResult?.mode === 'updated' || repSyncResult?.mode === 'linked') ? '（既存の楽曲DBと紐づけました）' : '');
         showToast(
           attrWarn
             ? `『${title}』を保存しました（※組曲属性の保存は顧問権限またはSQL反映後に有効）`
-            : `『${title}』を保存しました！`,
+            : `『${title}』を保存しました！${repMsg}`,
           attrWarn ? 'warn' : 'success'
         );
         if (typeof onDone === 'function') onDone(savedRow);
@@ -1817,7 +2304,7 @@ function openSongManagerModal() {
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       <button type="button" id="sm-new-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
-        ＋ 新しい曲を追加する
+        ＋ 新しい曲を追加（楽曲DB・手入力）
       </button>
       <div id="sm-list-wrap" class="space-y-2 max-h-80 overflow-y-auto"></div>
     </div>

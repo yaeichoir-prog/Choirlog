@@ -4,7 +4,7 @@
 
 ## 1. プロジェクト・接続情報
 - **ローカルパス**: `C:\Users\souht\.gemini\antigravity\scratch\choirlog_v1`（ワークスペース未設定の場合はここを開く）
-- **GitHub**: `https://github.com/souhta0121/choirlog_v1`（`main` push で GitHub Pages 自動デプロイ）
+- **GitHub**: `https://github.com/yaeichoir-prog/Choirlog`（公開URL: `https://yaeichoir-prog.github.io/Choirlog/`）
 - **Supabase Project ID**: `hcqthvfcmbhyrhqacqwx`（合唱部専用アカウント移行対応済 / 旧: `vwjwrdavreykrfazbpsr`）
 - **構成**: Vanilla JS SPA（ビルド不要、`index.html` + `js/*.js` 全10ファイル、Tailwind CDN + Supabase JS v2）
 
@@ -39,3 +39,7 @@
 ## 5. 最新作業ログ（2026-12-11 合唱部専用アカウント移行準備）
 - 変更点: Supabase接続先を `hcqthvfcmbhyrhqacqwx` へ切替（`js/core.js`, `index.html`, `.github/workflows/keep_alive.yml`）、新環境構築SQL（`docs/supabase_setup.sql`, `docs/supabase_seed_data.sql`）・Edge Function（`supabase/functions/gemini-assist/index.ts`）・手順書（`docs/MIGRATION_CHECKLIST.md`）を作成。
 - 次のタスク: `docs/MIGRATION_CHECKLIST.md` に従い、新SupabaseでのSQL実行・Edge Functionデプロイ・GitHub移管＆Secrets登録・顧問ログイン後の合言葉＆Gemini APIキー登録・動作確認を実施する。
+
+## 6. 最新作業ログ（2026-12-11 新GitHub・新Supabase環境構築完了）
+- 変更点: 新リポジトリ `yaeichoir-prog/Choirlog` への push・Pages公開・Actions Secrets登録を完了し、新Supabase（`hcqthvfcmbhyrhqacqwx`）への全SQL実行（16テーブル・147曲等）・Auth設定（Confirm email OFF / Site URL）・`gemini-assist` Edge Function デプロイ（`verify_jwt: false`）を完了。
+- 次のタスク: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）で顧問アカウント新規登録 → 合言葉3種の本番変更 → Gemini APIキー登録＆接続テスト・実機疎通確認を実施する。

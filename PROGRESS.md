@@ -73,3 +73,6 @@
 
 - 完了: ②④⑤ バックグラウンド解析(analyzeMemosInBackground)+goal_text/milestone_group+曲画面に自動課題グループ。要: docs/migration_memo_goal.sql実行 + Edge Function再デプロイ。
 - 次: ①PWAアイコン/バッジ
+
+- 完了: つぶやきAIを分割プレビュー(同期)方式へ戻す / 楽曲DBの編成と伴奏を分離(repertoire_items.accompaniment, docs/migration_rep_accompaniment.sql, core.js, song_database.js)。要SQL実行。
+- 次: ①PWAアイコン/バッジ

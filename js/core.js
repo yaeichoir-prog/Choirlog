@@ -429,11 +429,23 @@ function mapVoiceLibAppToRow(it, nowIso) {
   };
 }
 
+/** 編成文字列から「ピアノ」等を分離し、編成(voicing)と伴奏(accompaniment: piano/acapella/'')を返す */
+function splitRepVoicingAccomp(voicingRaw, accompRaw) {
+  const v = String(voicingRaw || '').trim();
+  let acc = String(accompRaw || '').trim();
+  const hasPiano = /ピアノ|piano/i.test(v);
+  const voicing = v.replace(/[、,\s]*(ピアノ伴奏|ピアノ|piano)/ig, '').replace(/^[、,\s]+|[、,\s]+$/g, '');
+  if (acc !== 'piano' && acc !== 'acapella') acc = hasPiano ? 'piano' : (v ? 'acapella' : '');
+  return { voicing, accompaniment: acc };
+}
+
 function mapRepertoireRowToApp(r) {
+  const sp = splitRepVoicingAccomp(r.voicing, r.accompaniment);
   return {
     id: String(r.id),
     usage: String(r.usage || ''),
-    voicing: String(r.voicing || ''),
+    voicing: sp.voicing,
+    accompaniment: sp.accompaniment,
     title: String(r.title || ''),
     composer: String(r.composer || ''),
     duration: String(r.duration || ''),
@@ -448,11 +460,13 @@ function mapRepertoireRowToApp(r) {
 }
 
 function mapRepertoireAppToRow(it, idx, nowIso) {
+  const sp = splitRepVoicingAccomp(it.voicing, it.accompaniment);
   return {
     id: String(it.id || genId('rep')),
     sort_index: idx + 1,
     usage: String(it.usage || ''),
-    voicing: String(it.voicing || ''),
+    voicing: sp.voicing,
+    accompaniment: sp.accompaniment,
     title: String(it.title || ''),
     composer: String(it.composer || ''),
     duration: String(it.duration || ''),
@@ -967,10 +981,14 @@ async function mutateVoiceLibraryInSupabase(mutator) {
  * 楽曲データベース（デジタル書庫）一覧を取得する（DB未保存時は初期収録147曲を返す）
  */
 function getSongDatabaseList() {
-  if (db.songDatabaseInitialized && Array.isArray(db.songDatabase)) {
-    return db.songDatabase;
-  }
-  return Array.isArray(window.DEFAULT_SONG_DATABASE) ? window.DEFAULT_SONG_DATABASE : [];
+  const list = (db.songDatabaseInitialized && Array.isArray(db.songDatabase))
+    ? db.songDatabase
+    : (Array.isArray(window.DEFAULT_SONG_DATABASE) ? window.DEFAULT_SONG_DATABASE : []);
+  // 旧形式（編成に「、ピアノ」を含む）のキャッシュ・初期データをその場で仕分け
+  list.forEach(it => {
+    if (it && it.accompaniment === undefined) Object.assign(it, splitRepVoicingAccomp(it.voicing, ''));
+  });
+  return list;
 }
 
 /**

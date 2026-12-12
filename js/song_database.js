@@ -205,11 +205,8 @@ const REPERTOIRE_USAGE_PRESETS = [
 
 const REPERTOIRE_VOICING_PRESETS = [
   '混声',
-  '混声、ピアノ',
   '女声',
-  '女声、ピアノ',
   '男声',
-  '男声、ピアノ',
   '重唱'
 ];
 
@@ -267,10 +264,9 @@ function matchRepertoireVoicingFilter(item, voicingFilter) {
 
 function matchRepertoireAccompFilter(item, accompFilter) {
   if (!accompFilter || accompFilter === 'all') return true;
-  const v = String(item?.voicing || '').trim();
-  const hasPiano = /ピアノ|piano/i.test(v);
-  if (accompFilter === 'piano') return hasPiano;
-  if (accompFilter === 'acapella') return Boolean(v) && !hasPiano;
+  const acc = String(item?.accompaniment ?? splitRepVoicingAccomp(item?.voicing, '').accompaniment);
+  if (accompFilter === 'piano') return acc === 'piano';
+  if (accompFilter === 'acapella') return acc === 'acapella';
   return true;
 }
 
@@ -468,9 +464,9 @@ function inferSongPrefillFromRepertoire(rep) {
     parts = ['テノール1', 'テノール2', 'バリトン', 'バス'];
   }
 
-  const accompaniment = /ピアノ|piano/i.test(v)
-    ? 'piano'
-    : (v.trim() ? 'acapella' : '');
+  const accompaniment = rep?.accompaniment === 'piano' || rep?.accompaniment === 'acapella'
+    ? rep.accompaniment
+    : splitRepVoicingAccomp(v, '').accompaniment;
 
   const folderRaw = String(rep?.folderUrl || '').trim();
   const refRaw = String(rep?.referenceUrl || '').trim();
@@ -496,7 +492,7 @@ function inferRepertoireVoicingFromSong(parts, accompaniment) {
   const hasMale = /テノール|バリトン|バス/.test(pts);
   const hasFemale = /ソプラノ|メゾ|アルト/.test(pts);
   const base = (hasFemale && !hasMale) ? '女声' : ((hasMale && !hasFemale) ? '男声' : '混声');
-  return accompaniment === 'piano' ? `${base}、ピアノ` : base;
+  return base;
 }
 
 /**
@@ -516,7 +512,8 @@ async function upsertOrLinkSongToRepertoire(payload = {}) {
   const referenceUrl = /^https?:\/\//i.test(String(payload.referenceUrl || '').trim()) ? String(payload.referenceUrl).trim() : '';
 
   const voicing = inferRepertoireVoicingFromSong(parts, accompaniment);
-  const baseVoicing = voicing.split('、')[0];
+  const repAcc = accompaniment === 'piano' ? 'piano' : (accompaniment === 'acapella' ? 'acapella' : '');
+  const baseVoicing = voicing;
   const titleKey = normalizeTitleKey(rawTitle);
   const suiteKey = normalizeTitleKey(suiteName);
 
@@ -540,6 +537,7 @@ async function upsertOrLinkSongToRepertoire(payload = {}) {
         ...prev,
         composer: prev.composer || cleanComposer,
         voicing: prev.voicing || voicing,
+        accompaniment: prev.accompaniment || repAcc,
         folderUrl: prev.folderUrl || folderUrl,
         sheetStatus: (prev.folderUrl || folderUrl) ? 'drive' : prev.sheetStatus,
         referenceUrl: prev.referenceUrl || referenceUrl
@@ -882,7 +880,7 @@ function renderRepertoireResultsSectionHTML() {
       ${shownItems.length ? shownItems.map(it => {
         const uBadge = getUsageBadgeMeta(it.usage);
         const vText = String(it.voicing || '').trim();
-        const hasPiano = /ピアノ|piano/i.test(vText);
+        const hasPiano = it.accompaniment === 'piano';
         const pracAudio = String(it.practiceAudio || '').trim();
         const practiceSong = findPracticeSongFromLookup(it, activeLookup);
         const archivedSong = !practiceSong ? findPracticeSongFromLookup(it, archivedLookup) : null;
@@ -1248,9 +1246,9 @@ function openRepertoireFormModal(existingItem) {
         </div>
 
         <div class="p-3 rounded-2xl bg-violet-50/50 border border-violet-200 space-y-2">
-          <label class="block text-[10px] font-extrabold text-violet-950">編成・伴奏（例：女声 ／ 混声、ピアノ）</label>
+          <label class="block text-[10px] font-extrabold text-violet-950">編成（例：混声 ／ 女声 ／ 男声）</label>
           <input id="rf-voicing" type="text" maxlength="40" value="${esc(existingItem?.voicing || '')}"
-            placeholder="例：混声、ピアノ"
+            placeholder="例：混声"
             class="w-full px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-bold">
           <div class="flex flex-wrap gap-1">
             ${REPERTOIRE_VOICING_PRESETS.map(v => `
@@ -1260,6 +1258,12 @@ function openRepertoireFormModal(existingItem) {
               </button>
             `).join('')}
           </div>
+          <label class="block text-[10px] font-extrabold text-violet-950 pt-1">伴奏</label>
+          <select id="rf-accomp" class="w-full px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-bold">
+            <option value="" ${!existingItem?.accompaniment ? 'selected' : ''}>未設定</option>
+            <option value="piano" ${existingItem?.accompaniment === 'piano' ? 'selected' : ''}>🎹 ピアノ伴奏あり</option>
+            <option value="acapella" ${existingItem?.accompaniment === 'acapella' ? 'selected' : ''}>🎤 無伴奏</option>
+          </select>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-[1fr_160px] gap-2">
@@ -1426,9 +1430,8 @@ function openRepertoireFormModal(existingItem) {
       const nextEntry = {
         id: isEdit ? existingItem.id : genId('rep'),
         usage: root.querySelector('#rf-usage')?.value.trim() || '',
-        voicing: (root.querySelector('#rf-voicing')?.value.trim() || '')
-          .replace(/女声\s+ピアノ/g, '女声、ピアノ')
-          .replace(/混声\s+ピアノ/g, '混声、ピアノ'),
+        voicing: splitRepVoicingAccomp(root.querySelector('#rf-voicing')?.value, '').voicing,
+        accompaniment: root.querySelector('#rf-accomp')?.value || splitRepVoicingAccomp(root.querySelector('#rf-voicing')?.value, '').accompaniment,
         title,
         composer: root.querySelector('#rf-composer')?.value.trim() || '',
         duration: root.querySelector('#rf-duration')?.value.trim() || '',
@@ -1540,9 +1543,8 @@ function convertSheetRowsToRepertoireItems(rows) {
     result.push({
       id: genId('rep'),
       usage: cols[0] || '',
-      voicing: (cols[1] || '')
-        .replace(/女声\s+ピアノ/g, '女声、ピアノ')
-        .replace(/混声\s+ピアノ/g, '混声、ピアノ'),
+      voicing: splitRepVoicingAccomp(cols[1], '').voicing,
+      accompaniment: splitRepVoicingAccomp(cols[1], '').accompaniment,
       title: title || '（無題）',
       composer: cols[3] || '',
       duration: cols[4] || '',
@@ -1575,6 +1577,7 @@ function mergeRepertoireLists(baseList, incomingList) {
         ...prev,
         usage: inc.usage || prev.usage,
         voicing: inc.voicing || prev.voicing,
+        accompaniment: inc.accompaniment || prev.accompaniment,
         title: inc.title || prev.title,
         composer: inc.composer || prev.composer,
         duration: inc.duration || prev.duration,
@@ -1742,7 +1745,7 @@ function exportRepertoireToCSV() {
       const folderCell = it.folderUrl || (it.sheetStatus === 'available' ? 'あり' : (it.sheetStatus === 'none' ? 'なし' : ''));
       return [
         it.usage || '',
-        it.voicing || '',
+        [it.voicing, it.accompaniment === 'piano' ? 'ピアノ' : ''].filter(Boolean).join('、'),
         it.title || '',
         it.composer || '',
         it.duration || '',

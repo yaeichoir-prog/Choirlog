@@ -850,7 +850,7 @@ async function saveEventsToSupabase(nextList) {
   if (!sb) throw new Error('データベース未接続です');
   const sorted = [...(Array.isArray(nextList) ? nextList : [])]
     .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-  await syncNormalizedTableDiff('choir_events', db.events || [], sorted, mapEventAppToRow);
+  await syncNormalizedTableDiff('choir_events', db.events || [], sorted, (ev, _idx, nowIso) => mapEventAppToRow(ev, nowIso));
   db.events = sorted;
   db.eventsInitialized = true;
 }

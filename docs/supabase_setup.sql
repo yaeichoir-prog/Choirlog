@@ -991,3 +991,16 @@ grant all on all functions in schema public to service_role;
 alter default privileges in schema public grant all on tables    to service_role;
 alter default privileges in schema public grant all on sequences to service_role;
 alter default privileges in schema public grant all on functions to service_role;
+
+
+-- anon / authenticated 権限（新規プロジェクトで未付与のため部員の直接書き込みが permission denied になる問題への対策）
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+revoke all on public.app_secrets from anon, authenticated;
+grant select on public.app_meta to anon;
+grant execute on function public.is_approved_member() to authenticated;
+grant execute on function public.is_advisor() to authenticated;
+grant execute on function public.has_role(text[]) to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public grant usage, select on sequences to authenticated;

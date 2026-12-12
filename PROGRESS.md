@@ -51,3 +51,8 @@
 ## 8. 最新作業ログ（2026-12-12 曲追加モーダルと楽曲DBの双方向連携 v19.9）
 - 変更点: 曲追加/編集モーダル（`js/songs_events.js`・`js/events.js`）に楽曲DB検索・自動入力・一致候補サジェスト・楽譜/音源URL入力・楽曲DB同時登録（重複防止つき）を追加し、`repertoireId` 優先の双方向紐づけ（`js/song_database.js`・`js/core.js`）を実装。
 - 次のタスク: GitHub Pages へ push して実機で曲追加〜楽曲DB連動の動作確認、および合言葉3種の本番変更・部員疎通確認。
+
+
+## 9. 最新作業ログ（2026-12-12 本番疎通確認・GRANT＆イベント保存バグ修正 v19.10）
+- 変更点: v19.9の本番反映後、新Supabaseの `anon`/`authenticated` テーブル権限付与（`docs/fix_grants.sql` 実行＆`docs/supabase_setup.sql` 追記）と、`choir_events` 保存時の `updated_at` 引数ずれ修正（`js/core.js`, `index.html` `?v=19.10`）を反映し本番疎通を確認。
+- 次のタスク: **つぶやき投稿時の通知機能（公開範囲に応じた通知配信・未読バッジや通知一覧表示、個人メモ除外）の実装**、および実機運用フィードバック対応。

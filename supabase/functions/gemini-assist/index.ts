@@ -152,6 +152,7 @@ Deno.serve(async (req: Request) => {
 
     if (body?.mode === "split_memo") {
       const text = String(body?.text || "").trim().slice(0, 3000);
+      const partList: string[] = Array.isArray(body?.parts) ? body.parts.map(String).slice(0, 40) : [];
       if (!text) return jsonResp({ ok: false, error: "本文が空です" });
       const MEMO_TAGS = ["発声", "音程", "リズム", "言葉", "表現", "その他"];
       const memoPrompt = `あなたは合唱部の練習メモ整理アシスタントです。以下の入力を、観点・小節ごとに独立したメモへ分割し、JSON配列のみを返してください（Markdownやコードブロックは不要）。
@@ -167,6 +168,7 @@ Deno.serve(async (req: Request) => {
   言葉（発音、子音、母音、ディクション、語尾の処理など）
   表現（強弱、フレージング、音楽性、ニュアンス、歌詞の解釈など）
   その他（姿勢、指揮を見る、メンタル、連絡事項など）
+- part: 本文中でパート（${partList.join("、")}）が明示されている場合のみ、そのメモに対応するパート名を上記リストの表記そのままで設定する。パートの指定がない場合は必ず null（全体向け）にする。投稿者のパートを推測しない。複数パートに言及する場合は、パートごとに別オブジェクトへ分割する。パート名が見出しのように書かれ、その下に複数行が続く場合は、その行すべてに同じ part を付ける。
 - 元のニュアンスや語尾は変えず、そのまま残す。
 
 【出力例】
@@ -196,6 +198,7 @@ ${text}`;
           measure: Number.isFinite(mNum) && mNum >= 1 ? Math.floor(mNum) : null,
           content: String(it?.content || "").trim(),
           tags: [...new Set(tg)].slice(0, 2),
+          part: partList.includes(String(it?.part || "")) ? String(it.part) : null,
         };
       }).filter((it: { content: string }) => it.content).slice(0, 20);
       if (!items.length) return jsonResp({ ok: false, error: "AI分割結果を解釈できませんでした" });

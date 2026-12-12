@@ -33,13 +33,18 @@ function memoTagFilterBarHTML() {
 const MEMO_EMPTY_FILTER_HTML = '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">該当するつぶやきがありません</div>';
 
 // ---- AI分割 ----
+function memoPartOptions() {
+  return [...new Set([...PARTS, ...Object.values(ALL_GROUP_PARTS).flat()])];
+}
+
 async function splitMemoWithAI(text) {
-  const { data, error } = await sb.functions.invoke('gemini-assist', { body: { mode: 'split_memo', text } });
+  const { data, error } = await sb.functions.invoke('gemini-assist', { body: { mode: 'split_memo', text, parts: memoPartOptions() } });
   if (error) throw new Error(error.message || 'AI通信エラー');
   if (!data?.ok) throw new Error(data?.error || 'AI分割に失敗しました');
   return (data.items || []).map(it => ({
     measure: Number.isFinite(Number(it.measure)) && Number(it.measure) >= 1 ? Math.floor(Number(it.measure)) : null,
     content: String(it.content || '').trim(),
+    part: memoPartOptions().includes(it.part) ? it.part : '',
     tags: (it.tags || []).filter(t => MEMO_TAGS.includes(t)).slice(0, 2)
   })).filter(it => it.content);
 }
@@ -56,14 +61,22 @@ async function resolveMemoSplit(raw) {
     console.warn('[split_memo]', err);
     return window.confirm('AI分割に失敗したため、元の内容のまま投稿しますか？') ? { items: null } : { cancel: true };
   }
-  if (items.length === 1) return { items: [{ keep: true, tags: items[0].tags }] };
+  if (items.length === 1) return { items: [{ keep: true, tags: items[0].tags, part: items[0].part }] };
   const res = await openMemoEditorModal({
     title: `✂️ ${items.length}件に分割しました（内容を確認）`,
-    items, allowDelete: true, mode: 'split'
+    items, allowDelete: true, mode: 'split', withPart: ui.recDraftScope !== 'personal'
   });
   if (res.action === 'cancel') return { cancel: true };
   if (res.action === 'raw') return { items: null };
   return { items: res.items };
+}
+
+/** パート指定あり→パート向け、指定なし→全体（個人メモ・ユーザーが明示選択したパート公開は維持） */
+function memoPartPatch(r, part) {
+  if (r.scope === 'personal') return {};
+  if (part) return { scope: 'part', target_part: part };
+  if (r.scope === 'part' && ui.recDraftScope === 'part') return {};
+  return { scope: 'all', target_part: '全体' };
 }
 
 /** 作成済みrowsに分割結果を展開する（曲のつぶやき行のみ。音源は先頭1件にだけ付与） */
@@ -72,11 +85,12 @@ function expandMemoRowsWithSplit(rows, items) {
   const out = [];
   rows.forEach(r => {
     if (r.kind !== 'song') { out.push(r); return; }
-    if (items[0].keep) { out.push({ ...r, tags: items[0].tags }); return; }
+    if (items[0].keep) { out.push({ ...r, ...memoPartPatch(r, items[0].part), tags: items[0].tags }); return; }
     items.forEach((it, i) => {
       const n = it.measure;
       out.push({
         ...r,
+        ...memoPartPatch(r, it.part),
         id: genId('memo'),
         section: n ? `${n}小節〜` : '全体',
         measure_num: n || 9999,
@@ -92,9 +106,9 @@ function expandMemoRowsWithSplit(rows, items) {
 }
 
 // ---- 共通エディタモーダル（分割プレビュー／編集） ----
-function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure }) {
+function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withPart }) {
   return new Promise(resolve => {
-    const state = items.map(it => ({ measure: it.measure ?? null, content: it.content || '', tags: [...(it.tags || [])] }));
+    const state = items.map(it => ({ measure: it.measure ?? null, content: it.content || '', tags: [...(it.tags || [])], part: it.part || '' }));
     const wrap = document.createElement('div');
     wrap.className = 'fixed inset-0 z-[58] bg-black/50 flex items-end sm:items-center justify-center';
     document.body.appendChild(wrap);
@@ -113,6 +127,11 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure }) {
                   <div class="flex-1"></div>
                   ${allowDelete ? `<button type="button" data-del="${i}" class="text-[11px] font-extrabold text-rose-500">🗑️ 削除</button>` : ''}
                 </div>
+                ${withPart ? `<label class="block text-[11px] font-extrabold text-slate-600">対象
+                  <select data-f="part" class="ml-1 px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white">
+                    <option value="">全体向け</option>
+                    ${[...new Set([...memoPartOptions(), ...(it.part ? [it.part] : [])])].map(p => `<option value="${esc(p)}" ${it.part === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
+                  </select></label>` : ''}
                 <div class="flex flex-wrap gap-1.5">
                   ${MEMO_TAGS.map(t => `<button type="button" data-mtag-toggle="${i}:${esc(t)}" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${it.tags.includes(t) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'}">${esc(t)}</button>`).join('')}
                 </div>
@@ -132,6 +151,7 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure }) {
           state[i].measure = Number.isFinite(n) && n >= 1 ? n : null;
         });
         card.querySelector('[data-f="content"]').addEventListener('input', e => { state[i].content = e.target.value; });
+        card.querySelector('[data-f="part"]')?.addEventListener('change', e => { state[i].part = e.target.value; });
       });
       wrap.querySelectorAll('[data-mtag-toggle]').forEach(b => b.addEventListener('click', () => {
         const [i, t] = b.dataset.mtagToggle.split(':');
@@ -160,13 +180,17 @@ async function openMemoEditModal(id) {
   const cur = parseMeasureInfo(m.section).num;
   const res = await openMemoEditorModal({
     title: '✏️ つぶやきを編集',
-    items: [{ measure: !isEx && cur !== 9999 ? cur : null, content: m.summary || m.raw_text || '', tags: memoTagsOf(m) }],
-    allowDelete: false, mode: 'edit', noMeasure: isEx
+    items: [{ measure: !isEx && cur !== 9999 ? cur : null, content: m.summary || m.raw_text || '', tags: memoTagsOf(m), part: m.scope === 'part' ? (m.target_part || '') : '' }],
+    allowDelete: false, mode: 'edit', noMeasure: isEx, withPart: !isEx && m.scope !== 'personal'
   });
   if (res.action !== 'save') return;
   const it = res.items[0];
   const patch = { raw_text: it.content, summary: it.content, tags: it.tags };
   if (!isEx) { patch.section = it.measure ? `${it.measure}小節〜` : '全体'; patch.measure_num = it.measure || 9999; }
+  if (!isEx && m.scope !== 'personal') {
+    patch.scope = it.part ? 'part' : 'all';
+    patch.target_part = it.part || '全体';
+  }
   if (typeof markLocalWrite === 'function') markLocalWrite();
   const { error } = await sb.from('memos').update(patch).eq('id', id);
   if (error) { showToast(error.message, 'error'); return; }

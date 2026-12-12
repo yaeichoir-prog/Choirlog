@@ -138,6 +138,11 @@
     @keyframes pulseRec { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
     .animate-rec { animation: pulseRec 1s ease-in-out infinite; }
   </style>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta name="theme-color" content="#4f46e5">
+  <script>if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });</script>
 </head>
 <body class="text-slate-800 antialiased">
 

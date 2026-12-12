@@ -11,9 +11,15 @@ function notifVisible(n) {
 function notifIsRead(n) { return (n.read_by || []).includes(currentUser?.id); }
 
 function renderNotifBadge() {
+  const unread = notifItems.filter(n => notifVisible(n) && !notifIsRead(n)).length;
+  // ホーム画面アイコンのバッジ（PWAとしてインストールされている場合のみ有効）
+  try {
+    if (unread > 0 && navigator.setAppBadge) navigator.setAppBadge(unread).catch(() => {});
+    else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  } catch (_) { /* 未対応ブラウザは無視 */ }
   const badge = document.getElementById('hdr-notif-badge');
   if (!badge) return;
-  const c = notifItems.filter(n => notifVisible(n) && !notifIsRead(n)).length;
+  const c = unread;
   badge.textContent = c > 99 ? '99+' : String(c);
   badge.classList.toggle('hidden', c === 0);
 }

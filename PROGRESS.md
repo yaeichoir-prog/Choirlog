@@ -79,3 +79,5 @@
 
 - 完了: ④⑤ 裏の定期バッチ化(gemini-assist x-cron-secret+classifyGoalsBatch, docs/migration_cron_classify.sql, 30分毎, 要 deploy --no-verify-jwt)。クライアントのバックグラウンド解析は削除。
 - 次: ①PWAアイコン/バッジ
+
+- 完了: ①PWAアイコン(icons/, manifest.webmanifest, sw.js)+未読バッジ(setAppBadge)。アプリを閉じている間のプッシュ通知は未対応(Web Push要)。

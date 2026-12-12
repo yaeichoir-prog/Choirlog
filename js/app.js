@@ -103,6 +103,7 @@ function getNavMenuGroups() {
         { tab: 'today', label: '🏠 今日の練習計画' },
         { tab: 'events', label: '🎤 本番・ステージ予定' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
+        { tab: 'tasks', label: '✅ 課題・マイルストーン整理' },
         { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）', badge: repCount ? `${repCount}` : '', badgeTone: 'indigo' },
         { tab: 'library', label: '📚 発声・参考資料ライブラリ', badge: (db.voiceLibrary || []).length ? `${db.voiceLibrary.length}` : '', badgeTone: 'indigo' },
         { tab: 'voices', label: '💭 みんなのつぶやきを見る' },

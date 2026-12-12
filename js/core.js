@@ -76,6 +76,9 @@ let profile = null;
 
 const db = {
   songs: [],
+  milestones: [],
+  tasks: [],
+  milestonesLoaded: false,
   songAttrs: {},
   events: [],
   eventsInitialized: false,
@@ -207,6 +210,9 @@ function resetSessionState() {
   ui.recSeconds = 0;
 
   db.songs = [];
+  db.milestones = [];
+  db.tasks = [];
+  db.milestonesLoaded = false;
   db.songAttrs = {};
   db.events = [];
   db.eventsInitialized = false;
@@ -616,6 +622,7 @@ async function loadAllData(options = {}) {
       ]);
 
       if (Array.isArray(songsRes?.data)) db.songs = songsRes.data;
+      await refreshMilestonesAndTasks();
       (plansRes?.data || []).forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
       (exRes?.data || []).forEach(e => { db.exercises[String(e.date).slice(0, 10)] = e; });
 
@@ -702,6 +709,7 @@ async function loadAllData(options = {}) {
     }
 
     db.songs = songsRes.data || [];
+    await refreshMilestonesAndTasks();
 
     const nextPlans = preserveHistory ? { ...db.dailyPlans } : {};
     (plansRes.data || []).forEach(p => { nextPlans[String(p.date).slice(0, 10)] = p; });
@@ -1054,6 +1062,39 @@ function upsertByIdInArray(arr, row, idKey = 'id', prepend = false) {
 /**
  * Realtime イベントのペイロードをHTTP再フェッチゼロ（O(1)）でローカル db.* に直接適用する
  */
+/** milestones / tasks テーブルを取得し、song.milestones（既存画面互換の派生配列）を再構築する */
+async function refreshMilestonesAndTasks() {
+  try {
+    const [msRes, tkRes] = await Promise.all([
+      sb.from('milestones').select('*').order('due_date', { ascending: true }),
+      sb.from('tasks').select('*').order('created_at', { ascending: true })
+    ]);
+    if (!msRes.error && Array.isArray(msRes.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
+    if (!tkRes.error && Array.isArray(tkRes.data)) db.tasks = tkRes.data;
+  } catch (e) { console.warn('[milestones/tasks load]', e); }
+  rebuildSongMilestones();
+}
+
+/** db.milestones から各曲の song.milestones（{id,label,due,done,done_at,linkedIssues}）を派生させる（archived は除外） */
+function rebuildSongMilestones() {
+  if (!db.milestonesLoaded) return;
+  const by = new Map();
+  (db.milestones || []).forEach(m => {
+    if (m.status === 'archived' || !m.song_id) return;
+    if (!by.has(m.song_id)) by.set(m.song_id, []);
+    by.get(m.song_id).push({
+      id: m.id,
+      label: m.title,
+      due: m.due_date || '',
+      done: m.status === 'completed',
+      done_at: m.completed_at || null,
+      linkedIssues: Array.isArray(m.linked_issues) ? m.linked_issues : [],
+      description: m.description || ''
+    });
+  });
+  (db.songs || []).forEach(s => { s.milestones = by.get(s.id) || []; });
+}
+
 function applyRealtimePayloadToLocalDb(payload) {
   if (!payload || !payload.table) return false;
   const tbl = payload.table;
@@ -1116,6 +1157,27 @@ function applyRealtimePayloadToLocalDb(payload) {
       }
       if (newRow?.id) {
         db.songs = upsertByIdInArray(db.songs, newRow, 'id', false);
+        rebuildSongMilestones();
+        return true;
+      }
+      return false;
+    }
+    case 'milestones': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.milestones = (db.milestones || []).filter(m => m.id !== oldRow.id);
+      } else if (newRow?.id) {
+        db.milestones = upsertByIdInArray(db.milestones, newRow, 'id', false);
+      } else return false;
+      rebuildSongMilestones();
+      return true;
+    }
+    case 'tasks': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.tasks = (db.tasks || []).filter(t => t.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        db.tasks = upsertByIdInArray(db.tasks, newRow, 'id', false);
         return true;
       }
       return false;

@@ -924,12 +924,16 @@ function bindSongsEvents() {
   document.querySelectorAll('.toggle-ms-btn').forEach(b => b.addEventListener('click', async () => {
     if (!sb || !song || !canEditPartPlan()) return;
     const msId = b.dataset.toggleMs;
-    const nextMs = (song.milestones || []).map(m => m.id === msId ? { ...m, done: !m.done, done_at: !m.done ? new Date().toISOString() : null } : m);
+    const cur = (db.milestones || []).find(m => m.id === msId);
+    if (!cur) return;
+    const nowDone = cur.status !== 'completed';
+    const patch = { status: nowDone ? 'completed' : 'active', completed_at: nowDone ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
     b.disabled = true;
     try {
-      const { error } = await sb.from('songs').update({ milestones: nextMs, updated_at: new Date().toISOString() }).eq('id', song.id);
+      const { error } = await sb.from('milestones').update(patch).eq('id', msId);
       if (error) { showToast(error.message, 'error'); return; }
-      song.milestones = nextMs;
+      Object.assign(cur, patch);
+      rebuildSongMilestones();
       renderView();
     } catch (err) {
       showToast(`更新エラー：${err?.message || err}`, 'error');
@@ -948,16 +952,17 @@ function bindSongsEvents() {
       return;
     }
     const msId = b.dataset.delMs;
-    const nextMs = (song.milestones || []).filter(m => m.id !== msId);
     b.disabled = true;
     try {
-      const { error } = await sb.from('songs').update({ milestones: nextMs, updated_at: new Date().toISOString() }).eq('id', song.id);
+      const { error } = await sb.from('milestones').delete().eq('id', msId);
       if (error) {
         showToast(error.message, 'error');
         b.disabled = false;
         return;
       }
-      song.milestones = nextMs;
+      db.milestones = (db.milestones || []).filter(m => m.id !== msId);
+      (db.tasks || []).forEach(t => { if (t.milestone_id === msId) t.milestone_id = null; });
+      rebuildSongMilestones();
       renderView();
       showToast('目標を削除しました', 'info');
     } catch (err) {
@@ -1211,18 +1216,13 @@ function openAddMilestoneModal(song) {
         return { memoId: m.id, measureNum: mi.num, badge: mi.badge, summary: m.summary || m.raw_text };
       }).filter(Boolean);
 
-      const nextMs = [
-        ...(Array.isArray(song.milestones) ? song.milestones : []),
-        { id: genId('ms'), due, label, done: false, linkedIssues }
-      ];
-
       try {
-        const { error } = await sb.from('songs').update({
-          milestones: nextMs,
-          updated_at: new Date().toISOString()
-        }).eq('id', song.id);
+        const { data: ins, error } = await sb.from('milestones').insert({
+          song_id: song.id, title: label, due_date: due, status: 'active', linked_issues: linkedIssues
+        }).select().single();
         if (error) { showToast(error.message, 'error'); return; }
-        song.milestones = nextMs;
+        db.milestones = [...(db.milestones || []), ins];
+        rebuildSongMilestones();
         closeModal();
         renderView();
         showToast('🚩 目標マイルストーンを追加しました！', 'success');

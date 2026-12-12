@@ -173,6 +173,167 @@ ${lines}`;
   return { processed, calls };
 }
 
+const TASK_TAGS = ["発声", "音程", "リズム", "言葉", "表現", "その他"];
+const LOCK_KEY = "consolidate_tasks";
+const LOCK_TTL_MS = 3 * 60 * 1000;
+
+/** Structured Outputs で Gemini を呼ぶ（モデルのフォールバック付き） */
+async function callGeminiStructured(apiKey: string, prompt: string, schema: unknown, temperature: number, system?: string) {
+  let lastErr = "";
+  for (const model of ["gemini-3.8-flash", "gemini-flash-latest"]) {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema },
+        }),
+      },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { lastErr = `Gemini API呼び出しエラー: ${data?.error?.message || res.status}`; continue; }
+    try {
+      return { ok: true, json: JSON.parse(String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "")) };
+    } catch (_) {
+      lastErr = "AI応答のJSON解析に失敗しました";
+    }
+  }
+  return { ok: false, json: null, error: lastErr };
+}
+
+const CONSOLIDATE_SYSTEM = `あなたは合唱部の練習つぶやきを「練習課題」に整理するアシスタントです。
+- 1つのつぶやきに複数の観点があれば、課題を分解する。雑談・感想のみのつぶやきは課題にしない。
+- 複数つぶやき間で同じ小節・同じ趣旨のものは1課題に統合し、source_post_ids に該当する全つぶやきIDを含める。
+- 既存の未完了課題と実質同じ内容なら action="merge" とし、existing_task_id にその課題IDを指定、detail には追記したい内容を書く。新規は action="create"、existing_task_id=null。
+- measure は小節番号を単一 "45" または範囲 "12-16" の形式で抽出し、measure_sort には開始小節の整数を入れる。小節指定がなければ measure=null, measure_sort=9999。拍数・回数・テンポ・ページ数を小節番号と誤認しない。
+- tags は「発声」「音程」「リズム」「言葉」「表現」「その他」から1〜2個のみ。
+- title は課題の要約を1行で。detail は具体的な練習ポイント・補足。`;
+
+const CONSOLIDATE_SCHEMA = {
+  type: "object",
+  properties: {
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["create", "merge"] },
+          existing_task_id: { type: "string", nullable: true },
+          title: { type: "string" },
+          detail: { type: "string" },
+          measure: { type: "string", nullable: true },
+          measure_sort: { type: "integer" },
+          tags: { type: "array", items: { type: "string", enum: TASK_TAGS } },
+          source_post_ids: { type: "array", items: { type: "string" } },
+        },
+        required: ["action", "existing_task_id", "title", "detail", "measure", "measure_sort", "tags", "source_post_ids"],
+      },
+    },
+  },
+  required: ["tasks"],
+};
+
+/** 未整理つぶやきを課題化（ロック制御つき）。mode: manual | cron */
+// deno-lint-ignore no-explicit-any
+async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cron", maxCalls = 8) {
+  const nowIso = new Date().toISOString();
+  await admin.from("app_locks").upsert({ lock_key: LOCK_KEY }, { onConflict: "lock_key", ignoreDuplicates: true });
+  const cutoff = new Date(Date.now() - LOCK_TTL_MS).toISOString();
+  const { data: got, error: lockErr } = await admin.from("app_locks")
+    .update({ locked_at: nowIso, locked_by: mode })
+    .eq("lock_key", LOCK_KEY)
+    .or(`locked_at.is.null,locked_at.lt.${cutoff}`)
+    .select();
+  if (lockErr) return { error: `ロック取得エラー: ${lockErr.message}` };
+  if (!got?.length) return { skipped: true, message: "現在整理処理を実行中です" };
+
+  const result = { created: 0, merged: 0, processed: 0, remaining: 0, failed: 0 } as Record<string, number>;
+  try {
+    const { data: pend, error: pErr } = await admin.from("memos")
+      .select("id, song_id, section, raw_text, summary, created_at")
+      .eq("is_processed_to_task", false).eq("kind", "song").neq("scope", "personal").neq("song_id", "")
+      .order("created_at", { ascending: true }).limit(300);
+    if (pErr) return { error: pErr.message };
+    const { data: songRows } = await admin.from("songs").select("id, title");
+    const songTitle = new Map<string, string>((songRows || []).map((s: { id: string; title: string }) => [s.id, s.title]));
+    const all: Record<string, string>[] = (pend || []).filter((m: { song_id: string }) => songTitle.has(m.song_id));
+    if (!all.length) return { ...result, message: "未整理のつぶやきはありません" }; // finallyでロック解放
+
+    // 中身のない投稿（録音のみ等）はAIに渡さず処理済みにする
+    const text = (m: Record<string, string>) => String(m.summary || m.raw_text || "").trim();
+    const blank = all.filter((m) => !text(m) || /^🎙️/.test(String(m.raw_text || "")));
+    if (blank.length) {
+      await admin.from("memos").update({ is_processed_to_task: true, processed_at: new Date().toISOString() }).in("id", blank.map((m) => m.id));
+    }
+    const targets = all.filter((m) => !blank.includes(m));
+    if (!targets.length) return { ...result, message: "AIに渡す未整理つぶやきはありません" };
+
+    const bySong = new Map<string, Record<string, string>[]>();
+    targets.forEach((m) => { if (!bySong.has(m.song_id)) bySong.set(m.song_id, []); bySong.get(m.song_id)!.push(m); });
+
+    let calls = 0;
+    const CHUNK = 40;
+    for (const [songId, list] of bySong) {
+      for (let off = 0; off < list.length; off += CHUNK) {
+        if (calls >= maxCalls) { result.remaining += list.length - off; break; }
+        const chunk = list.slice(off, off + CHUNK);
+        const { data: openRows } = await admin.from("tasks")
+          .select("id, title, detail, measure, tags, source_post_ids").eq("song_id", songId).eq("status", "open");
+        const open: Record<string, unknown>[] = openRows || [];
+        const prompt = `曲: ${songTitle.get(songId)}\n\n【既存の未完了課題】\n${JSON.stringify(open.map((t) => ({ id: t.id, title: t.title, detail: t.detail, measure: t.measure })))}\n\n【未整理のつぶやき】\n${JSON.stringify(chunk.map((m) => ({ id: m.id, section: m.section || null, text: text(m).slice(0, 500) })))}`;
+        calls++;
+        const g = await callGeminiStructured(apiKey, prompt, CONSOLIDATE_SCHEMA, 0.2, CONSOLIDATE_SYSTEM);
+        if (!g.ok || !Array.isArray(g.json?.tasks)) { result.failed += chunk.length; continue; } // 未処理のまま残す
+
+        const chunkIds = new Set(chunk.map((m) => m.id));
+        const openById = new Map(open.map((t) => [String(t.id), t]));
+        let saveOk = true;
+        const stamp = new Date().toISOString();
+        for (const it of g.json.tasks as Record<string, unknown>[]) {
+          const src = [...new Set((Array.isArray(it.source_post_ids) ? it.source_post_ids.map(String) : []).filter((id: string) => chunkIds.has(id)))];
+          const title = String(it.title || "").trim();
+          if (!title || !src.length) continue;
+          const detail = String(it.detail || "").trim();
+          const mm = String(it.measure ?? "").trim().match(/^(\d{1,4})(?:\s*[-〜~]\s*(\d{1,4}))?$/);
+          const measure = mm ? (mm[2] ? `${mm[1]}-${mm[2]}` : mm[1]) : null;
+          const start = mm ? parseInt(mm[1], 10) : 9999;
+          const rawSort = Number(it.measure_sort);
+          const measureSort = measure && Number.isInteger(rawSort) && rawSort > 0 ? rawSort : (measure && start > 0 ? start : 9999);
+          const tags = [...new Set((Array.isArray(it.tags) ? it.tags.map(String) : []).filter((t: string) => TASK_TAGS.includes(t)))].slice(0, 2);
+          if (!tags.length) tags.push("その他");
+
+          const ex = it.action === "merge" && it.existing_task_id ? openById.get(String(it.existing_task_id)) : null;
+          if (ex) {
+            const exDetail = String(ex.detail || "");
+            const nextDetail = detail && !exDetail.includes(detail) ? (exDetail ? `${exDetail}\n${detail}` : detail) : exDetail;
+            const nextSrc = [...new Set([...(ex.source_post_ids as string[] || []), ...src])];
+            const { error } = await admin.from("tasks").update({ detail: nextDetail, source_post_ids: nextSrc, updated_at: stamp }).eq("id", ex.id);
+            if (error) saveOk = false; else { result.merged++; ex.detail = nextDetail; ex.source_post_ids = nextSrc; }
+          } else {
+            const { error } = await admin.from("tasks").insert({
+              song_id: songId, title, detail, measure, measure_sort: measureSort, tags,
+              source_post_ids: src, status: "open", created_by_mode: mode,
+            });
+            if (error) saveOk = false; else result.created++;
+          }
+        }
+        if (!saveOk) { result.failed += chunk.length; continue; }
+        const { error: uErr } = await admin.from("memos")
+          .update({ is_processed_to_task: true, processed_at: new Date().toISOString() }).in("id", [...chunkIds]);
+        if (uErr) result.failed += chunk.length; else result.processed += chunk.length;
+      }
+    }
+    return result;
+  } catch (e) {
+    return { ...result, error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    await admin.from("app_locks").update({ locked_at: null, locked_by: null }).eq("lock_key", LOCK_KEY);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
@@ -219,7 +380,8 @@ Deno.serve(async (req: Request) => {
     const body = await req.json().catch(() => ({}));
     const allowedRoles = ["advisor", "trainer", "accompanist", "exercise", "conductor"];
     // split_memo（つぶやき自動分割）は承認済みの全メンバーが利用可
-    const roleOk = body?.mode === "split_memo" || allowedRoles.includes(prof?.role);
+    const roleOk = body?.mode === "split_memo" || allowedRoles.includes(prof?.role) ||
+      (["consolidate_tasks", "suggest_milestones"].includes(body?.mode) && prof?.role === "partLeader");
     if (profErr || !prof?.is_approved || !roleOk) {
       return jsonResp({
         ok: false,
@@ -296,6 +458,57 @@ ${text}`;
       }).filter((it: { content: string }) => it.content).slice(0, 20);
       if (!items.length) return jsonResp({ ok: false, error: "AI分割結果を解釈できませんでした" });
       return jsonResp({ ok: true, items });
+    }
+
+    if (body?.mode === "consolidate_tasks") {
+      const r = await consolidateTasks(supabaseAdmin, apiKey, "manual", 8);
+      return jsonResp({ ok: !r.error, ...r });
+    }
+
+    if (body?.mode === "suggest_milestones") {
+      const list: Record<string, unknown>[] = Array.isArray(body?.tasks) ? body.tasks.slice(0, 80) : [];
+      const ids = new Set(list.map((t) => String(t.id)));
+      if (list.length < 2) return jsonResp({ ok: false, error: "課題が2件以上必要です" });
+      const prompt = `あなたは合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未割当の課題リストを、練習計画としてまとまりの良いマイルストーン案2〜3個にグルーピングしてください。
+- セクション単位（例：「1〜32小節の譜読み・音程固め」）や分野単位（例：「発声・ブレスの統一」）など、課題の偏りに応じて分け方を選ぶ。
+- 各課題は原則どれか1つの案にのみ含める。task_ids には与えられた id のみを使う。
+- title は20文字程度、description は1〜2文、rationale はその分け方にした理由を1文。
+課題リスト(JSON):
+${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure ?? null, tags: t.tags ?? [] })))}`;
+      const schema = {
+        type: "object",
+        properties: {
+          proposals: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                description: { type: "string" },
+                rationale: { type: "string" },
+                task_ids: { type: "array", items: { type: "string" } },
+              },
+              required: ["title", "description", "rationale", "task_ids"],
+            },
+          },
+        },
+        required: ["proposals"],
+      };
+      const g = await callGeminiStructured(apiKey, prompt, schema, 0.2);
+      if (!g.ok) return jsonResp({ ok: false, error: g.error });
+      const used = new Set<string>();
+      const proposals = (Array.isArray(g.json?.proposals) ? g.json.proposals : []).map((p: Record<string, unknown>) => {
+        const tids = (Array.isArray(p.task_ids) ? p.task_ids.map(String) : []).filter((id: string) => ids.has(id) && !used.has(id));
+        tids.forEach((id: string) => used.add(id));
+        return {
+          title: String(p.title || "").trim().slice(0, 60),
+          description: String(p.description || "").trim(),
+          rationale: String(p.rationale || "").trim(),
+          task_ids: tids,
+        };
+      }).filter((p: { title: string; task_ids: string[] }) => p.title && p.task_ids.length).slice(0, 3);
+      if (!proposals.length) return jsonResp({ ok: false, error: "マイルストーン案を解釈できませんでした" });
+      return jsonResp({ ok: true, proposals });
     }
 
     if (body?.mode === "ping") {

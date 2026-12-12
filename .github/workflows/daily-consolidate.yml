@@ -1,0 +1,26 @@
+name: ChoirLog Daily Consolidate Tasks
+
+on:
+  schedule:
+    - cron: '0 14 * * *' # 23:00 JST
+  workflow_dispatch:
+
+concurrency:
+  group: choirlog-consolidate
+  cancel-in-progress: false
+
+jobs:
+  consolidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Consolidate memos into tasks
+        run: node scripts/consolidate-daily.mjs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

@@ -86,3 +86,18 @@
 - 次: Web Push(承認済・設計: push_subscriptions/VAPID/send-push/sw.js)、達成マイルストーンの振り返り(songs.milestones.done_at)
 - 完了(2026-12-12): 達成マイルストーンに done_at 記録+曲画面に『達成した課題の振り返り』(songs_events.js, v19.13, DB変更なし)。次: Web Push
 - 実装(2026-12-12): Web Push(docs/migration_web_push.sql, supabase/functions/send-push, sw.js, notify.js v19.14, VAPID鍵はsupabase/.env.push[gitignore])。要: SQL実行→secrets set→send-pushデプロイ→push。次: 実機確認
+
+- 実装(2026-12-12): 自動課題化+マイルストーンのテーブル化(docs/migration_tasks.sql, js/tasks.js, core.js/songs_events.js, gemini-assist consolidate_tasks/suggest_milestones, scripts/consolidate-daily.mjs, .github/workflows/daily-consolidate.yml)。
+- 要: SQL実行 → `supabase functions deploy gemini-assist` → GitHub Secrets(SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY/GEMINI_API_KEY) → push。
+- 次: 実機確認(課題化・AI提案・夜間バッチ手動実行)
+
+## 引き継ぎ (2026-12-12 自動課題化・マイルストーン統合)
+- 完了(コード実装済・未実行/未検証): 自動課題化(手動=gemini-assist consolidate_tasks / 夜間=scripts/consolidate-daily.mjs, 23:00JST)、`app_locks`で二重実行防止(3分TTL)、AIマイルストーン案(suggest_milestones)、課題画面 js/tasks.js(タブ`tasks`)、マイルストーンを`milestones`テーブルへ統合(旧 songs.milestones JSONは残置・参照停止、core.jsの rebuildSongMilestones が song.milestones を派生生成)。
+- 仕様差分: song_id/source_post_ids は text(memos.id,songs.id が text のため)。個人メモは課題化除外。課題化ロジックは index.ts と consolidate-daily.mjs の2箇所(変更時は両方)。
+- 未実施(次にやること):
+  1. SQL Editor で `docs/migration_tasks.sql` 実行
+  2. `supabase functions deploy gemini-assist`(cron用に --no-verify-jwt を使っている場合は付ける)
+  3. GitHub Secrets: SUPABASE_URL(登録済) / SUPABASE_SERVICE_ROLE_KEY / GEMINI_API_KEY を確認・追加
+  4. git commit & push → Actions `daily-consolidate` を workflow_dispatch で手動実行
+  5. 実機確認: 今すぐまとめる / 小節順・分野別 / 元つぶやき逆引き / マイルストーン化 / AI提案 / 既存マイルストーン(曲画面の追加・達成・削除)が移行後も動くか
+- 注意点: 旧 songs.milestones への書込みは全廃。events.js・exercise_part.js は派生 song.milestones を読むだけで未変更。既存 pg_cron(classify_goals, milestone_group)はそのまま稼働。

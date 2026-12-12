@@ -1,0 +1,195 @@
+// ChoirLog つぶやき：観点タグ・AI自動分割・分割プレビュー/編集モーダル・タグ絞り込み
+const MEMO_TAGS = ['発声', '音程', 'リズム', '言葉', '表現', 'その他'];
+
+function memoTagsOf(m) { return Array.isArray(m?.tags) ? m.tags.filter(t => MEMO_TAGS.includes(t)) : []; }
+
+function memoMatchesTagFilter(m) {
+  const f = ui.memoTagFilter || [];
+  if (!f.length) return true;
+  return memoTagsOf(m).some(t => f.includes(t));
+}
+
+/** カード内のタグバッジ（タップで絞り込み切替・タグ無しは何も出さない） */
+function memoTagBadgesHTML(m) {
+  const tags = memoTagsOf(m);
+  if (!tags.length) return '';
+  const f = ui.memoTagFilter || [];
+  return `<div class="flex flex-wrap gap-1">${tags.map(t => `
+    <button type="button" data-memo-tag="${esc(t)}" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${f.includes(t) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-800 border-indigo-200'}">#${esc(t)}</button>`).join('')}</div>`;
+}
+
+function memoEditBtnHTML(m) {
+  if (!canDeleteMemo(m)) return '';
+  return `<button type="button" data-edit-memo="${esc(m.id)}" class="px-2 py-1 rounded-xl text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>`;
+}
+
+/** 一覧上部：横スクロールのタグ絞り込みチップ */
+function memoTagFilterBarHTML() {
+  const f = ui.memoTagFilter || [];
+  const chip = (label, val, on) => `<button type="button" data-memo-tag="${esc(val)}" class="shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${esc(label)}</button>`;
+  return `<div class="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style="scrollbar-width:none">${chip('すべて', '__all__', !f.length)}${MEMO_TAGS.map(t => chip(t, t, f.includes(t))).join('')}</div>`;
+}
+
+const MEMO_EMPTY_FILTER_HTML = '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">該当するつぶやきがありません</div>';
+
+// ---- AI分割 ----
+async function splitMemoWithAI(text) {
+  const { data, error } = await sb.functions.invoke('gemini-assist', { body: { mode: 'split_memo', text } });
+  if (error) throw new Error(error.message || 'AI通信エラー');
+  if (!data?.ok) throw new Error(data?.error || 'AI分割に失敗しました');
+  return (data.items || []).map(it => ({
+    measure: Number.isFinite(Number(it.measure)) && Number(it.measure) >= 1 ? Math.floor(Number(it.measure)) : null,
+    content: String(it.content || '').trim(),
+    tags: (it.tags || []).filter(t => MEMO_TAGS.includes(t)).slice(0, 2)
+  })).filter(it => it.content);
+}
+
+/**
+ * 投稿前のAI分割。戻り値: { cancel:true } | { items:null }（元のまま） | { items:[{keep:true,tags}] }（1件・タグのみ付与） | { items:[...] }（分割）
+ */
+async function resolveMemoSplit(raw) {
+  let items;
+  try {
+    items = await splitMemoWithAI(raw);
+    if (!items.length) throw new Error('結果が空です');
+  } catch (err) {
+    console.warn('[split_memo]', err);
+    return window.confirm('AI分割に失敗したため、元の内容のまま投稿しますか？') ? { items: null } : { cancel: true };
+  }
+  if (items.length === 1) return { items: [{ keep: true, tags: items[0].tags }] };
+  const res = await openMemoEditorModal({
+    title: `✂️ ${items.length}件に分割しました（内容を確認）`,
+    items, allowDelete: true, mode: 'split'
+  });
+  if (res.action === 'cancel') return { cancel: true };
+  if (res.action === 'raw') return { items: null };
+  return { items: res.items };
+}
+
+/** 作成済みrowsに分割結果を展開する（曲のつぶやき行のみ。音源は先頭1件にだけ付与） */
+function expandMemoRowsWithSplit(rows, items) {
+  if (!items || !items.length) return rows;
+  const out = [];
+  rows.forEach(r => {
+    if (r.kind !== 'song') { out.push(r); return; }
+    if (items[0].keep) { out.push({ ...r, tags: items[0].tags }); return; }
+    items.forEach((it, i) => {
+      const n = it.measure;
+      out.push({
+        ...r,
+        id: genId('memo'),
+        section: n ? `${n}小節〜` : '全体',
+        measure_num: n || 9999,
+        raw_text: it.content,
+        summary: it.content,
+        tags: it.tags,
+        audio_url: i === 0 ? r.audio_url : '',
+        audio_name: i === 0 ? r.audio_name : ''
+      });
+    });
+  });
+  return out;
+}
+
+// ---- 共通エディタモーダル（分割プレビュー／編集） ----
+function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure }) {
+  return new Promise(resolve => {
+    const state = items.map(it => ({ measure: it.measure ?? null, content: it.content || '', tags: [...(it.tags || [])] }));
+    const wrap = document.createElement('div');
+    wrap.className = 'fixed inset-0 z-[58] bg-black/50 flex items-end sm:items-center justify-center';
+    document.body.appendChild(wrap);
+    const close = r => { wrap.remove(); resolve(r); };
+
+    const draw = () => {
+      wrap.innerHTML = `
+        <div class="w-full sm:max-w-lg max-h-[92vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-xl">
+          <div class="px-4 pt-4 pb-2 text-sm font-extrabold text-slate-900">${esc(title)}</div>
+          <div class="flex-1 overflow-y-auto px-3 pb-2 space-y-2">
+            ${state.map((it, i) => `
+              <div class="p-3 rounded-2xl border border-slate-200 bg-slate-50 space-y-2" data-idx="${i}">
+                <div class="flex items-center gap-2">
+                  ${noMeasure ? '' : `<label class="text-[11px] font-extrabold text-slate-600 shrink-0">小節
+                    <input type="number" min="1" inputmode="numeric" data-f="measure" value="${it.measure ?? ''}" placeholder="全体" class="ml-1 w-20 px-2 py-1 rounded-lg border border-slate-300 text-xs"></label>`}
+                  <div class="flex-1"></div>
+                  ${allowDelete ? `<button type="button" data-del="${i}" class="text-[11px] font-extrabold text-rose-500">🗑️ 削除</button>` : ''}
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                  ${MEMO_TAGS.map(t => `<button type="button" data-mtag-toggle="${i}:${esc(t)}" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${it.tags.includes(t) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-300'}">${esc(t)}</button>`).join('')}
+                </div>
+                <textarea data-f="content" rows="3" class="w-full px-2 py-1.5 rounded-lg border border-slate-300 text-xs">${esc(it.content)}</textarea>
+              </div>`).join('') || '<p class="text-xs text-slate-500 text-center py-6">項目がありません</p>'}
+          </div>
+          <div class="p-3 border-t border-slate-200 space-y-2">
+            <button type="button" id="mem-save" class="w-full py-2.5 rounded-2xl bg-indigo-600 text-white text-xs font-extrabold disabled:opacity-40" ${state.length ? '' : 'disabled'}>${mode === 'split' ? `この内容で保存（${state.length}件）` : '保存'}</button>
+            ${mode === 'split' ? '<button type="button" id="mem-raw" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">分割せず元のまま1件で投稿</button>' : ''}
+            <button type="button" id="mem-cancel" class="w-full py-2 rounded-2xl text-slate-500 text-xs font-extrabold">キャンセル</button>
+          </div>
+        </div>`;
+      wrap.querySelectorAll('[data-idx]').forEach(card => {
+        const i = Number(card.dataset.idx);
+        card.querySelector('[data-f="measure"]')?.addEventListener('input', e => {
+          const n = parseInt(e.target.value, 10);
+          state[i].measure = Number.isFinite(n) && n >= 1 ? n : null;
+        });
+        card.querySelector('[data-f="content"]').addEventListener('input', e => { state[i].content = e.target.value; });
+      });
+      wrap.querySelectorAll('[data-mtag-toggle]').forEach(b => b.addEventListener('click', () => {
+        const [i, t] = b.dataset.mtagToggle.split(':');
+        const tags = state[Number(i)].tags;
+        const at = tags.indexOf(t);
+        if (at >= 0) tags.splice(at, 1); else tags.push(t);
+        draw();
+      }));
+      wrap.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => { state.splice(Number(b.dataset.del), 1); draw(); }));
+      wrap.querySelector('#mem-save').addEventListener('click', () => {
+        const out = state.filter(it => it.content.trim()).map(it => ({ ...it, content: it.content.trim() }));
+        if (!out.length) { showToast('本文を入力してください', 'warn'); return; }
+        close({ action: 'save', items: out });
+      });
+      wrap.querySelector('#mem-raw')?.addEventListener('click', () => close({ action: 'raw' }));
+      wrap.querySelector('#mem-cancel').addEventListener('click', () => close({ action: 'cancel' }));
+    };
+    draw();
+  });
+}
+
+async function openMemoEditModal(id) {
+  const m = (db.memos || []).find(x => x.id === id);
+  if (!m || !sb || !canDeleteMemo(m)) return;
+  const isEx = m.kind === 'exercise' || m.scope === 'exercise';
+  const cur = parseMeasureInfo(m.section).num;
+  const res = await openMemoEditorModal({
+    title: '✏️ つぶやきを編集',
+    items: [{ measure: !isEx && cur !== 9999 ? cur : null, content: m.summary || m.raw_text || '', tags: memoTagsOf(m) }],
+    allowDelete: false, mode: 'edit', noMeasure: isEx
+  });
+  if (res.action !== 'save') return;
+  const it = res.items[0];
+  const patch = { raw_text: it.content, summary: it.content, tags: it.tags };
+  if (!isEx) { patch.section = it.measure ? `${it.measure}小節〜` : '全体'; patch.measure_num = it.measure || 9999; }
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const { error } = await sb.from('memos').update(patch).eq('id', id);
+  if (error) { showToast(error.message, 'error'); return; }
+  Object.assign(m, patch);
+  renderView();
+  showToast('✏️ つぶやきを更新しました', 'success');
+}
+
+// ---- タグ・編集ボタンのイベント委譲（再描画後の再バインド不要） ----
+document.addEventListener('click', e => {
+  const tagBtn = e.target.closest?.('[data-memo-tag]');
+  if (tagBtn) {
+    e.stopPropagation();
+    const t = tagBtn.dataset.memoTag;
+    const cur = ui.memoTagFilter || [];
+    ui.memoTagFilter = t === '__all__' ? [] : (cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]);
+    ui.voicesVisibleLimit = 40;
+    renderView();
+    return;
+  }
+  const editBtn = e.target.closest?.('[data-edit-memo]');
+  if (editBtn) {
+    e.stopPropagation();
+    openMemoEditModal(editBtn.dataset.editMemo);
+  }
+});

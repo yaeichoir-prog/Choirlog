@@ -709,6 +709,7 @@ function renderSongsView() {
                     </div>
                     <div class="flex items-center gap-1.5">
                       <span class="text-[10px] text-slate-400">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name)}</span>
+                      ${typeof memoEditBtnHTML === 'function' ? memoEditBtnHTML(m) : ''}
                       ${/^\d{4}-\d{2}-\d{2}$/.test(pracIso) ? `
                         <button type="button" data-jump-diary-date="${esc(pracIso)}"
                           class="jump-memo-diary-btn px-1.5 py-0.5 rounded bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-indigo-700"
@@ -722,6 +723,7 @@ function renderSongsView() {
                     </div>
                   </div>
                   <p class="text-xs font-bold text-slate-800 leading-relaxed whitespace-pre-wrap break-words ${(isCleared && !keepReadable) ? 'line-through' : ''}">${esc(m.summary || m.raw_text)}</p>
+                  ${typeof memoTagBadgesHTML === 'function' ? memoTagBadgesHTML(m) : ''}
                   ${typeof renderMediaPlayerHTML === 'function' ? renderMediaPlayerHTML(m) : ''}
                 </div>
               `;

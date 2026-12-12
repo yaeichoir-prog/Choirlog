@@ -56,3 +56,10 @@
 ## 9. 最新作業ログ（2026-12-12 本番疎通確認・GRANT＆イベント保存バグ修正 v19.10）
 - 変更点: v19.9の本番反映後、新Supabaseの `anon`/`authenticated` テーブル権限付与（`docs/fix_grants.sql` 実行＆`docs/supabase_setup.sql` 追記）と、`choir_events` 保存時の `updated_at` 引数ずれ修正（`js/core.js`, `index.html` `?v=19.10`）を反映し本番疎通を確認。
 - 次のタスク: ①**練習日誌（実施記録・振り返りメモ `actual_log`）を一般部員も編集可能にする対応**（予定・承認状態を守る専用RPC等）、②**つぶやき投稿時の通知機能（公開範囲に応じた通知配信・未読表示、個人メモ除外）の実装**。
+
+- [2026-12-12] 日誌メモを全承認メンバー編集可(RPC update_actual_log)、つぶやき通知(memosトリガー+js/notify.js ベルUI)を実装。
+- 要: docs/migration_diary_memo_notify.sql を SQL Editor で実行。
+- 次: 動作確認(一般部員で日誌保存/つぶやき通知)
+
+- [2026-12-12] つぶやきAI分割/タグ/絞込/編集を実装(js/memo_tags.js, gemini-assist split_memo)。要: docs/migration_memo_tags_edit.sql実行 + supabase functions deploy gemini-assist。
+- 次: 実機確認

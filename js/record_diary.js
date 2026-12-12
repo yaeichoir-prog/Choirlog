@@ -714,6 +714,19 @@ function bindRecordEvents() {
     if (btn) { btn.disabled = true; btn.textContent = '送信中...'; }
 
     try {
+      // AI自動分割・タグ付け（体操のみの投稿・本文なしはスキップ）
+      let splitItems = null;
+      const skipAiSplit = !raw
+        || ui.recordTargets.includes('__exercise__')
+        || (ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw));
+      if (!skipAiSplit) {
+        if (btn) btn.textContent = '🤖 AI解析中...';
+        const sp = await resolveMemoSplit(raw);
+        if (sp.cancel) return;
+        splitItems = sp.items;
+        if (btn) btn.textContent = '送信中...';
+      }
+
       let audioUrl = manualUrl;
       let audioName = manualUrl ? '共有リンク音源' : '';
       if (ui.recBlob) {
@@ -749,7 +762,7 @@ function bindRecordEvents() {
       const targetSongIds = ui.recordTargets.filter(id => id !== '__exercise__');
       const isExAuto = ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw);
       const nick = profile?.nickname || '部員';
-      const rows = [];
+      let rows = [];
 
       // ① 体操・発声タグが選択されている（またはAI自動判定で体操感想と判定された）場合
       if (hasExTag || isExAuto) {
@@ -837,6 +850,7 @@ function bindRecordEvents() {
         });
       }
 
+      rows = expandMemoRowsWithSplit(rows, splitItems);
       const { error } = await sb.from('memos').insert(rows);
       if (error) {
         showToast(error.message, 'error');
@@ -893,7 +907,7 @@ function renderVoicesView() {
   const exList = memos.filter(m => m.kind === 'exercise' || m.scope === 'exercise');
 
   const p = ui.voicesPerspective || 'all';
-  const shown = p === 'all' ? allList : (p === 'part' ? partList : (p === 'personal' ? personalList : exList));
+  const shown = (p === 'all' ? allList : (p === 'part' ? partList : (p === 'personal' ? personalList : exList))).filter(memoMatchesTagFilter);
   const songTitleMap = new Map(songs.map(s => [s.id, s.title || '']));
   const visibleLimit = Math.max(40, Number(ui.voicesVisibleLimit) || 40);
   let visibleShown = shown.slice(0, visibleLimit);
@@ -911,6 +925,8 @@ function renderVoicesView() {
         <button type="button" data-vpersp="personal" class="vpersp-btn py-2 px-1 rounded-xl text-[11px] font-extrabold ${p === 'personal' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">👤 個人(${personalList.filter(m => m.status !== 'cleared').length})</button>
         <button type="button" data-vpersp="exercise" class="vpersp-btn py-2 px-1 rounded-xl text-[11px] font-extrabold ${p === 'exercise' ? 'bg-emerald-600 text-white' : 'text-slate-600'}">🤸 体操(${exList.length})</button>
       </div>
+
+      ${memoTagFilterBarHTML()}
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
         ${visibleShown.length ? visibleShown.map(m => {
@@ -933,11 +949,12 @@ function renderVoicesView() {
                 <span class="text-[10px] text-slate-400">${esc(displayMemoAuthor(m))}・${esc(m.time_label ? `${formatShortDate(m.practice_date)} ${m.time_label}` : formatShortDate(m.practice_date))}</span>
               </div>
               <p class="text-xs font-bold text-slate-900 leading-relaxed whitespace-pre-wrap break-words ${isCleared ? 'line-through text-slate-500' : ''}">${esc(m.summary || m.raw_text)}</p>
+              ${memoTagBadgesHTML(m)}
               ${renderMediaPlayerHTML(m)}
               ${(canManage || canDel) ? `
                 <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
                   <div>
-                    ${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-2 py-1 rounded-xl text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">🗑️ 削除</button>` : ''}
+                    ${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-2 py-1 rounded-xl text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">🗑️ 削除</button>` : ''}${memoEditBtnHTML(m)}
                   </div>
                   ${canManage ? `
                     <div class="flex items-center gap-1.5">
@@ -949,7 +966,7 @@ function renderVoicesView() {
               ` : ''}
             </article>
           `;
-        }).join('') : '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">この視点のつぶやきはまだありません</div>'}
+        }).join('') : ((ui.memoTagFilter || []).length ? MEMO_EMPTY_FILTER_HTML : '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">この視点のつぶやきはまだありません</div>')}
       </div>
 
       ${remainingVoices > 0 ? `
@@ -1088,6 +1105,7 @@ function renderArchiveSearchResultsHTML() {
     // 他の部員の個人メモ（scope === 'personal'）は画面共有時のプライバシー保護のため除外
     if (m.scope === 'personal' && m.author_id !== currentUser?.id) return false;
     if (!ui.searchShowCleared && m.status === 'cleared') return false;
+    if (!memoMatchesTagFilter(m)) return false;
     if (ui.searchOnlyMedia && !m.audio_url) return false;
     if (ui.searchSongId && m.song_id !== ui.searchSongId) return false;
     if (ui.searchPart) {
@@ -1143,14 +1161,15 @@ function renderArchiveSearchResultsHTML() {
               </div>
               <div class="flex items-center gap-1.5">
                 <span class="text-slate-400">${esc(displayMemoAuthor(m))}</span>
-                ${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">削除</button>` : ''}
+                ${memoEditBtnHTML(m)}${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">削除</button>` : ''}
               </div>
             </div>
             <p class="text-xs font-bold text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${esc(m.summary || m.raw_text)}</p>
+            ${memoTagBadgesHTML(m)}
             ${renderMediaPlayerHTML(m)}
           </article>
         `;
-      }).join('') : '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">条件に一致するつぶやき・録音はありません</div>'}
+      }).join('') : `<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">${(ui.memoTagFilter || []).length ? '該当するつぶやきがありません' : '条件に一致するつぶやき・録音はありません'}</div>`}
     </div>
   `;
 }
@@ -1231,6 +1250,7 @@ function renderDiaryAndSearchView() {
           </div>
         </section>
 
+        <div class="px-1">${memoTagFilterBarHTML()}</div>
         <div id="arch-results-wrap" class="space-y-2.5">
           ${renderArchiveSearchResultsHTML()}
         </div>
@@ -1296,7 +1316,7 @@ function renderDiaryAndSearchView() {
 
             <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
               <h3 class="text-xs font-extrabold text-slate-900">✍️ 実施記録・振り返りメモ</h3>
-              <textarea id="diary-actual-in" rows="4" ${canEditPlan() ? '' : 'readonly'} placeholder="実際にやったこと・変更点・反省など（学指揮・顧問が追記できます）"
+              <textarea id="diary-actual-in" rows="4"  placeholder="実際にやったこと・変更点・反省など（部員全員が追記できます）"
                 class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.diaryActualDrafts || {}, targetDate) ? ui.diaryActualDrafts[targetDate] : (dp.actual_log || ''))}</textarea>
               ${canEditPlan() ? `<button type="button" id="save-diary-log-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold transition">💾 日誌メモを保存する</button>` : ''}
             </section>
@@ -1479,9 +1499,8 @@ function bindDiaryAndSearchEvents() {
       const row = { ...existing, date: d, actual_log, updated_at: nowIso };
       if (typeof markLocalWrite === 'function') markLocalWrite();
       // 既存行がある場合は actual_log のみ部分UPDATEし、タイムテーブルやパート計画の同時編集を上書きしない
-      const { error } = latest
-        ? await sb.from('daily_plans').update({ actual_log, updated_at: nowIso }).eq('date', d)
-        : await sb.from('daily_plans').upsert(row);
+      // 一般部員でも actual_log のみ安全に更新できる専用RPC（status/timetable等は変更しない）
+      const { error } = await sb.rpc('update_actual_log', { p_date: d, p_actual_log: actual_log });
       if (error) { showToast(error.message, 'error'); return; }
       db.dailyPlans[d] = row;
       if (ui.diaryActualDrafts) delete ui.diaryActualDrafts[d];

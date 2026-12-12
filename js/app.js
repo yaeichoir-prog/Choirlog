@@ -1442,6 +1442,7 @@ async function enterAppShell() {
   await loadAllData();
   if (typeof setupRealtimeAndVisibilitySync === 'function') {
     setupRealtimeAndVisibilitySync();
+    if (typeof initNotifications === 'function') initNotifications();
   }
   renderView();
 }

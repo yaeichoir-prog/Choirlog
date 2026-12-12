@@ -124,8 +124,11 @@ Deno.serve(async (req: Request) => {
       .eq("id", userData.user.id)
       .maybeSingle();
 
+    const body = await req.json().catch(() => ({}));
     const allowedRoles = ["advisor", "trainer", "accompanist", "exercise", "conductor"];
-    if (profErr || !prof?.is_approved || !allowedRoles.includes(prof.role)) {
+    // split_memo（つぶやき自動分割）は承認済みの全メンバーが利用可
+    const roleOk = body?.mode === "split_memo" || allowedRoles.includes(prof?.role);
+    if (profErr || !prof?.is_approved || !roleOk) {
       return jsonResp({
         ok: false,
         error: "AI補完は顧問・ボイストレーナー・伴奏者・発声担当・学生指揮者のみ利用できます",
@@ -147,7 +150,57 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const body = await req.json().catch(() => ({}));
+    if (body?.mode === "split_memo") {
+      const text = String(body?.text || "").trim().slice(0, 3000);
+      if (!text) return jsonResp({ ok: false, error: "本文が空です" });
+      const MEMO_TAGS = ["発声", "音程", "リズム", "言葉", "表現", "その他"];
+      const memoPrompt = `あなたは合唱部の練習メモ整理アシスタントです。以下の入力を、観点・小節ごとに独立したメモへ分割し、JSON配列のみを返してください（Markdownやコードブロックは不要）。
+
+【ルール】
+- 複数の小節や異なる観点が含まれる場合、それぞれ独立したオブジェクトに分割する。
+- 小節番号（例：「10小節」「10m」「10〜12小節」）があれば measure に数値で抽出（範囲は開始小節）。content からは重複する小節表記をきれいに取り除く。
+- 特定の小節に紐づかない場合は measure を null にする。
+- tags は次の6つから1〜2個を配列で設定（該当なしは「その他」）。
+  発声（ブレス、支え、共鳴、声区、喉の開き、声量など）
+  音程（ピッチ、ハーモニー、和声、音の跳躍、純正律など）
+  リズム（テンポ、拍感、縦の線、アインザッツ、休符など）
+  言葉（発音、子音、母音、ディクション、語尾の処理など）
+  表現（強弱、フレージング、音楽性、ニュアンス、歌詞の解釈など）
+  その他（姿勢、指揮を見る、メンタル、連絡事項など）
+- 元のニュアンスや語尾は変えず、そのまま残す。
+
+【出力例】
+入力：「10小節 「うなずけば」の「ば」の処理\n12小節 「かぜが」の「が」の処理\nとにかく語尾やフレーズ終わりの処理を常に意識する」
+出力：[{"measure":10,"content":"「うなずけば」の「ば」の処理","tags":["言葉","表現"]},{"measure":12,"content":"「かぜが」の「が」の処理","tags":["言葉","表現"]},{"measure":null,"content":"とにかく語尾やフレーズ終わりの処理を常に意識する","tags":["言葉","表現"]}]
+
+【入力】
+${text}`;
+      let mRes = await callGeminiModel(apiKey, "gemini-3.8-flash", memoPrompt);
+      if (!mRes.ok) mRes = await callGeminiModel(apiKey, "gemini-flash-latest", memoPrompt);
+      if (!mRes.ok) {
+        return jsonResp({ ok: false, error: `Gemini API呼び出しエラー: ${mRes.data?.error?.message || mRes.status}` });
+      }
+      const mText = String(mRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]")
+        .replace(/```(?:json)?/gi, "").trim();
+      let arr: unknown = [];
+      try {
+        arr = JSON.parse(mText);
+      } catch (_) {
+        const mm = mText.match(/\[[\s\S]*\]/);
+        if (mm) { try { arr = JSON.parse(mm[0]); } catch (_) { arr = []; } }
+      }
+      const items = (Array.isArray(arr) ? arr : []).map((it: Record<string, unknown>) => {
+        const mNum = Number(it?.measure);
+        const tg = Array.isArray(it?.tags) ? it.tags.map(String).filter((t: string) => MEMO_TAGS.includes(t)) : [];
+        return {
+          measure: Number.isFinite(mNum) && mNum >= 1 ? Math.floor(mNum) : null,
+          content: String(it?.content || "").trim(),
+          tags: [...new Set(tg)].slice(0, 2),
+        };
+      }).filter((it: { content: string }) => it.content).slice(0, 20);
+      if (!items.length) return jsonResp({ ok: false, error: "AI分割結果を解釈できませんでした" });
+      return jsonResp({ ok: true, items });
+    }
 
     if (body?.mode === "ping") {
       const pingRes = await callGeminiModel(

@@ -55,6 +55,7 @@ function openNotifPanel() {
           <button type="button" id="notif-close" class="text-[11px] font-bold text-slate-500">閉じる</button>
         </div>
       </div>
+      <div id="push-row" class="mb-2"></div>
       ${list.length ? list.map(n => `
         <button type="button" data-nid="${esc(n.id)}" class="w-full text-left p-2 mb-1 rounded-xl border ${notifIsRead(n) ? 'bg-white border-slate-100' : 'bg-indigo-50 border-indigo-200'}">
           <div class="text-xs font-extrabold">${esc(n.title)}</div>
@@ -65,6 +66,7 @@ function openNotifPanel() {
   document.body.appendChild(wrap);
   wrap.addEventListener('click', e => { if (e.target === wrap) closeNotifPanel(); });
   document.getElementById('notif-close').addEventListener('click', closeNotifPanel);
+  renderPushRow();
   document.getElementById('notif-readall').addEventListener('click', async () => {
     for (const n of notifItems.filter(x => notifVisible(x) && !notifIsRead(x))) await markNotifRead(n);
     openNotifPanel();
@@ -113,4 +115,66 @@ function initNotifications() {
       })
       .subscribe();
   } catch (_) {}
+}
+
+// ---- Web Push（アプリを閉じていても通知） ----
+const VAPID_PUBLIC_KEY = 'BBo0KTl0Fwpvh0tbMIy0J6sj6x1qjSZAR-kv2EwADldLyvV8ULyMqVgpf9_x0ItJdouRxC42nlYSN2Xz8OjdkOc';
+
+function pushSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function vapidKeyBytes() {
+  const pad = '='.repeat((4 - VAPID_PUBLIC_KEY.length % 4) % 4);
+  const raw = atob((VAPID_PUBLIC_KEY + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+async function getPushSub() {
+  const reg = await navigator.serviceWorker.ready;
+  return { reg, sub: await reg.pushManager.getSubscription() };
+}
+async function renderPushRow() {
+  const row = document.getElementById('push-row');
+  if (!row) return;
+  if (!pushSupported()) {
+    const ios = /iphone|ipad/i.test(navigator.userAgent);
+    row.innerHTML = `<p class="text-[10px] text-slate-500">${ios ? 'iPhoneは「共有→ホーム画面に追加」したアプリから開くとプッシュ通知を有効にできます（iOS16.4以上）' : 'このブラウザはプッシュ通知に未対応です'}</p>`;
+    return;
+  }
+  if (Notification.permission === 'denied') {
+    row.innerHTML = '<p class="text-[10px] text-rose-600">通知がブロックされています。端末の設定でこのアプリの通知を許可してください</p>';
+    return;
+  }
+  const { sub } = await getPushSub();
+  row.innerHTML = sub
+    ? '<div class="flex items-center justify-between"><span class="text-[10px] font-bold text-emerald-700">✅ この端末のプッシュ通知はオン</span><button type="button" id="push-off" class="text-[10px] font-bold text-slate-500 underline">オフにする</button></div>'
+    : '<button type="button" id="push-on" class="w-full py-2 rounded-xl bg-indigo-600 text-white text-[11px] font-extrabold">🔔 この端末でプッシュ通知を受け取る</button>';
+  document.getElementById('push-on')?.addEventListener('click', enablePush);
+  document.getElementById('push-off')?.addEventListener('click', disablePush);
+}
+async function enablePush() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { showToast('通知が許可されませんでした', 'error'); return renderPushRow(); }
+    const { reg, sub: old } = await getPushSub();
+    const sub = old || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes() });
+    const j = sub.toJSON();
+    const { error } = await sb.from('push_subscriptions').upsert({
+      endpoint: j.endpoint, user_id: currentUser.id, p256dh: j.keys.p256dh, auth: j.keys.auth
+    }, { onConflict: 'endpoint' });
+    if (error) { showToast(error.message, 'error'); return; }
+    showToast('プッシュ通知をオンにしました', 'success');
+  } catch (err) {
+    showToast(`プッシュ通知の設定に失敗：${err?.message || err}`, 'error');
+  }
+  renderPushRow();
+}
+async function disablePush() {
+  try {
+    const { sub } = await getPushSub();
+    if (sub) {
+      await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+      await sub.unsubscribe();
+    }
+  } catch (_) { /* 無視 */ }
+  renderPushRow();
 }

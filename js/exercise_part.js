@@ -53,6 +53,18 @@ function renderCreateExerciseView() {
   const totalMin = items.reduce((sum, it) => sum + parseMin(it.minNum || it.min), 0);
   const slotMin = parseSlotDuration(dp.exercise_time_range);
   const libCount = (db.voiceLibrary || []).length;
+  const msMin = ui.partMsMin || 15;
+  const msCands = [];
+  (db.songs || []).forEach(s => {
+    (Array.isArray(s.milestones) ? s.milestones : []).filter(x => !x.done && x.label).forEach(x => msCands.push({ song: s.title, label: x.label }));
+    const gs = new Set((db.memos || []).filter(m => m.song_id === s.id && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted' && m.status !== 'cleared').map(m => m.milestone_group));
+    gs.forEach(g => msCands.push({ song: s.title, label: g }));
+  });
+  const msPicker = `<div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
+    <div class="flex items-center gap-2 flex-wrap"><p class="text-[10px] font-extrabold text-emerald-950">🚩 マイルストーンから選んで追加</p>
+      <span class="text-[10px] text-slate-500">時間:</span>${[5, 10, 15, 20, 30].map(n => `<button type="button" data-cpart-min="${n}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${n === msMin ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200'}">${n}分</button>`).join('')}</div>
+    ${msCands.length ? `<div class="flex flex-wrap gap-1">${msCands.map(c => `<button type="button" data-cpart-ms="${esc('・' + c.song + '「' + c.label + '」')}" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold text-slate-700 max-w-full truncate">＋ ${esc(c.song)}：${esc(c.label)}</button>`).join('')}</div>` : '<p class="text-[10px] text-slate-400">候補なし（曲画面でマイルストーンを追加してください）</p>'}
+  </div>`;
   const isOffToday = typeof isEffectiveOffDay === 'function' && isEffectiveOffDay(today);
   const isExplicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
   const todayWd = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
@@ -384,6 +396,18 @@ function renderCreatePartView() {
   const partIssues = (db.memos || [])
     .filter(m => m.kind !== 'exercise' && m.status !== 'cleared' && m.target_part === targetPt)
     .slice(0, 5);
+  const msMin = ui.partMsMin || 15;
+  const msCands = [];
+  (db.songs || []).forEach(s => {
+    (Array.isArray(s.milestones) ? s.milestones : []).filter(x => !x.done && x.label).forEach(x => msCands.push({ song: s.title, label: x.label }));
+    const gs = new Set((db.memos || []).filter(m => m.song_id === s.id && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted' && m.status !== 'cleared').map(m => m.milestone_group));
+    gs.forEach(g => msCands.push({ song: s.title, label: g }));
+  });
+  const msPicker = `<div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
+    <div class="flex items-center gap-2 flex-wrap"><p class="text-[10px] font-extrabold text-emerald-950">🚩 マイルストーンから選んで追加</p>
+      <span class="text-[10px] text-slate-500">時間:</span>${[5, 10, 15, 20, 30].map(n => `<button type="button" data-cpart-min="${n}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${n === msMin ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200'}">${n}分</button>`).join('')}</div>
+    ${msCands.length ? `<div class="flex flex-wrap gap-1">${msCands.map(c => `<button type="button" data-cpart-ms="${esc('・' + c.song + '「' + c.label + '」')}" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold text-slate-700 max-w-full truncate">＋ ${esc(c.song)}：${esc(c.label)}</button>`).join('')}</div>` : '<p class="text-[10px] text-slate-400">候補なし（曲画面でマイルストーンを追加してください）</p>'}
+  </div>`;
   const isOffToday = typeof isEffectiveOffDay === 'function' && isEffectiveOffDay(today);
   const isExplicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
   const todayWd = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
@@ -437,6 +461,7 @@ function renderCreatePartView() {
             </div>
           ` : ''}
 
+          ${msPicker}
           <form id="cpart-form" class="space-y-3">
             <textarea id="cpart-text" rows="6" placeholder="${esc(targetPt)}の今日のパート練習メニューを入力..."
               class="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curText)}</textarea>
@@ -504,6 +529,19 @@ function bindCreatePartEvents() {
     area.value = area.value.trim() ? `${area.value.trim()}\n${q}` : q;
     syncPartTextDraft();
     area.focus();
+  }));
+
+  document.querySelectorAll('[data-cpart-min]').forEach(b => b.addEventListener('click', () => {
+    syncPartTextDraft();
+    ui.partMsMin = Number(b.dataset.cpartMin);
+    renderView();
+  }));
+  document.querySelectorAll('[data-cpart-ms]').forEach(b => b.addEventListener('click', () => {
+    const area = document.getElementById('cpart-text');
+    if (!area) return;
+    const line = `${b.dataset.cpartMs} ${ui.partMsMin || 15}分`;
+    area.value = area.value.trim() ? `${area.value.trim()}\n${line}` : line;
+    syncPartTextDraft();
   }));
 
   document.getElementById('cpart-form')?.addEventListener('submit', async e => {

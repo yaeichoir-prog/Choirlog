@@ -81,3 +81,8 @@
 - 次: ①PWAアイコン/バッジ
 
 - 完了: ①PWAアイコン(icons/, manifest.webmanifest, sw.js)+未読バッジ(setAppBadge)。アプリを閉じている間のプッシュ通知は未対応(Web Push要)。
+
+- 完了(2026-12-12): ③未仕分けつぶやきを『未分類』で仮表示(memo_tags.js)、パート練習作成にマイルストーン選択+時間(5〜30分)チップ追加(exercise_part.js, v19.12)。
+- 次: Web Push(承認済・設計: push_subscriptions/VAPID/send-push/sw.js)、達成マイルストーンの振り返り(songs.milestones.done_at)
+- 完了(2026-12-12): 達成マイルストーンに done_at 記録+曲画面に『達成した課題の振り返り』(songs_events.js, v19.13, DB変更なし)。次: Web Push
+- 実装(2026-12-12): Web Push(docs/migration_web_push.sql, supabase/functions/send-push, sw.js, notify.js v19.14, VAPID鍵はsupabase/.env.push[gitignore])。要: SQL実行→secrets set→send-pushデプロイ→push。次: 実機確認

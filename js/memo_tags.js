@@ -20,11 +20,12 @@ function memoTagBadgesHTML(m) {
 
 // ---- マイルストーン：つぶやきからAIが自動グループ分けした課題一覧 ----
 function memoGoalGroupsHTML(songId) {
-  const list = (db.memos || []).filter(m => m.song_id === songId && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted');
+  const list = (db.memos || []).filter(m => m.song_id === songId && (m.milestone_group || !m.analyzed_at) && m.scope !== 'personal' && m.status !== 'deleted');
   if (!list.length) return '';
   const map = new Map();
-  list.forEach(m => { if (!map.has(m.milestone_group)) map.set(m.milestone_group, []); map.get(m.milestone_group).push(m); });
-  const groups = [...map.entries()].sort((a, b) => b[1].length - a[1].length);
+  const PENDING = '未分類（仕分け待ち・最大30分）';
+  list.forEach(m => { const g = m.milestone_group || PENDING; if (!map.has(g)) map.set(g, []); map.get(g).push(m); });
+  const groups = [...map.entries()].sort((a, b) => (a[0] === PENDING) - (b[0] === PENDING) || b[1].length - a[1].length);
   return `<section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2 shadow-sm">
     <h3 class="text-xs font-extrabold text-slate-900">🤖 つぶやきからの自動課題グループ</h3>
     ${groups.map(([g, ms]) => `<details class="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2">

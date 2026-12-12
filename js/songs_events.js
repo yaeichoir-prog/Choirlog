@@ -605,6 +605,11 @@ function renderSongsView() {
 
         ${typeof memoGoalGroupsHTML === 'function' ? memoGoalGroupsHTML(song.id) : ''}
 
+        ${milestones.some(m => m.done) ? `<details class="bg-white rounded-3xl border border-emerald-200 p-4 shadow-sm">
+          <summary class="text-xs font-extrabold text-emerald-900 cursor-pointer">📖 達成した課題の振り返り（この曲で気をつけること）</summary>
+          <ul class="mt-2 space-y-2">${milestones.filter(m => m.done).sort((a, b) => String(b.done_at || b.due).localeCompare(String(a.done_at || a.due))).map(m => `<li class="text-[11px] text-slate-700"><span class="font-extrabold text-slate-900">✅ ${esc(m.label)}</span> <span class="text-slate-400">${esc((m.done_at || m.due || '').slice(0, 10))}</span>${(Array.isArray(m.linkedIssues) ? m.linkedIssues : []).map(li => `<br><span class="text-slate-600">・${esc(li.badge || '全体')} ${esc(li.summary)}</span>`).join('')}</li>`).join('')}</ul>
+        </details>` : ''}
+
         <!-- 目標マイルストーン（過去の曲では達成履歴として見やすく保持） -->
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
           <div class="flex items-center justify-between gap-2">
@@ -632,7 +637,7 @@ function renderSongsView() {
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="text-[10px] font-extrabold text-slate-600">📅 ${formatShortDate(ms.due)}締切</span>
                             ${ms.done
-                              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>'
+                              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済' + (ms.done_at ? ' ' + formatShortDate(ms.done_at.slice(0, 10)) : '') + '</span>'
                               : (readableHistoryMode
                                   ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-extrabold">当時未完</span>'
                                   : `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>`)}
@@ -919,7 +924,7 @@ function bindSongsEvents() {
   document.querySelectorAll('.toggle-ms-btn').forEach(b => b.addEventListener('click', async () => {
     if (!sb || !song || !canEditPartPlan()) return;
     const msId = b.dataset.toggleMs;
-    const nextMs = (song.milestones || []).map(m => m.id === msId ? { ...m, done: !m.done } : m);
+    const nextMs = (song.milestones || []).map(m => m.id === msId ? { ...m, done: !m.done, done_at: !m.done ? new Date().toISOString() : null } : m);
     b.disabled = true;
     try {
       const { error } = await sb.from('songs').update({ milestones: nextMs, updated_at: new Date().toISOString() }).eq('id', song.id);

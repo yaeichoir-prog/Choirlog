@@ -97,45 +97,6 @@ function memoPartPatch(r, part, explicitPart = ui.recDraftScope === 'part') {
   return { scope: 'all', target_part: '全体' };
 }
 
-// ---- バックグラウンド解析（投稿後に非同期で分割・タグ・パート・目標文・グループを反映） ----
-function memoGroupsOfSong(songId) {
-  return [...new Set((db.memos || []).filter(m => m.song_id === songId && m.milestone_group).map(m => m.milestone_group))].slice(0, 30);
-}
-
-async function analyzeMemoInBackground(row, explicitPart) {
-  try {
-    const items = await splitMemoWithAI(row.raw_text, memoGroupsOfSong(row.song_id));
-    if (!items.length) return;
-    const now = new Date().toISOString();
-    const mk = (r, it, first) => {
-      const n = it.measure;
-      const p = { ...memoPartPatch(r, it.part, explicitPart), tags: it.tags, goal_text: it.goal_text, milestone_group: it.group, analyzed_at: now };
-      if (items.length > 1) Object.assign(p, { section: n ? `${n}小節〜` : '全体', measure_num: n || 9999, raw_text: it.content, summary: it.content });
-      return p;
-    };
-    const base = db.memos.find(x => x.id === row.id) || row;
-    const firstPatch = mk(base, items[0], true);
-    const extras = items.slice(1).map(it => ({ ...base, ...mk(base, it), id: genId('memo'), audio_url: '', audio_name: '' }));
-    if (typeof markLocalWrite === 'function') markLocalWrite();
-    const { error } = await sb.from('memos').update(firstPatch).eq('id', row.id);
-    if (error) { console.warn('[analyze]', error.message); return; }
-    Object.assign(base, firstPatch);
-    if (extras.length) {
-      const { error: e2 } = await sb.from('memos').insert(extras);
-      if (!e2) db.memos = [...extras, ...db.memos];
-    }
-    const ae = document.activeElement;
-    if (!(ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))) renderView();
-  } catch (err) {
-    console.warn('[analyze]', err);
-  }
-}
-
-function analyzeMemosInBackground(rows, explicitPart) {
-  const targets = rows.filter(r => r.kind === 'song' && r.raw_text && r.raw_text !== '🎙️ 録音記録' && !r.audio_only);
-  (async () => { for (const r of targets) await analyzeMemoInBackground(r, explicitPart); })();
-}
-
 /** 作成済みrowsに分割結果を展開する（曲のつぶやき行のみ。音源は先頭1件にだけ付与） */
 function expandMemoRowsWithSplit(rows, items) {
   if (!items || !items.length) return rows;
@@ -248,6 +209,8 @@ async function openMemoEditModal(id) {
   if (res.action !== 'save') return;
   const it = res.items[0];
   const patch = { raw_text: it.content, summary: it.content, tags: it.tags };
+  // 本文が変わったら目標文・グループをリセットし、次の定期仕分けで再解析する
+  if (it.content !== (m.summary || m.raw_text || '')) Object.assign(patch, { goal_text: '', milestone_group: '', analyzed_at: null });
   if (!isEx && it.song_id && it.song_id !== m.song_id) patch.song_id = it.song_id;
   if (!isEx) { patch.section = it.measure ? `${it.measure}小節〜` : '全体'; patch.measure_num = it.measure || 9999; }
   if (!isEx && m.scope !== 'personal') {

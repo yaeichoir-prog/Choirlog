@@ -94,6 +94,85 @@ async function callGeminiModel(apiKey: string, model: string, prompt: string) {
   return { ok: res.ok, status: res.status, data };
 }
 
+/** 未件のつぶやきを曲ごとにまとめてAIに渡し、目標文(goal_text)と課題グループ(milestone_group)を保存する（バッチ） */
+// deno-lint-ignore no-explicit-any
+async function classifyGoalsBatch(admin: any, apiKey: string) {
+  const MAX_ROWS = 90, CHUNK = 30, MAX_CALLS = 3;
+  const { data: rows } = await admin
+    .from("memos")
+    .select("id, song_id, raw_text, summary, section")
+    .is("analyzed_at", null)
+    .eq("kind", "song")
+    .neq("scope", "personal")
+    .neq("song_id", "")
+    .order("created_at", { ascending: true })
+    .limit(MAX_ROWS);
+  const list: Record<string, string>[] = rows || [];
+  if (!list.length) return { processed: 0, calls: 0 };
+
+  const bySong = new Map<string, Record<string, string>[]>();
+  for (const r of list) {
+    if (!bySong.has(r.song_id)) bySong.set(r.song_id, []);
+    bySong.get(r.song_id)!.push(r);
+  }
+  const nowIso = new Date().toISOString();
+  let calls = 0, processed = 0;
+
+  for (const [songId, memos] of bySong) {
+    // 中身のない録音のみの投稿は解析済みにする
+    const blank = memos.filter((m) => !String(m.summary || m.raw_text || "").trim() || /^🎙️/.test(String(m.raw_text || "")));
+    if (blank.length) {
+      await admin.from("memos").update({ analyzed_at: nowIso }).in("id", blank.map((m) => m.id));
+      processed += blank.length;
+    }
+    const targets = memos.filter((m) => !blank.includes(m)).slice(0, CHUNK);
+    if (!targets.length) continue;
+    if (calls >= MAX_CALLS) break;
+
+    const { data: gRows } = await admin
+      .from("memos").select("milestone_group").eq("song_id", songId).neq("milestone_group", "").limit(500);
+    const existing = [...new Set((gRows || []).map((g: { milestone_group: string }) => String(g.milestone_group)))].slice(0, 30);
+
+    const lines = targets.map((m, i) => `${i}: ${m.section && m.section !== "全体" ? `[${m.section}] ` : ""}${String(m.summary || m.raw_text).slice(0, 300)}`).join("\n");
+    const prompt = `あなたは合唱部の練習メモ整理アシスタントです。以下の無番号付きメモ（1曲分）を、それぞれ「今後の目標」の文に言い換え、課題グループに分類して、JSON配列のみを返してください。
+【ルール】
+- goal_text: 短い一文。例「〜に気を付ける」「〜を意識する」。意味を変えず、元の文に無い情報は足さない。
+- group: 課題グループ名（10文字程度）。既存グループ（${existing.join("、") || "なし"}）に近い内容は必ず既存名をそのまま使い、無い場合のみ新しい名前を付ける。課題にならない連絡事項は空文字。グループは細分化しすぎず、同じ課題はまとめる。
+- 出力形式: [{"i":0,"goal_text":"...","group":"..."}, ...]（i はメモの番号）
+【メモ】
+${lines}`;
+
+    let res = await callGeminiModel(apiKey, "gemini-3.8-flash", prompt);
+    if (!res.ok) res = await callGeminiModel(apiKey, "gemini-flash-latest", prompt);
+    calls++;
+    if (!res.ok) continue; // 失敗時は未解析のまま次回再試行
+
+    const txt = String(res.data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]").replace(/```(?:json)?/gi, "").trim();
+    let arr: unknown = [];
+    try { arr = JSON.parse(txt); } catch (_) {
+      const mm = txt.match(/\[[\s\S]*\]/);
+      if (mm) { try { arr = JSON.parse(mm[0]); } catch (_) { arr = []; } }
+    }
+    if (!Array.isArray(arr) || !arr.length) continue;
+
+    const known = new Map(existing.map((g) => [g.toLowerCase(), g]));
+    for (const it of arr as Record<string, unknown>[]) {
+      const m = targets[Number(it?.i)];
+      if (!m) continue;
+      let g = String(it?.group || "").trim().slice(0, 30);
+      const hit = known.get(g.toLowerCase());
+      if (hit) g = hit; else if (g) known.set(g.toLowerCase(), g);
+      const { error } = await admin.from("memos").update({
+        goal_text: String(it?.goal_text || "").trim().slice(0, 200),
+        milestone_group: g,
+        analyzed_at: nowIso,
+      }).eq("id", m.id);
+      if (!error) processed++;
+    }
+  }
+  return { processed, calls };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
@@ -103,6 +182,19 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    // 定期実行（pg_cron）用：合言葉ヘッダーがある場合はこちらで処理して終了
+    const cronHeader = req.headers.get("x-cron-secret") || "";
+    if (cronHeader) {
+      const adminC = createClient(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "");
+      const { data: cs } = await adminC.from("app_secrets").select("value").eq("key", "cron_secret").maybeSingle();
+      if (!cs?.value || String(cs.value) !== cronHeader) return jsonResp({ ok: false, error: "unauthorized" }, 401);
+      const { data: ks } = await adminC.from("app_secrets").select("value").eq("key", "gemini_api_key").maybeSingle();
+      const key = String(ks?.value || "").trim();
+      if (!key) return jsonResp({ ok: false, error: "NO_API_KEY" });
+      const r = await classifyGoalsBatch(adminC, key);
+      return jsonResp({ ok: true, ...r });
+    }
+
     const authHeader = req.headers.get("Authorization") || "";
     const jwt = authHeader.replace(/^Bearer\s+/i, "").trim();
     if (!jwt) {
@@ -170,13 +262,11 @@ Deno.serve(async (req: Request) => {
   表現（強弱、フレージング、音楽性、ニュアンス、歌詞の解釈など）
   その他（姿勢、指揮を見る、メンタル、連絡事項など）
 - part: 本文中でパート（${partList.join("、")}）が明示されている場合のみ、そのメモに対応するパート名を上記リストの表記そのままで設定する。パートの指定がない場合は必ず null（全体向け）にする。投稿者のパートを推測しない。複数パートに言及する場合は、パートごとに別オブジェクトへ分割する。パート名が見出しのように書かれ、その下に複数行が続く場合は、その行すべてに同じ part を付ける。
-- content は元のニュアンスや語尾を変えず、そのまま残す。
-- goal_text: 各メモを「今後の目標」として使える短い一文（例：「〜に気を付ける」「〜を意識する」）に言い換える。意味を変えず、元の文に無い情報は足さない。
-- group: 練習課題としての短いグループ名（10文字程度。例：「語尾の処理」「ブレス位置」）。既存グループ（${groupList.join("、") || "なし"}）に近い内容なら必ず既存名をそのまま使い、無ければ新しい名前を付ける。連絡事項などで課題にならない場合は空文字。
+- 元のニュアンスや語尾は変えず、そのまま残す。
 
 【出力例】
 入力：「10小節 「うなずけば」の「ば」の処理\n12小節 「かぜが」の「が」の処理\nとにかく語尾やフレーズ終わりの処理を常に意識する」
-出力：[{"measure":10,"content":"「うなずけば」の「ば」の処理","tags":["言葉","表現"],"goal_text":"「うなずけば」の「ば」の処理に気を付ける","group":"語尾の処理"},{"measure":12,"content":"「かぜが」の「が」の処理","tags":["言葉","表現"],"goal_text":"「かぜが」の「が」の処理に気を付ける","group":"語尾の処理"},{"measure":null,"content":"とにかく語尾やフレーズ終わりの処理を常に意識する","tags":["言葉","表現"],"goal_text":"語尾やフレーズ終わりの処理を常に意識する","group":"語尾の処理"}]
+出力：[{"measure":10,"content":"「うなずけば」の「ば」の処理","tags":["言葉","表現"]},{"measure":12,"content":"「かぜが」の「が」の処理","tags":["言葉","表現"]},{"measure":null,"content":"とにかく語尾やフレーズ終わりの処理を常に意識する","tags":["言葉","表現"]}]
 
 【入力】
 ${text}`;
@@ -202,8 +292,6 @@ ${text}`;
           content: String(it?.content || "").trim(),
           tags: [...new Set(tg)].slice(0, 2),
           part: partList.includes(String(it?.part || "")) ? String(it.part) : null,
-          goal_text: String(it?.goal_text || "").trim().slice(0, 200),
-          group: String(it?.group || "").trim().slice(0, 30),
         };
       }).filter((it: { content: string }) => it.content).slice(0, 20);
       if (!items.length) return jsonResp({ ok: false, error: "AI分割結果を解釈できませんでした" });

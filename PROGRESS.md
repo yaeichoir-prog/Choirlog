@@ -76,3 +76,6 @@
 
 - 完了: つぶやきAIを分割プレビュー(同期)方式へ戻す / 楽曲DBの編成と伴奏を分離(repertoire_items.accompaniment, docs/migration_rep_accompaniment.sql, core.js, song_database.js)。要SQL実行。
 - 次: ①PWAアイコン/バッジ
+
+- 完了: ④⑤ 裏の定期バッチ化(gemini-assist x-cron-secret+classifyGoalsBatch, docs/migration_cron_classify.sql, 30分毎, 要 deploy --no-verify-jwt)。クライアントのバックグラウンド解析は削除。
+- 次: ①PWAアイコン/バッジ

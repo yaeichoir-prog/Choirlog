@@ -63,3 +63,13 @@
 
 - [2026-12-12] つぶやきAI分割/タグ/絞込/編集を実装(js/memo_tags.js, gemini-assist split_memo)。要: docs/migration_memo_tags_edit.sql実行 + supabase functions deploy gemini-assist。
 - 次: 実機確認
+
+## 引き継ぎ (2026-12-12)
+- 完了: 日誌メモ全員編集(RPC update_actual_log) / つぶやき通知(js/notify.js, memosトリガー) / つぶやきAI分割・タグ・パート判定・絞込・編集(js/memo_tags.js, gemini-assist の split_memo)。SQLは docs/migration_*.sql、Edge Functionはデプロイ済み(パート判定版は要再デプロイ確認)。
+- 次: ①アイコン変更+通知をアイコンに表示 ②AI応答の高速化/バックグラウンド処理 ③つぶやき編集で曲目変更 ④つぶやきを目標文体へ自動整形 ⑤つぶやき→マイルストーン自動反映・自動グループ分け
+
+- 完了(2026-12-12): ③つぶやき編集で曲目(song_id)変更 (js/memo_tags.js, withSong)。
+- 次: ②④⑤ split_memo拡張(goal_text/milestone_group)+非同期解析+自動グループ表示(docs/migration_memo_goal.sql) → ①PWAアイコン/バッジ
+
+- 完了: ②④⑤ バックグラウンド解析(analyzeMemosInBackground)+goal_text/milestone_group+曲画面に自動課題グループ。要: docs/migration_memo_goal.sql実行 + Edge Function再デプロイ。
+- 次: ①PWAアイコン/バッジ

@@ -714,18 +714,12 @@ function bindRecordEvents() {
     if (btn) { btn.disabled = true; btn.textContent = '送信中...'; }
 
     try {
-      // AI自動分割・タグ付け（体操のみの投稿・本文なしはスキップ）
-      let splitItems = null;
-      const skipAiSplit = !raw
+      // AI解析は投稿後にバックグラウンドで実行（待たない）
+      const bgAnalyze = !(!raw
         || ui.recordTargets.includes('__exercise__')
-        || (ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw));
-      if (!skipAiSplit) {
-        if (btn) btn.textContent = '🤖 AI解析中...';
-        const sp = await resolveMemoSplit(raw);
-        if (sp.cancel) return;
-        splitItems = sp.items;
-        if (btn) btn.textContent = '送信中...';
-      }
+        || (ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw)));
+      const explicitPartScope = ui.recDraftScope === 'part';
+      const splitItems = null;
 
       let audioUrl = manualUrl;
       let audioName = manualUrl ? '共有リンク音源' : '';
@@ -867,7 +861,8 @@ function bindRecordEvents() {
       revokeRecPreviewUrl();
       await clearPendingRecordingBackup();
       renderView();
-      showToast(`✨ ${rows.length}件記録しました！`, 'success');
+      showToast(`✨ ${rows.length}件記録しました！${bgAnalyze ? '（AIが裏で整理します）' : ''}`, 'success');
+      if (bgAnalyze) analyzeMemosInBackground(rows, explicitPartScope);
     } catch (err) {
       showToast(`送信エラー：${err?.message || err}`, 'error');
     } finally {

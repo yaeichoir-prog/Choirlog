@@ -153,6 +153,7 @@ Deno.serve(async (req: Request) => {
     if (body?.mode === "split_memo") {
       const text = String(body?.text || "").trim().slice(0, 3000);
       const partList: string[] = Array.isArray(body?.parts) ? body.parts.map(String).slice(0, 40) : [];
+      const groupList: string[] = Array.isArray(body?.groups) ? body.groups.map(String).slice(0, 30) : [];
       if (!text) return jsonResp({ ok: false, error: "本文が空です" });
       const MEMO_TAGS = ["発声", "音程", "リズム", "言葉", "表現", "その他"];
       const memoPrompt = `あなたは合唱部の練習メモ整理アシスタントです。以下の入力を、観点・小節ごとに独立したメモへ分割し、JSON配列のみを返してください（Markdownやコードブロックは不要）。
@@ -169,11 +170,13 @@ Deno.serve(async (req: Request) => {
   表現（強弱、フレージング、音楽性、ニュアンス、歌詞の解釈など）
   その他（姿勢、指揮を見る、メンタル、連絡事項など）
 - part: 本文中でパート（${partList.join("、")}）が明示されている場合のみ、そのメモに対応するパート名を上記リストの表記そのままで設定する。パートの指定がない場合は必ず null（全体向け）にする。投稿者のパートを推測しない。複数パートに言及する場合は、パートごとに別オブジェクトへ分割する。パート名が見出しのように書かれ、その下に複数行が続く場合は、その行すべてに同じ part を付ける。
-- 元のニュアンスや語尾は変えず、そのまま残す。
+- content は元のニュアンスや語尾を変えず、そのまま残す。
+- goal_text: 各メモを「今後の目標」として使える短い一文（例：「〜に気を付ける」「〜を意識する」）に言い換える。意味を変えず、元の文に無い情報は足さない。
+- group: 練習課題としての短いグループ名（10文字程度。例：「語尾の処理」「ブレス位置」）。既存グループ（${groupList.join("、") || "なし"}）に近い内容なら必ず既存名をそのまま使い、無ければ新しい名前を付ける。連絡事項などで課題にならない場合は空文字。
 
 【出力例】
 入力：「10小節 「うなずけば」の「ば」の処理\n12小節 「かぜが」の「が」の処理\nとにかく語尾やフレーズ終わりの処理を常に意識する」
-出力：[{"measure":10,"content":"「うなずけば」の「ば」の処理","tags":["言葉","表現"]},{"measure":12,"content":"「かぜが」の「が」の処理","tags":["言葉","表現"]},{"measure":null,"content":"とにかく語尾やフレーズ終わりの処理を常に意識する","tags":["言葉","表現"]}]
+出力：[{"measure":10,"content":"「うなずけば」の「ば」の処理","tags":["言葉","表現"],"goal_text":"「うなずけば」の「ば」の処理に気を付ける","group":"語尾の処理"},{"measure":12,"content":"「かぜが」の「が」の処理","tags":["言葉","表現"],"goal_text":"「かぜが」の「が」の処理に気を付ける","group":"語尾の処理"},{"measure":null,"content":"とにかく語尾やフレーズ終わりの処理を常に意識する","tags":["言葉","表現"],"goal_text":"語尾やフレーズ終わりの処理を常に意識する","group":"語尾の処理"}]
 
 【入力】
 ${text}`;
@@ -199,6 +202,8 @@ ${text}`;
           content: String(it?.content || "").trim(),
           tags: [...new Set(tg)].slice(0, 2),
           part: partList.includes(String(it?.part || "")) ? String(it.part) : null,
+          goal_text: String(it?.goal_text || "").trim().slice(0, 200),
+          group: String(it?.group || "").trim().slice(0, 30),
         };
       }).filter((it: { content: string }) => it.content).slice(0, 20);
       if (!items.length) return jsonResp({ ok: false, error: "AI分割結果を解釈できませんでした" });

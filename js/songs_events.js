@@ -603,6 +603,8 @@ function renderSongsView() {
           </section>
         ` : ''}
 
+        ${typeof memoGoalGroupsHTML === 'function' ? memoGoalGroupsHTML(song.id) : ''}
+
         <!-- 目標マイルストーン（過去の曲では達成履歴として見やすく保持） -->
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
           <div class="flex items-center justify-between gap-2">

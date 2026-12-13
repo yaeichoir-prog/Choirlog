@@ -207,20 +207,24 @@ function tkProgressBar(p) {
 
 function renderMilestonesList() {
   const song = tkCurrentSong();
+  const edit = tkCanEdit();
   const list = song ? (db.milestones || []).filter(m => m.song_id === song.id && m.status !== 'archived')
     .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))) : [];
   return `<div class="space-y-3">${tkHeaderHtml()}
     <div class="bg-white rounded-3xl border border-slate-200 p-3 shadow-sm">${tkSongSelectHtml()}</div>
     ${list.length ? list.map(m => {
       const p = tkMsProgress(m.id);
-      return `<button type="button" data-tk="msopen" data-id="${esc(m.id)}" class="w-full text-left p-3 rounded-2xl border ${m.status === 'completed' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200'} space-y-1.5">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          ${m.due_date ? `<span class="text-[10px] font-extrabold text-slate-600">📅 ${esc(formatShortDate(m.due_date))}</span>` : ''}
-          ${m.status === 'completed' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>' : ''}
+      return `<div role="button" tabindex="0" data-tk="msopen" data-id="${esc(m.id)}" class="cursor-pointer w-full text-left p-3 rounded-2xl border ${m.status === 'completed' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200'} space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-slate-600">📅 ${m.due_date ? esc(formatShortDate(m.due_date)) : '期日未定'}</span>
+            ${m.status === 'completed' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>' : ''}
+          </div>
+          ${edit ? `<button type="button" data-tk="msedit" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50 shrink-0">✏️ 編集</button>` : ''}
         </div>
         <p class="text-xs font-extrabold text-slate-900">${esc(m.title)}</p>
         ${tkProgressBar(p)}
-      </button>`;
+      </div>`;
     }).join('') : '<p class="text-center text-xs text-slate-400 py-6">マイルストーンはまだありません</p>'}</div>`;
 }
 
@@ -234,11 +238,12 @@ function renderMilestoneDetail(ms) {
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
           <p class="text-sm font-extrabold text-slate-900 break-words">${esc(ms.title)}</p>
-          ${ms.due_date ? `<p class="text-[11px] text-slate-600">📅 ${esc(formatShortDate(ms.due_date))}</p>` : ''}
+          <p class="text-[11px] text-slate-600">📅 ${ms.due_date ? `${esc(formatShortDate(ms.due_date))}締切` : '期日未定'}</p>
           ${ms.description ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap mt-1">${esc(ms.description)}</p>` : ''}
         </div>
-        ${edit ? `<div class="flex flex-col gap-1 shrink-0">
+        ${edit ? `<div class="flex flex-col gap-1 shrink-0 items-end">
           <button type="button" data-tk="mscomplete" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${ms.status === 'completed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-600 text-white'}">${ms.status === 'completed' ? '未達成に戻す' : '✅ 達成にする'}</button>
+          <button type="button" data-tk="msedit" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold bg-indigo-50 text-indigo-700 hover:bg-indigo-100">✏️ 日付・内容を編集</button>
         </div>` : ''}
       </div>
       ${tkProgressBar(p)}
@@ -279,8 +284,9 @@ async function tkAssign(taskIds, milestoneId) {
 }
 
 async function tkCreateMilestone(songId, title, due, desc) {
+  const finalDue = due || (typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(songId) : '') || null;
   const { data, error } = await sb.from('milestones').insert({
-    song_id: songId, title, due_date: due || null, description: desc || null, status: 'active'
+    song_id: songId, title, due_date: finalDue, description: desc || null, status: 'active'
   }).select().single();
   if (error) { showToast(error.message, 'error'); return null; }
   db.milestones = [...(db.milestones || []), data];
@@ -292,6 +298,8 @@ function tkOpenMakeMilestoneModal() {
   const ids = [...TK.selected].filter(id => (db.tasks || []).some(t => t.id === id && t.song_id === song?.id));
   if (!song || !ids.length) return;
   const existing = (db.milestones || []).filter(m => m.song_id === song.id && m.status === 'active');
+  const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
+  const dueHint = nextEv ? `未入力なら次の本番（${formatShortDate(nextEv.date)} ${nextEv.name}）` : '未入力なら期日なし';
   openModal(`
     <div class="space-y-3">
       <h3 class="text-sm font-extrabold text-slate-900">🚩 マイルストーンにする（${ids.length}件）</h3>
@@ -301,7 +309,10 @@ function tkOpenMakeMilestoneModal() {
       </div>
       <div id="tk-new" class="space-y-2">
         <input id="tk-m-title" type="text" placeholder="タイトル（必須）" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">
-        <input id="tk-m-due" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">
+        <div>
+          <input id="tk-m-due" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">
+          <p class="mt-0.5 text-[10px] text-slate-500">※期日：${esc(dueHint)}</p>
+        </div>
         <textarea id="tk-m-desc" rows="2" placeholder="メモ（任意）" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></textarea>
       </div>
       <div id="tk-exist" class="hidden"><select id="tk-m-exist" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">${existing.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('')}</select></div>
@@ -386,10 +397,12 @@ async function tkSuggestMilestones() {
 
 function tkOpenProposalModal(song, proposals) {
   const byId = new Map((db.tasks || []).map(t => [t.id, t]));
+  const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
+  const dueHint = nextEv ? `期日未入力は次の本番（${formatShortDate(nextEv.date)}）が自動設定されます。` : '期日は任意です。';
   openModal(`
     <div class="space-y-3">
       <h3 class="text-sm font-extrabold text-slate-900">🤖 マイルストーン案（${esc(song.title)}）</h3>
-      <p class="text-[11px] text-slate-500">チェックを外した案は作成されません。タイトルは編集できます。</p>
+      <p class="text-[11px] text-slate-500">チェックを外した案は作成されません。タイトル編集可。${esc(dueHint)}</p>
       ${proposals.map((p, i) => `
         <div class="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-1.5" data-prop="${i}">
           <label class="flex items-center gap-2"><input type="checkbox" class="tk-p-chk w-4 h-4" checked>
@@ -449,6 +462,9 @@ function bindTasksView() {
     else if (act === 'clearsel') { TK.selected.clear(); tkRerender(); }
     else if (act === 'msopen') { TK.msId = id; tkRerender(); }
     else if (act === 'msback') { TK.msId = ''; tkRerender(); }
+    else if (act === 'msedit') {
+      if (typeof openEditMilestoneModal === 'function') openEditMilestoneModal(id, tkRerender);
+    }
     else if (act === 'src') {
       if (TK.openSrc.has(id)) TK.openSrc.delete(id); else TK.openSrc.add(id);
       tkRerender();

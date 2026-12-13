@@ -84,6 +84,10 @@ function bindViewEvents() {
 // ----------------------------------------------------------------------------
 // 3. ナビゲーション構成 ＆ 常設デスクトップサイドバー / モバイルドロワー
 // ----------------------------------------------------------------------------
+function isNavItemActive(it) {
+  return Boolean(it.tab && it.tab === ui.tab && (!it.subTab || (ui.diarySubTab || 'diary') === it.subTab));
+}
+
 function getNavMenuGroups() {
   const unrepliedAdvCount = isAdvisor()
     ? (db.advisorMessages || []).filter(m => !m.reply).length
@@ -104,10 +108,17 @@ function getNavMenuGroups() {
         { tab: 'events', label: '🎤 本番・ステージ予定' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
         { tab: 'tasks', label: '✅ 課題・マイルストーン整理' },
+        { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' }
+      ]
+    },
+    {
+      id: 'search',
+      label: '🔍 調べる',
+      items: [
+        { tab: 'voices', label: '💭 みんなのつぶやき' },
         { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）', badge: repCount ? `${repCount}` : '', badgeTone: 'indigo' },
         { tab: 'library', label: '📚 発声・参考資料ライブラリ', badge: (db.voiceLibrary || []).length ? `${db.voiceLibrary.length}` : '', badgeTone: 'indigo' },
-        { tab: 'voices', label: '💭 みんなのつぶやきを見る' },
-        { tab: 'diary', label: '📖 練習日誌・過去検索' }
+        { tab: 'diary', subTab: 'search', label: '🔎 過去の日誌・課題検索' }
       ]
     },
     {
@@ -141,6 +152,7 @@ function renderDesktopSidebar() {
   const aside = document.getElementById('desktop-sidebar');
   if (!aside) return;
   const groups = getNavMenuGroups();
+  if (!ui.deskCollapsedGroups) ui.deskCollapsedGroups = {};
   const roleLabel = getRoleLabel(profile?.role);
   const subMeta = (!isNonSingingStaffProfile() && (profile?.cohort || profile?.part))
     ? [profile.cohort ? `${profile.cohort}期生` : '', profile.part || ''].filter(Boolean).join('・')
@@ -160,27 +172,37 @@ function renderDesktopSidebar() {
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-3 py-3.5 space-y-4 no-scrollbar">
-      ${groups.map(g => `
-        <div class="space-y-1">
-          <p class="px-2.5 text-[11px] font-extrabold text-slate-400 tracking-wide">${esc(g.label)}</p>
-          <div class="space-y-0.5">
-            ${g.items.map(it => {
-              const active = Boolean(it.tab && it.tab === ui.tab);
-              const badgeCls = it.badgeTone === 'amber'
-                ? 'bg-amber-400 text-navy-950'
-                : (it.badgeTone === 'indigo' ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/30' : 'bg-rose-500 text-white');
-              return `
-                <button type="button" ${it.tab ? `data-stab="${it.tab}"` : `data-sact="${it.action}"`}
-                  class="sitem-btn w-full px-3 py-2 rounded-xl text-left text-[13px] font-extrabold flex items-center justify-between gap-2 transition ${active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}">
-                  <span class="truncate">${esc(it.label)}</span>
-                  ${it.badge ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${badgeCls}">${esc(it.badge)}</span>` : ''}
-                </button>
-              `;
-            }).join('')}
+    <div class="flex-1 overflow-y-auto px-2.5 py-3 space-y-2.5 no-scrollbar">
+      ${groups.map(g => {
+        const collapsed = Boolean(ui.deskCollapsedGroups[g.id]);
+        const hasActive = g.items.some(isNavItemActive);
+        return `
+          <div class="rounded-2xl bg-white/[0.03] border ${hasActive && collapsed ? 'border-indigo-500/50' : 'border-white/10'} p-1.5">
+            <button type="button" data-desk-grp="${esc(g.id)}"
+              class="desk-grp-btn w-full px-2 py-1.5 rounded-xl flex items-center justify-between text-[11px] font-extrabold text-slate-300 hover:text-white hover:bg-white/5 tracking-wide transition">
+              <span>${esc(g.label)}</span>
+              <span class="text-[10px] text-slate-400">${collapsed ? '▶' : '▼'}</span>
+            </button>
+            ${collapsed ? '' : `
+              <div class="mt-1 space-y-0.5">
+                ${g.items.map(it => {
+                  const active = isNavItemActive(it);
+                  const badgeCls = it.badgeTone === 'amber'
+                    ? 'bg-amber-400 text-navy-950'
+                    : (it.badgeTone === 'indigo' ? 'bg-indigo-500/30 text-indigo-200 border border-indigo-400/30' : 'bg-rose-500 text-white');
+                  return `
+                    <button type="button" ${it.tab ? `data-stab="${it.tab}"` : `data-sact="${it.action}"`} ${it.subTab ? `data-ssub="${it.subTab}"` : ''}
+                      class="sitem-btn w-full px-2.5 py-2 rounded-xl text-left text-[12.5px] font-extrabold flex items-center justify-between gap-2 transition ${active ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'}">
+                      <span class="truncate">${esc(it.label)}</span>
+                      ${it.badge ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${badgeCls}">${esc(it.badge)}</span>` : ''}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            `}
           </div>
-        </div>
-      `).join('')}
+        `;
+      }).join('')}
     </div>
 
     <div class="p-3 border-t border-white/10 bg-navy-900/70 space-y-2">
@@ -206,8 +228,15 @@ function renderDesktopSidebar() {
   ui._lastSidebarSig = sidebarBodyHtml;
   aside.innerHTML = sidebarBodyHtml.replace('__SYNC_ICON__', esc(ui.syncStatusIcon || '⚡'));
 
+  aside.querySelectorAll('.desk-grp-btn').forEach(b => b.addEventListener('click', () => {
+    const gid = b.dataset.deskGrp;
+    ui.deskCollapsedGroups[gid] = !ui.deskCollapsedGroups[gid];
+    ui._lastSidebarSig = '';
+    renderDesktopSidebar();
+  }));
   aside.querySelectorAll('.sitem-btn').forEach(b => b.addEventListener('click', () => {
     if (b.dataset.stab) {
+      if (b.dataset.ssub) ui.diarySubTab = b.dataset.ssub;
       ui.tab = b.dataset.stab;
       renderView();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -244,7 +273,7 @@ function openDrawer() {
   const groups = getNavMenuGroups();
 
   if (!ui.drawerOpenGroup) {
-    const hit = groups.find(g => g.items.some(it => it.tab === ui.tab));
+    const hit = groups.find(g => g.items.some(isNavItemActive));
     ui.drawerOpenGroup = hit ? hit.id : 'view';
   }
 
@@ -260,14 +289,14 @@ function openDrawer() {
           ${isOpen ? `
             <div class="p-1.5 space-y-1">
               ${g.items.map(it => {
-                const active = Boolean(it.tab && it.tab === ui.tab);
+                const active = isNavItemActive(it);
                 const badgeCls = it.badgeTone === 'amber'
                   ? 'bg-amber-400 text-navy-950'
                   : (it.badgeTone === 'indigo'
                       ? (active ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800')
                       : (active ? 'bg-rose-500 text-white' : 'bg-rose-100 text-rose-800'));
                 return `
-                  <button type="button" ${it.tab ? `data-dtab="${esc(it.tab)}"` : `data-dact="${esc(it.action)}"`}
+                  <button type="button" ${it.tab ? `data-dtab="${esc(it.tab)}"` : `data-dact="${esc(it.action)}"`} ${it.subTab ? `data-dsub="${esc(it.subTab)}"` : ''}
                     class="ditem-btn w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold flex items-center justify-between gap-2 ${active ? 'bg-indigo-600 text-white' : 'hover:bg-white text-slate-700'}">
                     <span class="truncate">${esc(it.label)}</span>
                     ${it.badge ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0 ${badgeCls}">${esc(it.badge)}</span>` : ''}
@@ -287,6 +316,7 @@ function openDrawer() {
     body.querySelectorAll('.ditem-btn').forEach(b => b.addEventListener('click', () => {
       closeDrawer();
       if (b.dataset.dtab) {
+        if (b.dataset.dsub) ui.diarySubTab = b.dataset.dsub;
         ui.tab = b.dataset.dtab;
         renderView();
         window.scrollTo({ top: 0, behavior: 'smooth' });

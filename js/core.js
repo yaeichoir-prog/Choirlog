@@ -1747,6 +1747,24 @@ function getNextEvent() {
   return upcoming[0] || list[list.length - 1];
 }
 
+function getNextEventForSong(songId) {
+  const upcoming = getEventsList().filter(ev => ev?.date && daysUntil(ev.date) >= 0);
+  if (!upcoming.length) return null;
+  if (songId) {
+    const hit = upcoming.find(ev =>
+      (Array.isArray(ev.songIds) && ev.songIds.includes(songId)) ||
+      (Array.isArray(ev.stages) && ev.stages.some(st => Array.isArray(st?.songIds) && st.songIds.includes(songId)))
+    );
+    if (hit) return hit;
+  }
+  return upcoming[0] || null;
+}
+
+function getDefaultMilestoneDueDate(songId) {
+  const ev = getNextEventForSong(songId);
+  return ev?.date ? String(ev.date).slice(0, 10) : '';
+}
+
 function getEventSongs(ev) {
   if (!ev) return [];
   let ids = Array.isArray(ev.songIds) ? ev.songIds : [];

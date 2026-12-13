@@ -233,8 +233,16 @@ function renderSongsView() {
 
   const myAssignedPart = (profile?.song_parts || {})[song.id] || '';
   const milestones = [...(Array.isArray(song.milestones) ? song.milestones : [])]
-    .sort((a, b) => String(a.due || '').localeCompare(String(b.due || '')));
+    .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   const doneMsCount = milestones.filter(m => m.done).length;
+  const songSubTab = ['milestones', 'tasks', 'memos'].includes(ui.songDetailTab) ? ui.songDetailTab : 'milestones';
+  const songTasks = (db.tasks || []).filter(t => t.song_id === song.id);
+  const openSongTasksCount = songTasks.filter(t => t.status === 'open').length;
+  const songTaskStatus = ui.songTaskStatus || 'open';
+  const songTaskSort = ui.songTaskSort || 'measure';
+  const filteredSongTasks = songTasks
+    .filter(t => songTaskStatus === 'all' ? true : t.status === songTaskStatus)
+    .sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
 
   // 他の部員の個人メモ（scope === 'personal'）は全体共有の曲ページには混在させない（画面共有時のプライバシー保護）
   const issueSortMode = ui.songIssueSort || 'measure';
@@ -603,11 +611,32 @@ function renderSongsView() {
           </section>
         ` : ''}
 
-        ${typeof memoGoalGroupsHTML === 'function' ? memoGoalGroupsHTML(song.id) : ''}
+        <!-- サブタブ（マイルストーン / 課題 / つぶやき） -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-sm flex items-center gap-1 flex-wrap">
+          <div class="grid grid-cols-3 gap-1 flex-1 min-w-[240px]">
+            <button type="button" data-song-dtab="milestones"
+              class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'milestones' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              🚩 マイルストーン <span class="text-[10px] opacity-85">(${doneMsCount}/${milestones.length})</span>
+            </button>
+            <button type="button" data-song-dtab="tasks"
+              class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'tasks' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              ✅ 課題 <span class="text-[10px] opacity-85">(${openSongTasksCount})</span>
+            </button>
+            <button type="button" data-song-dtab="memos"
+              class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'memos' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              💭 つぶやき <span class="text-[10px] opacity-85">(${allIssues.length})</span>
+            </button>
+          </div>
+          ${(!isArchivedSong && songSubTab !== 'memos') ? `<button type="button" class="song-quick-record-trigger px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold shrink-0">✏️ つぶやく</button>` : ''}
+        </div>
 
+        ${songSubTab === 'milestones' ? `
         ${milestones.some(m => m.done) ? `<details class="bg-white rounded-3xl border border-emerald-200 p-4 shadow-sm">
           <summary class="text-xs font-extrabold text-emerald-900 cursor-pointer">📖 達成した課題の振り返り（この曲で気をつけること）</summary>
-          <ul class="mt-2 space-y-2">${milestones.filter(m => m.done).sort((a, b) => String(b.done_at || b.due).localeCompare(String(a.done_at || a.due))).map(m => `<li class="text-[11px] text-slate-700"><span class="font-extrabold text-slate-900">✅ ${esc(m.label)}</span> <span class="text-slate-400">${esc((m.done_at || m.due || '').slice(0, 10))}</span>${(Array.isArray(m.linkedIssues) ? m.linkedIssues : []).map(li => `<br><span class="text-slate-600">・${esc(li.badge || '全体')} ${esc(li.summary)}</span>`).join('')}</li>`).join('')}</ul>
+          <ul class="mt-2 space-y-2">${milestones.filter(m => m.done).sort((a, b) => String(b.done_at || b.due).localeCompare(String(a.done_at || a.due))).map(m => {
+            const msTasks = songTasks.filter(t => t.milestone_id === m.id);
+            return `<li class="text-[11px] text-slate-700"><span class="font-extrabold text-slate-900">✅ ${esc(m.label)}</span> <span class="text-slate-400">${esc((m.done_at || m.due || '').slice(0, 10))}</span>${msTasks.map(t => `<br><span class="text-slate-600">・${t.measure ? `${esc(t.measure)}小節 ` : ''}${esc(t.title)}</span>`).join('')}${(Array.isArray(m.linkedIssues) ? m.linkedIssues : []).map(li => `<br><span class="text-slate-600">・${esc(li.badge || '全体')} ${esc(li.summary)}</span>`).join('')}</li>`;
+          }).join('')}</ul>
         </details>` : ''}
 
         <!-- 目標マイルストーン（過去の曲では達成履歴として見やすく保持） -->
@@ -623,9 +652,10 @@ function renderSongsView() {
           ${milestones.length ? `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
               ${milestones.map(ms => {
-                const d = daysUntil(ms.due);
-                const cd = countdownBadge(d);
+                const hasDue = Boolean(ms.due);
+                const cd = hasDue ? countdownBadge(daysUntil(ms.due)) : null;
                 const linked = Array.isArray(ms.linkedIssues) ? ms.linkedIssues : [];
+                const msTasks = songTasks.filter(t => t.milestone_id === ms.id);
                 const readableHistoryMode = isArchivedSong;
                 return `
                   <div class="p-3 rounded-2xl border ${ms.done ? (readableHistoryMode ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : (readableHistoryMode ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200')} space-y-1.5">
@@ -635,20 +665,31 @@ function renderSongsView() {
                           class="toggle-ms-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${ms.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="text-[10px] font-extrabold text-slate-600">📅 ${formatShortDate(ms.due)}締切</span>
+                            <span class="text-[10px] font-extrabold text-slate-600">📅 ${hasDue ? `${formatShortDate(ms.due)}締切` : '期日未定'}</span>
                             ${ms.done
                               ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済' + (ms.done_at ? ' ' + formatShortDate(ms.done_at.slice(0, 10)) : '') + '</span>'
                               : (readableHistoryMode
                                   ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-extrabold">当時未完</span>'
-                                  : `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>`)}
+                                  : (cd ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''))}
                           </div>
                           <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${(ms.done && !readableHistoryMode) ? 'line-through text-slate-500' : ''}">${esc(ms.label)}</p>
+                          ${ms.description ? `<p class="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(ms.description)}</p>` : ''}
                         </div>
                       </div>
-                      ${(!isArchivedSong && canEditPartPlan()) ? `<button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50 hover:text-rose-700 shrink-0">削除</button>` : ''}
+                      ${(!isArchivedSong && canEditPartPlan()) ? `
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button type="button" data-edit-ms="${esc(ms.id)}" class="edit-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>
+                          <button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50 hover:text-rose-700">削除</button>
+                        </div>
+                      ` : ''}
                     </div>
-                    ${linked.length ? `
+                    ${(msTasks.length || linked.length) ? `
                       <div class="pl-7 space-y-1">
+                        ${msTasks.map(t => `
+                          <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words ${t.status === 'done' ? 'line-through opacity-65' : ''}">
+                            ${t.measure ? `<span class="font-extrabold text-amber-900">${esc(t.measure)}小節</span> ` : ''}${esc(t.title)}
+                          </p>
+                        `).join('')}
                         ${linked.map(li => `
                           <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words">
                             <span class="font-extrabold text-indigo-800">${esc(li.badge || '全体')}</span> ${esc(li.summary)}
@@ -662,11 +703,42 @@ function renderSongsView() {
             </div>
           ` : '<p class="text-center text-xs text-slate-400 py-3">登録された目標マイルストーンはありません</p>'}
         </section>
+        ` : ''}
 
-        <!-- この曲の課題・つぶやき・録音履歴（小節順／時系列の切替、解決済履歴フィルター、練習日誌ジャンプ対応） -->
+        ${songSubTab === 'tasks' ? `
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <h3 class="text-xs font-extrabold text-slate-900">💭 ${isArchivedSong ? 'この曲の課題・つぶやき履歴' : 'この曲の課題・つぶやき'}（表示 ${shownIssues.length}件 / 全${allIssues.length}件）</h3>
+            <h3 class="text-xs font-extrabold text-slate-900">✅ この曲の課題（未完了 ${openSongTasksCount}件 / 全${songTasks.length}件）</h3>
+            <button type="button" id="jump-song-tasks-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">🧹 課題整理・AI提案を開く ›</button>
+          </div>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
+              <button type="button" data-stask-sort="measure" class="stask-sort-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${songTaskSort === 'measure' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">📐 小節順</button>
+              <button type="button" data-stask-sort="tag" class="stask-sort-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${songTaskSort === 'tag' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">🏷️ 分野別</button>
+            </div>
+            <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
+              <button type="button" data-stask-status="open" class="stask-status-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${songTaskStatus === 'open' ? 'bg-white text-amber-800 shadow-sm' : 'text-slate-500'}">未完了(${openSongTasksCount})</button>
+              <button type="button" data-stask-status="done" class="stask-status-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${songTaskStatus === 'done' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500'}">完了済(${songTasks.length - openSongTasksCount})</button>
+              <button type="button" data-stask-status="all" class="stask-status-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${songTaskStatus === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">すべて(${songTasks.length})</button>
+            </div>
+          </div>
+          ${filteredSongTasks.length ? (
+            songTaskSort === 'tag'
+              ? ['発声', '音程', 'リズム', '言葉', '表現', 'その他'].map(tag => {
+                  const list = filteredSongTasks.filter(t => (t.tags || []).includes(tag));
+                  if (!list.length) return '';
+                  return `<div class="space-y-1.5 pt-1"><h4 class="text-xs font-extrabold text-indigo-900">${esc(tag)}（${list.length}）</h4>${list.map(t => renderSongTaskItemHTML(t, isArchivedSong)).join('')}</div>`;
+                }).join('')
+              : `<div class="space-y-2">${filteredSongTasks.map(t => renderSongTaskItemHTML(t, isArchivedSong)).join('')}</div>`
+          ) : `<p class="text-center text-xs text-slate-400 py-5">該当する課題はありません（「課題整理・AI提案を開く」からつぶやきを課題にまとめられます）</p>`}
+        </section>
+        ` : ''}
+
+        ${songSubTab === 'memos' ? `
+        <!-- この曲のつぶやき・録音履歴（小節順／時系列の切替、解決済履歴フィルター、練習日誌ジャンプ対応） -->
+        <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h3 class="text-xs font-extrabold text-slate-900">💭 ${isArchivedSong ? 'この曲のつぶやき履歴' : 'この曲のつぶやき'}（表示 ${shownIssues.length}件 / 全${allIssues.length}件）</h3>
             <div class="flex items-center gap-1.5 flex-wrap">
               <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
                 <button type="button" data-sissue-sort="measure" class="sissue-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueSortMode === 'measure' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">📐 小節順</button>
@@ -734,9 +806,32 @@ function renderSongsView() {
                   ${typeof renderMediaPlayerHTML === 'function' ? renderMediaPlayerHTML(m) : ''}
                 </div>
               `;
-            }).join('') : '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-4">該当するつぶやき・課題はありません</p>'}
+            }).join('') : '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-4">該当するつぶやきはありません</p>'}
           </div>
         </section>
+        ${typeof memoGoalGroupsHTML === 'function' ? memoGoalGroupsHTML(song.id) : ''}
+        ` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderSongTaskItemHTML(t, isArchivedSong) {
+  const done = t.status === 'done';
+  const edit = !isArchivedSong && canEditPartPlan();
+  const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
+  return `
+    <div class="p-3 rounded-2xl border ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-slate-50/70 border-slate-200'} flex items-start gap-2">
+      <button type="button" data-song-toggle-task="${esc(t.id)}" ${edit ? '' : 'disabled'}
+        class="song-toggle-task-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
+      <div class="min-w-0 flex-1 space-y-0.5">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+          ${(t.tags || []).map(tag => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
+          ${ms ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-extrabold">🚩 ${esc(ms.title)}</span>` : ''}
+        </div>
+        <p class="text-xs font-extrabold text-slate-900 break-words ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
+        ${t.detail ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words">${esc(t.detail)}</p>` : ''}
       </div>
     </div>
   `;
@@ -917,9 +1012,54 @@ function bindSongsEvents() {
     }
   }));
 
+  document.querySelectorAll('.song-dtab-btn').forEach(b => b.addEventListener('click', () => {
+    ui.songDetailTab = b.dataset.songDtab || 'milestones';
+    renderView();
+  }));
+
+  document.querySelectorAll('.stask-sort-btn').forEach(b => b.addEventListener('click', () => {
+    ui.songTaskSort = b.dataset.staskSort || 'measure';
+    renderView();
+  }));
+
+  document.querySelectorAll('.stask-status-btn').forEach(b => b.addEventListener('click', () => {
+    ui.songTaskStatus = b.dataset.staskStatus || 'open';
+    renderView();
+  }));
+
+  document.getElementById('jump-song-tasks-btn')?.addEventListener('click', () => {
+    if (!song) return;
+    if (typeof TK !== 'undefined') { TK.songId = song.id; TK.view = 'tasks'; }
+    ui.tab = 'tasks';
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  document.querySelectorAll('.song-toggle-task-btn').forEach(b => b.addEventListener('click', async () => {
+    if (!sb || !canEditPartPlan()) return;
+    const tid = b.dataset.songToggleTask;
+    const t = (db.tasks || []).find(x => x.id === tid);
+    if (!t) return;
+    const nextStatus = t.status === 'done' ? 'open' : 'done';
+    const patch = { status: nextStatus, updated_at: new Date().toISOString() };
+    b.disabled = true;
+    try {
+      const { error } = await sb.from('tasks').update(patch).eq('id', tid);
+      if (error) { showToast(error.message, 'error'); return; }
+      Object.assign(t, patch);
+      renderView();
+    } finally {
+      b.disabled = false;
+    }
+  }));
+
   document.getElementById('add-ms-btn')?.addEventListener('click', () => {
     if (song) openAddMilestoneModal(song);
   });
+
+  document.querySelectorAll('.edit-ms-btn').forEach(b => b.addEventListener('click', () => {
+    openEditMilestoneModal(b.dataset.editMs);
+  }));
 
   document.querySelectorAll('.toggle-ms-btn').forEach(b => b.addEventListener('click', async () => {
     if (!sb || !song || !canEditPartPlan()) return;
@@ -996,13 +1136,15 @@ function bindSongsEvents() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
 
-  document.getElementById('song-quick-record-btn')?.addEventListener('click', () => {
+  const jumpToRecordForSong = () => {
     if (!song) return;
     ui.recordTargets = [song.id];
     ui.tab = 'record';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  });
+  };
+  document.getElementById('song-quick-record-btn')?.addEventListener('click', jumpToRecordForSong);
+  document.querySelectorAll('.song-quick-record-trigger').forEach(b => b.addEventListener('click', jumpToRecordForSong));
 
   document.querySelectorAll('.song-clear-memo-btn').forEach(b => b.addEventListener('click', async () => {
     if (!sb) return;
@@ -1161,6 +1303,10 @@ function openAddMilestoneModal(song) {
     .filter(m => m.kind !== 'exercise' && m.scope !== 'personal' && m.song_id === song.id && m.status !== 'cleared')
     .sort((a, b) => (a.measure_num ?? 9999) - (b.measure_num ?? 9999))
     .slice(0, 12);
+  const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
+  const dueHint = nextEv
+    ? `※未入力の場合は次の本番日（${formatShortDate(nextEv.date)} ${nextEv.name}）までで自動設定されます`
+    : '※未入力の場合は期日なしで登録されます（今後の本番が未登録のため）';
 
   openModal(`
     <div class="space-y-3">
@@ -1170,9 +1316,10 @@ function openAddMilestoneModal(song) {
       </div>
       <form id="ms-add-form" class="space-y-3">
         <div>
-          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標達成の締切日 *</label>
-          <input id="ms-due" type="date" required value="${esc(offsetDateISO(7))}"
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標達成の締切日（任意）</label>
+          <input id="ms-due" type="date" value=""
             class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <p class="mt-1 text-[10px] text-slate-500">${esc(dueHint)}</p>
         </div>
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標内容 *</label>
@@ -1201,9 +1348,10 @@ function openAddMilestoneModal(song) {
     root.querySelector('#ms-add-form').addEventListener('submit', async e => {
       e.preventDefault();
       if (!sb) return;
-      const due = root.querySelector('#ms-due').value;
+      const rawDue = root.querySelector('#ms-due').value;
+      const due = rawDue || (typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(song.id) : '') || null;
       const label = root.querySelector('#ms-label').value.trim();
-      if (!due || !label) return;
+      if (!label) return;
 
       const submitBtn = root.querySelector('#ms-submit-btn');
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '追加中...'; }
@@ -1230,6 +1378,82 @@ function openAddMilestoneModal(song) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
       } finally {
         if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '🚩 この目標を追加する'; }
+      }
+    });
+  });
+}
+
+function openEditMilestoneModal(msId, onSaved) {
+  const ms = (db.milestones || []).find(m => m.id === msId);
+  if (!ms || !sb || !canEditPartPlan()) return;
+  const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(ms.song_id) : null;
+  const curDue = ms.due_date ? String(ms.due_date).slice(0, 10) : '';
+
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-extrabold text-slate-900">✏️ マイルストーンを編集</h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+      <form id="ms-edit-form" class="space-y-3">
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標達成の締切日</label>
+          <input id="ms-edit-due" type="date" value="${esc(curDue)}"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <div class="flex items-center gap-1.5 flex-wrap mt-1.5">
+            ${nextEv ? `<button type="button" id="ms-edit-next-ev" class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📅 次の本番日（${formatShortDate(nextEv.date)} ${esc(nextEv.name)}）</button>` : ''}
+            <button type="button" id="ms-edit-clear-due" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">期日なしにする</button>
+          </div>
+          ${nextEv ? `<p class="mt-1 text-[10px] text-slate-500">※空欄のまま保存すると次の本番日（${formatShortDate(nextEv.date)}）が設定されます</p>` : ''}
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標内容 *</label>
+          <input id="ms-edit-title" type="text" required value="${esc(ms.title || '')}"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">メモ（任意）</label>
+          <textarea id="ms-edit-desc" rows="2" placeholder="補足メモ"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(ms.description || '')}</textarea>
+        </div>
+        <button type="submit" id="ms-edit-submit" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md">
+          💾 変更を保存する
+        </button>
+      </form>
+    </div>
+  `, root => {
+    let clearExplicit = false;
+    const dueEl = root.querySelector('#ms-edit-due');
+    dueEl.addEventListener('input', () => { clearExplicit = false; });
+    root.querySelector('#ms-edit-next-ev')?.addEventListener('click', () => {
+      if (nextEv?.date) { dueEl.value = String(nextEv.date).slice(0, 10); clearExplicit = false; }
+    });
+    root.querySelector('#ms-edit-clear-due')?.addEventListener('click', () => {
+      dueEl.value = '';
+      clearExplicit = true;
+    });
+    root.querySelector('#ms-edit-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const title = root.querySelector('#ms-edit-title').value.trim();
+      if (!title) return;
+      const rawDue = dueEl.value;
+      const finalDue = rawDue
+        ? rawDue
+        : (clearExplicit ? null : ((typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(ms.song_id) : '') || null));
+      const description = root.querySelector('#ms-edit-desc').value.trim() || null;
+      const btn = root.querySelector('#ms-edit-submit');
+      btn.disabled = true;
+      try {
+        const patch = { title, due_date: finalDue, description, updated_at: new Date().toISOString() };
+        const { error } = await sb.from('milestones').update(patch).eq('id', ms.id);
+        if (error) { showToast(error.message, 'error'); return; }
+        Object.assign(ms, patch);
+        rebuildSongMilestones();
+        closeModal();
+        if (typeof onSaved === 'function') onSaved(); else renderView();
+        showToast('🚩 マイルストーンを更新しました', 'success');
+      } finally {
+        btn.disabled = false;
       }
     });
   });

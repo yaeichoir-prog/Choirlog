@@ -101,3 +101,6 @@
   4. git commit & push → Actions `daily-consolidate` を workflow_dispatch で手動実行
   5. 実機確認: 今すぐまとめる / 小節順・分野別 / 元つぶやき逆引き / マイルストーン化 / AI提案 / 既存マイルストーン(曲画面の追加・達成・削除)が移行後も動くか
 - 注意点: 旧 songs.milestones への書込みは全廃。events.js・exercise_part.js は派生 song.milestones を読むだけで未変更。既存 pg_cron(classify_goals, milestone_group)はそのまま稼働。
+
+- 完了(2026-12-12 v20.1): マイルストーン期日編集＋未入力時の次回本番日自動設定、曲詳細の「マイルストーン/課題/つぶやき」3タブ化、サイドバーの「確認する/調べる」分離＋折りたたみ対応。
+- 次: GitHub Pagesへpushして実機確認（Web Push未デプロイ分の反映・合言葉本番変更を含む）。

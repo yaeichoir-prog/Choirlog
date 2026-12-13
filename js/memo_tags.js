@@ -55,9 +55,12 @@ function memoPartOptions() {
 }
 
 async function splitMemoWithAI(text, groups) {
-  const { data, error } = await sb.functions.invoke('gemini-assist', { body: { mode: 'split_memo', text, parts: memoPartOptions(), groups: groups || [] } });
-  if (error) throw new Error(error.message || 'AI通信エラー');
-  if (!data?.ok) throw new Error(data?.error || 'AI分割に失敗しました');
+  const res = await invokeGeminiAssist(
+    { mode: 'split_memo', text, parts: memoPartOptions(), groups: groups || [] },
+    { cooldownMs: 3000, minInputLength: 6, inputText: text, allowManualFallback: true }
+  );
+  if (!res.ok) throw new Error(res.error || 'AI分割を一時的に利用できませんでした。');
+  const data = res.data;
   return (data.items || []).map(it => ({
     measure: Number.isFinite(Number(it.measure)) && Number(it.measure) >= 1 ? Math.floor(Number(it.measure)) : null,
     content: String(it.content || '').trim(),
@@ -72,13 +75,16 @@ async function splitMemoWithAI(text, groups) {
  * 投稿前のAI分割。戻り値: { cancel:true } | { items:null }（元のまま） | { items:[{keep:true,tags}] }（1件・タグのみ付与） | { items:[...] }（分割）
  */
 async function resolveMemoSplit(raw) {
+  // 極端に短い入力はAPIを呼ばずそのまま投稿（無駄撃ち・課金防止）
+  if (String(raw || '').trim().length < 6) return { items: null };
   let items;
   try {
     items = await splitMemoWithAI(raw);
     if (!items.length) throw new Error('結果が空です');
   } catch (err) {
     console.warn('[split_memo]', err);
-    return window.confirm('AI分割に失敗したため、元の内容のまま投稿しますか？') ? { items: null } : { cancel: true };
+    showToast(err?.message || 'AI分割を一時的に利用できませんでした。そのまま投稿できます。', 'warn');
+    return window.confirm('AI分割を一時的に利用できませんでした。元の内容のまま投稿しますか？') ? { items: null } : { cancel: true };
   }
   if (items.length === 1) return { items: [{ keep: true, tags: items[0].tags, part: items[0].part }] };
   const res = await openMemoEditorModal({

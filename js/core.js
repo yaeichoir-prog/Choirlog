@@ -2026,5 +2026,91 @@ async function copyTextToClipboard(text) {
     return false;
   }
 }
+
+// ----------------------------------------------------------------------------
+// Gemini API 共通クライアントガード（二重送信防止・クールダウン・短文ガード・日本語エラー変換）
+// ----------------------------------------------------------------------------
+const __geminiInFlight = new Set();
+const __geminiLastRunAt = new Map();
+
+function formatGeminiClientError(rawErr, allowManualFallback = true) {
+  const msg = String(rawErr?.message || rawErr || '').trim();
+  const suffix = allowManualFallback ? 'そのまま手動で入力・保存できます。' : '少し時間を置いてからお試しください。';
+  if (!msg) return `AI機能を一時的に利用できませんでした。${suffix}`;
+  // 既にサーバー側・クライアント側で日本語化された安全なメッセージはそのまま活かす
+  const looksEnglish = /[A-Za-z]{4,}/.test(msg) && !/[ぁ-んァ-ヶ一-龥]{4,}/.test(msg);
+  if (/429|quota|rate.?limit|RESOURCE_EXHAUSTED/i.test(msg)) {
+    return `AIの利用が集中しています。少し時間を置いてからお試しください。${allowManualFallback ? '（手動での入力・保存はそのまま行えます）' : ''}`;
+  }
+  if (/500|502|503|504|overloaded|unavailable/i.test(msg)) {
+    return `AIサービスが一時的に混雑しています。${suffix}`;
+  }
+  if (/Failed to fetch|NetworkError|Load failed|AbortError|timeout|FunctionsFetchError|FunctionsRelayError|FunctionsHttpError/i.test(msg)) {
+    return `通信エラーのためAI機能を利用できませんでした。${suffix}`;
+  }
+  if (looksEnglish || /Gemini API/i.test(msg) && /error|http|status/i.test(msg)) {
+    return `AI機能を一時的に利用できませんでした。${suffix}`;
+  }
+  return msg;
+}
+
+async function invokeGeminiAssist(body, opts = {}) {
+  const key = String(body?.mode || 'library_assist');
+  const cooldownMs = Number.isFinite(opts.cooldownMs) ? opts.cooldownMs : 4000;
+  const minInputLength = Number.isFinite(opts.minInputLength) ? opts.minInputLength : 0;
+  const allowManualFallback = opts.allowManualFallback !== false;
+
+  if (!sb) {
+    return { ok: false, error: formatGeminiClientError('offline', allowManualFallback) };
+  }
+  if (minInputLength > 0) {
+    const len = String(opts.inputText ?? '').trim().length;
+    if (len < minInputLength) {
+      return {
+        ok: false,
+        code: 'INPUT_TOO_SHORT',
+        error: `入力が短すぎます（${minInputLength}文字以上入力してからAI機能をお試しください）。`
+      };
+    }
+  }
+  if (__geminiInFlight.has(key)) {
+    return { ok: false, code: 'IN_FLIGHT', error: '現在AI処理を実行中です。完了までお待ちください。' };
+  }
+  const now = Date.now();
+  const prev = __geminiLastRunAt.get(key) || 0;
+  if (cooldownMs > 0 && now - prev < cooldownMs) {
+    const waitSec = Math.max(1, Math.ceil((cooldownMs - (now - prev)) / 1000));
+    return { ok: false, code: 'COOLDOWN', error: `連続実行を制限しています。あと${waitSec}秒ほどお待ちください。` };
+  }
+
+  __geminiInFlight.add(key);
+  try {
+    const { data, error } = await sb.functions.invoke('gemini-assist', { body });
+    if (error) {
+      console.warn('[invokeGeminiAssist]', key, error);
+      return { ok: false, error: formatGeminiClientError(error, allowManualFallback) };
+    }
+    if (data?.skipped) {
+      return { ok: false, skipped: true, data, error: data.message || '現在処理を実行中です。' };
+    }
+    if (!data?.ok) {
+      return {
+        ok: false,
+        code: data?.code || '',
+        data,
+        error: data?.code === 'NO_API_KEY'
+          ? (data.error || 'Gemini APIキーが未設定です。')
+          : formatGeminiClientError(data?.error || '', allowManualFallback)
+      };
+    }
+    return { ok: true, data };
+  } catch (err) {
+    console.warn('[invokeGeminiAssist] catch', key, err);
+    return { ok: false, error: formatGeminiClientError(err, allowManualFallback) };
+  } finally {
+    __geminiInFlight.delete(key);
+    __geminiLastRunAt.set(key, Date.now());
+  }
+}
 // ============================================================================
 // End of js/core.js

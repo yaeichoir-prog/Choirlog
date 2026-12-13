@@ -781,9 +781,10 @@ function openLibraryFormModal(existingItem) {
       const curSummary = summaryEl?.value.trim() || '';
       const curPoint = pointEl?.value.trim() || '';
 
-      if (!curTitle && !curUrl && !curSummary && !curPoint) {
-        showToast('先に「動画・資料URL」「タイトル」「ラフなメモ」のいずれかを入力してください', 'warn');
-        setAiStatus('⚠️ URL・タイトル・簡単なメモのいずれか1つ以上を入力してからボタンを押してください。', 'warn');
+      const combinedInput = `${curTitle}${curUrl}${curSummary}${curPoint}`.trim();
+      if (!combinedInput || combinedInput.length < 2) {
+        showToast('先に「動画・資料URL」「タイトル」「ラフなメモ」のいずれかを2文字以上入力してください', 'warn');
+        setAiStatus('⚠️ URL・タイトル・簡単なメモのいずれかを入力してからボタンを押してください。', 'warn');
         return;
       }
 
@@ -792,31 +793,30 @@ function openLibraryFormModal(existingItem) {
       setAiStatus('⏳ Gemini AIがリンク先情報・内容を分析して説明文と最適タグを生成しています...', 'info');
 
       try {
-        const { data, error } = await sb.functions.invoke('gemini-assist', {
-          body: {
-            title: curTitle,
-            url: curUrl,
-            summary: curSummary,
-            point: curPoint,
-            tags: getCombinedFormTags(),
-            paletteTags: getAllPaletteTagNames()
-          }
-        });
+        const aiRes = await invokeGeminiAssist({
+          title: curTitle,
+          url: curUrl,
+          summary: curSummary,
+          point: curPoint,
+          tags: getCombinedFormTags(),
+          paletteTags: getAllPaletteTagNames()
+        }, { cooldownMs: 5000, minInputLength: 2, inputText: combinedInput, allowManualFallback: true });
 
-        if (error) {
-          throw new Error(error.message || 'AIアシスト通信エラー');
-        }
-        if (!data || !data.ok) {
-          if (data?.code === 'NO_API_KEY') {
+        if (!aiRes.ok) {
+          if (aiRes.code === 'NO_API_KEY') {
             const advisorLink = isAdvisor()
               ? ' <button type="button" id="lf-open-gemini-modal-link" class="underline font-extrabold text-indigo-700">👉 ここからGemini APIキーを設定する</button>'
               : '（顧問の先生に「🤖 Gemini AI 設定」からAPIキーの登録をお願いしてください）';
             setAiStatus(`🔑 Gemini APIキーがまだ設定されていません。${advisorLink}`, 'warn');
-            showToast('Gemini APIキーが未設定です', 'warn');
+            showToast('Gemini APIキーが未設定です（手動で入力・保存できます）', 'warn');
             return;
           }
-          throw new Error(data?.error || 'AI解析に失敗しました');
+          const msg = aiRes.error || 'AI補完を一時的に利用できませんでした。そのまま手動で入力・保存できます。';
+          setAiStatus(`⚠️ ${esc(msg)}`, 'warn');
+          showToast(msg, 'warn');
+          return;
         }
+        const data = aiRes.data;
 
         const res = data.result || {};
         if (titleEl && !curTitle && res.suggestedTitle) {
@@ -851,8 +851,9 @@ function openLibraryFormModal(existingItem) {
         setAiStatus(`✅ AIが説明文・ポイント・タグを自動補完しました！${metaHint} 内容を確認して保存してください。`, 'success');
         showToast('✨ Gemini AIで説明とタグを自動補完しました！', 'success');
       } catch (err) {
-        setAiStatus(`❌ AI補完エラー：${esc(err?.message || String(err))}`, 'error');
-        showToast(`AI補完エラー：${err?.message || err}`, 'error');
+        const msg = formatGeminiClientError(err, true);
+        setAiStatus(`⚠️ ${esc(msg)}`, 'warn');
+        showToast(msg, 'warn');
       } finally {
         aiBtn.disabled = false;
         aiBtn.textContent = '✨ AIで説明補完＆自動タグ付け';

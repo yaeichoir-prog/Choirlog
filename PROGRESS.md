@@ -104,3 +104,10 @@
 
 - 完了(2026-12-12 v20.1): マイルストーン期日編集＋未入力時の次回本番日自動設定、曲詳細の「マイルストーン/課題/つぶやき」3タブ化、サイドバーの「確認する/調べる」分離＋折りたたみ対応。
 - 次: GitHub Pagesへpushして実機確認（Web Push未デプロイ分の反映・合言葉本番変更を含む）。
+
+- 完了(2026-12-13 v20.2): Safe Area対応(index.html/notify.js)、マイルストーン内アコーディオン課題一覧＆進捗即時反映(tasks.js/songs_events.js)、PWAバッジSW連携＆任意許可導線(notify.js/sw.js/send-push)、Geminiモデル定数集約＆日本語エラー・連打/クールダウン/短文ガード(gemini-assist/consolidate-daily/core.js等)。DBスキーマ変更なし。
+- 要デプロイ: `supabase functions deploy gemini-assist --no-verify-jwt`、`supabase functions deploy send-push --no-verify-jwt`、および GitHub へ push。
+- 次: 実機スマホ（iOS/Android PWA）でのSafe Area・バッジ・マイルストーン内課題操作・Geminiエラーフォールバックの動作確認。
+
+- 完了(2026-12-13 v20.3): iOS PWAステータスバー重なり修正（`#app-shell #app-header` 高詳細度CSS `padding-top: calc(env(safe-area-inset-top, 0px) + 12px)`・`height: auto`・`box-sizing: border-box`、`#main-root`/各オーバーレイ余白連動）および `sw.js` キャッシュ世代管理（`choirlog-cache-v20.3`・`no-cache` 再検証）を追加。
+- 次: GitHub (`origin/main`) へ commit & push して GitHub Pages を更新し、実機iPhone PWAを再起動してヘッダー余白を確認する。

@@ -15,6 +15,7 @@ const TK = {
   status: 'open',         // 'open' | 'done'
   selected: new Set(),
   openSrc: new Set(),
+  msFold: new Map(),      // マイルストーンカード内の課題アコーディオン開閉状態 (id -> boolean)
   msId: '',               // マイルストーン詳細
   unprocessed: null,
   running: false,
@@ -205,27 +206,82 @@ function tkProgressBar(p) {
     <p class="text-[10px] font-extrabold text-slate-600">${p.done} / ${p.total} 件完了</p></div>`;
 }
 
+function tkCompactTaskRow(t, edit) {
+  const done = t.status === 'done';
+  return `
+    <div class="flex items-start gap-2 px-2.5 py-1.5 rounded-xl border ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-white border-slate-200/90'}">
+      <button type="button" data-tk="done" data-id="${esc(t.id)}" ${edit ? '' : 'disabled'}
+        class="w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-1 flex-wrap">
+          ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+          ${(t.tags || []).map(tkTagChip).join('')}
+        </div>
+        <p class="text-[11px] font-bold text-slate-900 mt-0.5 break-words ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
+      </div>
+    </div>`;
+}
+
+function tkIsMsExpanded(key, defaultOpen) {
+  return TK.msFold.has(key) ? TK.msFold.get(key) : defaultOpen;
+}
+
 function renderMilestonesList() {
   const song = tkCurrentSong();
   const edit = tkCanEdit();
+  const songTasks = song ? (db.tasks || []).filter(t => t.song_id === song.id) : [];
+  const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
   const list = song ? (db.milestones || []).filter(m => m.song_id === song.id && m.status !== 'archived')
     .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))) : [];
+  const unassigned = sortTasks(songTasks.filter(t => !t.milestone_id));
+  const unassignedDone = unassigned.filter(t => t.status === 'done').length;
+  const unassignedOpen = tkIsMsExpanded('__unassigned__', false);
+
   return `<div class="space-y-3">${tkHeaderHtml()}
     <div class="bg-white rounded-3xl border border-slate-200 p-3 shadow-sm">${tkSongSelectHtml()}</div>
     ${list.length ? list.map(m => {
       const p = tkMsProgress(m.id);
-      return `<div role="button" tabindex="0" data-tk="msopen" data-id="${esc(m.id)}" class="cursor-pointer w-full text-left p-3 rounded-2xl border ${m.status === 'completed' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200'} space-y-1.5">
+      const msTasks = sortTasks(songTasks.filter(t => t.milestone_id === m.id));
+      const isOpen = tkIsMsExpanded(m.id, m.status !== 'completed' && msTasks.length > 0 && msTasks.length <= 4);
+      return `<div class="w-full text-left p-3 rounded-2xl border ${m.status === 'completed' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200'} space-y-2">
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="text-[10px] font-extrabold text-slate-600">📅 ${m.due_date ? esc(formatShortDate(m.due_date)) : '期日未定'}</span>
             ${m.status === 'completed' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>' : ''}
+            <span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">${p.done}/${p.total} 完了</span>
           </div>
-          ${edit ? `<button type="button" data-tk="msedit" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50 shrink-0">✏️ 編集</button>` : ''}
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" data-tk="msopen" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-slate-600 hover:bg-white">詳細 ›</button>
+            ${edit ? `<button type="button" data-tk="msedit" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>` : ''}
+          </div>
         </div>
-        <p class="text-xs font-extrabold text-slate-900">${esc(m.title)}</p>
+        <button type="button" data-tk="msopen" data-id="${esc(m.id)}" class="block w-full text-left">
+          <p class="text-xs font-extrabold text-slate-900 break-words">${esc(m.title)}</p>
+          ${m.description ? `<p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2 break-words">${esc(m.description)}</p>` : ''}
+        </button>
         ${tkProgressBar(p)}
+        ${msTasks.length ? `
+          <div class="pt-1 border-t border-emerald-200/70 space-y-1.5">
+            <button type="button" data-tk="msfold" data-id="${esc(m.id)}" data-def="${m.status !== 'completed' && msTasks.length <= 4 ? '1' : '0'}"
+              class="w-full flex items-center justify-between text-[11px] font-extrabold text-emerald-900 py-0.5">
+              <span>${isOpen ? '▼' : '▶'} 紐づく課題（${p.done}/${p.total} 完了）</span>
+              <span class="text-[10px] text-emerald-700">${isOpen ? '閉じる' : '一覧を見る'}</span>
+            </button>
+            ${isOpen ? `<div class="space-y-1.5">${msTasks.map(t => tkCompactTaskRow(t, edit)).join('')}</div>` : ''}
+          </div>
+        ` : '<p class="text-[10px] text-slate-400">紐づく課題はまだありません</p>'}
       </div>`;
-    }).join('') : '<p class="text-center text-xs text-slate-400 py-6">マイルストーンはまだありません</p>'}</div>`;
+    }).join('') : '<p class="text-center text-xs text-slate-400 py-6">マイルストーンはまだありません</p>'}
+    ${unassigned.length ? `
+      <div class="p-3 rounded-2xl border border-slate-200 bg-white space-y-2">
+        <button type="button" data-tk="msfold" data-id="__unassigned__" data-def="0"
+          class="w-full flex items-center justify-between text-xs font-extrabold text-slate-700">
+          <span>${unassignedOpen ? '▼' : '▶'} 📌 その他の課題（未割当・${unassignedDone}/${unassigned.length} 完了）</span>
+          <span class="text-[10px] text-indigo-600">${unassignedOpen ? '閉じる' : '表示'}</span>
+        </button>
+        ${unassignedOpen ? `<div class="space-y-1.5">${unassigned.map(t => tkCompactTaskRow(t, edit)).join('')}</div>` : ''}
+      </div>
+    ` : ''}</div>`;
 }
 
 function renderMilestoneDetail(ms) {
@@ -358,17 +414,17 @@ async function tkConsolidate() {
   const btn = document.getElementById('tk-consolidate-btn');
   if (btn) btn.textContent = '⏳ 整理中…';
   try {
-    const { data, error } = await sb.functions.invoke('gemini-assist', { body: { mode: 'consolidate_tasks' } });
-    if (error) { showToast(`整理エラー：${error.message}`, 'error'); return; }
-    if (data?.skipped) { showToast(data.message || '現在整理処理を実行中です', 'warn'); return; }
-    if (!data?.ok) { showToast(data?.error || '整理に失敗しました', 'error'); return; }
+    const res = await invokeGeminiAssist({ mode: 'consolidate_tasks' }, { cooldownMs: 8000, allowManualFallback: true });
+    if (res.skipped) { showToast(res.error || '現在整理処理を実行中です', 'warn'); return; }
+    if (!res.ok) { showToast(res.error || 'AI整理を一時的に利用できませんでした。', res.code === 'COOLDOWN' ? 'warn' : 'error'); return; }
+    const data = res.data;
     const parts = [`新規${data.created || 0}件`, `統合${data.merged || 0}件`];
     if (data.failed) parts.push(`失敗${data.failed}件（次回再試行）`);
     if (data.remaining) parts.push(`残り${data.remaining}件`);
     showToast(`🧹 整理完了：${parts.join('・')}`, data.failed ? 'warn' : 'success');
     await refreshMilestonesAndTasks();
   } catch (err) {
-    showToast(`整理エラー：${err?.message || err}`, 'error');
+    showToast(formatGeminiClientError(err, true), 'error');
   } finally {
     TK.running = false;
     await tkFetchUnprocessed();
@@ -383,13 +439,15 @@ async function tkSuggestMilestones() {
   const btn = document.getElementById('tk-ai-btn');
   if (btn) { btn.disabled = true; btn.textContent = '🤖 提案を作成中…'; }
   try {
-    const { data, error } = await sb.functions.invoke('gemini-assist', {
-      body: { mode: 'suggest_milestones', songTitle: song.title, tasks: pool.map(t => ({ id: t.id, title: t.title, measure: t.measure, tags: t.tags })) }
-    });
-    if (error || !data?.ok) { showToast(data?.error || error?.message || '提案に失敗しました', 'error'); return; }
-    tkOpenProposalModal(song, data.proposals || []);
+    const res = await invokeGeminiAssist({
+      mode: 'suggest_milestones',
+      songTitle: song.title,
+      tasks: pool.map(t => ({ id: t.id, title: t.title, measure: t.measure, tags: t.tags }))
+    }, { cooldownMs: 5000, allowManualFallback: true });
+    if (!res.ok) { showToast(res.error || 'AI提案を一時的に利用できませんでした。手動でマイルストーンを作成できます。', res.code === 'COOLDOWN' ? 'warn' : 'error'); return; }
+    tkOpenProposalModal(song, res.data.proposals || []);
   } catch (err) {
-    showToast(`提案エラー：${err?.message || err}`, 'error');
+    showToast(formatGeminiClientError(err, true), 'error');
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '🤖 AIにマイルストーン案を提案させる'; }
   }
@@ -461,6 +519,11 @@ function bindTasksView() {
     else if (act === 'status') { TK.status = val; tkRerender(); }
     else if (act === 'clearsel') { TK.selected.clear(); tkRerender(); }
     else if (act === 'msopen') { TK.msId = id; tkRerender(); }
+    else if (act === 'msfold') {
+      const cur = tkIsMsExpanded(id, el.dataset.def === '1');
+      TK.msFold.set(id, !cur);
+      tkRerender();
+    }
     else if (act === 'msback') { TK.msId = ''; tkRerender(); }
     else if (act === 'msedit') {
       if (typeof openEditMilestoneModal === 'function') openEditMilestoneModal(id, tkRerender);

@@ -847,14 +847,14 @@ function openGeminiSettingModal() {
       btn.disabled = true;
       btn.textContent = '確認中...';
       try {
-        const { data, error } = await sb.functions.invoke('gemini-assist', { body: { mode: 'ping' } });
-        if (error || !data?.ok) {
-          showMsg(data?.error || error?.message || '接続テストに失敗しました', false);
+        const res = await invokeGeminiAssist({ mode: 'ping' }, { cooldownMs: 2000, allowManualFallback: false });
+        if (!res.ok) {
+          showMsg(res.error || '接続テストに失敗しました', false);
         } else {
-          showMsg(`✅ ${data.message || 'Gemini APIへの接続を確認しました！'}`, true);
+          showMsg(`✅ ${res.data?.message || 'Gemini APIへの接続を確認しました！'}`, true);
         }
       } catch (err) {
-        showMsg(`通信エラー：${err?.message || err}`, false);
+        showMsg(formatGeminiClientError(err, false), false);
       } finally {
         btn.disabled = false;
         btn.textContent = '接続テスト';
@@ -905,9 +905,9 @@ function openGeminiSettingModal() {
           return;
         }
         db.geminiConfigured = true;
-        const ping = await sb.functions.invoke('gemini-assist', { body: { mode: 'ping' } });
-        if (ping.error || !ping.data?.ok) {
-          showMsg(`キーは保存しましたが接続確認で警告がありました：${ping.data?.error || ping.error?.message || 'キー文字列をご確認ください'}`, false);
+        const ping = await invokeGeminiAssist({ mode: 'ping' }, { cooldownMs: 0, allowManualFallback: false });
+        if (!ping.ok) {
+          showMsg(`キーは保存しましたが接続確認で警告がありました：${ping.error || 'キー文字列をご確認ください'}`, false);
           renderView();
           return;
         }
@@ -915,7 +915,7 @@ function openGeminiSettingModal() {
         renderView();
         showToast('🤖 Gemini APIキーを保存し、接続を確認しました！', 'success');
       } catch (err) {
-        showMsg(`通信エラー：${err?.message || err}`, false);
+        showMsg(formatGeminiClientError(err, false), false);
       } finally {
         btn.disabled = false;
         btn.textContent = '💾 保存して有効化する';

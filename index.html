@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v18 -->
+<!-- ChoirLog Web Application v20.3 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -70,18 +70,7 @@
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .modal-max-h {
       max-height: calc(100vh - 2rem);
-      max-height: calc(100dvh - 2rem);
-    }
-    .pb-safe-nav {
-      padding-bottom: calc(0.375rem + env(safe-area-inset-bottom, 0px));
-    }
-    .pb-safe-main {
-      padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
-    }
-    @media (min-width: 1024px) {
-      .pb-safe-main {
-        padding-bottom: 2.5rem;
-      }
+      max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1.5rem);
     }
     /* スマホでの可読性底上げ（極小文字の解消） */
     #main-root .text-\[9px\], #modal-overlay .text-\[9px\] { font-size: 0.65rem; line-height: 0.95rem; }
@@ -137,17 +126,88 @@
     .animate-fade { animation: fadeIn 0.16s ease-out forwards; }
     @keyframes pulseRec { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
     .animate-rec { animation: pulseRec 1s ease-in-out infinite; }
+
+    /* iOS PWA Safe Area（Tailwind Play CDNの後注入スタイルに上書きされないよう詳細度を高めて末尾に配置） */
+    html {
+      scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 5rem);
+    }
+    #app-shell #app-header {
+      height: auto;
+      min-height: calc(env(safe-area-inset-top, 0px) + 56px);
+      box-sizing: border-box;
+      padding-top: calc(constant(safe-area-inset-top, 0px) + 12px);
+      padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+      padding-bottom: 10px;
+    }
+    #app-shell #main-root {
+      box-sizing: border-box;
+      padding-top: 1rem;
+      padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+    }
+    @media (min-width: 768px) {
+      #app-shell #main-root {
+        padding-top: 1.25rem;
+      }
+    }
+    @media (min-width: 1024px) {
+      #app-shell #app-header {
+        padding-bottom: 12px;
+      }
+      #app-shell #desktop-sidebar {
+        padding-top: env(safe-area-inset-top, 0px);
+        box-sizing: border-box;
+      }
+      #app-shell #main-root {
+        padding-bottom: 2.5rem;
+      }
+    }
+    #auth-gate.p-safe-gate {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 16px);
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+      box-sizing: border-box;
+    }
+    #drawer-overlay .pt-safe-drawer {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 16px);
+    }
+    #drawer-overlay .pb-safe-drawer {
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+    }
+    #modal-overlay.p-safe-modal {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
+      padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+      box-sizing: border-box;
+    }
+    #notif-panel.pt-safe-panel {
+      padding-top: calc(env(safe-area-inset-top, 0px) + 4.5rem);
+    }
+    #toast-wrap.top-safe-toast {
+      top: calc(env(safe-area-inset-top, 0px) + 4.5rem);
+    }
+    #boot-error-banner.top-safe-banner {
+      top: calc(env(safe-area-inset-top, 0px) + 12px);
+    }
+    #app-shell nav .pb-safe-nav {
+      padding-bottom: calc(0.375rem + env(safe-area-inset-bottom, 0px));
+    }
   </style>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <meta name="theme-color" content="#4f46e5">
-  <script>if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });</script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js?v=20.3', { updateViaCache: 'none' })
+          .then(function (reg) { reg.update().catch(function () {}); })
+          .catch(function () {});
+      });
+    }
+  </script>
 </head>
 <body class="text-slate-800 antialiased">
 
   <!-- ==================== 認証ゲート ==================== -->
-  <div id="auth-gate" class="fixed inset-0 z-50 bg-gradient-to-br from-navy-950 via-navy-900 to-indigo-950 flex items-center justify-center p-4 overflow-y-auto hidden">
+  <div id="auth-gate" class="fixed inset-0 z-50 bg-gradient-to-br from-navy-950 via-navy-900 to-indigo-950 flex items-center justify-center p-4 p-safe-gate overflow-y-auto hidden">
     <div class="w-full max-w-sm bg-white rounded-3xl shadow-2xl p-6 space-y-4 animate-fade my-auto">
       <div class="text-center space-y-1">
         <button type="button" id="secret-cfg-trigger" class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center text-2xl shadow-lg active:scale-95 transition">🎼</button>
@@ -303,8 +363,8 @@
 
     <!-- メインカラム（ヘッダー ＋ 画面別レスポンシブコンテンツ ＋ モバイル下部ナビ） -->
     <div class="flex-1 min-w-0 flex flex-col min-h-screen">
-      <header class="sticky top-0 z-30 bg-navy-900 lg:bg-white/95 lg:backdrop-blur lg:text-slate-900 lg:border-b lg:border-slate-200 text-white shadow-md lg:shadow-sm">
-        <div class="max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3.5 sm:px-5 lg:px-8 py-2.5 lg:py-3 flex items-center justify-between gap-2">
+      <header id="app-header" class="sticky top-0 z-30 bg-navy-900 lg:bg-white/95 lg:backdrop-blur lg:text-slate-900 lg:border-b lg:border-slate-200 text-white shadow-md lg:shadow-sm">
+        <div class="max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3.5 sm:px-5 lg:px-8 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2.5 min-w-0">
             <button type="button" id="menu-open-btn" aria-label="メニュー"
               class="lg:hidden w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-base font-extrabold shrink-0">☰</button>
@@ -343,7 +403,7 @@
   <!-- 左スライドメニュー（ドロワー：スマホ・タブレット縦画面専用） -->
   <div id="drawer-overlay" class="lg:hidden fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm hidden">
     <aside class="w-[82%] max-w-xs h-full bg-white shadow-2xl flex flex-col animate-fade">
-      <div class="p-4 bg-gradient-to-br from-navy-900 to-indigo-950 text-white space-y-1.5">
+      <div class="p-4 pt-safe-drawer bg-gradient-to-br from-navy-900 to-indigo-950 text-white space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="text-sm font-extrabold">🎼 ChoirLog メニュー</span>
           <button type="button" id="drawer-close-btn" class="w-8 h-8 rounded-full bg-white/15 font-bold">×</button>
@@ -351,7 +411,7 @@
         <p id="drawer-user-info" class="text-[11px] font-bold text-indigo-200 truncate"></p>
       </div>
       <div id="drawer-body" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
-      <div class="p-3 border-t border-slate-100 bg-slate-50 grid grid-cols-2 gap-2">
+      <div class="p-3 pb-safe-drawer border-t border-slate-100 bg-slate-50 grid grid-cols-2 gap-2">
         <button type="button" id="drawer-profile-btn" class="py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700">👤 氏名・役職設定</button>
         <button type="button" id="drawer-logout-btn" class="py-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-extrabold text-rose-700">🚪 ログアウト</button>
       </div>
@@ -359,17 +419,17 @@
   </div>
 
   <!-- 汎用モーダル -->
-  <div id="modal-overlay" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-3 sm:p-5 overflow-y-auto">
+  <div id="modal-overlay" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-3 sm:p-5 p-safe-modal overflow-y-auto">
     <div id="modal-box" class="w-full max-w-md md:max-w-xl lg:max-w-2xl bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain my-auto animate-fade">
       <div id="modal-body"></div>
     </div>
   </div>
 
   <!-- トースト通知（モーダルや認証画面より常に手前に出るよう z-[60] に設定・PCではメイン領域中央に表示） -->
-  <div id="toast-wrap" class="fixed top-16 left-1/2 lg:left-[calc(50%+8rem)] xl:left-[calc(50%+9rem)] -translate-x-1/2 z-[60] w-[92%] max-w-sm md:max-w-md pointer-events-none flex flex-col gap-2"></div>
+  <div id="toast-wrap" class="fixed top-safe-toast left-1/2 lg:left-[calc(50%+8rem)] xl:left-[calc(50%+9rem)] -translate-x-1/2 z-[60] w-[92%] max-w-sm md:max-w-md pointer-events-none flex flex-col gap-2"></div>
 
   <!-- 最前面エラー診断バナー（ログイン画面が開いた後でもJSエラーが隠れず確認できる） -->
-  <div id="boot-error-banner" class="fixed top-3 left-1/2 -translate-x-1/2 z-[70] w-[94%] max-w-md hidden">
+  <div id="boot-error-banner" class="fixed top-safe-banner left-1/2 -translate-x-1/2 z-[70] w-[94%] max-w-md hidden">
     <div class="p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 shadow-xl space-y-2">
       <div class="flex items-center justify-between gap-2">
         <p class="text-xs font-extrabold text-rose-900">⚠️ プログラムの読み込み・構文エラー</p>
@@ -424,18 +484,18 @@
   </script>
 
   <!-- ==================== JavaScript モジュール群 ==================== -->
-  <script src="js/core.js?v=20.1"></script>
-  <script src="js/memo_tags.js?v=19.12"></script>
+  <script src="js/core.js?v=20.2"></script>
+  <script src="js/memo_tags.js?v=20.2"></script>
   <script src="js/absence_advisor.js?v=19.10"></script>
   <script src="js/events.js?v=19.10"></script>
-  <script src="js/songs_events.js?v=20.1"></script>
+  <script src="js/songs_events.js?v=20.2"></script>
   <script src="js/song_database.js?v=19.10"></script>
   <script src="js/record_diary.js?v=19.10"></script>
   <script src="js/today_plans.js?v=19.10"></script>
   <script src="js/exercise_part.js?v=19.12"></script>
-  <script src="js/library.js?v=19.10"></script>
-  <script src="js/tasks.js?v=20.1"></script>
-<script src="js/notify.js?v=19.14"></script>
-  <script src="js/app.js?v=20.1"></script>
+  <script src="js/library.js?v=20.2"></script>
+  <script src="js/tasks.js?v=20.2"></script>
+  <script src="js/notify.js?v=20.2"></script>
+  <script src="js/app.js?v=20.2"></script>
 </body>
 </html>

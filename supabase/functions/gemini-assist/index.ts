@@ -7,6 +7,34 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const GEMINI_CONFIG = {
+  primaryModel: Deno.env.get("GEMINI_MODEL_PRIMARY") || "gemini-3.8-flash",
+  fallbackModel: Deno.env.get("GEMINI_MODEL_FALLBACK") || "gemini-flash-latest",
+  maxFallbackRetries: 1,
+};
+
+function formatGeminiUserError(status: number, rawMessage = ""): string {
+  if (rawMessage) console.error("[gemini-assist] upstream error:", status, rawMessage);
+  if (status === 429) {
+    return "AIの利用が集中しています。少し時間を置いてからお試しください（手動での入力・保存はそのまま行えます）。";
+  }
+  if (status === 401 || status === 403) {
+    return "AIの認証設定に問題があります。顧問の先生にGemini APIキー設定をご確認ください（手動での入力・保存はそのまま行えます）。";
+  }
+  if (status === 400) {
+    return "入力内容をAIで処理できませんでした。内容を見直すか、そのまま手動で入力・保存してください。";
+  }
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return "AIサービスが一時的に混雑・停止しています。そのまま手動で入力・保存できます。";
+  }
+  return "AI機能を一時的に利用できませんでした。そのまま手動で入力・保存できます。";
+}
+
+function shouldTryFallback(status: number): boolean {
+  // 認証・権限・不正リクエスト(400/401/403)では無駄にリトライしない
+  return status !== 400 && status !== 401 && status !== 403;
+}
+
 const VALID_CATEGORIES = [
   "breath",
   "core",
@@ -77,21 +105,35 @@ async function fetchUrlMetadata(rawUrl: string): Promise<string> {
 }
 
 async function callGeminiModel(apiKey: string, model: string, prompt: string) {
-  const endpoint =
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.3,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, data };
+  try {
+    const endpoint =
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    console.error("[gemini-assist] network error:", model, err);
+    return { ok: false, status: 0, data: {} };
+  }
+}
+
+async function callGeminiWithFallback(apiKey: string, prompt: string) {
+  let res = await callGeminiModel(apiKey, GEMINI_CONFIG.primaryModel, prompt);
+  if (!res.ok && GEMINI_CONFIG.maxFallbackRetries >= 1 && GEMINI_CONFIG.fallbackModel &&
+      GEMINI_CONFIG.fallbackModel !== GEMINI_CONFIG.primaryModel && shouldTryFallback(res.status)) {
+    res = await callGeminiModel(apiKey, GEMINI_CONFIG.fallbackModel, prompt);
+  }
+  return res;
 }
 
 /** 未件のつぶやきを曲ごとにまとめてAIに渡し、目標文(goal_text)と課題グループ(milestone_group)を保存する（バッチ） */
@@ -142,8 +184,7 @@ async function classifyGoalsBatch(admin: any, apiKey: string) {
 【メモ】
 ${lines}`;
 
-    let res = await callGeminiModel(apiKey, "gemini-3.8-flash", prompt);
-    if (!res.ok) res = await callGeminiModel(apiKey, "gemini-flash-latest", prompt);
+    const res = await callGeminiWithFallback(apiKey, prompt);
     calls++;
     if (!res.ok) continue; // 失敗時は未解析のまま次回再試行
 
@@ -177,28 +218,42 @@ const TASK_TAGS = ["発声", "音程", "リズム", "言葉", "表現", "その�
 const LOCK_KEY = "consolidate_tasks";
 const LOCK_TTL_MS = 3 * 60 * 1000;
 
-/** Structured Outputs で Gemini を呼ぶ（モデルのフォールバック付き） */
+/** Structured Outputs で Gemini を呼ぶ（モデルのフォールバック付き・最大1回） */
 async function callGeminiStructured(apiKey: string, prompt: string, schema: unknown, temperature: number, system?: string) {
-  let lastErr = "";
-  for (const model of ["gemini-3.8-flash", "gemini-flash-latest"]) {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema },
-        }),
-      },
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { lastErr = `Gemini API呼び出しエラー: ${data?.error?.message || res.status}`; continue; }
+  const models = [GEMINI_CONFIG.primaryModel];
+  if (GEMINI_CONFIG.maxFallbackRetries >= 1 && GEMINI_CONFIG.fallbackModel && GEMINI_CONFIG.fallbackModel !== GEMINI_CONFIG.primaryModel) {
+    models.push(GEMINI_CONFIG.fallbackModel);
+  }
+  let lastErr = formatGeminiUserError(0);
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
     try {
-      return { ok: true, json: JSON.parse(String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "")) };
-    } catch (_) {
-      lastErr = "AI応答のJSON解析に失敗しました";
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema },
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        lastErr = formatGeminiUserError(res.status, String(data?.error?.message || ""));
+        if (!shouldTryFallback(res.status)) break;
+        continue;
+      }
+      try {
+        return { ok: true, json: JSON.parse(String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "")) };
+      } catch (_) {
+        lastErr = "AIの応答形式を読み取れませんでした。時間を置いてお試しください。";
+      }
+    } catch (err) {
+      console.error("[gemini-assist] structured network error:", model, err);
+      lastErr = formatGeminiUserError(0);
     }
   }
   return { ok: false, json: null, error: lastErr };
@@ -432,10 +487,9 @@ Deno.serve(async (req: Request) => {
 
 【入力】
 ${text}`;
-      let mRes = await callGeminiModel(apiKey, "gemini-3.8-flash", memoPrompt);
-      if (!mRes.ok) mRes = await callGeminiModel(apiKey, "gemini-flash-latest", memoPrompt);
+      const mRes = await callGeminiWithFallback(apiKey, memoPrompt);
       if (!mRes.ok) {
-        return jsonResp({ ok: false, error: `Gemini API呼び出しエラー: ${mRes.data?.error?.message || mRes.status}` });
+        return jsonResp({ ok: false, error: formatGeminiUserError(mRes.status, String(mRes.data?.error?.message || "")) });
       }
       const mText = String(mRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]")
         .replace(/```(?:json)?/gi, "").trim();
@@ -512,21 +566,12 @@ ${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure
     }
 
     if (body?.mode === "ping") {
-      const pingRes = await callGeminiModel(
+      const pingRes = await callGeminiWithFallback(
         apiKey,
-        "gemini-3.8-flash",
         '{"ping":"ok"} とだけJSONで返してください。',
       );
       if (!pingRes.ok) {
-        const fallback = await callGeminiModel(
-          apiKey,
-          "gemini-flash-latest",
-          '{"ping":"ok"} とだけJSONで返してください。',
-        );
-        if (!fallback.ok) {
-          const msg = pingRes.data?.error?.message || fallback.data?.error?.message || `HTTP ${pingRes.status}`;
-          return jsonResp({ ok: false, error: `Gemini API接続エラー: ${msg}` });
-        }
+        return jsonResp({ ok: false, error: formatGeminiUserError(pingRes.status, String(pingRes.data?.error?.message || "")) });
       }
       return jsonResp({ ok: true, message: "Gemini APIへの接続を確認しました" });
     }
@@ -586,13 +631,9 @@ ${paletteTags.join(" / ")}
   "point": "狙い・意識するポイント"
 }`;
 
-    let gemRes = await callGeminiModel(apiKey, "gemini-3.8-flash", prompt);
+    const gemRes = await callGeminiWithFallback(apiKey, prompt);
     if (!gemRes.ok) {
-      gemRes = await callGeminiModel(apiKey, "gemini-flash-latest", prompt);
-    }
-    if (!gemRes.ok) {
-      const errMsg = gemRes.data?.error?.message || `HTTP ${gemRes.status}`;
-      return jsonResp({ ok: false, error: `Gemini API呼び出しエラー: ${errMsg}` });
+      return jsonResp({ ok: false, error: formatGeminiUserError(gemRes.status, String(gemRes.data?.error?.message || "")) });
     }
 
     const rawText =
@@ -631,9 +672,10 @@ ${paletteTags.join(" / ")}
       },
     });
   } catch (err) {
+    console.error("[gemini-assist] unexpected error:", err);
     return jsonResp({
       ok: false,
-      error: `サーバー処理エラー: ${err instanceof Error ? err.message : String(err)}`,
+      error: "AI機能を一時的に利用できませんでした。そのまま手動で入力・保存できます。",
     });
   }
 });

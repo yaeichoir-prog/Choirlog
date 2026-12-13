@@ -13,31 +13,57 @@ Deno.serve(async (req) => {
     const { data: n } = await admin.from("notifications").select("*").eq("id", id).maybeSingle();
     if (!n) return new Response("no notification", { status: 200 });
 
-    // 宛先ユーザー解決
-    let userIds: string[] = [];
+    // 宛先ユーザー解決（ロールも保持して未読バッジ件数を算出）
+    let targets: { id: string; role: string }[] = [];
     if (n.target_user_id) {
-      userIds = [n.target_user_id];
+      const { data: p } = await admin.from("profiles").select("id, role").eq("id", n.target_user_id).maybeSingle();
+      if (p) targets = [{ id: p.id, role: p.role || "" }];
     } else {
-      let q = admin.from("profiles").select("id").eq("is_approved", true);
+      let q = admin.from("profiles").select("id, role").eq("is_approved", true);
       if (n.target_role && n.target_role !== "all") q = q.eq("role", n.target_role);
       const { data: ps } = await q;
-      userIds = (ps || []).map((p: { id: string }) => p.id);
+      targets = (ps || []).map((p: { id: string; role: string }) => ({ id: p.id, role: p.role || "" }));
     }
     const read: string[] = Array.isArray(n.read_by) ? n.read_by : [];
-    userIds = userIds.filter((u) => !read.includes(u));
-    if (!userIds.length) return new Response("no targets", { status: 200 });
+    targets = targets.filter((t) => !read.includes(t.id));
+    if (!targets.length) return new Response("no targets", { status: 200 });
 
+    const userIds = targets.map((t) => t.id);
+    const roleByUser = new Map(targets.map((t) => [t.id, t.role]));
     const { data: subs } = await admin.from("push_subscriptions").select("*").in("user_id", userIds);
     if (!subs?.length) return new Response("no subs", { status: 200 });
+
+    // 各ユーザーの未読件数を算出（PWAアプリアイコンバッジ用）
+    const { data: recentNotifs } = await admin
+      .from("notifications")
+      .select("target_user_id, target_role, read_by")
+      .order("created_at", { ascending: false })
+      .limit(60);
+    const unreadCountFor = (uid: string) => {
+      const role = roleByUser.get(uid) || "";
+      let c = 0;
+      for (const item of recentNotifs || []) {
+        const visible = item.target_user_id ? item.target_user_id === uid : (item.target_role === "all" || item.target_role === role);
+        if (!visible) continue;
+        const rb: string[] = Array.isArray(item.read_by) ? item.read_by : [];
+        if (!rb.includes(uid)) c++;
+      }
+      return Math.max(1, c);
+    };
 
     webpush.setVapidDetails(
       Deno.env.get("VAPID_SUBJECT") || "mailto:admin@example.com",
       Deno.env.get("VAPID_PUBLIC_KEY") || "",
       Deno.env.get("VAPID_PRIVATE_KEY") || "",
     );
-    const payload = JSON.stringify({ title: n.title || "ChoirLog", body: n.body || "", page: n.target_page || "" });
     let sent = 0;
-    await Promise.all(subs.map(async (s: { endpoint: string; p256dh: string; auth: string }) => {
+    await Promise.all(subs.map(async (s: { user_id: string; endpoint: string; p256dh: string; auth: string }) => {
+      const payload = JSON.stringify({
+        title: n.title || "ChoirLog",
+        body: n.body || "",
+        page: n.target_page || "",
+        badge: unreadCountFor(s.user_id),
+      });
       try {
         await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
         sent++;

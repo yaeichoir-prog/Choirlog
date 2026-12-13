@@ -655,7 +655,11 @@ function renderSongsView() {
                 const hasDue = Boolean(ms.due);
                 const cd = hasDue ? countdownBadge(daysUntil(ms.due)) : null;
                 const linked = Array.isArray(ms.linkedIssues) ? ms.linkedIssues : [];
-                const msTasks = songTasks.filter(t => t.milestone_id === ms.id);
+                const msTasks = songTasks
+                  .filter(t => t.milestone_id === ms.id)
+                  .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999));
+                const msTaskDone = msTasks.filter(t => t.status === 'done').length;
+                const canToggleTask = !isArchivedSong && canEditPartPlan();
                 const readableHistoryMode = isArchivedSong;
                 return `
                   <div class="p-3 rounded-2xl border ${ms.done ? (readableHistoryMode ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : (readableHistoryMode ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200')} space-y-1.5">
@@ -671,6 +675,7 @@ function renderSongsView() {
                               : (readableHistoryMode
                                   ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-extrabold">当時未完</span>'
                                   : (cd ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''))}
+                            ${msTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">課題 ${msTaskDone}/${msTasks.length} 完了</span>` : ''}
                           </div>
                           <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${(ms.done && !readableHistoryMode) ? 'line-through text-slate-500' : ''}">${esc(ms.label)}</p>
                           ${ms.description ? `<p class="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(ms.description)}</p>` : ''}
@@ -684,24 +689,69 @@ function renderSongsView() {
                       ` : ''}
                     </div>
                     ${(msTasks.length || linked.length) ? `
-                      <div class="pl-7 space-y-1">
-                        ${msTasks.map(t => `
-                          <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words ${t.status === 'done' ? 'line-through opacity-65' : ''}">
-                            ${t.measure ? `<span class="font-extrabold text-amber-900">${esc(t.measure)}小節</span> ` : ''}${esc(t.title)}
-                          </p>
-                        `).join('')}
-                        ${linked.map(li => `
-                          <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words">
-                            <span class="font-extrabold text-indigo-800">${esc(li.badge || '全体')}</span> ${esc(li.summary)}
-                          </p>
-                        `).join('')}
-                      </div>
+                      <details class="pl-7" ${(!ms.done && msTasks.length + linked.length <= 4) ? 'open' : ''}>
+                        <summary class="text-[10px] font-extrabold text-emerald-900 cursor-pointer select-none py-0.5">
+                          紐づく課題（${msTasks.length ? `${msTaskDone}/${msTasks.length} 完了` : `${linked.length}件`}）
+                        </summary>
+                        <div class="mt-1 space-y-1">
+                          ${msTasks.map(t => {
+                            const tDone = t.status === 'done';
+                            return `
+                              <div class="flex items-start gap-1.5 bg-white/90 px-2 py-1.5 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
+                                <button type="button" data-song-toggle-task="${esc(t.id)}" ${canToggleTask ? '' : 'disabled'}
+                                  class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+                                <div class="min-w-0 flex-1">
+                                  <div class="flex items-center gap-1 flex-wrap">
+                                    ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+                                    ${(t.tags || []).map(tag => `<span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
+                                  </div>
+                                  <p class="text-[11px] font-bold text-slate-800 mt-0.5 break-words ${tDone ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
+                                </div>
+                              </div>
+                            `;
+                          }).join('')}
+                          ${linked.map(li => `
+                            <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words">
+                              <span class="font-extrabold text-indigo-800">${esc(li.badge || '全体')}</span> ${esc(li.summary)}
+                            </p>
+                          `).join('')}
+                        </div>
+                      </details>
                     ` : ''}
                   </div>
                 `;
               }).join('')}
             </div>
           ` : '<p class="text-center text-xs text-slate-400 py-3">登録された目標マイルストーンはありません</p>'}
+          ${(() => {
+            const unMsTasks = songTasks.filter(t => !t.milestone_id).sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999));
+            if (!unMsTasks.length) return '';
+            const unDone = unMsTasks.filter(t => t.status === 'done').length;
+            const canToggleTask = !isArchivedSong && canEditPartPlan();
+            return `
+              <details class="mt-2 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                <summary class="text-[11px] font-extrabold text-slate-700 cursor-pointer select-none">📌 その他の課題（未割当・${unDone}/${unMsTasks.length} 完了）</summary>
+                <div class="mt-2 space-y-1.5">
+                  ${unMsTasks.map(t => {
+                    const tDone = t.status === 'done';
+                    return `
+                      <div class="flex items-start gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 ${tDone ? 'opacity-70' : ''}">
+                        <button type="button" data-song-toggle-task="${esc(t.id)}" ${canToggleTask ? '' : 'disabled'}
+                          class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-center gap-1 flex-wrap">
+                            ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+                            ${(t.tags || []).map(tag => `<span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
+                          </div>
+                          <p class="text-[11px] font-bold text-slate-800 mt-0.5 break-words ${tDone ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </details>
+            `;
+          })()}
         </section>
         ` : ''}
 

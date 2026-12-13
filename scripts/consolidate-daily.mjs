@@ -4,6 +4,10 @@
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODELS = [
+  process.env.GEMINI_MODEL_PRIMARY || 'gemini-3.8-flash',
+  process.env.GEMINI_MODEL_FALLBACK || 'gemini-flash-latest',
+].filter((m, i, arr) => m && arr.indexOf(m) === i);
 if (!SUPABASE_URL || !SERVICE_KEY || !GEMINI_KEY) {
   console.error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / GEMINI_API_KEY が未設定です');
   process.exit(1);
@@ -80,7 +84,7 @@ const SCHEMA = {
 };
 
 async function callGemini(prompt) {
-  for (const model of ['gemini-3.8-flash', 'gemini-flash-latest']) {
+  for (const model of GEMINI_MODELS) {
     try {
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`,

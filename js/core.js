@@ -416,18 +416,86 @@ function mapEventAppToRow(ev, nowIso) {
   };
 }
 
-async function uploadEventScheduleFile(eventId, file) {
+function extractGoogleDriveFileId(url) {
+  const u = String(url || '').trim();
+  if (!u) return '';
+  const m = u.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/)
+    || u.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?[^#]*\bid=([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : '';
+}
+
+function getScheduleImagePreviewUrl(file, width = 1200) {
+  if (!file) return '';
+  const id = String(file.driveFileId || '').trim() || extractGoogleDriveFileId(file.url);
+  if (id) return `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${width}`;
+  return String(file.thumbnailUrl || file.url || '').trim();
+}
+
+async function uploadEventScheduleFile(eventId, file, eventName = '') {
   if (!sb) throw new Error('データベース未接続です');
   if (!file) throw new Error('ファイルが選択されていません');
   const maxBytes = 10 * 1024 * 1024;
   if (file.size > maxBytes) throw new Error('ファイルサイズは10MB以下にしてください');
   const origName = String(file.name || 'schedule').trim();
+  const mime = String(file.type || '');
+
+  // Googleドライブ（GAS）が設定済みの場合は録音と同じ個人ドライブの「本番予定表」フォルダへ保存
+  const gasUrl = String(db.driveGasUrl || '').trim();
+  if (gasUrl && !gasUrl.includes('placeholder')) {
+    const base64Data = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+      r.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
+      r.readAsDataURL(file);
+    });
+    const cleanEv = String(eventName || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30);
+    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const uploadName = cleanEv ? `${stamp}_${cleanEv}_${origName}` : `${stamp}_${origName}`;
+    const res = await fetch(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'uploadMedia',
+        category: 'schedule',
+        eventId: String(eventId || ''),
+        eventName: String(eventName || ''),
+        fileName: uploadName,
+        mimeType: mime || 'application/octet-stream',
+        base64Data
+      })
+    });
+    if (!res.ok) throw new Error(`Googleドライブ送信失敗 (HTTP ${res.status})`);
+    const text = await res.text();
+    let json = {};
+    try { json = JSON.parse(text || '{}'); } catch (_) {
+      throw new Error('GASからの応答を解析できませんでした（デプロイ設定を確認してください）');
+    }
+    if (!json.fileUrl) {
+      throw new Error(`Googleドライブ保存失敗: ${json.error || 'URL未取得'}`);
+    }
+    const driveFileId = String(json.fileId || '').trim() || extractGoogleDriveFileId(json.fileUrl);
+    const thumbnailUrl = String(json.thumbnailUrl || '').trim()
+      || (driveFileId && mime.startsWith('image/') ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w1600` : '');
+    return {
+      id: genId('sf'),
+      name: origName,
+      url: String(json.fileUrl),
+      driveFileId,
+      thumbnailUrl,
+      storage: 'gdrive',
+      mime,
+      uploadedBy: profile?.nickname || '部員',
+      uploadedAt: new Date().toISOString()
+    };
+  }
+
+  // GAS未設定時のフォールバック：Supabase Storage (event-schedules)
   const extMatch = origName.match(/\.([a-zA-Z0-9]{1,8})$/);
-  const ext = extMatch ? extMatch[1].toLowerCase() : (file.type === 'application/pdf' ? 'pdf' : 'jpg');
+  const ext = extMatch ? extMatch[1].toLowerCase() : (mime === 'application/pdf' ? 'pdf' : 'jpg');
   const safeFolder = String(eventId || 'draft').replace(/[^a-zA-Z0-9_-]/g, '_');
   const filePath = `${safeFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { error } = await sb.storage.from('event-schedules').upload(filePath, file, {
-    contentType: file.type || undefined,
+    contentType: mime || undefined,
     upsert: false
   });
   if (error) throw new Error(`アップロード失敗: ${error.message}`);
@@ -437,7 +505,8 @@ async function uploadEventScheduleFile(eventId, file) {
     name: origName,
     url: pub?.publicUrl || '',
     path: filePath,
-    mime: String(file.type || ''),
+    storage: 'supabase',
+    mime,
     uploadedBy: profile?.nickname || '部員',
     uploadedAt: new Date().toISOString()
   };

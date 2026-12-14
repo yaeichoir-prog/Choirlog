@@ -138,4 +138,5 @@
 - 反映済(2026-12-14 v20.8): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ v20.7適用済確認・`docs/migration_nightly_review_v20_8.sql` 適用＆検証（`milestone_drafts`作成・Realtime追加・`choirlog-classify-goals`停止）、`gemini-assist` 再デプロイ完了（`send-push` v4 反映済、`origin/main` 同期済）。
 - 次: GitHub Actions `ChoirLog Nightly AI Review & Consolidate` を手動実行（`force_all: true`）し、「たましいのスケジュール」の夜間提案表示と1タップ採用を実機確認。
 - 完了(2026-12-14 v20.9): 夜間バッチ手動実行・提案モーダル表示確認完了。曲詳細画面（`js/songs_events.js`）の曲セレクターを折りたたみ対応（モバイル/タブレット初期折りたたみ＋曲選択で自動収納、PC含め開閉切替可、`index.html` `?v=20.9`）。
-- 次: 実機で曲セレクター折りたたみ動作の確認、および生徒アカウント実機でのパート選択・Web Push・合言葉本番変更。
+- 完了(2026-12-14 v20.10): 公開URLで曲セレクター折りたたみ動作確認済。本番予定表（画像・PDF）のアップロード先を録音と同じGoogleドライブGAS経由へ移行（`docs/drive_upload_gas.gs`新規作成・`js/core.js`/`js/events.js`/`js/app.js`/`index.html`、Driveサムネ表示＆未設定時Supabaseフォールバック対応）。GAS反映済。
+- 次: 予定表アップロードのGoogleドライブ保存確認、生徒アカウント実機でのパート選択・Web Push・合言葉本番変更、および【将来タスク】楽曲DBフォルダの学校→個人アカウント統一（移動後にGASで新URL一括抽出→楽曲DB一括差し替え）。

@@ -668,6 +668,7 @@ function ensurePlanDraft() {
       practice_end: pEnd,
       goal: dp.goal || '',
       source_note: dp.source_note || '',
+      selectedMilestoneId: '',
       timetable: rawTt
     };
   }
@@ -714,6 +715,26 @@ function renderCreatePlanView() {
   const activeSongIdSet = new Set(activeSongs.map(s => s.id));
   const totalDur = formatDur(draft.practice_start, draft.practice_end);
   const isOverallTimeInvalid = timeToMin(draft.practice_end) <= timeToMin(draft.practice_start);
+
+  // 現役曲の未完了マイルストーン＆紐づく未達成課題（db.milestones / db.tasks）
+  const activeMilestones = (db.milestones || [])
+    .filter(ms => ms.status === 'active' && activeSongIdSet.has(ms.song_id))
+    .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
+  const openTasks = (db.tasks || []).filter(t => t.status === 'open');
+  const openTasksByMs = new Map();
+  openTasks.forEach(t => {
+    if (!t.milestone_id) return;
+    if (!openTasksByMs.has(t.milestone_id)) openTasksByMs.set(t.milestone_id, []);
+    openTasksByMs.get(t.milestone_id).push(t);
+  });
+  const selectedMs = activeMilestones.find(ms => ms.id === draft.selectedMilestoneId) || null;
+  const selectedMsSong = selectedMs ? (db.songs || []).find(s => s.id === selectedMs.song_id) : null;
+  const selectedMsTasks = selectedMs
+    ? (openTasksByMs.get(selectedMs.id) || []).slice().sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999))
+    : [];
+  const selectedSongUnlinkedTasks = selectedMs
+    ? openTasks.filter(t => t.song_id === selectedMs.song_id && !t.milestone_id).sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999))
+    : [];
 
   // 個人メモ（scope === 'personal'）は全体練習ゴールへの引用候補から除外
   const activeIssues = (db.memos || [])
@@ -812,18 +833,96 @@ function renderCreatePlanView() {
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
             </div>
 
-            <!-- みんなの課題からワンタップ引用 -->
+            <!-- マイルストーンから今日の目標を設定 ＋ 未達成課題を小見出しとして練習に組み込む -->
+            ${!isDraftOffMode ? `
+              <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-[11px] font-extrabold text-emerald-950">🚩 マイルストーンから今日の目標を設定</p>
+                  <span class="text-[10px] font-bold text-emerald-700">${activeMilestones.length}件</span>
+                </div>
+                ${activeMilestones.length ? `
+                  <div class="flex flex-wrap gap-1.5">
+                    ${activeMilestones.map(ms => {
+                      const st = (db.songs || []).find(s => s.id === ms.song_id)?.title || '';
+                      const isSel = selectedMs?.id === ms.id;
+                      const msOpenCount = (openTasksByMs.get(ms.id) || []).length;
+                      return `
+                        <button type="button" data-cp-ms-id="${esc(ms.id)}"
+                          class="cp-ms-btn px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold text-left transition max-w-full flex items-center gap-1.5 ${isSel ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white hover:bg-emerald-100 border-emerald-200 text-slate-800'}">
+                          <span class="truncate">${esc(st ? `${st}：` : '')}${esc(ms.title)}</span>
+                          ${ms.due_date ? `<span class="shrink-0 opacity-80">(${esc(ms.due_date.slice(5))})</span>` : ''}
+                          ${msOpenCount ? `<span class="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] ${isSel ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'}">課題${msOpenCount}</span>` : ''}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : '<p class="text-[10px] text-slate-500">未完了のマイルストーンがありません（「🎼 曲」または「✅ 課題」で登録できます）</p>'}
+
+                ${selectedMs ? `
+                  <div class="p-2.5 rounded-xl bg-white border border-emerald-200 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <p class="text-[10px] font-extrabold text-slate-800">
+                        📌 「${esc(selectedMs.title)}」の未達成課題（小見出し）
+                      </p>
+                      <span class="text-[10px] font-bold text-indigo-700">${selectedMsTasks.length}件</span>
+                    </div>
+                    ${selectedMsTasks.length ? `
+                      <div class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                        ${selectedMsTasks.map(t => {
+                          const subLabel = `${t.measure ? `${t.measure} ` : ''}${t.title}`;
+                          return `
+                            <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                              <div class="min-w-0 flex-1">
+                                <p class="text-[11px] font-bold text-slate-800 break-words">
+                                  ${t.measure ? `<span class="inline-block px-1.5 py-0.5 mr-1 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">${esc(t.measure)}</span>` : ''}${esc(t.title)}
+                                </p>
+                              </div>
+                              <div class="flex items-center gap-1 shrink-0">
+                                <button type="button" data-cp-task-goal="${esc(subLabel)}" class="cp-task-goal-btn px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">＋ゴール</button>
+                                <button type="button" data-cp-task-slot="${esc(subLabel)}" data-cp-task-song="${esc(selectedMs.song_id || '')}" class="cp-task-slot-btn px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">＋コマ</button>
+                              </div>
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                    ` : '<p class="text-[10px] text-slate-500">このマイルストーンに紐づく未達成の課題はありません</p>'}
+
+                    ${selectedSongUnlinkedTasks.length ? `
+                      <details class="pt-1 border-t border-slate-100">
+                        <summary class="text-[10px] font-bold text-slate-500 cursor-pointer">同じ曲（${esc(selectedMsSong?.title || '')}）の未分類課題（${selectedSongUnlinkedTasks.length}件）</summary>
+                        <div class="mt-1.5 space-y-1 max-h-36 overflow-y-auto">
+                          ${selectedSongUnlinkedTasks.map(t => {
+                            const subLabel = `${t.measure ? `${t.measure} ` : ''}${t.title}`;
+                            return `
+                              <div class="p-1.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                                <span class="text-[10px] font-bold text-slate-700 break-words">${t.measure ? `[${esc(t.measure)}] ` : ''}${esc(t.title)}</span>
+                                <div class="flex items-center gap-1 shrink-0">
+                                  <button type="button" data-cp-task-goal="${esc(subLabel)}" class="cp-task-goal-btn px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">＋ゴール</button>
+                                  <button type="button" data-cp-task-slot="${esc(subLabel)}" data-cp-task-song="${esc(selectedMs.song_id || '')}" class="cp-task-slot-btn px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">＋コマ</button>
+                                </div>
+                              </div>
+                            `;
+                          }).join('')}
+                        </div>
+                      </details>
+                    ` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            <!-- 補助：未解決のつぶやき課題から直接引用 -->
             ${(!isDraftOffMode && activeIssues.length) ? `
-              <div class="p-2.5 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-1.5">
-                <p class="text-[10px] font-extrabold text-amber-950">💡 未解決のつぶやき課題をゴールへ引用（タップで追記）</p>
-                <div class="flex flex-wrap gap-1">
+              <details class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200">
+                <summary class="text-[10px] font-extrabold text-amber-950 cursor-pointer">💡 未解決のつぶやき課題から直接引用（補助・${activeIssues.length}件）</summary>
+                <div class="flex flex-wrap gap-1 mt-2">
                   ${activeIssues.map(m => {
                     const st = (db.songs || []).find(s => s.id === m.song_id)?.title || '';
                     const label = `${st ? `${st} ` : ''}${parseMeasureInfo(m.section).badge} ${String(m.summary || m.raw_text).slice(0, 22)}`;
                     return `<button type="button" data-cp-issue="${esc(`${st ? `${st} ` : ''}${parseMeasureInfo(m.section).badge}：${m.summary || m.raw_text}`)}" class="cp-issue-chip px-2 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-200 text-[10px] font-bold text-slate-800 text-left truncate max-w-full">＋ ${esc(label)}</button>`;
                   }).join('')}
                 </div>
-              </div>
+              </details>
             ` : ''}
           </section>
         </div>
@@ -1018,6 +1117,62 @@ function bindCreatePlanEvents() {
   document.getElementById('cp-source')?.addEventListener('input', syncPlanDraftFromDOM);
   document.querySelectorAll('.cp-slot-song').forEach(el => el.addEventListener('change', syncPlanDraftFromDOM));
   document.querySelectorAll('.cp-slot-detail').forEach(el => el.addEventListener('input', syncPlanDraftFromDOM));
+
+  document.querySelectorAll('.cp-ms-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const msId = b.dataset.cpMsId || '';
+    const ms = (db.milestones || []).find(x => x.id === msId);
+    if (!ms) return;
+    draft.selectedMilestoneId = msId;
+    const songTitle = (db.songs || []).find(s => s.id === ms.song_id)?.title || '';
+    const goalLine = `🚩 ${songTitle ? `【${songTitle}】` : ''}${ms.title}`;
+    if (!draft.goal.trim()) {
+      draft.goal = goalLine;
+    } else if (!draft.goal.includes(ms.title)) {
+      draft.goal = `${goalLine}\n${draft.goal}`;
+    }
+    if (!draft.source_note.trim() || draft.source_note.startsWith('🚩 ')) {
+      draft.source_note = `🚩 ${songTitle ? `${songTitle} ` : ''}「${ms.title}」${ms.due_date ? `（期日 ${ms.due_date}）` : ''}`;
+    }
+    renderView();
+    showToast(`🚩 マイルストーン「${ms.title}」を目標に設定しました`, 'info');
+  }));
+
+  document.querySelectorAll('.cp-task-goal-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const txt = b.dataset.cpTaskGoal || '';
+    if (!txt) return;
+    const item = `・${txt}`;
+    if (draft.goal.includes(txt)) {
+      showToast('すでにゴールに含まれています', 'info');
+      return;
+    }
+    draft.goal = draft.goal.trim() ? `${draft.goal.trimEnd()}\n${item}` : item;
+    renderView();
+  }));
+
+  document.querySelectorAll('.cp-task-slot-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const txt = b.dataset.cpTaskSlot || '';
+    const songId = b.dataset.cpTaskSong || '';
+    if (!txt || !Array.isArray(draft.timetable) || !draft.timetable.length) return;
+    const target =
+      draft.timetable.find(s => !['exercise', 'meeting'].includes(s.typeId) && s.songId === songId) ||
+      draft.timetable.find(s => !['exercise', 'meeting'].includes(s.typeId)) ||
+      draft.timetable[0];
+    if (!target) return;
+    if (songId && !target.songId && !['exercise', 'meeting'].includes(target.typeId)) {
+      target.songId = songId;
+    }
+    const item = `・${txt}`;
+    if (String(target.detail || '').includes(txt)) {
+      showToast('すでにタイムテーブルのコマに含まれています', 'info');
+      return;
+    }
+    target.detail = target.detail ? `${target.detail} ／ ${item}` : item;
+    renderView();
+    showToast('⏱️ タイムテーブルの練習内容に追加しました', 'success');
+  }));
 
   document.querySelectorAll('.cp-issue-chip').forEach(b => b.addEventListener('click', () => {
     const draft = syncPlanDraftFromDOM();

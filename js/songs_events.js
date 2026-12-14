@@ -1027,7 +1027,10 @@ function bindSongsEvents() {
   partBtns.forEach(b => b.addEventListener('click', async () => {
     if (!sb || !song || !currentUser) return;
     const picked = b.dataset.mySongPart;
-    const curMap = { ...(profile?.song_parts || {}) };
+    const baseParts = (profile?.song_parts && typeof profile.song_parts === 'object' && !Array.isArray(profile.song_parts))
+      ? profile.song_parts
+      : {};
+    const curMap = { ...baseParts };
     const isUnselecting = curMap[song.id] === picked;
     if (isUnselecting) {
       delete curMap[song.id];
@@ -1037,15 +1040,19 @@ function bindSongsEvents() {
 
     partBtns.forEach(el => { el.disabled = true; });
     try {
-      const { error } = await sb.from('profiles').update({
-        song_parts: curMap,
-        updated_at: new Date().toISOString()
-      }).eq('id', currentUser.id);
+      let { error } = await sb.rpc('update_my_song_parts', { p_song_parts: curMap });
+      if (error && /update_my_song_parts|schema cache|function/i.test(String(error.message || ''))) {
+        const res = await sb.from('profiles').update({
+          song_parts: curMap,
+          updated_at: new Date().toISOString()
+        }).eq('id', currentUser.id);
+        error = res.error;
+      }
       if (error) {
-        showToast(error.message, 'error');
+        showToast(`パート保存エラー：${error.message}`, 'error');
         return;
       }
-      profile.song_parts = curMap;
+      if (profile) profile.song_parts = curMap;
       const meInMembers = (db.members || []).find(m => m.id === currentUser.id);
       if (meInMembers) meInMembers.song_parts = curMap;
       renderView();

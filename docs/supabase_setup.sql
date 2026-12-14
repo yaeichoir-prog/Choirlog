@@ -1002,5 +1002,39 @@ grant select on public.app_meta to anon;
 grant execute on function public.is_approved_member() to authenticated;
 grant execute on function public.is_advisor() to authenticated;
 grant execute on function public.has_role(text[]) to authenticated;
+
+CREATE OR REPLACE FUNCTION public.update_my_song_parts(p_song_parts jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_next jsonb;
+BEGIN
+  IF v_uid IS NULL THEN
+    RAISE EXCEPTION 'ログインが必要です';
+  END IF;
+  IF p_song_parts IS NULL OR jsonb_typeof(p_song_parts) <> 'object' THEN
+    RAISE EXCEPTION '担当パートデータの形式が不正です';
+  END IF;
+
+  UPDATE public.profiles
+  SET song_parts = p_song_parts,
+      updated_at = now()
+  WHERE id = v_uid
+    AND is_approved = true
+  RETURNING song_parts INTO v_next;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION '承認済みのプロフィールが見つかりません';
+  END IF;
+
+  RETURN v_next;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.update_my_song_parts(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.update_my_song_parts(jsonb) TO authenticated;
 alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
 alter default privileges in schema public grant usage, select on sequences to authenticated;

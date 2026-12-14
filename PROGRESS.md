@@ -110,4 +110,5 @@
 - 次: 実機スマホ（iOS/Android PWA）でのSafe Area・バッジ・マイルストーン内課題操作・Geminiエラーフォールバックの動作確認。
 
 - 完了(2026-12-13 v20.3): iOS PWAステータスバー重なり修正（`#app-shell #app-header` 高詳細度CSS `padding-top: calc(env(safe-area-inset-top, 0px) + 12px)`・`height: auto`・`box-sizing: border-box`、`#main-root`/各オーバーレイ余白連動）および `sw.js` キャッシュ世代管理（`choirlog-cache-v20.3`・`no-cache` 再検証）を追加。
-- 次: GitHub (`origin/main`) へ commit & push して GitHub Pages を更新し、実機iPhone PWAを再起動してヘッダー余白を確認する。
+- 完了(2026-12-14 v20.4): 曲別パート選択エラー対策（`docs/migration_song_parts_rpc.sql` / `docs/supabase_setup.sql` に `update_my_song_parts` RPC追加、`js/songs_events.js` RPC化）、予定作成画面（`js/today_plans.js`）にマイルストーン目標設定＆紐づく未達課題の小見出し選択（ゴール／コマ反映）を実装。
+- 次: Supabase SQL Editor で `docs/migration_song_parts_rpc.sql` を実行し、`origin/main` へ commit & push して生徒端末でのパート選択・予定作成を確認する。

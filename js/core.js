@@ -78,6 +78,7 @@ const db = {
   songs: [],
   milestones: [],
   tasks: [],
+  adminTasks: [],
   milestonesLoaded: false,
   songAttrs: {},
   events: [],
@@ -380,7 +381,13 @@ function mapEventRowToApp(r) {
     venue: String(r.venue || ''),
     note: String(r.note || ''),
     stages: Array.isArray(r.stages) ? r.stages : [],
-    songIds: Array.isArray(r.song_ids) ? r.song_ids : []
+    songIds: Array.isArray(r.song_ids) ? r.song_ids : [],
+    result: String(r.result || ''),
+    conductor: String(r.conductor || ''),
+    accompanist: String(r.accompanist || ''),
+    recordingUrl: String(r.recording_url || ''),
+    reflection: String(r.reflection || ''),
+    manualSongs: Array.isArray(r.manual_songs) ? r.manual_songs : []
   };
 }
 
@@ -393,6 +400,12 @@ function mapEventAppToRow(ev, nowIso) {
     note: String(ev.note || ''),
     stages: Array.isArray(ev.stages) ? ev.stages : [],
     song_ids: Array.isArray(ev.songIds) ? ev.songIds : [],
+    result: String(ev.result || ''),
+    conductor: String(ev.conductor || ''),
+    accompanist: String(ev.accompanist || ''),
+    recording_url: String(ev.recordingUrl || ''),
+    reflection: String(ev.reflection || ''),
+    manual_songs: Array.isArray(ev.manualSongs) ? ev.manualSongs : [],
     updated_at: nowIso
   };
 }
@@ -610,7 +623,8 @@ async function loadAllData(options = {}) {
         memosRes,
         advRes,
         absRes,
-        profRes
+        profRes,
+        adminTasksRes
       ] = await Promise.all([
         sb.from('songs').select('*').order('target_date', { ascending: true }),
         sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(14),
@@ -618,10 +632,12 @@ async function loadAllData(options = {}) {
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(60),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         sb.from('absences').select('*').order('target_date', { ascending: false }).limit(80),
-        sb.from('profiles').select('id, nickname, part, cohort, role, member_status, song_parts, is_approved')
+        sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved'),
+        sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300)
       ]);
 
       if (Array.isArray(songsRes?.data)) db.songs = songsRes.data;
+      if (!adminTasksRes?.error && Array.isArray(adminTasksRes?.data)) db.adminTasks = adminTasksRes.data;
       await refreshMilestonesAndTasks();
       (plansRes?.data || []).forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
       (exRes?.data || []).forEach(e => { db.exercises[String(e.date).slice(0, 10)] = e; });
@@ -684,7 +700,8 @@ async function loadAllData(options = {}) {
       eventsTableRes,
       voiceLibTableRes,
       repHeadRes,
-      songAttrTableRes
+      songAttrTableRes,
+      adminTasksTableRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(35),
@@ -694,12 +711,13 @@ async function loadAllData(options = {}) {
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
       sb.from('absences').select('*').order('target_date', { ascending: false }).limit(120),
-      sb.from('profiles').select('id, nickname, part, cohort, role, member_status, song_parts, is_approved'),
+      sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved'),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }),
       sb.from('voice_library_items').select('*').order('updated_at', { ascending: false }),
       repHeadPromise,
-      sb.from('song_attributes').select('*')
+      sb.from('song_attributes').select('*'),
+      sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300)
     ]);
 
     const coreResults = [songsRes, plansRes, exRes, catRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
@@ -776,6 +794,12 @@ async function loadAllData(options = {}) {
     if (!eventsTableRes?.error && Array.isArray(eventsTableRes?.data)) {
       db.events = eventsTableRes.data.map(mapEventRowToApp);
       db.eventsInitialized = true;
+    }
+
+    if (!adminTasksTableRes?.error && Array.isArray(adminTasksTableRes?.data)) {
+      db.adminTasks = adminTasksTableRes.data;
+    } else if (!preserveHistory) {
+      db.adminTasks = [];
     }
 
     if (!voiceLibTableRes?.error && Array.isArray(voiceLibTableRes?.data)) {
@@ -1182,6 +1206,17 @@ function applyRealtimePayloadToLocalDb(payload) {
       }
       return false;
     }
+    case 'admin_tasks': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.adminTasks = (db.adminTasks || []).filter(t => t.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        db.adminTasks = upsertByIdInArray(db.adminTasks, newRow, 'id', true);
+        return true;
+      }
+      return false;
+    }
     case 'profiles': {
       db._memberNameMap = null;
       if (evType === 'DELETE' && oldRow?.id) {
@@ -1347,6 +1382,35 @@ function setupRealtimeAndVisibilitySync() {
 // ----------------------------------------------------------------------------
 // 4. 権限判定・役割ラベル・メールアドレス補助
 // ----------------------------------------------------------------------------
+const SUB_ROLE_DEFS = [
+  { id: 'president', label: '👑 部長', short: '部長' },
+  { id: 'vicePresident', label: '⭐ 副部長', short: '副部長' }
+];
+function getSubRoles(p = profile) {
+  return Array.isArray(p?.sub_roles) ? p.sub_roles.filter(Boolean) : [];
+}
+function hasSubRole(code, p = profile) {
+  return getSubRoles(p).includes(code);
+}
+function isPresidentOrVice(p = profile) {
+  return hasSubRole('president', p) || hasSubRole('vicePresident', p);
+}
+function canManageAdminTasks(p = profile) {
+  return ['advisor', 'trainer', 'accompanist'].includes(p?.role) || isPresidentOrVice(p);
+}
+function canManageStageHistory(p = profile) {
+  return canManageAdminTasks(p);
+}
+function getSubRoleLabels(p = profile) {
+  const subs = getSubRoles(p);
+  return SUB_ROLE_DEFS.filter(d => subs.includes(d.id)).map(d => d.label);
+}
+function getFullRoleLabel(p = profile) {
+  const base = getRoleLabel(p?.role);
+  const subs = getSubRoleLabels(p);
+  return subs.length ? `${subs.join('・')} / ${base}` : base;
+}
+
 function isAdvisor() { return profile?.role === 'advisor'; }
 function isInstructorOrStaff() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
 function isNonSingingStaffProfile(p = profile) {
@@ -1356,10 +1420,10 @@ function isNonSingingStaffProfile(p = profile) {
 function canPublishDirectly() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
 function canManageEvents() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
 function canEditSongDatabase() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
-function canEditPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor'].includes(profile?.role); }
+function canEditPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
 function canEditPartPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor', 'partLeader'].includes(profile?.role); }
 function canEditExercise() { return ['advisor', 'trainer', 'accompanist', 'exercise', 'conductor'].includes(profile?.role); }
-function canManageMemberRoles() { return ['advisor', 'conductor'].includes(profile?.role); }
+function canManageMemberRoles() { return ['advisor', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
 
 /**
  * 役割コード（role）を表示用の日本語ラベルに変換する

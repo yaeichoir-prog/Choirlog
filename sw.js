@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.5（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push受信）
-const CACHE_VERSION = 'choirlog-cache-v20.5';
+// ChoirLog Service Worker v20.6（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push受信）
+const CACHE_VERSION = 'choirlog-cache-v20.6';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

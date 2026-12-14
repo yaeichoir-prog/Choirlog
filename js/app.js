@@ -98,6 +98,16 @@ function getNavMenuGroups() {
   const repCount = (typeof getSongDatabaseList === 'function')
     ? getSongDatabaseList().length
     : 0;
+  const myUid = currentUser?.id || '';
+  const myOpenAdminTaskCount = (db.adminTasks || []).filter(t => {
+    if (!t || t.status !== 'open') return false;
+    const assignees = Array.isArray(t.assignee_ids) ? t.assignee_ids : [];
+    const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
+    return assignees.includes(myUid) || subs.some(s => s && !s.done && s.assignee_id === myUid);
+  }).length;
+  const pastStageCount = (typeof getEventsList === 'function')
+    ? getEventsList().filter(ev => ev?.date && daysUntil(ev.date) < 0).length
+    : 0;
 
   return [
     {
@@ -108,6 +118,7 @@ function getNavMenuGroups() {
         { tab: 'events', label: '🎤 本番・ステージ予定' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
         { tab: 'tasks', label: '✅ 課題・マイルストーン整理' },
+        { tab: 'adminTasks', label: '📋 事務タスク', badge: myOpenAdminTaskCount ? `自分${myOpenAdminTaskCount}` : '', badgeTone: 'amber' },
         { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' }
       ]
     },
@@ -116,6 +127,7 @@ function getNavMenuGroups() {
       label: '🔍 調べる',
       items: [
         { tab: 'voices', label: '💭 みんなのつぶやき' },
+        { tab: 'stageHistory', label: '🏛️ 過去ステージ履歴', badge: pastStageCount ? `${pastStageCount}` : '', badgeTone: 'indigo' },
         { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）', badge: repCount ? `${repCount}` : '', badgeTone: 'indigo' },
         { tab: 'library', label: '📚 発声・参考資料ライブラリ', badge: (db.voiceLibrary || []).length ? `${db.voiceLibrary.length}` : '', badgeTone: 'indigo' },
         { tab: 'diary', subTab: 'search', label: '🔎 過去の日誌・課題検索' }
@@ -153,7 +165,7 @@ function renderDesktopSidebar() {
   if (!aside) return;
   const groups = getNavMenuGroups();
   if (!ui.deskCollapsedGroups) ui.deskCollapsedGroups = {};
-  const roleLabel = getRoleLabel(profile?.role);
+  const roleLabel = typeof getFullRoleLabel === 'function' ? getFullRoleLabel(profile) : getRoleLabel(profile?.role);
   const subMeta = (!isNonSingingStaffProfile() && (profile?.cohort || profile?.part))
     ? [profile.cohort ? `${profile.cohort}期生` : '', profile.part || ''].filter(Boolean).join('・')
     : '';
@@ -267,7 +279,8 @@ function openDrawer() {
   if (!overlay || !body) return;
 
   if (userInfo) {
-    userInfo.textContent = `${profile?.nickname || '部員'}（${getRoleLabel(profile?.role)}）`;
+    const rLbl = typeof getFullRoleLabel === 'function' ? getFullRoleLabel(profile) : getRoleLabel(profile?.role);
+    userInfo.textContent = `${profile?.nickname || '部員'}（${rLbl}）`;
   }
 
   const groups = getNavMenuGroups();
@@ -365,7 +378,7 @@ function openProfileModal() {
           <p class="text-xs font-extrabold text-slate-700 truncate">${esc(emailText)}</p>
         </div>
         <span class="px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold shrink-0">
-          ${esc(getRoleLabel(profile?.role))}
+          ${esc(typeof getFullRoleLabel === 'function' ? getFullRoleLabel(profile) : getRoleLabel(profile?.role))}
         </span>
       </div>
 
@@ -1117,6 +1130,8 @@ function openMemberRosterModal() {
       const statusF = ui.rosterStatusFilter || 'active';
 
       const fmtPerson = m => `${m.nickname || '未設定'}${m.cohort ? `(${m.cohort}期)` : ''}`;
+      const presidents = activeMembers.filter(m => hasSubRole('president', m)).map(fmtPerson);
+      const vicePresidents = activeMembers.filter(m => hasSubRole('vicePresident', m)).map(fmtPerson);
       const conductors = activeMembers.filter(m => m.role === 'conductor').map(fmtPerson);
       const partLeaders = activeMembers.filter(m => m.role === 'partLeader').map(fmtPerson);
       const exLeaders = activeMembers.filter(m => m.role === 'exercise').map(fmtPerson);
@@ -1127,6 +1142,8 @@ function openMemberRosterModal() {
         summaryEl.innerHTML = `
           <p class="text-[10px] font-extrabold text-indigo-900">📌 現在の現役役職・指導体制（現役・スタッフ ${activeMembers.length}名${retiredMembers.length ? ` ／ 🎓引退・OB ${retiredMembers.length}名` : ''}）</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-slate-700">
+            <p><strong class="text-amber-900">👑 部長：</strong>${esc(presidents.join('、') || '未設定')}</p>
+            <p><strong class="text-amber-800">⭐ 副部長：</strong>${esc(vicePresidents.join('、') || '未設定')}</p>
             <p><strong class="text-indigo-950">🎼 学指揮：</strong>${esc(conductors.join('、') || '未設定')}</p>
             <p><strong class="text-violet-950">🎵 パーリー：</strong>${esc(partLeaders.join('、') || '未設定')}</p>
             <p><strong class="text-emerald-950">🤸 発声担当：</strong>${esc(exLeaders.join('、') || '未設定')}</p>
@@ -1223,7 +1240,7 @@ function openMemberRosterModal() {
             try {
               const ids = cohortActive.map(m => m.id);
               const nowIso = new Date().toISOString();
-              const patch = { member_status: 'retired', role: 'member', updated_at: nowIso };
+              const patch = { member_status: 'retired', role: 'member', sub_roles: [], updated_at: nowIso };
               if (typeof markLocalWrite === 'function') markLocalWrite();
               const updQuery = sb.from('profiles').update(patch);
               if (typeof updQuery.in === 'function') {
@@ -1235,11 +1252,12 @@ function openMemberRosterModal() {
                   if (error) throw error;
                 }
               }
-              cohortActive.forEach(m => { m.member_status = 'retired'; m.role = 'member'; });
+              cohortActive.forEach(m => { m.member_status = 'retired'; m.role = 'member'; m.sub_roles = []; });
               db._memberNameMap = null;
               if (currentUser?.id && ids.includes(currentUser.id) && profile) {
                 profile.member_status = 'retired';
                 profile.role = 'member';
+                profile.sub_roles = [];
               }
               bulkRetireConfirmCohort = '';
               ui.rosterStatusFilter = 'retired';
@@ -1326,6 +1344,7 @@ function openMemberRosterModal() {
                   ${m.cohort ? `<span class="px-1.5 py-0.5 rounded ${retired ? 'bg-slate-300 text-slate-800' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold">${esc(m.cohort)}期生</span>` : '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 text-[10px] font-extrabold">指導・外部</span>'}
                   ${retired ? '<span class="px-1.5 py-0.5 rounded bg-slate-600 text-white text-[9px] font-extrabold">🎓 引退・OB</span>' : ''}
                   ${m.part ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">${esc(m.part)}</span>` : ''}
+                  ${getSubRoleLabels(m).map(lb => `<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
                   ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[9px] font-extrabold">あなた</span>' : ''}
                 </div>
                 ${advisorMode ? `
@@ -1350,6 +1369,16 @@ function openMemberRosterModal() {
                     class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-800">
                     ${roleOpts.map(opt => `<option value="${opt.val}" ${m.role === opt.val ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
                   </select>
+                  ${!isFixedStaff ? `
+                    <div class="flex items-center gap-1 bg-amber-50/80 border border-amber-200 rounded-xl px-2 py-1">
+                      ${SUB_ROLE_DEFS.map(sr => `
+                        <label class="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-950 cursor-pointer select-none">
+                          <input type="checkbox" data-ros-sub="${esc(m.id)}" value="${esc(sr.id)}" ${hasSubRole(sr.id, m) ? 'checked' : ''} class="rounded border-amber-300 text-amber-600">
+                          <span>${esc(sr.short)}</span>
+                        </label>
+                      `).join('')}
+                    </div>
+                  ` : ''}
                   <button type="button" data-ros-save="${esc(m.id)}"
                     class="ros-save-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
                     保存
@@ -1370,12 +1399,17 @@ function openMemberRosterModal() {
           const roleSel = listEl.querySelector(`[data-ros-role="${targetId}"]`);
           const statusSel = listEl.querySelector(`[data-ros-status="${targetId}"]`);
           const nickIn = listEl.querySelector(`[data-ros-nick="${targetId}"]`);
+          const subChecks = [...listEl.querySelectorAll(`[data-ros-sub="${targetId}"]`)];
           const nextRole = roleSel ? roleSel.value : targetMem.role;
           const nextStatus = statusSel ? statusSel.value : (targetMem.member_status || 'active');
+          const nextSubRoles = nextStatus === 'retired'
+            ? []
+            : (subChecks.length ? subChecks.filter(c => c.checked).map(c => c.value) : getSubRoles(targetMem));
           const nextNick = (advisorMode && nickIn) ? (nickIn.value.trim() || targetMem.nickname) : targetMem.nickname;
 
           const patch = {
             role: nextRole,
+            sub_roles: nextSubRoles,
             member_status: nextStatus,
             updated_at: new Date().toISOString()
           };

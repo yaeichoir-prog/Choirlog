@@ -871,13 +871,13 @@ function renderCreatePlanView() {
                         ${selectedMsTasks.map(t => {
                           const subLabel = `${t.measure ? `${t.measure} ` : ''}${t.title}`;
                           return `
-                            <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                            <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2">
                               <div class="min-w-0 flex-1">
                                 <p class="text-[11px] font-bold text-slate-800 break-words">
                                   ${t.measure ? `<span class="inline-block px-1.5 py-0.5 mr-1 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">${esc(t.measure)}</span>` : ''}${esc(t.title)}
                                 </p>
                               </div>
-                              <div class="flex items-center gap-1 shrink-0">
+                              <div class="flex items-center justify-end gap-1.5 shrink-0">
                                 <button type="button" data-cp-task-goal="${esc(subLabel)}" class="cp-task-goal-btn px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">＋ゴール</button>
                                 <button type="button" data-cp-task-slot="${esc(subLabel)}" data-cp-task-song="${esc(selectedMs.song_id || '')}" class="cp-task-slot-btn px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">＋コマ</button>
                               </div>
@@ -894,9 +894,9 @@ function renderCreatePlanView() {
                           ${selectedSongUnlinkedTasks.map(t => {
                             const subLabel = `${t.measure ? `${t.measure} ` : ''}${t.title}`;
                             return `
-                              <div class="p-1.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                                <span class="text-[10px] font-bold text-slate-700 break-words">${t.measure ? `[${esc(t.measure)}] ` : ''}${esc(t.title)}</span>
-                                <div class="flex items-center gap-1 shrink-0">
+                              <div class="p-1.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2">
+                                <span class="text-[10px] font-bold text-slate-700 break-words min-w-0 flex-1">${t.measure ? `[${esc(t.measure)}] ` : ''}${esc(t.title)}</span>
+                                <div class="flex items-center justify-end gap-1.5 shrink-0">
                                   <button type="button" data-cp-task-goal="${esc(subLabel)}" class="cp-task-goal-btn px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">＋ゴール</button>
                                   <button type="button" data-cp-task-slot="${esc(subLabel)}" data-cp-task-song="${esc(selectedMs.song_id || '')}" class="cp-task-slot-btn px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">＋コマ</button>
                                 </div>

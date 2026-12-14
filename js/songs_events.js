@@ -425,8 +425,8 @@ function renderSongsView() {
       <div class="lg:col-span-7 xl:col-span-8 space-y-3.5">
         <!-- 選択中の曲ヘッダーカード -->
         <section class="p-4 md:p-5 rounded-3xl ${isArchivedSong ? 'bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 border-2 border-amber-400/50' : 'bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950'} text-white shadow-md space-y-2.5">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
+          <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
+            <div class="min-w-0 flex-1">
               ${(isArchivedSong || songAttrs.suiteName || accLabel) ? `
                 <div class="flex items-center gap-1.5 flex-wrap mb-1">
                   ${isArchivedSong ? '<span class="px-2 py-0.5 rounded-lg bg-amber-400 text-navy-950 text-[10px] font-extrabold">🗂️ 過去の取り組み曲（アーカイブ履歴）</span>' : ''}
@@ -439,12 +439,12 @@ function renderSongsView() {
                 ${songAttrs.lyricist ? `作詩：${esc(songAttrs.lyricist)} ／ ` : ''}作曲：${esc(song.composer || '未設定')}
               </p>
             </div>
-            <div class="flex flex-col items-end gap-1 shrink-0">
-              <div class="flex items-center gap-1.5 flex-wrap justify-end">
+            <div class="flex flex-col items-start sm:items-end gap-1.5 sm:gap-1 sm:shrink-0">
+              <div class="flex items-center gap-1.5 flex-wrap sm:justify-end">
                 <button type="button" id="open-part-roster-btn" class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold">👥 ${isArchivedSong ? 'パート割履歴' : 'パート割を見る'}</button>
                 <button type="button" id="jump-song-archive-search-btn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-indigo-100 text-[10px] font-extrabold">🔍 過去検索で開く</button>
               </div>
-              <div class="flex items-center gap-2 flex-wrap justify-end">
+              <div class="flex items-center gap-2 flex-wrap sm:justify-end">
                 ${(isArchivedSong && canEditPartPlan()) ? `<button type="button" id="restore-cur-song-btn" class="text-[10px] font-extrabold text-amber-300 hover:text-amber-200 underline">🔄 「取り組み中」に戻す</button>` : ''}
                 ${(!isArchivedSong && canEditPartPlan()) ? `<button type="button" id="archive-cur-song-btn" class="text-[10px] font-bold text-indigo-300 hover:text-white underline">🗂️ 履歴（非表示）へ移す</button>` : ''}
                 ${canEditPartPlan() ? `<button type="button" id="edit-cur-song-btn" class="text-[10px] font-bold text-indigo-200 hover:text-white underline">✏️ 曲・組曲属性を編集</button>` : ''}

@@ -165,7 +165,7 @@ function renderTasksList() {
   const song = tkCurrentSong();
   const all = song ? (db.tasks || []).filter(t => t.song_id === song.id) : [];
   const shown = all.filter(t => t.status === TK.status && (TK.assign === 'all' || !t.milestone_id));
-  const unassignedOpen = all.filter(t => t.status === 'open' && !t.milestone_id);
+  const openTasks = all.filter(t => t.status === 'open');
   const edit = tkCanEdit();
   const sel = [...TK.selected].filter(id => all.some(t => t.id === id));
   return `
@@ -184,7 +184,7 @@ function renderTasksList() {
           <span class="w-px h-5 bg-slate-200 mx-1"></span>
           ${tkSegBtn('status', 'open', TK.status, '未完了')}${tkSegBtn('status', 'done', TK.status, '完了済み')}
         </div>
-        ${edit ? `<button type="button" id="tk-ai-btn" ${unassignedOpen.length >= 2 ? '' : 'disabled'} class="w-full py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">🤖 AIにマイルストーン案を提案させる</button>` : ''}
+        ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 2 ? '' : 'disabled'} class="w-full py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">🤖 AIにマイルストーン案を提案させる（未達成 ${openTasks.length}件対象）</button>` : ''}
       </div>
       <div id="tk-list" class="space-y-2">${tkListHtml(shown)}</div>
     </div>
@@ -434,33 +434,41 @@ async function tkConsolidate() {
 
 async function tkSuggestMilestones() {
   const song = tkCurrentSong();
-  const pool = (db.tasks || []).filter(t => t.song_id === song?.id && t.status === 'open' && !t.milestone_id);
+  const pool = (db.tasks || []).filter(t => t.song_id === song?.id && t.status === 'open');
   if (!song || pool.length < 2) return;
+  const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
   const btn = document.getElementById('tk-ai-btn');
   if (btn) { btn.disabled = true; btn.textContent = '🤖 提案を作成中…'; }
   try {
     const res = await invokeGeminiAssist({
       mode: 'suggest_milestones',
       songTitle: song.title,
-      tasks: pool.map(t => ({ id: t.id, title: t.title, measure: t.measure, tags: t.tags }))
+      tasks: pool.map(t => ({
+        id: t.id,
+        title: t.title,
+        measure: t.measure,
+        tags: t.tags,
+        current_milestone: t.milestone_id ? (msTitleById.get(t.milestone_id) || '') : ''
+      }))
     }, { cooldownMs: 5000, allowManualFallback: true });
     if (!res.ok) { showToast(res.error || 'AI提案を一時的に利用できませんでした。手動でマイルストーンを作成できます。', res.code === 'COOLDOWN' ? 'warn' : 'error'); return; }
     tkOpenProposalModal(song, res.data.proposals || []);
   } catch (err) {
     showToast(formatGeminiClientError(err, true), 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🤖 AIにマイルストーン案を提案させる'; }
+    if (btn) { btn.disabled = false; btn.textContent = `🤖 AIにマイルストーン案を提案させる（未達成 ${pool.length}件対象）`; }
   }
 }
 
 function tkOpenProposalModal(song, proposals) {
   const byId = new Map((db.tasks || []).map(t => [t.id, t]));
+  const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
   const dueHint = nextEv ? `期日未入力は次の本番（${formatShortDate(nextEv.date)}）が自動設定されます。` : '期日は任意です。';
   openModal(`
     <div class="space-y-3">
       <h3 class="text-sm font-extrabold text-slate-900">🤖 マイルストーン案（${esc(song.title)}）</h3>
-      <p class="text-[11px] text-slate-500">チェックを外した案は作成されません。タイトル編集可。${esc(dueHint)}</p>
+      <p class="text-[11px] text-slate-500">未整理・未達成の課題からグルーピングしました。チェックを外した案は作成されません。${esc(dueHint)}</p>
       ${proposals.map((p, i) => `
         <div class="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-1.5" data-prop="${i}">
           <label class="flex items-center gap-2"><input type="checkbox" class="tk-p-chk w-4 h-4" checked>
@@ -468,7 +476,12 @@ function tkOpenProposalModal(song, proposals) {
           <p class="text-[11px] text-slate-700">${esc(p.description)}</p>
           <p class="text-[10px] text-slate-500">💡 ${esc(p.rationale)}</p>
           <input type="date" class="tk-p-due w-full px-2 py-1.5 rounded-lg border border-slate-200 text-[11px]">
-          <ul class="text-[11px] text-slate-700 list-disc pl-4">${p.task_ids.map(id => `<li>${byId.get(id) ? esc((byId.get(id).measure ? byId.get(id).measure + '小節 ' : '') + byId.get(id).title) : esc(id)}</li>`).join('')}</ul>
+          <ul class="text-[11px] text-slate-700 list-disc pl-4">${p.task_ids.map(id => {
+            const t = byId.get(id);
+            if (!t) return `<li>${esc(id)}</li>`;
+            const curMs = t.milestone_id ? msTitleById.get(t.milestone_id) : '';
+            return `<li>${esc((t.measure ? t.measure + '小節 ' : '') + t.title)}${curMs ? ` <span class="text-[10px] text-amber-700 font-bold">（現: ${esc(curMs)}）</span>` : ''}</li>`;
+          }).join('')}</ul>
         </div>`).join('')}
       <button type="button" id="tk-p-submit" class="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold">この案でマイルストーンを作成</button>
       <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>

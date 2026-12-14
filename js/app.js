@@ -95,9 +95,6 @@ function getNavMenuGroups() {
   const todayAbsCount = (typeof getAbsencesByDate === 'function')
     ? getAbsencesByDate(getTodayISO()).length
     : 0;
-  const repCount = (typeof getSongDatabaseList === 'function')
-    ? getSongDatabaseList().length
-    : 0;
   const myUid = currentUser?.id || '';
   const myOpenAdminTaskCount = (db.adminTasks || []).filter(t => {
     if (!t || t.status !== 'open') return false;
@@ -128,8 +125,8 @@ function getNavMenuGroups() {
       items: [
         { tab: 'voices', label: '💭 みんなのつぶやき' },
         { tab: 'stageHistory', label: '🏛️ 過去ステージ履歴', badge: pastStageCount ? `${pastStageCount}` : '', badgeTone: 'indigo' },
-        { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）', badge: repCount ? `${repCount}` : '', badgeTone: 'indigo' },
-        { tab: 'library', label: '📚 発声・参考資料ライブラリ', badge: (db.voiceLibrary || []).length ? `${db.voiceLibrary.length}` : '', badgeTone: 'indigo' },
+        { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）' },
+        { tab: 'library', label: '📚 発声・参考資料ライブラリ' },
         { tab: 'diary', subTab: 'search', label: '🔎 過去の日誌・課題検索' }
       ]
     },

@@ -130,4 +130,7 @@
 
 - 完了(2026-12-14 v20.6): 部長/副部長の兼任役職(`profiles.sub_roles`・名簿設定UI)、事務タスク管理(`js/admin_tasks.js`・全体/個人/過去タブ・複数担当・サブタスク・個別/一括複製)、過去ステージ履歴ページ(`js/stage_history.js`・自動表示+手動追記)を実装し全JS構文チェック済。
 - 反映済(2026-12-14): `docs/migration_admin_tasks_history.sql` を本番Supabaseへ適用済、`origin/main` へ commit & push（GitHub Pages反映）。
-- 次: 実機で部長/副部長の兼任設定・事務タスク作成/完了/過去複製・過去ステージ追記の動作確認、生徒パート選択・Web Push確認、および合言葉3種の本番変更。
+- 完了(2026-12-14): `profiles` UPDATE RLS無限再帰修正SQLを作成（`public.my_profile_role()` 追加・`profiles_update_self_or_leader` 自己参照解消：`docs/migration_fix_profiles_rls_recursion.sql`, `docs/supabase_setup.sql`）。
+- 適用済(2026-12-14): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_fix_profiles_rls_recursion.sql` を適用し、プロフィール更新の正常動作を確認。
+- 完了(2026-12-14 v20.7): サイドバーの楽曲DB/発声ライブラリ件数削除(`app.js`)、本番予定表の画像・PDFファイル提出＆拡大プレビュー(`core.js`/`events.js`/Storageバケット`event-schedules`/RPC)、生徒編集の活動通知トリガー＆通知クリック該当箇所ジャンプ(`notify.js`/`sw.js`/`send-push`)、未達成課題を含むAIマイルストーン提案(`tasks.js`/`gemini-assist`)を実装。
+- 次: `docs/migration_schedule_notify_v20_7.sql` をSupabase SQL Editorで実行 → `supabase functions deploy send-push --no-verify-jwt` & `gemini-assist --no-verify-jwt` → git push 後に実機確認。

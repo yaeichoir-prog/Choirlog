@@ -2,7 +2,62 @@
 let notifItems = [];
 let notifChannel = null;
 let notifVisibilityBound = false;
+let notifSwMsgBound = false;
 const PUSH_BANNER_DISMISS_KEY = 'choirlog_push_banner_dismissed_v1';
+
+function navigateFromNotification(n) {
+  if (!n) return;
+  const page = String(n.target_page || n.page || '').trim();
+  const sub = String(n.sub_tab || n.subTab || '').trim();
+  const tid = String(n.target_id || n.targetId || '').trim();
+  if (!page) return;
+
+  if (page === 'events') {
+    if (tid) ui.selectedEventId = tid;
+    ui.tab = 'events';
+  } else if (page === 'today') {
+    if (sub) ui.todaySubTab = sub;
+    ui.tab = 'today';
+  } else if (page === 'diary') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(tid)) ui.diaryDate = tid;
+    ui.diarySubTab = sub || 'diary';
+    ui.tab = 'diary';
+  } else if (page === 'songs') {
+    if (tid) ui.selectedSongId = tid;
+    if (sub) ui.songDetailTab = sub;
+    ui.tab = 'songs';
+  } else if (page === 'tasks') {
+    if (tid && typeof TK === 'object' && TK) TK.songId = tid;
+    ui.tab = 'tasks';
+  } else {
+    ui.tab = page;
+  }
+
+  if (typeof renderView === 'function') renderView();
+
+  requestAnimationFrame(() => {
+    if (page === 'events' && tid) {
+      const card = document.querySelector(`[data-event-card="${CSS.escape(tid)}"]`);
+      if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+}
+
+function consumeNotifUrlParams() {
+  try {
+    const u = new URL(window.location.href);
+    const page = u.searchParams.get('notif_page');
+    if (!page) return;
+    const sub = u.searchParams.get('notif_sub') || '';
+    const tid = u.searchParams.get('notif_id') || '';
+    u.searchParams.delete('notif_page');
+    u.searchParams.delete('notif_sub');
+    u.searchParams.delete('notif_id');
+    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    navigateFromNotification({ target_page: page, sub_tab: sub, target_id: tid });
+  } catch (_) {}
+}
 
 function notifVisible(n) {
   const me = currentUser?.id;
@@ -66,10 +121,13 @@ function openNotifPanel() {
       </div>
       <div id="push-row" class="mb-2"></div>
       ${list.length ? list.map(n => `
-        <button type="button" data-nid="${esc(n.id)}" class="w-full text-left p-2 mb-1 rounded-xl border ${notifIsRead(n) ? 'bg-white border-slate-100' : 'bg-indigo-50 border-indigo-200'}">
-          <div class="text-xs font-extrabold">${esc(n.title)}</div>
-          ${n.body ? `<div class="text-[11px] text-slate-600 mt-0.5 break-words">${esc(n.body)}</div>` : ''}
-          <div class="text-[10px] text-slate-400 mt-0.5">${esc(n.time_label || '')}</div>
+        <button type="button" data-nid="${esc(n.id)}" class="w-full text-left p-2 mb-1 rounded-xl border flex items-center justify-between gap-2 ${notifIsRead(n) ? 'bg-white border-slate-100' : 'bg-indigo-50 border-indigo-200'}">
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-extrabold">${esc(n.title)}</div>
+            ${n.body ? `<div class="text-[11px] text-slate-600 mt-0.5 break-words">${esc(n.body)}</div>` : ''}
+            <div class="text-[10px] text-slate-400 mt-0.5">${esc(n.time_label || '')}</div>
+          </div>
+          ${n.target_page ? '<span class="text-xs font-extrabold text-indigo-500 shrink-0">›</span>' : ''}
         </button>`).join('') : '<p class="text-xs text-slate-500 py-6 text-center">通知はありません</p>'}
     </div>`;
   document.body.appendChild(wrap);
@@ -85,10 +143,7 @@ function openNotifPanel() {
     if (!n) return;
     await markNotifRead(n);
     closeNotifPanel();
-    if (n.target_page) {
-      ui.tab = n.target_page;
-      if (typeof renderView === 'function') renderView();
-    }
+    navigateFromNotification(n);
   }));
 }
 
@@ -113,6 +168,15 @@ function initNotifications() {
   ensureNotifBell();
   loadNotifications();
   ensurePushPromptBanner();
+  consumeNotifUrlParams();
+  if (!notifSwMsgBound && 'serviceWorker' in navigator) {
+    notifSwMsgBound = true;
+    navigator.serviceWorker.addEventListener('message', e => {
+      if (e.data?.type === 'NOTIF_NAVIGATE') {
+        navigateFromNotification(e.data);
+      }
+    });
+  }
   if (!notifVisibilityBound) {
     notifVisibilityBound = true;
     document.addEventListener('visibilitychange', () => {

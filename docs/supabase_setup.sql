@@ -307,6 +307,18 @@ AS $function$
   );
 $function$;
 
+-- 4-3b. my_profile_role（profiles RLS 自己参照回避用）
+CREATE OR REPLACE FUNCTION public.my_profile_role()
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT role FROM public.profiles
+  WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
+  LIMIT 1;
+$function$;
+
 -- 4-4. ping_choirlog（GitHub Actions Keep-Alive 用）
 CREATE OR REPLACE FUNCTION public.ping_choirlog()
  RETURNS jsonb
@@ -847,19 +859,13 @@ CREATE POLICY profiles_update_self_or_leader ON public.profiles FOR UPDATE TO au
   USING (
     ((id = (SELECT auth.uid())) AND (is_approved = true))
     OR public.is_advisor()
-    OR ((role <> ALL (ARRAY['advisor'::text, 'trainer'::text])) AND (
-      EXISTS (SELECT 1 FROM public.profiles me WHERE me.id = (SELECT auth.uid()) AND me.is_approved = true AND me.role = 'conductor'::text)
-    ))
+    OR ((role <> ALL (ARRAY['advisor'::text, 'trainer'::text])) AND (public.my_profile_role() = 'conductor'::text))
   )
   WITH CHECK (
     (is_approved = true)
     AND ((role <> 'advisor'::text) OR public.is_advisor())
-    AND ((role <> 'trainer'::text) OR public.is_advisor() OR ((id = (SELECT auth.uid())) AND (
-      EXISTS (SELECT 1 FROM public.profiles me WHERE me.id = (SELECT auth.uid()) AND me.role = 'trainer'::text)
-    )))
-    AND ((role <> 'accompanist'::text) OR public.is_advisor() OR (
-      EXISTS (SELECT 1 FROM public.profiles me WHERE me.id = (SELECT auth.uid()) AND me.is_approved = true AND me.role = ANY (ARRAY['conductor'::text, 'accompanist'::text]))
-    ))
+    AND ((role <> 'trainer'::text) OR public.is_advisor() OR ((id = (SELECT auth.uid())) AND (public.my_profile_role() = 'trainer'::text)))
+    AND ((role <> 'accompanist'::text) OR public.is_advisor() OR (public.my_profile_role() = ANY (ARRAY['conductor'::text, 'accompanist'::text])))
   );
 
 -- repertoire_items
@@ -1002,6 +1008,8 @@ grant select on public.app_meta to anon;
 grant execute on function public.is_approved_member() to authenticated;
 grant execute on function public.is_advisor() to authenticated;
 grant execute on function public.has_role(text[]) to authenticated;
+revoke all on function public.my_profile_role() from public;
+grant execute on function public.my_profile_role() to authenticated;
 
 CREATE OR REPLACE FUNCTION public.update_my_song_parts(p_song_parts jsonb)
 RETURNS jsonb

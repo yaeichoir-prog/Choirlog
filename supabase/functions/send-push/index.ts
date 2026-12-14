@@ -62,6 +62,8 @@ Deno.serve(async (req) => {
         title: n.title || "ChoirLog",
         body: n.body || "",
         page: n.target_page || "",
+        sub_tab: n.sub_tab || "",
+        target_id: n.target_id || "",
         badge: unreadCountFor(s.user_id),
       });
       try {

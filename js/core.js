@@ -387,7 +387,9 @@ function mapEventRowToApp(r) {
     accompanist: String(r.accompanist || ''),
     recordingUrl: String(r.recording_url || ''),
     reflection: String(r.reflection || ''),
-    manualSongs: Array.isArray(r.manual_songs) ? r.manual_songs : []
+    manualSongs: Array.isArray(r.manual_songs) ? r.manual_songs : [],
+    scheduleFiles: Array.isArray(r.schedule_files) ? r.schedule_files : [],
+    scheduleUrl: String(r.schedule_url || '')
   };
 }
 
@@ -406,7 +408,36 @@ function mapEventAppToRow(ev, nowIso) {
     recording_url: String(ev.recordingUrl || ''),
     reflection: String(ev.reflection || ''),
     manual_songs: Array.isArray(ev.manualSongs) ? ev.manualSongs : [],
+    schedule_files: Array.isArray(ev.scheduleFiles) ? ev.scheduleFiles : [],
+    schedule_url: String(ev.scheduleUrl || ''),
     updated_at: nowIso
+  };
+}
+
+async function uploadEventScheduleFile(eventId, file) {
+  if (!sb) throw new Error('データベース未接続です');
+  if (!file) throw new Error('ファイルが選択されていません');
+  const maxBytes = 10 * 1024 * 1024;
+  if (file.size > maxBytes) throw new Error('ファイルサイズは10MB以下にしてください');
+  const origName = String(file.name || 'schedule').trim();
+  const extMatch = origName.match(/\.([a-zA-Z0-9]{1,8})$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : (file.type === 'application/pdf' ? 'pdf' : 'jpg');
+  const safeFolder = String(eventId || 'draft').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const filePath = `${safeFolder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { error } = await sb.storage.from('event-schedules').upload(filePath, file, {
+    contentType: file.type || undefined,
+    upsert: false
+  });
+  if (error) throw new Error(`アップロード失敗: ${error.message}`);
+  const { data: pub } = sb.storage.from('event-schedules').getPublicUrl(filePath);
+  return {
+    id: genId('sf'),
+    name: origName,
+    url: pub?.publicUrl || '',
+    path: filePath,
+    mime: String(file.type || ''),
+    uploadedBy: profile?.nickname || '部員',
+    uploadedAt: new Date().toISOString()
   };
 }
 

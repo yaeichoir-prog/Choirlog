@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.6（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push受信）
-const CACHE_VERSION = 'choirlog-cache-v20.6';
+// ChoirLog Service Worker v20.7（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push受信・該当画面遷移）
+const CACHE_VERSION = 'choirlog-cache-v20.7';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -40,7 +40,7 @@ self.addEventListener('push', e => {
       body: d.body || '',
       icon: 'icons/icon-192.png',
       badge: 'icons/icon-192.png',
-      data: { page: d.page || '' }
+      data: { page: d.page || '', sub_tab: d.sub_tab || '', target_id: d.target_id || '' }
     })
   ];
   if (self.navigator && 'setAppBadge' in self.navigator && typeof self.navigator.setAppBadge === 'function') {
@@ -52,8 +52,19 @@ self.addEventListener('push', e => {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  const d = e.notification.data || {};
+  const qs = new URLSearchParams();
+  if (d.page) qs.set('notif_page', d.page);
+  if (d.sub_tab) qs.set('notif_sub', d.sub_tab);
+  if (d.target_id) qs.set('notif_id', d.target_id);
+  const targetUrl = qs.toString() ? `./index.html?${qs.toString()}` : './index.html';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-    for (const c of list) { if ('focus' in c) return c.focus(); }
-    return self.clients.openWindow('./index.html');
+    for (const c of list) {
+      if ('focus' in c) {
+        if (d.page) c.postMessage({ type: 'NOTIF_NAVIGATE', page: d.page, sub_tab: d.sub_tab || '', target_id: d.target_id || '' });
+        return c.focus();
+      }
+    }
+    return self.clients.openWindow(targetUrl);
   }));
 });

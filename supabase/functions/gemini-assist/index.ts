@@ -523,12 +523,12 @@ ${text}`;
       const list: Record<string, unknown>[] = Array.isArray(body?.tasks) ? body.tasks.slice(0, 80) : [];
       const ids = new Set(list.map((t) => String(t.id)));
       if (list.length < 2) return jsonResp({ ok: false, error: "課題が2件以上必要です" });
-      const prompt = `あなたは合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未割当の課題リストを、練習計画としてまとまりの良いマイルストーン案2〜3個にグルーピングしてください。
+      const prompt = `あなたは合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未達成の課題リスト（未割当の課題および既存マイルストーンに残っている未達成課題を含む）を、練習計画としてまとまりの良いマイルストーン案2〜3個にグルーピングしてください。
 - セクション単位（例：「1〜32小節の譜読み・音程固め」）や分野単位（例：「発声・ブレスの統一」）など、課題の偏りに応じて分け方を選ぶ。
 - 各課題は原則どれか1つの案にのみ含める。task_ids には与えられた id のみを使う。
 - title は20文字程度、description は1〜2文、rationale はその分け方にした理由を1文。
 課題リスト(JSON):
-${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure ?? null, tags: t.tags ?? [] })))}`;
+${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure ?? null, tags: t.tags ?? [], current_milestone: t.current_milestone || null })))}`;
       const schema = {
         type: "object",
         properties: {

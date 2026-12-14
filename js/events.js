@@ -116,6 +116,69 @@ function renderEventSongButtonHTML(s, idx) {
   `;
 }
 
+function isScheduleImageFile(f) {
+  const mime = String(f?.mime || '').toLowerCase();
+  const url = String(f?.url || '').toLowerCase();
+  const name = String(f?.name || '').toLowerCase();
+  return mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)(\?|$)/.test(url) || /\.(png|jpe?g|webp|gif|heic|heif)$/.test(name);
+}
+
+function renderEventScheduleSectionHTML(ev, isPast = false) {
+  const files = Array.isArray(ev?.scheduleFiles) ? ev.scheduleFiles : [];
+  const url = String(ev?.scheduleUrl || '').trim();
+  const canUpload = Boolean(profile?.is_approved && !isPast);
+  if (!files.length && !url && !canUpload) return '';
+
+  return `
+    <div class="pt-2 border-t border-slate-100 space-y-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <p class="text-[10px] font-extrabold text-slate-500">📅 当日予定表・配布資料${files.length ? `（${files.length}件）` : ''}</p>
+        ${canUpload ? `
+          <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+            <span>📎 予定表（画像・PDF）を追加</span>
+            <input type="file" accept="image/*,application/pdf" multiple data-ev-quick-upload="${esc(ev.id)}" class="ev-quick-upload-inp hidden">
+          </label>
+        ` : ''}
+      </div>
+      ${url ? `
+        <a href="${esc(url)}" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-extrabold">
+          🔗 外部の予定表リンクを開く ↗
+        </a>
+      ` : ''}
+      ${files.length ? `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${files.map(f => {
+            const isImg = isScheduleImageFile(f);
+            if (isImg) {
+              return `
+                <button type="button" data-preview-img="${esc(f.url)}" data-preview-name="${esc(f.name || '予定表')}"
+                  class="ev-img-preview-btn group text-left rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-indigo-300 transition">
+                  <img src="${esc(f.url)}" alt="${esc(f.name || '予定表')}" loading="lazy" class="w-full h-36 object-cover bg-slate-100 group-hover:opacity-95">
+                  <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5">
+                    <span class="text-[11px] font-extrabold text-slate-800 truncate">🖼️ ${esc(f.name || '予定表画像')}</span>
+                    <span class="text-[10px] font-bold text-indigo-600 shrink-0">拡大 ›</span>
+                  </div>
+                </button>
+              `;
+            }
+            return `
+              <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer"
+                class="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 flex items-center justify-between gap-2 transition">
+                <div class="min-w-0">
+                  <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
+                  ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
+                </div>
+                <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ↗</span>
+              </a>
+            `;
+          }).join('')}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
 function renderEventsView() {
   const events = getEventsList();
   const upcoming = events.filter(ev => daysUntil(ev.date) >= 0);
@@ -139,7 +202,7 @@ function renderEventsView() {
     const isHighlight = Boolean(ui.selectedEventId && ui.selectedEventId === ev.id);
 
     return `
-      <article class="p-4 rounded-3xl bg-white border ${isHighlight ? 'border-indigo-400 ring-2 ring-indigo-100' : (isPast ? 'border-slate-200 opacity-85' : 'border-slate-200 shadow-sm')} space-y-3">
+      <article data-event-card="${esc(ev.id)}" class="p-4 rounded-3xl bg-white border ${isHighlight ? 'border-indigo-400 ring-2 ring-indigo-100' : (isPast ? 'border-slate-200 opacity-85' : 'border-slate-200 shadow-sm')} space-y-3">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -197,6 +260,7 @@ function renderEventsView() {
             </div>
           ` : '<p class="text-[11px] text-slate-400">演奏曲はまだ設定されていません</p>')}
         </div>
+        ${renderEventScheduleSectionHTML(ev, isPast)}
       </article>
     `;
   };
@@ -259,6 +323,49 @@ function bindEventsEvents() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
 
+  document.querySelectorAll('.ev-img-preview-btn').forEach(b => b.addEventListener('click', () => {
+    const src = b.dataset.previewImg;
+    const name = b.dataset.previewName || '予定表';
+    if (!src) return;
+    openModal(`
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs font-extrabold text-slate-900 truncate">📅 ${esc(name)}</h3>
+          <a href="${esc(src)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-[10px] font-extrabold shrink-0">別タブで開く ↗</a>
+        </div>
+        <div class="max-h-[70vh] overflow-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center">
+          <img src="${esc(src)}" alt="${esc(name)}" class="max-w-full h-auto">
+        </div>
+        <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
+      </div>
+    `, null, { wide: true });
+  }));
+
+  document.querySelectorAll('.ev-quick-upload-inp').forEach(inp => inp.addEventListener('change', async e => {
+    const evId = inp.dataset.evQuickUpload;
+    const files = Array.from(e.target.files || []);
+    inp.value = '';
+    if (!evId || !files.length) return;
+    showToast(`📤 予定表（${files.length}件）をアップロード中…`, 'info');
+    try {
+      let latestList = null;
+      for (const file of files) {
+        const meta = await uploadEventScheduleFile(evId, file);
+        const { data, error } = await sb.rpc('append_event_schedule_file', { p_event_id: evId, p_file: meta });
+        if (error) throw new Error(error.message);
+        latestList = Array.isArray(data) ? data : null;
+      }
+      if (latestList) {
+        const target = (db.events || []).find(ev => ev.id === evId);
+        if (target) target.scheduleFiles = latestList;
+      }
+      renderView();
+      showToast(`📎 予定表（${files.length}件）を追加しました`, 'success');
+    } catch (err) {
+      showToast(`アップロードエラー: ${err?.message || err}`, 'error');
+    }
+  }));
+
   document.getElementById('toggle-past-ev-btn')?.addEventListener('click', () => {
     const past = getEventsList().filter(ev => daysUntil(ev.date) < 0);
     const selectedIsPast = Boolean(ui.selectedEventId && past.some(ev => ev.id === ui.selectedEventId));
@@ -297,6 +404,14 @@ function ensureEventDraft() {
       date: editingEv?.date || offsetDateISO(30),
       venue: editingEv?.venue || '',
       note: editingEv?.note || '',
+      scheduleUrl: editingEv?.scheduleUrl || '',
+      scheduleFiles: Array.isArray(editingEv?.scheduleFiles) ? editingEv.scheduleFiles.map(f => ({ ...f })) : [],
+      result: editingEv?.result || '',
+      conductor: editingEv?.conductor || '',
+      accompanist: editingEv?.accompanist || '',
+      recordingUrl: editingEv?.recordingUrl || '',
+      reflection: editingEv?.reflection || '',
+      manualSongs: Array.isArray(editingEv?.manualSongs) ? [...editingEv.manualSongs] : [],
       useStages: rawStages.length > 0,
       stages: rawStages,
       activeStageId: rawStages[0]?.id || '',
@@ -326,10 +441,12 @@ function syncEventDraftInputs() {
   const dateEl = document.getElementById('ev-date');
   const venueEl = document.getElementById('ev-venue');
   const noteEl = document.getElementById('ev-note');
+  const schUrlEl = document.getElementById('ev-schedule-url');
   if (nameEl) draft.name = nameEl.value;
   if (dateEl) draft.date = dateEl.value;
   if (venueEl) draft.venue = venueEl.value;
   if (noteEl) draft.note = noteEl.value;
+  if (schUrlEl) draft.scheduleUrl = schUrlEl.value;
 
   if (draft.useStages && Array.isArray(draft.stages)) {
     document.querySelectorAll('.ev-stage-card').forEach(card => {
@@ -432,6 +549,38 @@ function renderManageEventsView() {
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
             <input id="ev-note" type="text" value="${esc(draft.note)}" placeholder="メモ（開場・開演・集合時間など・任意）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+          </div>
+
+          <!-- 当日予定表ファイル（画像・PDF）・外部リンク -->
+          <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <p class="text-[11px] font-extrabold text-sky-950">📅 当日予定表（画像・PDFファイル / リンク）</p>
+                <p class="text-[10px] text-sky-800/80">生徒が作成した予定表の写真・PDFを複数添付できます（1ファイル10MBまで）</p>
+              </div>
+              <label class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-extrabold cursor-pointer shrink-0">
+                <span>📎 ファイルを選択して追加</span>
+                <input id="ev-schedule-file-inp" type="file" accept="image/*,application/pdf" multiple class="hidden">
+              </label>
+            </div>
+            ${Array.isArray(draft.scheduleFiles) && draft.scheduleFiles.length ? `
+              <div class="space-y-1.5">
+                ${draft.scheduleFiles.map((f, idx) => `
+                  <div class="p-2 rounded-xl bg-white border border-sky-200 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                      ${isScheduleImageFile(f) ? `<img src="${esc(f.url)}" alt="" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0">` : '<span class="w-9 h-9 rounded-lg bg-sky-100 text-sky-800 flex items-center justify-center text-sm shrink-0">📄</span>'}
+                      <div class="min-w-0">
+                        <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="text-xs font-extrabold text-slate-900 hover:text-indigo-700 truncate block">${esc(f.name || '予定表ファイル')}</a>
+                        ${f.uploadedBy ? `<p class="text-[10px] text-slate-500">提出: ${esc(f.uploadedBy)}</p>` : ''}
+                      </div>
+                    </div>
+                    <button type="button" data-ev-rm-sch="${idx}" class="ev-rm-sch-btn w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-xs font-extrabold shrink-0">×</button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : '<p class="text-[10px] text-slate-500">まだ予定表ファイルは添付されていません</p>'}
+            <input id="ev-schedule-url" type="url" value="${esc(draft.scheduleUrl || '')}" placeholder="外部リンクURL（Googleドライブ / スプレッドシート等・任意）"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-sky-200 text-xs">
           </div>
 
           <!-- ステージ区分モード切替バー -->
@@ -724,9 +873,35 @@ function bindManageEventsEvents() {
   });
 
   // サイドバー移動時も入力中の本番情報が失われないようリアルタイム同期
-  ['ev-name', 'ev-venue', 'ev-note'].forEach(id => {
+  ['ev-name', 'ev-venue', 'ev-note', 'ev-schedule-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', syncEventDraftInputs);
   });
+  document.getElementById('ev-schedule-file-inp')?.addEventListener('change', async e => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const draft = syncEventDraftInputs();
+    const folderId = ui.editingEventId || 'new_event';
+    showToast(`📤 予定表（${files.length}件）をアップロード中…`, 'info');
+    try {
+      for (const file of files) {
+        const meta = await uploadEventScheduleFile(folderId, file);
+        draft.scheduleFiles = [...(draft.scheduleFiles || []), meta];
+      }
+      renderView();
+      showToast(`📎 予定表（${files.length}件）を添付しました（「保存する」で確定）`, 'success');
+    } catch (err) {
+      showToast(`アップロードエラー: ${err?.message || err}`, 'error');
+    }
+  });
+  document.querySelectorAll('.ev-rm-sch-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncEventDraftInputs();
+    const idx = Number(b.dataset.evRmSch);
+    if (Number.isInteger(idx) && idx >= 0) {
+      draft.scheduleFiles = (draft.scheduleFiles || []).filter((_, i) => i !== idx);
+      renderView();
+    }
+  }));
   document.getElementById('ev-date')?.addEventListener('change', syncEventDraftInputs);
   document.querySelectorAll('.ev-stg-title').forEach(inp => inp.addEventListener('input', syncEventDraftInputs));
 
@@ -1057,7 +1232,23 @@ function bindManageEventsEvents() {
       : [...new Set(draft.songIds)];
 
     const targetId = isEdit ? ui.editingEventId : genId('ev');
-    const nextItem = { id: targetId, name, date, venue, note, stages: cleanedStages, songIds };
+    const nextItem = {
+      id: targetId,
+      name,
+      date,
+      venue,
+      note,
+      stages: cleanedStages,
+      songIds,
+      scheduleFiles: Array.isArray(draft.scheduleFiles) ? draft.scheduleFiles : [],
+      scheduleUrl: String(draft.scheduleUrl || '').trim(),
+      result: draft.result || '',
+      conductor: draft.conductor || '',
+      accompanist: draft.accompanist || '',
+      recordingUrl: draft.recordingUrl || '',
+      reflection: draft.reflection || '',
+      manualSongs: Array.isArray(draft.manualSongs) ? draft.manualSongs : []
+    };
 
     try {
       if (typeof mutateEventInSupabase === 'function') {

@@ -134,3 +134,5 @@
 - 適用済(2026-12-14): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_fix_profiles_rls_recursion.sql` を適用し、プロフィール更新の正常動作を確認。
 - 完了(2026-12-14 v20.7): サイドバーの楽曲DB/発声ライブラリ件数削除(`app.js`)、本番予定表の画像・PDFファイル提出＆拡大プレビュー(`core.js`/`events.js`/Storageバケット`event-schedules`/RPC)、生徒編集の活動通知トリガー＆通知クリック該当箇所ジャンプ(`notify.js`/`sw.js`/`send-push`)、未達成課題を含むAIマイルストーン提案(`tasks.js`/`gemini-assist`)を実装。
 - 次: `docs/migration_schedule_notify_v20_7.sql` をSupabase SQL Editorで実行 → `supabase functions deploy send-push --no-verify-jwt` & `gemini-assist --no-verify-jwt` → git push 後に実機確認。
+- 完了(2026-12-14 v20.8): 30分毎pg_cron停止＆`milestone_drafts`テーブル追加(`docs/migration_nightly_review_v20_8.sql`)、深夜3時JST差分バッチ化（課題化＋重複統合＋進度要約＋マイルストーン下書き保存：`daily-consolidate.yml`/`consolidate-daily.mjs`）、プロンプト統一(`gemini-assist/index.ts`)、夜間提案バナー＆1タップ採用UI(`core.js`/`tasks.js`/`index.html`)。
+- 次: `docs/migration_nightly_review_v20_8.sql` をSupabase SQL Editorで実行 → `supabase functions deploy gemini-assist --no-verify-jwt` → git push → GitHub Actions `ChoirLog Nightly AI Review & Consolidate` を手動実行（`force_all: true`）して「たましいのスケジュール」の夜間提案表示を確認。

@@ -78,6 +78,7 @@ const db = {
   songs: [],
   milestones: [],
   tasks: [],
+  milestoneDrafts: [],
   adminTasks: [],
   milestonesLoaded: false,
   songAttrs: {},
@@ -213,6 +214,7 @@ function resetSessionState() {
   db.songs = [];
   db.milestones = [];
   db.tasks = [];
+  db.milestoneDrafts = [];
   db.milestonesLoaded = false;
   db.songAttrs = {};
   db.events = [];
@@ -1120,12 +1122,14 @@ function upsertByIdInArray(arr, row, idKey = 'id', prepend = false) {
 /** milestones / tasks テーブルを取得し、song.milestones（既存画面互換の派生配列）を再構築する */
 async function refreshMilestonesAndTasks() {
   try {
-    const [msRes, tkRes] = await Promise.all([
+    const [msRes, tkRes, drRes] = await Promise.all([
       sb.from('milestones').select('*').order('due_date', { ascending: true }),
-      sb.from('tasks').select('*').order('created_at', { ascending: true })
+      sb.from('tasks').select('*').order('created_at', { ascending: true }),
+      sb.from('milestone_drafts').select('*').eq('status', 'pending')
     ]);
     if (!msRes.error && Array.isArray(msRes.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
     if (!tkRes.error && Array.isArray(tkRes.data)) db.tasks = tkRes.data;
+    if (!drRes.error && Array.isArray(drRes.data)) db.milestoneDrafts = drRes.data;
   } catch (e) { console.warn('[milestones/tasks load]', e); }
   rebuildSongMilestones();
 }
@@ -1233,6 +1237,21 @@ function applyRealtimePayloadToLocalDb(payload) {
       }
       if (newRow?.id) {
         db.tasks = upsertByIdInArray(db.tasks, newRow, 'id', false);
+        return true;
+      }
+      return false;
+    }
+    case 'milestone_drafts': {
+      if (evType === 'DELETE' && oldRow?.song_id) {
+        db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== oldRow.song_id);
+        return true;
+      }
+      if (newRow?.song_id) {
+        if (newRow.status === 'pending') {
+          db.milestoneDrafts = upsertByIdInArray(db.milestoneDrafts, newRow, 'song_id', false);
+        } else {
+          db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== newRow.song_id);
+        }
         return true;
       }
       return false;

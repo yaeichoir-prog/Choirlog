@@ -145,10 +145,16 @@ function tkSegBtn(attr, val, cur, label) {
   return `<button type="button" data-tk="${attr}" data-val="${val}" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold ${on ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${label}</button>`;
 }
 
+function tkDraftForSong(songId) {
+  if (!songId) return null;
+  const d = (db.milestoneDrafts || []).find(x => x.song_id === songId && x.status === 'pending');
+  return d && Array.isArray(d.proposals) && d.proposals.length ? d : null;
+}
+
 function tkSongSelectHtml() {
   const song = tkCurrentSong();
   return `<select id="tk-song" class="w-full px-3 py-2 rounded-2xl border border-slate-200 bg-white text-xs font-extrabold">
-    ${tkSongs().map(s => `<option value="${esc(s.id)}" ${song && s.id === song.id ? 'selected' : ''}>${esc(s.title)}${s.active === false ? '（過去曲）' : ''}</option>`).join('')}
+    ${tkSongs().map(s => `<option value="${esc(s.id)}" ${song && s.id === song.id ? 'selected' : ''}>${tkDraftForSong(s.id) ? '🌙 ' : ''}${esc(s.title)}${s.active === false ? '（過去曲）' : ''}</option>`).join('')}
   </select>`;
 }
 
@@ -157,6 +163,24 @@ function tkHeaderHtml() {
     <div class="flex items-center gap-2 flex-wrap">
       ${tkSegBtn('view', 'tasks', TK.view, '✅ 課題')}
       ${tkSegBtn('view', 'milestones', TK.view, '🚩 マイルストーン')}
+    </div>`;
+}
+
+function tkDraftBannerHtml(song, edit) {
+  const draft = song ? tkDraftForSong(song.id) : null;
+  if (!draft) return '';
+  const when = draft.generated_at ? new Date(draft.generated_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  return `
+    <div class="p-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 space-y-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <span class="text-xs font-extrabold text-indigo-950">🌙 夜間AIからのマイルストーン提案（${draft.proposals.length}案）</span>
+        ${when ? `<span class="text-[10px] font-bold text-indigo-700">${esc(when)} 作成</span>` : ''}
+      </div>
+      ${draft.progress_summary ? `<p class="text-[11px] text-slate-700 leading-relaxed">${esc(draft.progress_summary)}</p>` : ''}
+      ${edit ? `<div class="flex items-center gap-2 flex-wrap">
+        <button type="button" data-tk="draftopen" data-id="${esc(song.id)}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">✨ 提案を確認して採用</button>
+        <button type="button" data-tk="draftdismiss" data-id="${esc(song.id)}" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-extrabold">今回は見送る</button>
+      </div>` : '<p class="text-[10px] text-indigo-700">※幹部・顧問が確認して採用できます</p>'}
     </div>`;
 }
 
@@ -186,6 +210,7 @@ function renderTasksList() {
         </div>
         ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 2 ? '' : 'disabled'} class="w-full py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">🤖 AIにマイルストーン案を提案させる（未達成 ${openTasks.length}件対象）</button>` : ''}
       </div>
+      ${tkDraftBannerHtml(song, edit)}
       <div id="tk-list" class="space-y-2">${tkListHtml(shown)}</div>
     </div>
     ${sel.length ? `<div class="fixed left-0 right-0 bottom-16 md:bottom-4 z-30 px-3"><div class="max-w-xl mx-auto flex items-center justify-between gap-2 bg-navy-900 text-white rounded-2xl px-4 py-2.5 shadow-xl">
@@ -460,14 +485,27 @@ async function tkSuggestMilestones() {
   }
 }
 
-function tkOpenProposalModal(song, proposals) {
+async function tkMarkDraftStatus(songId, status) {
+  const stamp = new Date().toISOString();
+  const { error } = await sb.from('milestone_drafts').update({ status, updated_at: stamp }).eq('song_id', songId);
+  if (error) { showToast(error.message, 'error'); return false; }
+  db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== songId);
+  return true;
+}
+
+function tkOpenProposalModal(song, rawProposals, opts = {}) {
   const byId = new Map((db.tasks || []).map(t => [t.id, t]));
   const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
+  const proposals = (Array.isArray(rawProposals) ? rawProposals : [])
+    .map(p => ({ ...p, task_ids: (Array.isArray(p.task_ids) ? p.task_ids : []).filter(id => byId.has(id)) }))
+    .filter(p => p.title && p.task_ids.length);
+  if (!proposals.length) { showToast('有効な対象課題が残っていないため提案を開けませんでした', 'warn'); return; }
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
   const dueHint = nextEv ? `期日未入力は次の本番（${formatShortDate(nextEv.date)}）が自動設定されます。` : '期日は任意です。';
   openModal(`
     <div class="space-y-3">
-      <h3 class="text-sm font-extrabold text-slate-900">🤖 マイルストーン案（${esc(song.title)}）</h3>
+      <h3 class="text-sm font-extrabold text-slate-900">${opts.draft ? '🌙 夜間AIマイルストーン案' : '🤖 マイルストーン案'}（${esc(song.title)}）</h3>
+      ${opts.draft?.progress_summary ? `<p class="text-[11px] text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-xl px-2.5 py-2">${esc(opts.draft.progress_summary)}</p>` : ''}
       <p class="text-[11px] text-slate-500">未整理・未達成の課題からグルーピングしました。チェックを外した案は作成されません。${esc(dueHint)}</p>
       ${proposals.map((p, i) => `
         <div class="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-1.5" data-prop="${i}">
@@ -500,6 +538,7 @@ function tkOpenProposalModal(song, proposals) {
           if (!ms) continue;
           if (await tkAssign(p.task_ids, ms.id)) made++;
         }
+        if (opts.draft && made > 0) await tkMarkDraftStatus(song.id, 'applied');
         rebuildSongMilestones();
         closeModal();
         tkRerender();
@@ -540,6 +579,14 @@ function bindTasksView() {
     else if (act === 'msback') { TK.msId = ''; tkRerender(); }
     else if (act === 'msedit') {
       if (typeof openEditMilestoneModal === 'function') openEditMilestoneModal(id, tkRerender);
+    }
+    else if (act === 'draftopen') {
+      const song = (db.songs || []).find(s => s.id === id);
+      const draft = tkDraftForSong(id);
+      if (song && draft) tkOpenProposalModal(song, draft.proposals, { draft });
+    }
+    else if (act === 'draftdismiss') {
+      if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('夜間提案を見送りました', 'info'); }
     }
     else if (act === 'src') {
       if (TK.openSrc.has(id)) TK.openSrc.delete(id); else TK.openSrc.add(id);

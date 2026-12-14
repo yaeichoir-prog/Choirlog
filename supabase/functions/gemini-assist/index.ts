@@ -260,12 +260,17 @@ async function callGeminiStructured(apiKey: string, prompt: string, schema: unkn
 }
 
 const CONSOLIDATE_SYSTEM = `あなたは合唱部の練習つぶやきを「練習課題」に整理するアシスタントです。
-- 1つのつぶやきに複数の観点があれば、課題を分解する。雑談・感想のみのつぶやきは課題にしない。
-- 複数つぶやき間で同じ小節・同じ趣旨のものは1課題に統合し、source_post_ids に該当する全つぶやきIDを含める。
-- 既存の未完了課題と実質同じ内容なら action="merge" とし、existing_task_id にその課題IDを指定、detail には追記したい内容を書く。新規は action="create"、existing_task_id=null。
-- measure は小節番号を単一 "45" または範囲 "12-16" の形式で抽出し、measure_sort には開始小節の整数を入れる。小節指定がなければ measure=null, measure_sort=9999。拍数・回数・テンポ・ページ数を小節番号と誤認しない。
-- tags は「発声」「音程」「リズム」「言葉」「表現」「その他」から1〜2個のみ。
-- title は課題の要約を1行で。detail は具体的な練習ポイント・補足。`;
+【基本方針】
+- 雑談・感想・事務連絡・具体性のない発言は課題にしない。
+- 1つのつぶやきに複数の小節や異なる観点がある場合は分解する。
+- 複数つぶやき間で同じ小節帯・同じ技術課題は1課題に統合し、source_post_ids に該当する全IDを入れる。
+- 既存の未完了課題と実質同じ内容なら必ず action="merge" とし、existing_task_id にそのIDを指定、detail には追記すべき新しい要点のみを書く（重複文は書かない）。新規のみ action="create"、existing_task_id=null。
+【形式制約】
+- measure: 単一 "45" または範囲 "12-16"。指定がなければ null。拍数・回数・テンポ・ページ数を小節番号と誤認しない。推測で小節番号を作らない。
+- measure_sort: 開始小節の整数（指定なしは 9999）。
+- tags: 「発声」「音程」「リズム」「言葉」「表現」「その他」から1〜2個。
+- title: 25〜30字以内の簡潔な課題要約（1行）。
+- detail: 80字以内の具体的な練習ポイント・補足。`;
 
 const CONSOLIDATE_SCHEMA = {
   type: "object",
@@ -338,7 +343,7 @@ async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cr
         const { data: openRows } = await admin.from("tasks")
           .select("id, title, detail, measure, tags, source_post_ids").eq("song_id", songId).eq("status", "open");
         const open: Record<string, unknown>[] = openRows || [];
-        const prompt = `曲: ${songTitle.get(songId)}\n\n【既存の未完了課題】\n${JSON.stringify(open.map((t) => ({ id: t.id, title: t.title, detail: t.detail, measure: t.measure })))}\n\n【未整理のつぶやき】\n${JSON.stringify(chunk.map((m) => ({ id: m.id, section: m.section || null, text: text(m).slice(0, 500) })))}`;
+        const prompt = `曲: ${songTitle.get(songId)}\n\n【既存の未完了課題】\n${JSON.stringify(open.map((t) => ({ id: t.id, title: t.title, detail: String(t.detail || "").slice(0, 100), measure: t.measure })))}\n\n【未整理のつぶやき】\n${JSON.stringify(chunk.map((m) => ({ id: m.id, section: m.section || null, text: text(m).slice(0, 350) })))}`;
         calls++;
         const g = await callGeminiStructured(apiKey, prompt, CONSOLIDATE_SCHEMA, 0.2, CONSOLIDATE_SYSTEM);
         if (!g.ok || !Array.isArray(g.json?.tasks)) { result.failed += chunk.length; continue; } // 未処理のまま残す
@@ -349,9 +354,9 @@ async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cr
         const stamp = new Date().toISOString();
         for (const it of g.json.tasks as Record<string, unknown>[]) {
           const src = [...new Set((Array.isArray(it.source_post_ids) ? it.source_post_ids.map(String) : []).filter((id: string) => chunkIds.has(id)))];
-          const title = String(it.title || "").trim();
+          const title = String(it.title || "").trim().slice(0, 60);
           if (!title || !src.length) continue;
-          const detail = String(it.detail || "").trim();
+          const detail = String(it.detail || "").trim().slice(0, 200);
           const mm = String(it.measure ?? "").trim().match(/^(\d{1,4})(?:\s*[-〜~]\s*(\d{1,4}))?$/);
           const measure = mm ? (mm[2] ? `${mm[1]}-${mm[2]}` : mm[1]) : null;
           const start = mm ? parseInt(mm[1], 10) : 9999;
@@ -523,10 +528,10 @@ ${text}`;
       const list: Record<string, unknown>[] = Array.isArray(body?.tasks) ? body.tasks.slice(0, 80) : [];
       const ids = new Set(list.map((t) => String(t.id)));
       if (list.length < 2) return jsonResp({ ok: false, error: "課題が2件以上必要です" });
-      const prompt = `あなたは合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未達成の課題リスト（未割当の課題および既存マイルストーンに残っている未達成課題を含む）を、練習計画としてまとまりの良いマイルストーン案2〜3個にグルーピングしてください。
-- セクション単位（例：「1〜32小節の譜読み・音程固め」）や分野単位（例：「発声・ブレスの統一」）など、課題の偏りに応じて分け方を選ぶ。
-- 各課題は原則どれか1つの案にのみ含める。task_ids には与えられた id のみを使う。
-- title は20文字程度、description は1〜2文、rationale はその分け方にした理由を1文。
+      const prompt = `あなたは高校合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未達成課題（未割当および既存マイルストーン内の未達成課題を含む）を、練習計画としてまとまりの良いマイルストーン案2〜3個にグルーピングしてください。
+- セクション単位（例：「1〜32小節の音程・リズム固め」）や分野単位（例：「ブレスと発声の統一」）など、課題の偏りに応じて分け方を選ぶ。
+- 各課題は原則1つの案にのみ含める。task_ids には与えられた id のみを使う。
+- title は20〜25字以内、description は1文（60字以内）、rationale は分け方の理由を1文（60字以内）。
 課題リスト(JSON):
 ${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure ?? null, tags: t.tags ?? [], current_milestone: t.current_milestone || null })))}`;
       const schema = {

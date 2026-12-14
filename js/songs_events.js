@@ -367,25 +367,41 @@ function renderSongsView() {
     `;
   };
 
+  const isSelectorCollapsed = typeof ui.songSelectorCollapsed === 'boolean'
+    ? ui.songSelectorCollapsed
+    : (typeof window !== 'undefined' && window.innerWidth < 1024);
+
   return `
     <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start animate-fade">
       <!-- 左カラム（PC/iPad横画面では固定マスターナビ）：曲セレクター（過去の曲切替付き） ＋ 自分の担当パート -->
       <div class="lg:col-span-5 xl:col-span-4 space-y-3.5 lg:sticky lg:top-20">
-        <!-- 曲セレクター（取り組み中 / 過去の曲・履歴 ＆ 組曲順 / 一覧 切替） -->
-        <section class="bg-white rounded-3xl border border-slate-200 p-3.5 md:p-4 space-y-2.5 shadow-sm">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="text-xs font-extrabold text-slate-800">🎼 曲を選ぶ（現在${allActiveSongs.length}曲${archivedCount ? `・過去${archivedCount}曲` : ''}）</span>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
-                <button type="button" data-song-sort="suite" class="song-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${sortMode === 'suite' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">📚 組曲順</button>
-                <button type="button" data-song-sort="flat" class="song-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${sortMode === 'flat' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">📋 一覧</button>
+        <!-- 曲セレクター（折りたたみ対応・取り組み中 / 過去の曲・履歴 ＆ 組曲順 / 一覧 切替） -->
+        <section class="bg-white rounded-3xl border border-slate-200 ${isSelectorCollapsed ? 'p-3' : 'p-3.5 md:p-4 space-y-2.5'} shadow-sm">
+          ${isSelectorCollapsed ? `
+            <button type="button" id="toggle-song-selector-btn" aria-expanded="false"
+              class="w-full flex items-center justify-between gap-2 text-left">
+              <div class="min-w-0 flex-1">
+                <p class="text-[10px] font-bold text-slate-500">🎼 曲を選ぶ（現在${allActiveSongs.length}曲${archivedCount ? `・過去${archivedCount}曲` : ''}）</p>
+                <p class="text-xs font-extrabold text-slate-900 truncate mt-0.5">${isArchivedSong ? '🗂️ ' : '🎵 '}${esc(song.title)}</p>
               </div>
-              <button type="button" data-jump-tab="repertoire" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">🗄️ 楽曲DB</button>
-              ${canEditPartPlan() ? `<button type="button" id="open-song-mgr-btn" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">⚙️ 管理・履歴移動</button>` : ''}
+              <span class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold shrink-0">▼ 曲を変える</span>
+            </button>
+          ` : `
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-extrabold text-slate-800">🎼 曲を選ぶ（現在${allActiveSongs.length}曲${archivedCount ? `・過去${archivedCount}曲` : ''}）</span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
+                  <button type="button" data-song-sort="suite" class="song-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${sortMode === 'suite' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">📚 組曲順</button>
+                  <button type="button" data-song-sort="flat" class="song-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${sortMode === 'flat' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">📋 一覧</button>
+                </div>
+                <button type="button" data-jump-tab="repertoire" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">🗄️ 楽曲DB</button>
+                ${canEditPartPlan() ? `<button type="button" id="open-song-mgr-btn" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">⚙️ 管理・履歴移動</button>` : ''}
+                <button type="button" id="toggle-song-selector-btn" aria-expanded="true" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">▲ 折りたたむ</button>
+              </div>
             </div>
-          </div>
-          ${renderScopeBarHTML()}
-          ${renderSongSelectorHTML()}
+            ${renderScopeBarHTML()}
+            ${renderSongSelectorHTML()}
+          `}
         </section>
 
         <!-- 自分のこの曲での担当パート選択（過去の曲では誤変更を防ぐ読み取り専用の履歴表示） -->
@@ -890,6 +906,13 @@ function renderSongTaskItemHTML(t, isArchivedSong) {
 function bindSongsEvents() {
   document.getElementById('empty-add-song-btn')?.addEventListener('click', () => openSongFormModal(null));
   document.getElementById('open-song-mgr-btn')?.addEventListener('click', () => openSongManagerModal());
+  document.getElementById('toggle-song-selector-btn')?.addEventListener('click', () => {
+    const cur = typeof ui.songSelectorCollapsed === 'boolean'
+      ? ui.songSelectorCollapsed
+      : (window.innerWidth < 1024);
+    ui.songSelectorCollapsed = !cur;
+    renderView();
+  });
 
   document.querySelectorAll('.song-scope-btn').forEach(b => b.addEventListener('click', () => {
     const nextScope = b.dataset.songScope || 'active';
@@ -918,6 +941,9 @@ function bindSongsEvents() {
       ui.songListScope = targetObj.active === false ? 'archived' : 'active';
     }
     ui.songIssueFilter = 'all_view';
+    if (window.innerWidth < 1024) {
+      ui.songSelectorCollapsed = true;
+    }
     renderView();
   }));
 

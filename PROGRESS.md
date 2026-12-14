@@ -137,3 +137,5 @@
 - 完了(2026-12-14 v20.8): 30分毎pg_cron停止＆`milestone_drafts`テーブル追加(`docs/migration_nightly_review_v20_8.sql`)、深夜3時JST差分バッチ化（課題化＋重複統合＋進度要約＋マイルストーン下書き保存：`daily-consolidate.yml`/`consolidate-daily.mjs`）、プロンプト統一(`gemini-assist/index.ts`)、夜間提案バナー＆1タップ採用UI(`core.js`/`tasks.js`/`index.html`)。
 - 反映済(2026-12-14 v20.8): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ v20.7適用済確認・`docs/migration_nightly_review_v20_8.sql` 適用＆検証（`milestone_drafts`作成・Realtime追加・`choirlog-classify-goals`停止）、`gemini-assist` 再デプロイ完了（`send-push` v4 反映済、`origin/main` 同期済）。
 - 次: GitHub Actions `ChoirLog Nightly AI Review & Consolidate` を手動実行（`force_all: true`）し、「たましいのスケジュール」の夜間提案表示と1タップ採用を実機確認。
+- 完了(2026-12-14 v20.9): 夜間バッチ手動実行・提案モーダル表示確認完了。曲詳細画面（`js/songs_events.js`）の曲セレクターを折りたたみ対応（モバイル/タブレット初期折りたたみ＋曲選択で自動収納、PC含め開閉切替可、`index.html` `?v=20.9`）。
+- 次: 実機で曲セレクター折りたたみ動作の確認、および生徒アカウント実機でのパート選択・Web Push・合言葉本番変更。

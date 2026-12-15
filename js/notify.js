@@ -3,7 +3,7 @@ let notifItems = [];
 let notifChannel = null;
 let notifVisibilityBound = false;
 let notifSwMsgBound = false;
-const PUSH_BANNER_DISMISS_KEY = 'choirlog_push_banner_dismissed_v1';
+let pushPromptShownInSession = false;
 
 function navigateFromNotification(n) {
   if (!n) return;
@@ -167,7 +167,7 @@ function initNotifications() {
   if (!sb || !currentUser || !profile?.is_approved) return;
   ensureNotifBell();
   loadNotifications();
-  ensurePushPromptBanner();
+  syncPushUi({ allowAutoPopup: true });
   consumeNotifUrlParams();
   if (!notifSwMsgBound && 'serviceWorker' in navigator) {
     notifSwMsgBound = true;
@@ -182,6 +182,7 @@ function initNotifications() {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && sb && currentUser && profile?.is_approved) {
         loadNotifications();
+        syncPushUi({ allowAutoPopup: false });
       }
     });
   }
@@ -206,42 +207,17 @@ function initNotifications() {
   } catch (_) {}
 }
 
-/** PWAホーム画面起動時など、通知未許可ユーザー向けの任意許可バナー（強制ダイアログは出さない） */
-function ensurePushPromptBanner() {
-  if (document.getElementById('push-optin-banner')) return;
-  if (!pushSupported() || Notification.permission !== 'default') return;
-  const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
-  if (!isStandalone) return;
-  try { if (localStorage.getItem(PUSH_BANNER_DISMISS_KEY) === '1') return; } catch (_) {}
-  const main = document.getElementById('main-root');
-  if (!main || !main.parentNode) return;
-  const bar = document.createElement('div');
-  bar.id = 'push-optin-banner';
-  bar.className = 'w-full max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3.5 sm:px-5 lg:px-8 pt-2.5';
-  bar.innerHTML = `
-    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950">
-      <p class="text-[11px] font-bold leading-snug">🔔 通知を許可すると、ホーム画面アイコンに未読数バッジが表示されます。</p>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button type="button" id="push-banner-allow" class="px-2.5 py-1 rounded-xl bg-indigo-600 text-white text-[10px] font-extrabold">許可する</button>
-        <button type="button" id="push-banner-close" class="px-2 py-1 rounded-xl text-[10px] font-bold text-slate-500">後で</button>
-      </div>
-    </div>`;
-  main.parentNode.insertBefore(bar, main);
-  bar.querySelector('#push-banner-allow')?.addEventListener('click', async () => {
-    await enablePush();
-    bar.remove();
-  });
-  bar.querySelector('#push-banner-close')?.addEventListener('click', () => {
-    try { localStorage.setItem(PUSH_BANNER_DISMISS_KEY, '1'); } catch (_) {}
-    bar.remove();
-  });
-}
-
-// ---- Web Push（アプリを閉じていても通知） ----
+// ---- Web Push（アプリを閉じていても通知・全員ON推奨） ----
 const VAPID_PUBLIC_KEY = 'BBo0KTl0Fwpvh0tbMIy0J6sj6x1qjSZAR-kv2EwADldLyvV8ULyMqVgpf9_x0ItJdouRxC42nlYSN2Xz8OjdkOc';
 
 function pushSupported() {
   return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function detectDeviceOs() {
+  const ua = navigator.userAgent || '';
+  if (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/android/i.test(ua)) return 'android';
+  return 'desktop';
 }
 function vapidKeyBytes() {
   const pad = '='.repeat((4 - VAPID_PUBLIC_KEY.length % 4) % 4);
@@ -252,44 +228,270 @@ async function getPushSub() {
   const reg = await navigator.serviceWorker.ready;
   return { reg, sub: await reg.pushManager.getSubscription() };
 }
+async function getPushSubSafe() {
+  if (!pushSupported()) return { reg: null, sub: null };
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return { reg: null, sub: null };
+    return { reg, sub: await reg.pushManager.getSubscription() };
+  } catch (_) {
+    return { reg: null, sub: null };
+  }
+}
+async function getPushState() {
+  if (!pushSupported()) {
+    return detectDeviceOs() === 'ios' ? 'unsupported_ios' : 'unsupported';
+  }
+  const perm = Notification.permission;
+  if (perm === 'denied') return 'denied';
+  if (perm === 'default') return 'default';
+  const { sub } = await getPushSubSafe();
+  return sub ? 'enabled' : 'unsubscribed';
+}
+
+function closePushGuideModal() {
+  document.getElementById('push-guide-modal')?.remove();
+}
+
+function openPushGuideModal(mode) {
+  closePushGuideModal();
+  const os = detectDeviceOs();
+  const wrap = document.createElement('div');
+  wrap.id = 'push-guide-modal';
+  wrap.className = 'fixed inset-0 z-[56] bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4';
+
+  let cardHtml = '';
+  if (mode === 'denied') {
+    const stepCard = (key, icon, title, steps) => {
+      const active = os === key;
+      return `
+        <div class="p-2.5 rounded-xl border ${active ? 'bg-rose-50/70 border-rose-300' : 'bg-slate-50 border-slate-200'}">
+          <div class="text-[11px] font-extrabold ${active ? 'text-rose-800' : 'text-slate-700'} flex items-center gap-1">
+            <span>${icon}</span><span>${title}</span>
+            ${active ? '<span class="ml-auto px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px]">お使いの端末</span>' : ''}
+          </div>
+          <ol class="mt-1 pl-4 list-decimal text-[11px] text-slate-700 space-y-0.5 leading-snug">
+            ${steps.map(s => `<li>${s}</li>`).join('')}
+          </ol>
+        </div>`;
+    };
+    const blocks = [
+      { key: 'ios', html: stepCard('ios', '📱', 'iPhone / iPad（ホーム画面アプリ）', ['端末の「設定」アプリを開く', '「通知」→「ChoirLog」を選択', '「通知を許可」を ON にする', 'ChoirLog に戻って再読み込み']) },
+      { key: 'android', html: stepCard('android', '🤖', 'Android（Chrome / アプリ）', ['画面上部のアドレスバー左のアイコン（🔒 / チューナー）をタップ', '「権限」→「通知」を「許可」に変更', 'ホーム画面アプリの場合は端末の「設定」→「アプリ」→「ChoirLog」→「通知」をON']) },
+      { key: 'desktop', html: stepCard('desktop', '💻', 'PC（Chrome / Edge / Safari）', ['アドレスバー左のアイコンをクリック', '「通知」の設定を「許可」に変更', 'ページを再読み込み']) }
+    ];
+    blocks.sort((a, b) => (a.key === os ? -1 : b.key === os ? 1 : 0));
+    cardHtml = `
+      <div class="w-full max-w-md max-h-[85vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold mb-1">通知が拒否されています</span>
+            <h3 class="text-sm font-extrabold text-slate-900">ここからプッシュ通知をONに編集できます</h3>
+          </div>
+          <button type="button" id="push-modal-close-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0">×</button>
+        </div>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          練習予定や連絡を見逃さないよう、<b>全員プッシュ通知をON</b>にしてください。ブラウザで一度「拒否」を選んだ場合は、以下の手順でいつでも許可に変更できます。
+        </p>
+        <div class="space-y-2">${blocks.map(b => b.html).join('')}</div>
+        <div class="pt-1 flex flex-col gap-2">
+          <button type="button" id="push-modal-reload" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">設定を変更したので再読み込みする</button>
+          <button type="button" id="push-modal-later" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">閉じる（上部バナーからいつでも開けます）</button>
+        </div>
+      </div>`;
+  } else if (mode === 'ios_pwa') {
+    cardHtml = `
+      <div class="w-full max-w-md max-h-[85vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold mb-1">iPhone / iPad の方へ</span>
+            <h3 class="text-sm font-extrabold text-slate-900">ホーム画面に追加して通知をONにしてください</h3>
+          </div>
+          <button type="button" id="push-modal-close-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0">×</button>
+        </div>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          iPhone / iPad（iOS 16.4以上）は、Safariからホーム画面に追加したアプリで開くとプッシュ通知を受け取れます。
+        </p>
+        <ol class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 pl-7 list-decimal text-xs text-slate-700 space-y-1.5 leading-snug">
+          <li>Safari 下部の共有ボタン（<b>□↑</b>）をタップ</li>
+          <li>「<b>ホーム画面に追加</b>」を選んで追加</li>
+          <li>ホーム画面の <b>ChoirLog</b> アイコンから開いて通知を「許可」</li>
+        </ol>
+        <button type="button" id="push-modal-later" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">閉じる</button>
+      </div>`;
+  } else {
+    cardHtml = `
+      <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-9 h-9 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg shrink-0">🔔</span>
+            <div>
+              <span class="inline-block px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">全員ONのお願い</span>
+              <h3 class="text-sm font-extrabold text-slate-900 mt-0.5">プッシュ通知を許可してください</h3>
+            </div>
+          </div>
+          <button type="button" id="push-modal-close-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0">×</button>
+        </div>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          練習予定の更新・つぶやき・本番連絡を確実に受け取るため、<b>全員プッシュ通知をON</b>にしてください。ホーム画面アイコンの未読バッジも連動します。
+        </p>
+        <p class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 leading-snug">
+          ※ 誤って「拒否」を押してしまった場合も、画面上部の案内や右上の 🔔 ボタンからいつでも設定を編集できます。
+        </p>
+        <div class="pt-1 flex flex-col gap-2">
+          <button type="button" id="push-modal-allow" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">🔔 通知を許可してONにする</button>
+          <button type="button" id="push-modal-later" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">あとで設定する</button>
+        </div>
+      </div>`;
+  }
+
+  wrap.innerHTML = cardHtml;
+  document.body.appendChild(wrap);
+  wrap.addEventListener('click', e => { if (e.target === wrap) closePushGuideModal(); });
+  wrap.querySelector('#push-modal-close-x')?.addEventListener('click', closePushGuideModal);
+  wrap.querySelector('#push-modal-later')?.addEventListener('click', closePushGuideModal);
+  wrap.querySelector('#push-modal-reload')?.addEventListener('click', () => window.location.reload());
+  wrap.querySelector('#push-modal-allow')?.addEventListener('click', async () => {
+    const btn = wrap.querySelector('#push-modal-allow');
+    if (btn) { btn.disabled = true; btn.textContent = '設定中…'; }
+    const ok = await enablePush();
+    if (ok) {
+      closePushGuideModal();
+    } else if (pushSupported() && Notification.permission === 'denied') {
+      openPushGuideModal('denied');
+    } else if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔔 通知を許可してONにする';
+    }
+  });
+}
+
+function renderPushStatusBanner(state) {
+  const existing = document.getElementById('push-optin-banner');
+  if (state === 'enabled' || state === 'unsupported') {
+    existing?.remove();
+    return;
+  }
+  const main = document.getElementById('main-root');
+  if (!main || !main.parentNode) return;
+  const bar = existing || document.createElement('div');
+  bar.id = 'push-optin-banner';
+  bar.className = 'w-full max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3.5 sm:px-5 lg:px-8 pt-2.5';
+
+  if (state === 'denied') {
+    bar.innerHTML = `
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-rose-50 border border-rose-200 text-rose-950">
+        <p class="text-[11px] font-bold leading-snug">⚠️ プッシュ通知が拒否されています。こちらから設定を編集できます。</p>
+        <button type="button" id="push-banner-guide" class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold shrink-0">設定方法を見る</button>
+      </div>`;
+  } else if (state === 'unsupported_ios') {
+    bar.innerHTML = `
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950">
+        <p class="text-[11px] font-bold leading-snug">📱 ホーム画面に追加するとプッシュ通知をONにできます（全員ON推奨）。</p>
+        <button type="button" id="push-banner-ios" class="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-extrabold shrink-0">手順を見る</button>
+      </div>`;
+  } else {
+    bar.innerHTML = `
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-950">
+        <p class="text-[11px] font-bold leading-snug">🔔 プッシュ通知がOFFです（全員ONにしてください）。ここから設定できます。</p>
+        <button type="button" id="push-banner-allow" class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">通知をONにする</button>
+      </div>`;
+  }
+
+  if (!existing) main.parentNode.insertBefore(bar, main);
+  bar.querySelector('#push-banner-guide')?.addEventListener('click', () => openPushGuideModal('denied'));
+  bar.querySelector('#push-banner-ios')?.addEventListener('click', () => openPushGuideModal('ios_pwa'));
+  bar.querySelector('#push-banner-allow')?.addEventListener('click', async () => {
+    const ok = await enablePush();
+    if (!ok && pushSupported() && Notification.permission === 'denied') {
+      openPushGuideModal('denied');
+    }
+  });
+}
+
+async function syncPushUi({ allowAutoPopup = false } = {}) {
+  const state = await getPushState();
+  renderPushStatusBanner(state);
+  if (document.getElementById('push-row')) renderPushRow();
+
+  if (allowAutoPopup && !pushPromptShownInSession && state !== 'enabled' && state !== 'unsupported') {
+    pushPromptShownInSession = true;
+    setTimeout(() => {
+      const otherModal = document.getElementById('modal-overlay');
+      if (otherModal && !otherModal.classList.contains('hidden')) return;
+      if (document.getElementById('push-guide-modal')) return;
+      if (state === 'denied') openPushGuideModal('denied');
+      else if (state === 'unsupported_ios') openPushGuideModal('ios_pwa');
+      else openPushGuideModal('request');
+    }, 450);
+  }
+}
+
 async function renderPushRow() {
   const row = document.getElementById('push-row');
   if (!row) return;
-  if (!pushSupported()) {
-    const ios = /iphone|ipad/i.test(navigator.userAgent);
-    row.innerHTML = `<p class="text-[10px] text-slate-500">${ios ? 'iPhoneは「共有→ホーム画面に追加」したアプリから開くとプッシュ通知を有効にできます（iOS16.4以上）' : 'このブラウザはプッシュ通知に未対応です'}</p>`;
+  const state = await getPushState();
+  if (state === 'unsupported_ios') {
+    row.innerHTML = `
+      <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-amber-50 border border-amber-200">
+        <p class="text-[10px] font-bold text-amber-900">iPhoneは「ホーム画面に追加」したアプリからプッシュ通知をONにできます</p>
+        <button type="button" id="push-row-ios" class="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-extrabold shrink-0">手順</button>
+      </div>`;
+    document.getElementById('push-row-ios')?.addEventListener('click', () => { closeNotifPanel(); openPushGuideModal('ios_pwa'); });
     return;
   }
-  if (Notification.permission === 'denied') {
-    row.innerHTML = '<p class="text-[10px] text-rose-600">通知がブロックされています。端末の設定でこのアプリの通知を許可してください</p>';
+  if (state === 'unsupported') {
+    row.innerHTML = '<p class="text-[10px] text-slate-500">このブラウザはプッシュ通知に未対応です</p>';
     return;
   }
-  const { sub } = await getPushSub();
-  row.innerHTML = sub
+  if (state === 'denied') {
+    row.innerHTML = `
+      <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-rose-50 border border-rose-200">
+        <p class="text-[10px] font-bold text-rose-700">⚠️ 通知が拒否されています。設定から許可に変更できます</p>
+        <button type="button" id="push-row-denied" class="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-extrabold shrink-0">編集方法</button>
+      </div>`;
+    document.getElementById('push-row-denied')?.addEventListener('click', () => { closeNotifPanel(); openPushGuideModal('denied'); });
+    return;
+  }
+  row.innerHTML = state === 'enabled'
     ? '<div class="flex items-center justify-between"><span class="text-[10px] font-bold text-emerald-700">✅ プッシュ通知・アプリアイコンバッジはオン</span><button type="button" id="push-off" class="text-[10px] font-bold text-slate-500 underline">オフにする</button></div>'
     : '<button type="button" id="push-on" class="w-full py-2 rounded-xl bg-indigo-600 text-white text-[11px] font-extrabold">🔔 プッシュ通知・ホーム画面バッジを有効にする</button>';
-  document.getElementById('push-on')?.addEventListener('click', enablePush);
+  document.getElementById('push-on')?.addEventListener('click', async () => {
+    const ok = await enablePush();
+    if (!ok && pushSupported() && Notification.permission === 'denied') {
+      closeNotifPanel();
+      openPushGuideModal('denied');
+    }
+  });
   document.getElementById('push-off')?.addEventListener('click', disablePush);
 }
+
 async function enablePush() {
   try {
     const perm = await Notification.requestPermission();
-    if (perm !== 'granted') { showToast('通知が許可されませんでした', 'error'); return renderPushRow(); }
+    if (perm !== 'granted') {
+      showToast(perm === 'denied' ? '通知が拒否されました。上部の案内からいつでも変更できます' : '通知が許可されませんでした', 'error');
+      await syncPushUi({ allowAutoPopup: false });
+      return false;
+    }
     const { reg, sub: old } = await getPushSub();
     const sub = old || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes() });
     const j = sub.toJSON();
     const { error } = await sb.from('push_subscriptions').upsert({
       endpoint: j.endpoint, user_id: currentUser.id, p256dh: j.keys.p256dh, auth: j.keys.auth
     }, { onConflict: 'endpoint' });
-    if (error) { showToast(error.message, 'error'); return; }
-    document.getElementById('push-optin-banner')?.remove();
+    if (error) { showToast(error.message, 'error'); return false; }
     renderNotifBadge();
+    await syncPushUi({ allowAutoPopup: false });
     showToast('プッシュ通知・アプリアイコンバッジをオンにしました', 'success');
+    return true;
   } catch (err) {
     showToast(`プッシュ通知の設定に失敗：${err?.message || err}`, 'error');
+    await syncPushUi({ allowAutoPopup: false });
+    return false;
   }
-  renderPushRow();
 }
+
 async function disablePush() {
   try {
     const { sub } = await getPushSub();
@@ -298,5 +500,5 @@ async function disablePush() {
       await sub.unsubscribe();
     }
   } catch (_) { /* 無視 */ }
-  renderPushRow();
+  await syncPushUi({ allowAutoPopup: false });
 }

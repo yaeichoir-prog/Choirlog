@@ -208,7 +208,7 @@ function renderTasksList() {
           <span class="w-px h-5 bg-slate-200 mx-1"></span>
           ${tkSegBtn('status', 'open', TK.status, '未完了')}${tkSegBtn('status', 'done', TK.status, '完了済み')}
         </div>
-        ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 2 ? '' : 'disabled'} class="w-full py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">🤖 AIにマイルストーン案を提案させる（未達成 ${openTasks.length}件対象）</button>` : ''}
+        ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 1 ? '' : 'disabled'} class="w-full py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">🤖 AIにマイルストーン案を提案させる（未達成 ${openTasks.length}件対象）</button>` : ''}
       </div>
       ${tkDraftBannerHtml(song, edit)}
       <div id="tk-list" class="space-y-2">${tkListHtml(shown)}</div>
@@ -460,7 +460,7 @@ async function tkConsolidate() {
 async function tkSuggestMilestones() {
   const song = tkCurrentSong();
   const pool = (db.tasks || []).filter(t => t.song_id === song?.id && t.status === 'open');
-  if (!song || pool.length < 2) return;
+  if (!song || pool.length < 1) return;
   const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
   const btn = document.getElementById('tk-ai-btn');
   if (btn) { btn.disabled = true; btn.textContent = '🤖 提案を作成中…'; }

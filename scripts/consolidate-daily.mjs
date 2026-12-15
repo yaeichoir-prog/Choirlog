@@ -106,7 +106,7 @@ const NIGHTLY_REVIEW_SYSTEM = `あなたは高校合唱部の練習計画を夜�
 2. progress_summary（進度と優先ポイント）:
    - 現在の課題状況と次に優先すべき練習ポイントを1〜2文（100字以内）で簡潔にまとめる。
 3. proposals（マイルストーン案の下書き）:
-   - 未完了課題（mergesのdrop_idsは除外しkeep_idを使う）が2件以上ある場合、練習計画としてまとまりの良い2〜3個のマイルストーン案にグルーピングする。2件未満なら空配列 []。
+   - 未完了課題（mergesのdrop_idsは除外しkeep_idを使う）が1件以上ある場合、練習計画としてまとまりの良い1〜3個のマイルストーン案にまとめる（課題が1件のみの場合も、その1件で1つのマイルストーン案を必ず作成する）。0件なら空配列 []。
    - セクション単位（例：「1〜32小節の音程・リズム固め」）や分野単位（例：「ブレスと発声の統一」）など、課題の偏りに応じて分け方を選ぶ。
    - 各課題は原則1つの案にのみ含める。task_ids には与えられた有効なIDのみを使う。
    - title は20〜25字以内、description は1文（60字以内）、rationale は分け方の理由を1文（60字以内）。`;
@@ -309,7 +309,7 @@ async function run() {
       if (s.active === false) continue;
       const st = tasksBySong.get(s.id) || [];
       const open = st.filter(t => t.status === 'open');
-      if (open.length < 2) continue;
+      if (open.length < 1) continue;
       const hasRecentTaskChange = st.some(t => t.updated_at && Date.parse(t.updated_at) >= recentCutoff);
       const hasNeverDrafted = !draftBySong.has(s.id);
       if (FORCE_ALL || touchedSongs.has(s.id) || hasRecentTaskChange || hasNeverDrafted) {

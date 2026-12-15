@@ -143,3 +143,6 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.save_instagram_url(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.save_instagram_url(text) TO authenticated;
+
+-- 3. PostgREST スキーマキャッシュ即時再読込
+NOTIFY pgrst, 'reload schema';

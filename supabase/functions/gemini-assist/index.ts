@@ -527,8 +527,8 @@ ${text}`;
     if (body?.mode === "suggest_milestones") {
       const list: Record<string, unknown>[] = Array.isArray(body?.tasks) ? body.tasks.slice(0, 80) : [];
       const ids = new Set(list.map((t) => String(t.id)));
-      if (list.length < 2) return jsonResp({ ok: false, error: "課題が2件以上必要です" });
-      const prompt = `あなたは高校合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未達成課題（未割当および既存マイルストーン内の未達成課題を含む）を、練習計画としてまとまりの良いマイルストーン案2〜3個にグルーピングしてください。
+      if (list.length < 1) return jsonResp({ ok: false, error: "未達成の課題が1件以上必要です" });
+      const prompt = `あなたは高校合唱部の練習計画アシスタントです。曲「${String(body?.songTitle || "").slice(0, 60)}」の未達成課題（未割当および既存マイルストーン内の未達成課題を含む）を、練習計画としてまとまりの良いマイルストーン案1〜3個にまとめてください（課題が1件のみの場合も、その1件で1つのマイルストーン案を必ず作成する）。
 - セクション単位（例：「1〜32小節の音程・リズム固め」）や分野単位（例：「ブレスと発声の統一」）など、課題の偏りに応じて分け方を選ぶ。
 - 各課題は原則1つの案にのみ含める。task_ids には与えられた id のみを使う。
 - title は20〜25字以内、description は1文（60字以内）、rationale は分け方の理由を1文（60字以内）。

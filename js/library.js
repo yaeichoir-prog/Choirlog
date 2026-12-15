@@ -993,14 +993,11 @@ function bindLibraryResultsEvents(scopeRoot) {
     if (ui.tab === 'createExercise' && typeof syncExerciseFormToState === 'function') {
       syncExerciseFormToState();
     }
-    const today = getTodayISO();
-    const minNum = item.defaultMin || 5;
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const catMeta = getCategoryMeta(getItemCategories(item)[0]);
     const icon = catMeta.label.split(' ')[0] || '🎵';
     const nextItem = {
       id: genId('exi'),
-      minNum,
-      min: `${minNum}分`,
       menuId: '',
       name: `${icon} ${item.title}`,
       point: item.point || item.summary || ''
@@ -1008,7 +1005,8 @@ function bindLibraryResultsEvents(scopeRoot) {
     if (ui.exDraft && ui.exDraft.date === today && Array.isArray(ui.exDraft.items)) {
       ui.exDraft.items = [...ui.exDraft.items, nextItem];
     } else {
-      const savedItems = Array.isArray(getTodayExercise().items) ? getTodayExercise().items.map(x => ({ ...x })) : [];
+      const savedEx = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
+      const savedItems = Array.isArray(savedEx.items) ? savedEx.items.map(x => ({ ...x })) : [];
       ui.exDraft = { date: today, items: [...savedItems, nextItem] };
     }
 

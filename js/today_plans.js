@@ -169,7 +169,6 @@ function renderTodayView() {
   const isExceptionPracticeOnOffDay = isRegOff && isActivePlan && !isExplicitOff;
 
   const exItems = Array.isArray(ex.items) ? ex.items : [];
-  const exTotalMin = exItems.reduce((sum, it) => sum + parseMin(it.minNum || it.min), 0);
 
   const partPlans = (dp.part_plans && typeof dp.part_plans === 'object') ? dp.part_plans : {};
   const filledPartCount = PARTS.filter(pt => String(partPlans[pt] || '').trim()).length;
@@ -307,7 +306,7 @@ function renderTodayView() {
                   <span class="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-extrabold">🌿 練習お休み</span>
                 ` : `
                   <span class="px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
-                    🕒 ${esc(dp.exercise_time_range || '時間枠未設定')}${exTotalMin ? `（計${exTotalMin}分）` : ''}
+                    🕒 ${esc(dp.exercise_time_range || '時間枠未設定')}
                   </span>
                   ${statusBadge(ex.status)}
                 `}
@@ -336,7 +335,6 @@ function renderTodayView() {
                   <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-1">
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-xs font-extrabold text-slate-900 break-words">${idx + 1}. ${esc(it.name)}</span>
-                      <span class="px-2 py-0.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-[10px] font-extrabold shrink-0">${esc(it.min || `${it.minNum || 5}分`)}</span>
                     </div>
                     ${it.point ? `<p class="text-[11px] text-emerald-950 leading-relaxed whitespace-pre-wrap break-words">💡 ${esc(it.point)}</p>` : ''}
                   </div>

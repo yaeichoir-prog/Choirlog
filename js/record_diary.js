@@ -1309,7 +1309,7 @@ function renderDiaryAndSearchView() {
 
               ${(ex.items && ex.items.length) ? `
                 <div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 text-[11px] text-emerald-950 leading-relaxed break-words">
-                  <strong>🤸 発声・体操：</strong>${ex.items.map(i => `${esc(i.name)}(${esc(i.min || `${i.minNum || 5}分`)})`).join(' ／ ')}
+                  <strong>🤸 発声・体操：</strong>${ex.items.map(i => esc(i.name)).join(' ／ ')}
                 </div>
               ` : ''}
             </section>

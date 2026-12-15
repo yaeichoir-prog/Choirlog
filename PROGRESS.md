@@ -142,4 +142,6 @@
 - 確認済(2026-12-14): 公開URLで本番予定表のGoogleドライブGAS経由アップロード・Driveサムネ＆拡大プレビュー表示・削除原状復帰の疎通を確認完了（GAS URL設定＆DriveApp権限修正後）。
 - 完了(2026-12-15 v20.11): 本番予定表ファイル誤追加削除（`remove_event_schedule_file` RPC・削除ボタン）、今日〜数日先の予定/発声作成＆ホーム日付切替、5ステップチュートリアル（`js/tutorial.js`）、Instagramリンク編集＆表示（`save_instagram_url` RPC）を実装・全JS構文確認済。
 - 完了(2026-12-15 v20.12): 課題1件からAIマイルストーン提案・夜間下書き生成に対応（`js/tasks.js`, `gemini-assist`, `consolidate-daily.mjs`, `index.html`）＋`docs/migration_v20_11.sql` に `NOTIFY pgrst, 'reload schema';` 追記。
-- 次: Supabase SQL Editorで `docs/migration_v20_11.sql` 実行＆`gemini-assist` 再デプロイ後、公開URLで予定表削除・課題1件マイルストーン・生徒パート選択・Web Push・合言葉変更を確認。
+- 反映済(2026-12-15): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_v20_11.sql` 適用＆RPC検証（`remove_event_schedule_file`, `save_instagram_url`）、`gemini-assist` v12 再デプロイ（`verify_jwt: false`）完了。
+- 完了(2026-12-15 v20.13): 体操・発声メニューの時間配分入力・合計/分数表示を廃止しメニューのみ編集に変更（`js/exercise_part.js`, `js/today_plans.js`, `js/library.js`, `js/record_diary.js`, `index.html`）。全JS構文チェック済。
+- 次: v20.13 を GitHub Pages へ commit & push して実機確認（予定表・発声メニュー編集・チュートリアル・Web Push・合言葉本番変更）。

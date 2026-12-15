@@ -485,6 +485,7 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
       storage: 'gdrive',
       mime,
       uploadedBy: profile?.nickname || '部員',
+      uploadedByUid: currentUser?.id || '',
       uploadedAt: new Date().toISOString()
     };
   }
@@ -508,6 +509,7 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
     storage: 'supabase',
     mime,
     uploadedBy: profile?.nickname || '部員',
+    uploadedByUid: currentUser?.id || '',
     uploadedAt: new Date().toISOString()
   };
 }
@@ -774,10 +776,10 @@ async function loadAllData(options = {}) {
       return;
     }
 
-    // app_meta は肥大化しない3つの設定キーのみピンポイント取得
+    // app_meta は肥大化しない設定キーのみピンポイント取得
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'gemini_ai_configured']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'gemini_ai_configured', 'instagram_url']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -885,12 +887,14 @@ async function loadAllData(options = {}) {
     db.songDatabaseInitialized = false;
     db.songAttrs = {};
     db.driveGasUrl = '';
+    db.instagramUrl = '';
     db.geminiConfigured = false;
 
     const metaMap = {};
     (metaRes.data || []).forEach(r => { metaMap[r.key] = r.value; });
     if (Array.isArray(metaMap.cohorts) && metaMap.cohorts.length) db.cohorts = metaMap.cohorts;
     if (typeof metaMap.drive_gas_url === 'string') db.driveGasUrl = metaMap.drive_gas_url;
+    if (typeof metaMap.instagram_url === 'string') db.instagramUrl = metaMap.instagram_url;
     if (typeof metaMap.gemini_ai_configured === 'boolean') db.geminiConfigured = metaMap.gemini_ai_configured;
 
     if (!eventsTableRes?.error && Array.isArray(eventsTableRes?.data)) {
@@ -1543,6 +1547,7 @@ function canEditPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor
 function canEditPartPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor', 'partLeader'].includes(profile?.role); }
 function canEditExercise() { return ['advisor', 'trainer', 'accompanist', 'exercise', 'conductor'].includes(profile?.role); }
 function canManageMemberRoles() { return ['advisor', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
+function canEditInstagramLink() { return ['advisor', 'trainer', 'accompanist', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
 
 /**
  * 役割コード（role）を表示用の日本語ラベルに変換する
@@ -2046,12 +2051,12 @@ function getNextPracticeDateISO(fromIso = getTodayISO()) {
   return baseClean;
 }
 
-function getTodayPlan() {
-  const today = getTodayISO();
-  if (db.dailyPlans[today]) return db.dailyPlans[today];
-  const defWin = getDefaultPracticeWindow(today);
+function getPlanByDate(dateISO) {
+  const d = String(dateISO || getTodayISO()).slice(0, 10);
+  if (db.dailyPlans[d]) return db.dailyPlans[d];
+  const defWin = getDefaultPracticeWindow(d);
   return {
-    date: today,
+    date: d,
     status: 'draft',
     updated_by: '',
     practice_start: defWin.start,
@@ -2068,15 +2073,23 @@ function getTodayPlan() {
   };
 }
 
-function getTodayExercise() {
-  const today = getTodayISO();
-  if (db.exercises[today]) return db.exercises[today];
+function getTodayPlan() {
+  return getPlanByDate(getTodayISO());
+}
+
+function getExerciseByDate(dateISO) {
+  const d = String(dateISO || getTodayISO()).slice(0, 10);
+  if (db.exercises[d]) return db.exercises[d];
   return {
-    date: today,
+    date: d,
     status: 'draft',
     updated_by: '',
     items: []
   };
+}
+
+function getTodayExercise() {
+  return getExerciseByDate(getTodayISO());
 }
 
 function detectSection(raw, secIn) {

@@ -136,19 +136,24 @@ function getNavMenuGroups() {
       items: [
         { tab: 'record', label: '✏️ つぶやく・録音する' },
         { tab: 'absence', label: '🗓️ 欠席・遅刻を連絡する', badge: todayAbsCount ? `今日${todayAbsCount}` : '' },
-        { tab: 'advisorBox', label: isAdvisor() ? '💬 顧問BOX（相談一覧）' : '💬 顧問へ個別相談する', badge: unrepliedAdvCount ? `未返信${unrepliedAdvCount}` : '', badgeTone: 'amber' }
+        { tab: 'advisorBox', label: isAdvisor() ? '💬 顧問BOX（相談一覧）' : '💬 顧問へ個別相談する', badge: unrepliedAdvCount ? `未返信${unrepliedAdvCount}` : '', badgeTone: 'amber' },
+        ...(db.instagramUrl || (typeof canEditInstagramLink === 'function' && canEditInstagramLink())
+          ? [{ action: 'instagram', label: '📷 公式Instagram ↗', badge: db.instagramUrl ? '' : '未設定', badgeTone: 'amber' }]
+          : []),
+        { action: 'tutorial', label: '📖 使い方ガイド' }
       ]
     },
     {
       id: 'admin',
       label: '🛠️ 運営・作成メニュー',
-      hidden: !(canManageEvents() || canEditPlan() || canEditPartPlan() || canEditExercise() || canManageMemberRoles()),
+      hidden: !(canManageEvents() || canEditPlan() || canEditPartPlan() || canEditExercise() || canManageMemberRoles() || (typeof canEditInstagramLink === 'function' && canEditInstagramLink())),
       items: [
         ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番・演奏曲を管理する' }] : []),
-        ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 今日の予定を作る' }] : []),
-        ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 今日の発声を作る' }] : []),
+        ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 予定を作る（今日〜数日先）' }] : []),
+        ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 発声を作る（今日〜数日先）' }] : []),
         ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
         ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退管理' }] : []),
+        ...((typeof canEditInstagramLink === 'function' && canEditInstagramLink()) ? [{ action: 'instagramSetting', label: '📷 Instagramリンク編集', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード管理' }] : []),
         ...(isAdvisor() ? [{ action: 'gemini', label: '🤖 Gemini AI 設定', badge: db.geminiConfigured ? 'ON' : '未設定', badgeTone: db.geminiConfigured ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先（録音・予定表）設定' }] : [])
@@ -257,6 +262,18 @@ function renderDesktopSidebar() {
       openPasscodeSettingModal();
     } else if (b.dataset.sact === 'roster') {
       openMemberRosterModal();
+    } else if (b.dataset.sact === 'tutorial') {
+      if (typeof openTutorialModal === 'function') openTutorialModal();
+    } else if (b.dataset.sact === 'instagram') {
+      if (db.instagramUrl) {
+        window.open(db.instagramUrl, '_blank', 'noopener,noreferrer');
+      } else if (typeof canEditInstagramLink === 'function' && canEditInstagramLink()) {
+        openInstagramSettingModal();
+      } else {
+        showToast('Instagramリンクはまだ設定されていません', 'info');
+      }
+    } else if (b.dataset.sact === 'instagramSetting') {
+      openInstagramSettingModal();
     }
   }));
   aside.querySelector('#desk-profile-btn')?.addEventListener('click', openProfileModal);
@@ -338,6 +355,18 @@ function openDrawer() {
         openPasscodeSettingModal();
       } else if (b.dataset.dact === 'roster') {
         openMemberRosterModal();
+      } else if (b.dataset.dact === 'tutorial') {
+        if (typeof openTutorialModal === 'function') openTutorialModal();
+      } else if (b.dataset.dact === 'instagram') {
+        if (db.instagramUrl) {
+          window.open(db.instagramUrl, '_blank', 'noopener,noreferrer');
+        } else if (typeof canEditInstagramLink === 'function' && canEditInstagramLink()) {
+          openInstagramSettingModal();
+        } else {
+          showToast('Instagramリンクはまだ設定されていません', 'info');
+        }
+      } else if (b.dataset.dact === 'instagramSetting') {
+        openInstagramSettingModal();
       }
     }));
   };
@@ -767,6 +796,83 @@ function openDriveSettingModal() {
         btn.disabled = false;
         btn.textContent = '保存する';
       }
+    });
+  });
+}
+
+function openInstagramSettingModal() {
+  if (typeof canEditInstagramLink === 'function' && !canEditInstagramLink()) {
+    showToast('Instagramリンク編集は運営メンバー専用です', 'warn');
+    return;
+  }
+  const curUrl = String(db.instagramUrl || '').trim();
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-extrabold text-slate-900">📷 Instagram リンク設定</h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+      <p class="text-[11px] text-slate-500 leading-relaxed">
+        サイドバーの「📷 公式Instagram」から開くURLを設定・変更できます（公式プロフィールURLや投稿・編集管理用URLなど）。空欄で保存すると非表示になります。
+      </p>
+      <div class="space-y-1.5">
+        <label for="ig-url-in" class="block text-[11px] font-extrabold text-slate-700">Instagram URL</label>
+        <input id="ig-url-in" type="url" value="${esc(curUrl)}" placeholder="https://www.instagram.com/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      </div>
+      ${curUrl ? `
+        <a href="${esc(curUrl)}" target="_blank" rel="noopener noreferrer"
+          class="w-full py-2 rounded-xl bg-pink-50 hover:bg-pink-100 border border-pink-200 text-pink-800 text-xs font-extrabold flex items-center justify-center gap-1">
+          📷 現在のリンクを開いて確認 ↗
+        </a>
+      ` : ''}
+      <div class="flex gap-2">
+        ${curUrl ? `<button type="button" id="ig-clear-btn" class="px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0">クリア</button>` : ''}
+        <button type="button" id="ig-save-btn" class="flex-1 py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">保存する</button>
+      </div>
+    </div>
+  `, root => {
+    const saveUrl = async (rawVal, btn) => {
+      if (!sb) { showToast('データベース未接続です', 'error'); return; }
+      const val = String(rawVal || '').trim();
+      if (val && !/^https?:\/\//i.test(val)) {
+        showToast('https:// から始まるURLを入力してください', 'warn');
+        return;
+      }
+      const prevText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '保存中...';
+      try {
+        let saveErr = null;
+        const { error: rpcErr } = await sb.rpc('save_instagram_url', { p_url: val });
+        if (rpcErr) {
+          if (isAdvisor()) {
+            const { error: upErr } = await sb.from('app_meta').upsert({ key: 'instagram_url', value: val, updated_at: new Date().toISOString() });
+            saveErr = upErr;
+          } else {
+            saveErr = rpcErr;
+          }
+        }
+        if (saveErr) { showToast(saveErr.message, 'error'); return; }
+        db.instagramUrl = val;
+        ui._lastSidebarSig = '';
+        renderView();
+        closeModal();
+        showToast(val ? '📷 Instagramリンクを保存しました' : 'Instagramリンクをクリアしました', 'success');
+      } catch (err) {
+        showToast(`保存エラー：${err?.message || err}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    };
+
+    root.querySelector('#ig-save-btn')?.addEventListener('click', e => {
+      const val = root.querySelector('#ig-url-in')?.value || '';
+      saveUrl(val, e.currentTarget);
+    });
+    root.querySelector('#ig-clear-btn')?.addEventListener('click', e => {
+      if (!confirm('Instagramリンクをクリアしますか？')) return;
+      saveUrl('', e.currentTarget);
     });
   });
 }
@@ -1507,6 +1613,7 @@ async function enterAppShell() {
     if (typeof initNotifications === 'function') initNotifications();
   }
   renderView();
+  if (typeof maybeAutoOpenTutorial === 'function') maybeAutoOpenTutorial();
 }
 
 async function loadOrPromptProfile(user) {

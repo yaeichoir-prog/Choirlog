@@ -123,6 +123,14 @@ function isScheduleImageFile(f) {
   return mime.startsWith('image/') || /\.(png|jpe?g|webp|gif|heic|heif)(\?|$)/.test(url) || /\.(png|jpe?g|webp|gif|heic|heif)$/.test(name);
 }
 
+function canDeleteEventScheduleFile(f) {
+  if (!f || !profile?.is_approved) return false;
+  if (canManageEvents() || (typeof isPresidentOrVice === 'function' && isPresidentOrVice())) return true;
+  if (f.uploadedByUid && currentUser?.id) return f.uploadedByUid === currentUser.id;
+  if (!f.uploadedByUid && profile?.nickname && f.uploadedBy) return f.uploadedBy === profile.nickname;
+  return false;
+}
+
 function renderEventScheduleSectionHTML(ev, isPast = false) {
   const files = Array.isArray(ev?.scheduleFiles) ? ev.scheduleFiles : [];
   const url = String(ev?.scheduleUrl || '').trim();
@@ -150,29 +158,48 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           ${files.map(f => {
             const isImg = isScheduleImageFile(f);
+            const canDel = canDeleteEventScheduleFile(f);
+            const delBtnHtml = canDel ? `
+              <button type="button"
+                data-ev-del-id="${esc(ev.id)}"
+                data-ev-del-fid="${esc(f.id || '')}"
+                data-ev-del-url="${esc(f.url || '')}"
+                data-ev-del-name="${esc(f.name || '予定表')}"
+                class="ev-schedule-del-btn px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold shrink-0">
+                🗑️ 削除
+              </button>
+            ` : '';
             if (isImg) {
               const thumbSrc = typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 800) : f.url;
               const fullSrc = typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 2000) : f.url;
               return `
-                <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(f.url)}" data-preview-name="${esc(f.name || '予定表')}"
-                  class="ev-img-preview-btn group text-left rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-indigo-300 transition">
-                  <img src="${esc(thumbSrc)}" alt="${esc(f.name || '予定表')}" loading="lazy" class="w-full h-36 object-cover bg-slate-100 group-hover:opacity-95">
+                <div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-indigo-300 transition flex flex-col">
+                  <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(f.url)}" data-preview-name="${esc(f.name || '予定表')}"
+                    class="ev-img-preview-btn group text-left w-full">
+                    <img src="${esc(thumbSrc)}" alt="${esc(f.name || '予定表')}" loading="lazy" class="w-full h-36 object-cover bg-slate-100 group-hover:opacity-95">
+                  </button>
                   <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5">
-                    <span class="text-[11px] font-extrabold text-slate-800 truncate">🖼️ ${esc(f.name || '予定表画像')}</span>
-                    <span class="text-[10px] font-bold text-indigo-600 shrink-0">拡大 ›</span>
+                    <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(f.url)}" data-preview-name="${esc(f.name || '予定表')}"
+                      class="ev-img-preview-btn min-w-0 flex-1 text-left flex items-center gap-1.5">
+                      <span class="text-[11px] font-extrabold text-slate-800 truncate">🖼️ ${esc(f.name || '予定表画像')}</span>
+                      <span class="text-[10px] font-bold text-indigo-600 shrink-0">拡大 ›</span>
+                    </button>
+                    ${delBtnHtml}
                   </div>
-                </button>
+                </div>
               `;
             }
             return `
-              <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer"
-                class="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 flex items-center justify-between gap-2 transition">
-                <div class="min-w-0">
-                  <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
-                  ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
-                </div>
-                <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ↗</span>
-              </a>
+              <div class="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/40 hover:border-indigo-300 flex items-center justify-between gap-2 transition">
+                <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
+                    ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
+                  </div>
+                  <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ↗</span>
+                </a>
+                ${delBtnHtml}
+              </div>
             `;
           }).join('')}
         </div>
@@ -367,6 +394,36 @@ function bindEventsEvents() {
       showToast(`📎 予定表（${files.length}件）を追加しました`, 'success');
     } catch (err) {
       showToast(`アップロードエラー: ${err?.message || err}`, 'error');
+    }
+  }));
+
+  document.querySelectorAll('.ev-schedule-del-btn').forEach(btn => btn.addEventListener('click', async e => {
+    e.stopPropagation();
+    const evId = btn.dataset.evDelId || '';
+    const fid = btn.dataset.evDelFid || '';
+    const furl = btn.dataset.evDelUrl || '';
+    const fname = btn.dataset.evDelName || '予定表';
+    if (!evId || (!fid && !furl)) return;
+    if (!confirm(`予定表「${fname}」を削除しますか？`)) return;
+    const targetEv = (db.events || []).find(ev => ev.id === evId);
+    const removedItem = (targetEv?.scheduleFiles || []).find(f => (fid && f.id === fid) || (furl && f.url === furl));
+    btn.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('remove_event_schedule_file', {
+        p_event_id: evId,
+        p_file_id: fid,
+        p_file_url: furl
+      });
+      if (error) throw new Error(error.message);
+      if (removedItem?.storage === 'supabase' && removedItem?.path) {
+        sb.storage.from('event-schedules').remove([removedItem.path]).catch(() => {});
+      }
+      if (targetEv && Array.isArray(data)) targetEv.scheduleFiles = data;
+      renderView();
+      showToast(`🗑️ 予定表「${fname}」を削除しました`, 'success');
+    } catch (err) {
+      showToast(`削除エラー: ${err?.message || err}`, 'error');
+      btn.disabled = false;
     }
   }));
 

@@ -139,4 +139,6 @@
 - 次: GitHub Actions `ChoirLog Nightly AI Review & Consolidate` を手動実行（`force_all: true`）し、「たましいのスケジュール」の夜間提案表示と1タップ採用を実機確認。
 - 完了(2026-12-14 v20.9): 夜間バッチ手動実行・提案モーダル表示確認完了。曲詳細画面（`js/songs_events.js`）の曲セレクターを折りたたみ対応（モバイル/タブレット初期折りたたみ＋曲選択で自動収納、PC含め開閉切替可、`index.html` `?v=20.9`）。
 - 完了(2026-12-14 v20.10): 公開URLで曲セレクター折りたたみ動作確認済。本番予定表（画像・PDF）のアップロード先を録音と同じGoogleドライブGAS経由へ移行（`docs/drive_upload_gas.gs`新規作成・`js/core.js`/`js/events.js`/`js/app.js`/`index.html`、Driveサムネ表示＆未設定時Supabaseフォールバック対応）。GAS反映済。
-- 次: 予定表アップロードのGoogleドライブ保存確認、生徒アカウント実機でのパート選択・Web Push・合言葉本番変更、および【将来タスク】楽曲DBフォルダの学校→個人アカウント統一（移動後にGASで新URL一括抽出→楽曲DB一括差し替え）。
+- 確認済(2026-12-14): 公開URLで本番予定表のGoogleドライブGAS経由アップロード・Driveサムネ＆拡大プレビュー表示・削除原状復帰の疎通を確認完了（GAS URL設定＆DriveApp権限修正後）。
+- 完了(2026-12-15 v20.11): 本番予定表ファイル誤追加削除（`remove_event_schedule_file` RPC・削除ボタン）、今日〜数日先の予定/発声作成＆ホーム日付切替、5ステップチュートリアル（`js/tutorial.js`）、Instagramリンク編集＆表示（`save_instagram_url` RPC）を実装・全JS構文確認済。
+- 次: Supabase SQL Editorで `docs/migration_v20_11.sql` 実行 → `git commit & push` して公開URLで4機能＋生徒パート選択・Web Push・合言葉変更を確認。

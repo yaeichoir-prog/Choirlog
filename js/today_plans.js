@@ -48,14 +48,106 @@ function clampSelectableTime(totalMin) {
   return minToTime(clamped);
 }
 
+function getSelectedPlanDate() {
+  return String(ui.selectedPlanDate || getTodayISO()).slice(0, 10);
+}
+
+function getDateShortLabel(dateISO) {
+  const today = getTodayISO();
+  const d = String(dateISO || today).slice(0, 10);
+  if (d === today) return '今日';
+  if (typeof offsetDateISO === 'function' && d === offsetDateISO(1)) return '明日';
+  if (typeof offsetDateISO === 'function' && d === offsetDateISO(2)) return '明後日';
+  return typeof formatJPDate === 'function' ? formatJPDate(d) : d;
+}
+
+/**
+ * 今日〜数日先（＋任意日付）を切り替える共通日付バー
+ * @param {string} targetDate YYYY-MM-DD
+ * @param {{ accent?: string, showExerciseDot?: boolean }} opts
+ */
+function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
+  const today = getTodayISO();
+  const accent = opts.accent || 'indigo';
+  const activeCls = accent === 'emerald'
+    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+    : 'bg-navy-900 text-white border-navy-900 shadow-sm';
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const iso = typeof offsetDateISO === 'function' ? offsetDateISO(i) : today;
+    const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(iso) : '';
+    const md = `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
+    const rel = i === 0 ? '今日' : (i === 1 ? '明日' : '');
+    const hasPlan = Boolean(db.dailyPlans && db.dailyPlans[iso] && (
+      (Array.isArray(db.dailyPlans[iso].timetable) && db.dailyPlans[iso].timetable.length > 0) ||
+      (db.dailyPlans[iso].goal && db.dailyPlans[iso].goal.trim())
+    ));
+    const hasEx = Boolean(db.exercises && db.exercises[iso] && Array.isArray(db.exercises[iso].items) && db.exercises[iso].items.length > 0);
+    const isRegOff = typeof isRegularOffDay === 'function' && isRegularOffDay(iso);
+    const hasDot = opts.showExerciseDot ? hasEx : (hasPlan || hasEx);
+    days.push({ iso, wd, md, rel, hasDot, isRegOff });
+  }
+  const isNotToday = targetDate !== today;
+  return `
+    <section class="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-sm space-y-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-[11px] font-extrabold text-slate-700">📅 対象日：${esc(formatJPDate(targetDate))}${targetDate === today ? '（今日）' : ''}</span>
+          ${isNotToday ? `<button type="button" data-plan-date="${esc(today)}" class="plan-date-chip px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">今日へ戻す</button>` : ''}
+        </div>
+        <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+          <span>別の日付:</span>
+          <input type="date" id="plan-date-picker" value="${esc(targetDate)}"
+            class="px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
+        </label>
+      </div>
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        ${days.map(d => {
+          const active = d.iso === targetDate;
+          const baseCls = active
+            ? activeCls
+            : (d.isRegOff ? 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200');
+          return `
+            <button type="button" data-plan-date="${esc(d.iso)}"
+              class="plan-date-chip shrink-0 px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition flex items-center gap-1 ${baseCls}">
+              <span>${d.rel ? `${d.rel} ` : ''}${esc(d.md)}(${esc(d.wd)})</span>
+              ${d.hasDot ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-emerald-500'}" title="作成済み"></span>` : ''}
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function bindPracticeDateSelectorEvents() {
+  const applyDate = nextDate => {
+    const clean = String(nextDate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
+    if (ui.selectedPlanDate === clean) return;
+    ui.selectedPlanDate = clean;
+    ui.planDraft = null;
+    ui.exDraft = null;
+    renderView();
+  };
+  document.querySelectorAll('.plan-date-chip').forEach(b => b.addEventListener('click', () => {
+    applyDate(b.dataset.planDate);
+  }));
+  document.getElementById('plan-date-picker')?.addEventListener('change', e => {
+    applyDate(e.target.value);
+  });
+}
+
 // ----------------------------------------------------------------------------
 // 2. 画面①：🏠 今日の練習計画（全体予定・発声・パート練習・顧問承認）
 // ----------------------------------------------------------------------------
 
 function renderTodayView() {
-  const today = getTodayISO();
-  const dp = getTodayPlan();
-  const ex = getTodayExercise();
+  const today = getSelectedPlanDate();
+  const isActualToday = today === getTodayISO();
+  const dateWord = isActualToday ? '今日' : formatJPDate(today);
+  const dp = getPlanByDate(today);
+  const ex = getExerciseByDate(today);
   const sub = ui.todaySubTab || 'plan';
   const nextEv = typeof getNextEvent === 'function' ? getNextEvent() : null;
   const nextEvStages = (nextEv && typeof hasEventStages === 'function' && hasEventStages(nextEv) && typeof getEventStagesWithSongs === 'function')
@@ -88,7 +180,7 @@ function renderTodayView() {
     .slice(0, 4);
 
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
-    ? renderDateAbsenceSummaryCard(today, '🗓️ 今日の欠席・遅刻・早退', true)
+    ? renderDateAbsenceSummaryCard(today, `🗓️ ${dateWord}の欠席・遅刻・早退`, true)
     : '';
 
   const partInfo = resolveMyBasicFourPart();
@@ -144,15 +236,18 @@ function renderTodayView() {
         </section>
       ` : '')}
 
+      <!-- 日付切替バー（今日〜数日先の予定・発声を確認＆編集へ移動） -->
+      ${renderPracticeDateSelectorHTML(today)}
+
       <!-- 顧問・指導者用：申請中メニューのワンタップ承認＆コメント送信ボックス -->
       ${(canPublishDirectly() && (dp.status === 'pending' || ex.status === 'pending')) ? `
         <section class="p-3.5 md:p-4 rounded-3xl bg-amber-50 border border-amber-300 space-y-2.5 shadow-sm">
-          <p class="text-xs font-extrabold text-amber-950">🏫 顧問承認待ちのメニューがあります</p>
+          <p class="text-xs font-extrabold text-amber-950">🏫 顧問承認待ちのメニューがあります（${esc(formatJPDate(today))}）</p>
           <div class="grid grid-cols-1 ${(dp.status === 'pending' && ex.status === 'pending') ? 'lg:grid-cols-2' : ''} gap-2.5">
             ${dp.status === 'pending' ? `
               <div class="p-3 rounded-2xl bg-white border border-amber-200 space-y-2">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <span class="text-xs font-extrabold text-slate-800">📋 今日の全体予定（作成：${esc(dp.updated_by || '学指揮')}）</span>
+                  <span class="text-xs font-extrabold text-slate-800">📋 ${esc(dateWord)}の全体予定（作成：${esc(dp.updated_by || '学指揮')}）</span>
                   <div class="flex items-center gap-1 shrink-0">
                     <button type="button" data-approve-plan="approved" class="approve-plan-btn px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">✅ 承認</button>
                     <button type="button" data-approve-plan="revision" class="approve-plan-btn px-2 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">↩️ 修正依頼</button>
@@ -462,6 +557,8 @@ function renderTodayView() {
 }
 
 function bindTodayEvents() {
+  bindPracticeDateSelectorEvents();
+
   document.querySelectorAll('.today-sub-btn').forEach(b => b.addEventListener('click', () => {
     ui.todaySubTab = b.dataset.todaySub || 'plan';
     renderView();
@@ -495,10 +592,10 @@ function bindTodayEvents() {
   const planApproveBtns = document.querySelectorAll('.approve-plan-btn');
   planApproveBtns.forEach(b => b.addEventListener('click', async () => {
     if (!sb) return;
-    const today = getTodayISO();
+    const today = getSelectedPlanDate();
     const nextStatus = b.dataset.approvePlan;
     const commentIn = document.getElementById('adv-plan-comment-in');
-    const cur = getTodayPlan();
+    const cur = getPlanByDate(today);
 
     planApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
@@ -533,10 +630,10 @@ function bindTodayEvents() {
   const exApproveBtns = document.querySelectorAll('.approve-ex-btn');
   exApproveBtns.forEach(b => b.addEventListener('click', async () => {
     if (!sb) return;
-    const today = getTodayISO();
+    const today = getSelectedPlanDate();
     const nextStatus = b.dataset.approveEx;
     const commentIn = document.getElementById('adv-ex-comment-in');
-    const cur = getTodayExercise();
+    const cur = getExerciseByDate(today);
 
     exApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
@@ -639,9 +736,9 @@ function fitExistingSlotsToWindow(slots, newStartStr, newEndStr) {
 }
 
 function ensurePlanDraft() {
-  const today = getTodayISO();
+  const today = getSelectedPlanDate();
   if (!ui.planDraft || ui.planDraft.date !== today) {
-    const dp = getTodayPlan();
+    const dp = getPlanByDate(today);
     const defWin = typeof getDefaultPracticeWindow === 'function'
       ? getDefaultPracticeWindow(today)
       : { start: '15:35', end: '17:00' };
@@ -708,8 +805,10 @@ function buildSlotDisplayTitle(typeId, songId) {
 }
 
 function renderCreatePlanView() {
-  const today = getTodayISO();
-  const dp = getTodayPlan();
+  const today = getSelectedPlanDate();
+  const isActualToday = today === getTodayISO();
+  const dateWord = isActualToday ? '今日' : formatJPDate(today);
+  const dp = getPlanByDate(today);
   const draft = ensurePlanDraft();
   const activeSongs = typeof sortSongsBySuite === 'function' ? sortSongsBySuite(getActiveSongs()) : getActiveSongs();
   const activeSongIdSet = new Set(activeSongs.map(s => s.id));
@@ -742,7 +841,7 @@ function renderCreatePlanView() {
     .slice(0, 6);
 
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
-    ? renderDateAbsenceSummaryCard(today, '🗓️ 今日の欠席・遅刻（予定作成の参考）', false)
+    ? renderDateAbsenceSummaryCard(today, `🗓️ ${dateWord}の欠席・遅刻（予定作成の参考）`, false)
     : '';
 
   const isDraftOffMode = Boolean(
@@ -755,6 +854,7 @@ function renderCreatePlanView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
+      ${renderPracticeDateSelectorHTML(today)}
       <form id="cplan-form" class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
         <!-- 左カラム：練習時間・今日のゴール・課題引用・欠席サマリー -->
         <div class="lg:col-span-5 space-y-3.5 lg:sticky lg:top-20">
@@ -763,7 +863,7 @@ function renderCreatePlanView() {
           <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3.5 shadow-sm">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-1.5">
-                <h2 class="text-sm font-extrabold text-slate-900">📝 今日の予定を作る</h2>
+                <h2 class="text-sm font-extrabold text-slate-900">📝 ${esc(dateWord)}の予定を作る</h2>
                 ${statusBadge(dp.status)}
               </div>
               <button type="button" id="cp-reset-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">保存済に戻す</button>
@@ -1014,6 +1114,8 @@ function renderCreatePlanView() {
 }
 
 function bindCreatePlanEvents() {
+  bindPracticeDateSelectorEvents();
+
   document.getElementById('cp-reset-btn')?.addEventListener('click', () => {
     ui.planDraft = null;
     renderView();
@@ -1237,7 +1339,7 @@ function bindCreatePlanEvents() {
     e.preventDefault();
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const mode = e.submitter?.dataset?.cpmode || saveMode || 'draft';
-    const today = getTodayISO();
+    const today = getSelectedPlanDate();
     const draft = syncPlanDraftFromDOM();
 
     const isOffSave = Boolean(
@@ -1262,7 +1364,7 @@ function bindCreatePlanEvents() {
     btns.forEach(b => { b.disabled = true; });
     try {
       const { data: latest } = await sb.from('daily_plans').select('*').eq('date', today).maybeSingle();
-      const existing = latest || db.dailyPlans[today] || getTodayPlan();
+      const existing = latest || db.dailyPlans[today] || getPlanByDate(today);
 
       const timetable = isOffSave ? [] : draft.timetable.map(s => {
         const title = buildSlotDisplayTitle(s.typeId, s.songId);
@@ -1313,8 +1415,8 @@ function bindCreatePlanEvents() {
       renderView();
       showToast(
         mode === 'approved'
-          ? '✅ 今日の予定を公開しました！'
-          : (mode === 'pending' ? '📨 顧問へ予定を申請しました！' : '💾 下書きを保存しました'),
+          ? `✅ ${formatJPDate(today)}の予定を公開しました！`
+          : (mode === 'pending' ? `📨 顧問へ${formatJPDate(today)}の予定を申請しました！` : `💾 ${formatJPDate(today)}の下書きを保存しました`),
         'success'
       );
     } catch (err) {

@@ -12,9 +12,9 @@ window.ChoirViews = window.ChoirViews || {};
 // ----------------------------------------------------------------------------
 
 function ensureExDraft() {
-  const today = getTodayISO();
+  const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
   if (!ui.exDraft || ui.exDraft.date !== today) {
-    const ex = getTodayExercise();
+    const ex = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
     const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
     const baseItems = (Array.isArray(ex.items) && ex.items.length)
       ? ex.items.map(it => ({ ...it }))
@@ -43,9 +43,11 @@ function syncExerciseFormToState() {
 }
 
 function renderCreateExerciseView() {
-  const today = getTodayISO();
-  const dp = getTodayPlan();
-  const ex = getTodayExercise();
+  const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+  const isActualToday = today === getTodayISO();
+  const dateWord = isActualToday ? '今日' : formatJPDate(today);
+  const dp = typeof getPlanByDate === 'function' ? getPlanByDate(today) : getTodayPlan();
+  const ex = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
   const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
   const draft = ensureExDraft();
   const items = draft.items;
@@ -71,10 +73,11 @@ function renderCreateExerciseView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
+      ${typeof renderPracticeDateSelectorHTML === 'function' ? renderPracticeDateSelectorHTML(today, { accent: 'emerald', showExerciseDot: true }) : ''}
       <!-- 時間枠＆合計時間サマリー -->
       <section class="p-4 rounded-3xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <p class="text-[10px] font-bold text-emerald-100">本日の体操・発声時間枠</p>
+          <p class="text-[10px] font-bold text-emerald-100">${esc(dateWord)}の体操・発声時間枠</p>
           <p class="text-lg font-extrabold mt-0.5">${isOffToday && !dp.exercise_time_range ? '🌿 定休日／練習お休み中' : `🕒 ${esc(dp.exercise_time_range || '時間枠未指定')}`}</p>
         </div>
         <div class="px-3 py-1.5 rounded-2xl bg-white/15 text-right">
@@ -110,7 +113,7 @@ function renderCreateExerciseView() {
         <section class="${subTab === 'library' ? 'hidden ' : ''}lg:block lg:col-span-6 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5">
-              <h2 class="text-sm font-extrabold text-slate-900">🤸 今日の発声メニュー</h2>
+              <h2 class="text-sm font-extrabold text-slate-900">🤸 ${esc(dateWord)}の発声メニュー</h2>
               ${statusBadge(ex.status)}
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -269,6 +272,10 @@ function openExerciseCatalogModal() {
 }
 
 function bindCreateExerciseEvents() {
+  if (typeof bindPracticeDateSelectorEvents === 'function') {
+    bindPracticeDateSelectorEvents();
+  }
+
   document.querySelectorAll('.cex-subtab-btn').forEach(b => b.addEventListener('click', () => {
     syncExerciseFormToState();
     ui.createExerciseSubTab = b.dataset.cexSub || 'edit';
@@ -305,7 +312,8 @@ function bindCreateExerciseEvents() {
   }));
 
   document.getElementById('ai-ex-btn')?.addEventListener('click', () => {
-    const dp = getTodayPlan();
+    const targetDate = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+    const dp = typeof getPlanByDate === 'function' ? getPlanByDate(targetDate) : getTodayPlan();
     const targetMin = parseSlotDuration(dp.exercise_time_range) || 30;
     const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
     const picks = catalog.slice(0, 4);
@@ -344,13 +352,13 @@ function bindCreateExerciseEvents() {
     e.preventDefault();
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const mode = e.submitter?.dataset?.cexmode || cexMode || 'draft';
-    const today = getTodayISO();
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const draft = syncExerciseFormToState();
     const btns = document.querySelectorAll('.cex-sub-btn');
     btns.forEach(b => { b.disabled = true; });
     try {
       const { data: latest } = await sb.from('exercises').select('*').eq('date', today).maybeSingle();
-      const existingEx = latest || getTodayExercise();
+      const existingEx = latest || (typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise());
       const row = {
         date: today,
         status: mode,
@@ -365,7 +373,7 @@ function bindCreateExerciseEvents() {
       db.exercises[today] = row;
       ui.exDraft = null;
       renderView();
-      showToast(mode === 'approved' ? '✅ 発声・体操メニューを公開しました！' : (mode === 'pending' ? '📨 顧問へ発声メニューを申請しました！' : '💾 発声メニューの下書きを保存しました'), 'success');
+      showToast(mode === 'approved' ? `✅ ${formatJPDate(today)}の発声・体操メニューを公開しました！` : (mode === 'pending' ? `📨 顧問へ${formatJPDate(today)}の発声メニューを申請しました！` : `💾 ${formatJPDate(today)}の発声メニュー下書きを保存しました`), 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');
     } finally {

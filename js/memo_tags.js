@@ -23,7 +23,7 @@ function memoGoalGroupsHTML(songId) {
   const list = (db.memos || []).filter(m => m.song_id === songId && (m.milestone_group || !m.analyzed_at) && m.scope !== 'personal' && m.status !== 'deleted');
   if (!list.length) return '';
   const map = new Map();
-  const PENDING = '未分類（仕分け待ち・最大30分）';
+  const PENDING = '未分類（AI仕分け待ち）';
   list.forEach(m => { const g = m.milestone_group || PENDING; if (!map.has(g)) map.set(g, []); map.get(g).push(m); });
   const groups = [...map.entries()].sort((a, b) => (a[0] === PENDING) - (b[0] === PENDING) || b[1].length - a[1].length);
   return `<section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2 shadow-sm">
@@ -48,6 +48,76 @@ function memoTagFilterBarHTML() {
 }
 
 const MEMO_EMPTY_FILTER_HTML = '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">該当するつぶやきがありません</div>';
+
+// ---- 投稿後の裏処理（AI分類・分割 → 課題化 → マイルストーン反映） ----
+const __bgMemoQueue = [];
+let __bgMemoDraining = false;
+
+function triggerBackgroundMemoProcessing(rows, explicitPart = false) {
+  if (!sb || !Array.isArray(rows) || !rows.length) return false;
+  const targets = rows.filter(r =>
+    r && r.id && r.kind === 'song' && String(r.raw_text || '').trim().length >= 3 && !/^🎙️/.test(String(r.raw_text || '').trim())
+  );
+  if (!targets.length) return false;
+  __bgMemoQueue.push({
+    memoIds: targets.map(r => r.id),
+    explicitPartIds: explicitPart ? targets.map(r => r.id) : []
+  });
+  void __drainBgMemoQueue();
+  return true;
+}
+
+async function __drainBgMemoQueue() {
+  if (__bgMemoDraining) return;
+  __bgMemoDraining = true;
+  let anyUpdated = false;
+  try {
+    while (__bgMemoQueue.length) {
+      const batch = __bgMemoQueue.shift();
+      if (!batch?.memoIds?.length || !sb) continue;
+      try {
+        const { data, error } = await sb.functions.invoke('gemini-assist', {
+          body: {
+            mode: 'process_memo_bg',
+            memo_ids: batch.memoIds,
+            parts: memoPartOptions(),
+            explicit_part_ids: batch.explicitPartIds
+          }
+        });
+        if (error || !data?.ok) {
+          console.warn('[process_memo_bg]', error || data?.error);
+          continue;
+        }
+        if ((data.processed || 0) > 0 || (data.tasks_created || 0) > 0 || (data.tasks_merged || 0) > 0 || (data.milestones_created || 0) > 0) {
+          anyUpdated = true;
+        }
+      } catch (err) {
+        console.warn('[process_memo_bg] catch', err);
+      }
+    }
+    if (anyUpdated && sb) {
+      try {
+        const [memRes] = await Promise.all([
+          sb.from('memos').select('*').order('created_at', { ascending: false }).limit(500),
+          typeof refreshMilestonesAndTasks === 'function' ? refreshMilestonesAndTasks() : Promise.resolve()
+        ]);
+        if (!memRes.error && Array.isArray(memRes.data)) {
+          db.memos = memRes.data;
+        }
+        const activeTag = document.activeElement?.tagName;
+        const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+        const hasModal = !!(document.getElementById('modal-root')?.innerHTML?.trim());
+        if (!isTyping && !hasModal && typeof renderView === 'function') {
+          renderView();
+        }
+      } catch (e) {
+        console.warn('[process_memo_bg sync]', e);
+      }
+    }
+  } finally {
+    __bgMemoDraining = false;
+  }
+}
 
 // ---- AI分割 ----
 function memoPartOptions() {

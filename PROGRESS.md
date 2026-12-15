@@ -144,5 +144,6 @@
 - 完了(2026-12-15 v20.12): 課題1件からAIマイルストーン提案・夜間下書き生成に対応（`js/tasks.js`, `gemini-assist`, `consolidate-daily.mjs`, `index.html`）＋`docs/migration_v20_11.sql` に `NOTIFY pgrst, 'reload schema';` 追記。
 - 反映済(2026-12-15): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_v20_11.sql` 適用＆RPC検証（`remove_event_schedule_file`, `save_instagram_url`）、`gemini-assist` v12 再デプロイ（`verify_jwt: false`）完了。
 - 完了(2026-12-15 v20.13): 体操・発声メニューの時間配分入力・合計/分数表示を廃止しメニューのみ編集に変更（`js/exercise_part.js`, `js/today_plans.js`, `js/library.js`, `js/record_diary.js`, `index.html`）。全JS構文チェック済。
-- 完了(2026-12-15 v20.14): プッシュ通知の全員ON促進ポップアップ、拒否時の端末別設定変更ガイドモーダル、画面上部＆通知パネル内の常設編集案内バナーを追加（`js/notify.js`, `index.html`）。
-- 次: v20.13〜v20.14 を GitHub Pages へ commit & push して実機確認（プッシュ通知ポップアップ/拒否時ガイド・予定表・発声メニュー編集・チュートリアル・合言葉本番変更）。
+- 完了(2026-12-15 v20.14): プッシュ通知の全員ON促進ポップアップ、拒否時の端末別設定変更ガイドモーダル、画面上部＆通知パネル内の常設編集案内バナーを追加（`js/notify.js`, `index.html`）。GitHub Pages へ push 済。
+- 完了(2026-12-15 v20.15): つぶやき投稿前のAI待機を廃止し即保存化、投稿直後に裏で「分類・分割→課題化→マイルストーン自動反映（既存紐付け/自動作成）」を行う `process_memo_bg` を実装（`js/record_diary.js`, `js/memo_tags.js`, `supabase/functions/gemini-assist/index.ts`, `index.html`）。全JS構文チェック済。
+- 次: 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `gemini-assist` 再デプロイ（`verify_jwt: false`）＆ GitHub Pages へ commit & push して実機確認。

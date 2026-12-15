@@ -394,6 +394,365 @@ async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cr
   }
 }
 
+const PROCESS_MEMO_BG_SCHEMA = {
+  type: "object",
+  properties: {
+    memos: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          measure: { type: "integer", nullable: true },
+          content: { type: "string" },
+          part: { type: "string", nullable: true },
+          tags: { type: "array", items: { type: "string", enum: TASK_TAGS } },
+          goal_text: { type: "string" },
+          milestone_group: { type: "string" },
+        },
+        required: ["measure", "content", "part", "tags", "goal_text", "milestone_group"],
+      },
+    },
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["create", "merge"] },
+          existing_task_id: { type: "string", nullable: true },
+          title: { type: "string" },
+          detail: { type: "string" },
+          measure: { type: "string", nullable: true },
+          measure_sort: { type: "integer" },
+          tags: { type: "array", items: { type: "string", enum: TASK_TAGS } },
+          milestone_action: { type: "string", enum: ["assign", "create", "none"] },
+          existing_milestone_id: { type: "string", nullable: true },
+          new_milestone_title: { type: "string", nullable: true },
+          new_milestone_description: { type: "string", nullable: true },
+        },
+        required: [
+          "action",
+          "existing_task_id",
+          "title",
+          "detail",
+          "measure",
+          "measure_sort",
+          "tags",
+          "milestone_action",
+          "existing_milestone_id",
+          "new_milestone_title",
+          "new_milestone_description",
+        ],
+      },
+    },
+  },
+  required: ["memos", "tasks"],
+};
+
+/** 投稿直後の裏処理：1回のAI呼び出しで つぶやき分類・分割 → 課題化 → マイルストーン反映 まで実行 */
+// deno-lint-ignore no-explicit-any
+async function processMemoBackground(
+  admin: any,
+  apiKey: string,
+  userId: string,
+  memoIds: string[],
+  partList: string[],
+  explicitPartIds: Set<string>,
+) {
+  const cleanIds = [...new Set(memoIds.map(String).filter(Boolean))].slice(0, 10);
+  if (!cleanIds.length) return { processed: 0, split_added: 0, tasks_created: 0, tasks_merged: 0, milestones_created: 0 };
+
+  const { data: rows, error: mErr } = await admin
+    .from("memos")
+    .select("*")
+    .in("id", cleanIds)
+    .eq("author_id", userId);
+  if (mErr) return { error: mErr.message };
+
+  const targetRows: Record<string, unknown>[] = (rows || []).filter((r: Record<string, unknown>) =>
+    r.kind === "song" && String(r.raw_text || "").trim().length >= 3 && !/^🎙️/.test(String(r.raw_text || "").trim())
+  );
+  if (!targetRows.length) return { processed: 0, split_added: 0, tasks_created: 0, tasks_merged: 0, milestones_created: 0 };
+
+  const songIds = [...new Set(targetRows.map((r) => String(r.song_id || "")).filter(Boolean))];
+  const { data: songRows } = songIds.length
+    ? await admin.from("songs").select("id, title").in("id", songIds)
+    : { data: [] };
+  const songTitleMap = new Map<string, string>((songRows || []).map((s: { id: string; title: string }) => [s.id, s.title]));
+
+  let processed = 0;
+  let splitAdded = 0;
+  let tasksCreated = 0;
+  let tasksMerged = 0;
+  let milestonesCreated = 0;
+
+  for (const row of targetRows) {
+    const memoId = String(row.id);
+    const songId = String(row.song_id || "");
+    const songTitle = songTitleMap.get(songId) || "";
+    const isPersonal = row.scope === "personal";
+    const rawText = String(row.raw_text || row.summary || "").trim().slice(0, 3000);
+    if (!rawText) continue;
+
+    // 既存グループ・既存未完了課題・既存アクティブマイルストーンを取得
+    let existingGroups: string[] = [];
+    let openTasks: Record<string, unknown>[] = [];
+    let activeMilestones: Record<string, unknown>[] = [];
+
+    if (songId && !isPersonal) {
+      const [gRes, tRes, msRes] = await Promise.all([
+        admin.from("memos").select("milestone_group").eq("song_id", songId).neq("milestone_group", "").limit(200),
+        admin.from("tasks").select("id, title, detail, measure, tags, source_post_ids, milestone_id").eq("song_id", songId).eq("status", "open").limit(80),
+        admin.from("milestones").select("id, title, description, due_date").eq("song_id", songId).eq("status", "active").limit(40),
+      ]);
+      existingGroups = [...new Set((gRes.data || []).map((g: { milestone_group: string }) => String(g.milestone_group || "").trim()).filter(Boolean))].slice(0, 30);
+      openTasks = tRes.data || [];
+      activeMilestones = msRes.data || [];
+    }
+
+    const systemPrompt = `あなたは高校合唱部の練習つぶやきを裏で整理し、「つぶやき分類・分割」「練習課題化」「マイルストーン紐付け」を1回で行うアシスタントです。
+【1. memos（つぶやき分類・分割）】
+- 複数の小節や異なる観点・パートが含まれる場合はそれぞれ独立した要素に分割する（1内容なら1要素）。最大10件。
+- measure: 小節番号（例：「10小節」「10m」「10〜12小節」）があれば開始小節の整数。拍数・回数・テンポ・ページ数を誤認しない。無ければ null。
+- content: 元のニュアンスや語尾を変えず残す（重複する小節表記のみ整理してよい）。
+- part: 本文中でパート（${partList.join("、")}）が明示されている場合のみ、リストの表記そのままで設定。明示が無ければ必ず null。投稿者のパートを推測しない。
+- tags: 「発声」「音程」「リズム」「言葉」「表現」「その他」から1〜2個。
+- goal_text: 短い「今後の目標」の一文（例：「〜を意識する」）。雑談・連絡は空文字。
+- milestone_group: 10文字程度の課題グループ名。既存グループ（${existingGroups.join("、") || "なし"}）に近い内容は既存名をそのまま使う。課題でなければ空文字。
+
+【2. tasks（練習課題化 ＋ マイルストーン反映）】
+${isPersonal || !songId
+  ? "- この投稿は個人メモまたは曲未設定のため、tasks は必ず空配列 [] にする。"
+  : `- 雑談・感想・事務連絡・具体性のない発言は課題にせず空配列 []。
+- 既存の未完了課題と実質同じ内容なら必ず action="merge" とし、existing_task_id にそのIDを指定、detail には追記すべき新しい要点のみ書く。新規のみ action="create"、existing_task_id=null。
+- measure: 単一 "45" または範囲 "12-16"、無ければ null。measure_sort: 開始小節の整数（指定なしは 9999）。
+- title: 25〜30字以内の簡潔な課題要約。detail: 80字以内の具体的な練習ポイント。
+- マイルストーン（必ず以下のいずれかを選ぶ）:
+  - 既存のアクティブマイルストーンの中に趣旨・小節帯・分野が合うものがあれば milestone_action="assign"、existing_milestone_id にそのIDを指定。
+  - 合う既存マイルストーンが無ければ milestone_action="create" とし、new_milestone_title（20〜25字以内、例：「1〜32小節の音程・リズム固め」「ブレスと発声の統一」）と new_milestone_description（60字以内の1文）を設定。
+  - 既存の未完了課題に merge する場合で、既に適切なマイルストーンに紐づいているときは milestone_action="none" としてよい。
+  - 複数課題が同じマイルストーンに属する場合は同じ existing_milestone_id または同じ new_milestone_title を使う。`}`;
+
+    const userPrompt = `曲: ${songTitle || "（未設定）"}
+入力時の小節欄: ${String(row.section || "全体")}
+つぶやき本文:
+${rawText}
+${!isPersonal && songId ? `
+【既存の未完了課題】
+${JSON.stringify(openTasks.map((t) => ({ id: t.id, title: t.title, detail: String(t.detail || "").slice(0, 80), measure: t.measure, milestone_id: t.milestone_id || null })))}
+
+【既存のアクティブマイルストーン】
+${JSON.stringify(activeMilestones.map((m) => ({ id: m.id, title: m.title, description: String(m.description || "").slice(0, 80) })))}` : ""}`;
+
+    const g = await callGeminiStructured(apiKey, userPrompt, PROCESS_MEMO_BG_SCHEMA, 0.2, systemPrompt);
+    if (!g.ok || !g.json) continue; // 失敗時は未処理のまま残し夜間バッチ等に委ねる
+
+    const stamp = new Date().toISOString();
+    const knownGroupMap = new Map(existingGroups.map((gn) => [gn.toLowerCase(), gn]));
+    const rawItems = Array.isArray(g.json.memos) ? g.json.memos as Record<string, unknown>[] : [];
+    const items = rawItems.map((it) => {
+      const mNum = Number(it?.measure);
+      const tg = [...new Set((Array.isArray(it?.tags) ? it.tags.map(String) : []).filter((t: string) => TASK_TAGS.includes(t)))].slice(0, 2);
+      if (!tg.length) tg.push("その他");
+      let grp = String(it?.milestone_group || "").trim().slice(0, 30);
+      const hit = knownGroupMap.get(grp.toLowerCase());
+      if (hit) grp = hit; else if (grp) knownGroupMap.set(grp.toLowerCase(), grp);
+      const partStr = String(it?.part || "").trim();
+      return {
+        measure: Number.isFinite(mNum) && mNum >= 1 ? Math.floor(mNum) : null,
+        content: String(it?.content || "").trim(),
+        part: partList.includes(partStr) ? partStr : "",
+        tags: tg,
+        goal_text: String(it?.goal_text || "").trim().slice(0, 200),
+        milestone_group: grp,
+      };
+    }).filter((it) => it.content).slice(0, 10);
+
+    const explicitPart = explicitPartIds.has(memoId);
+    const buildPartPatch = (part: string) => {
+      if (isPersonal) return {};
+      if (part) return { scope: "part", target_part: part };
+      if (row.scope === "part" && explicitPart) return {};
+      return { scope: "all", target_part: "全体" };
+    };
+
+    const producedMemoIds: string[] = [memoId];
+
+    // 1. memos 更新（1件ならそのままタグ/目標/グループ反映、複数なら分割保存）
+    if (items.length <= 1) {
+      const it = items[0];
+      const patch: Record<string, unknown> = {
+        analyzed_at: stamp,
+        is_processed_to_task: true,
+        processed_at: stamp,
+      };
+      if (it) {
+        patch.tags = it.tags;
+        patch.goal_text = it.goal_text;
+        patch.milestone_group = it.milestone_group;
+        Object.assign(patch, buildPartPatch(it.part));
+        if ((!row.section || row.section === "全体") && it.measure) {
+          patch.section = `${it.measure}小節〜`;
+          patch.measure_num = it.measure;
+        }
+      }
+      await admin.from("memos").update(patch).eq("id", memoId);
+      processed++;
+    } else {
+      const first = items[0];
+      await admin.from("memos").update({
+        raw_text: first.content,
+        summary: first.content,
+        section: first.measure ? `${first.measure}小節〜` : (row.section || "全体"),
+        measure_num: first.measure || (row.measure_num || 9999),
+        ...buildPartPatch(first.part),
+        tags: first.tags,
+        goal_text: first.goal_text,
+        milestone_group: first.milestone_group,
+        analyzed_at: stamp,
+        is_processed_to_task: true,
+        processed_at: stamp,
+      }).eq("id", memoId);
+      processed++;
+
+      const extraRows = items.slice(1).map((it, idx) => {
+        const newId = `memo_${Date.now()}_${idx}_${crypto.randomUUID().slice(0, 6)}`;
+        producedMemoIds.push(newId);
+        return {
+          id: newId,
+          practice_date: row.practice_date,
+          kind: "song",
+          song_id: songId,
+          section: it.measure ? `${it.measure}小節〜` : "全体",
+          measure_num: it.measure || 9999,
+          scope: row.scope,
+          target_part: row.target_part,
+          ...buildPartPatch(it.part),
+          author_id: row.author_id,
+          author_name: row.author_name,
+          author_role: row.author_role,
+          raw_text: it.content,
+          summary: it.content,
+          tags: it.tags,
+          goal_text: it.goal_text,
+          milestone_group: it.milestone_group,
+          analyzed_at: stamp,
+          is_processed_to_task: true,
+          processed_at: stamp,
+          status: row.status || "active",
+          adopted_to_plan: false,
+          pinned: false,
+          audio_url: "",
+          audio_name: "",
+          time_label: row.time_label,
+        };
+      });
+      if (extraRows.length) {
+        const { error: insErr } = await admin.from("memos").insert(extraRows);
+        if (!insErr) splitAdded += extraRows.length;
+      }
+    }
+
+    // 2. tasks 作成・統合 & milestones 自動反映（個人メモ・曲未設定は除外）
+    if (isPersonal || !songId) continue;
+
+    const openById = new Map(openTasks.map((t) => [String(t.id), t]));
+    const msById = new Map(activeMilestones.map((m) => [String(m.id), m]));
+    const msByTitleLower = new Map(activeMilestones.map((m) => [String(m.title || "").trim().toLowerCase(), String(m.id)]));
+
+    const resolveMilestoneId = async (it: Record<string, unknown>): Promise<string | null> => {
+      const mAct = String(it.milestone_action || "none");
+      if (mAct === "assign" && it.existing_milestone_id) {
+        const eid = String(it.existing_milestone_id);
+        if (msById.has(eid)) return eid;
+      }
+      if (mAct === "create") {
+        const mTitle = String(it.new_milestone_title || "").trim().slice(0, 60);
+        if (!mTitle) return null;
+        const existId = msByTitleLower.get(mTitle.toLowerCase());
+        if (existId) return existId;
+        const mDesc = String(it.new_milestone_description || "").trim().slice(0, 160) || null;
+        const { data: createdMs, error: msErr } = await admin
+          .from("milestones")
+          .insert({
+            song_id: songId,
+            title: mTitle,
+            description: mDesc,
+            due_date: null,
+            status: "active",
+          })
+          .select("id, title, description")
+          .single();
+        if (!msErr && createdMs?.id) {
+          const cid = String(createdMs.id);
+          msById.set(cid, createdMs);
+          msByTitleLower.set(mTitle.toLowerCase(), cid);
+          milestonesCreated++;
+          return cid;
+        }
+      }
+      return null;
+    };
+
+    const aiTasks = Array.isArray(g.json.tasks) ? g.json.tasks as Record<string, unknown>[] : [];
+    for (const it of aiTasks) {
+      const title = String(it.title || "").trim().slice(0, 60);
+      if (!title) continue;
+      const detail = String(it.detail || "").trim().slice(0, 200);
+      const mm = String(it.measure ?? "").trim().match(/^(\d{1,4})(?:\s*[-〜~]\s*(\d{1,4}))?$/);
+      const measure = mm ? (mm[2] ? `${mm[1]}-${mm[2]}` : mm[1]) : null;
+      const start = mm ? parseInt(mm[1], 10) : 9999;
+      const rawSort = Number(it.measure_sort);
+      const measureSort = measure && Number.isInteger(rawSort) && rawSort > 0 ? rawSort : (measure && start > 0 ? start : 9999);
+      const tags = [...new Set((Array.isArray(it.tags) ? it.tags.map(String) : []).filter((t: string) => TASK_TAGS.includes(t)))].slice(0, 2);
+      if (!tags.length) tags.push("その他");
+
+      const ex = it.action === "merge" && it.existing_task_id ? openById.get(String(it.existing_task_id)) : null;
+      if (ex) {
+        const exDetail = String(ex.detail || "");
+        const nextDetail = detail && !exDetail.includes(detail) ? (exDetail ? `${exDetail}\n${detail}` : detail) : exDetail;
+        const nextSrc = [...new Set([...(Array.isArray(ex.source_post_ids) ? ex.source_post_ids as string[] : []), ...producedMemoIds])];
+        const updateObj: Record<string, unknown> = { detail: nextDetail, source_post_ids: nextSrc, updated_at: stamp };
+        if (!ex.milestone_id) {
+          const msId = await resolveMilestoneId(it);
+          if (msId) {
+            updateObj.milestone_id = msId;
+            ex.milestone_id = msId;
+          }
+        }
+        const { error } = await admin.from("tasks").update(updateObj).eq("id", ex.id);
+        if (!error) {
+          tasksMerged++;
+          ex.detail = nextDetail;
+          ex.source_post_ids = nextSrc;
+        }
+      } else {
+        const msId = await resolveMilestoneId(it);
+        const { error } = await admin.from("tasks").insert({
+          song_id: songId,
+          milestone_id: msId,
+          title,
+          detail,
+          measure,
+          measure_sort: measureSort,
+          tags,
+          source_post_ids: producedMemoIds,
+          status: "open",
+          created_by_mode: "cron",
+        });
+        if (!error) tasksCreated++;
+      }
+    }
+  }
+
+  return {
+    processed,
+    split_added: splitAdded,
+    tasks_created: tasksCreated,
+    tasks_merged: tasksMerged,
+    milestones_created: milestonesCreated,
+  };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
@@ -439,8 +798,8 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const allowedRoles = ["advisor", "trainer", "accompanist", "exercise", "conductor"];
-    // split_memo（つぶやき自動分割）は承認済みの全メンバーが利用可
-    const roleOk = body?.mode === "split_memo" || allowedRoles.includes(prof?.role) ||
+    // split_memo / process_memo_bg（つぶやき分類・裏処理）は承認済みの全メンバーが利用可
+    const roleOk = body?.mode === "split_memo" || body?.mode === "process_memo_bg" || allowedRoles.includes(prof?.role) ||
       (["consolidate_tasks", "suggest_milestones"].includes(body?.mode) && prof?.role === "partLeader");
     if (profErr || !prof?.is_approved || !roleOk) {
       return jsonResp({
@@ -517,6 +876,16 @@ ${text}`;
       }).filter((it: { content: string }) => it.content).slice(0, 20);
       if (!items.length) return jsonResp({ ok: false, error: "AI分割結果を解釈できませんでした" });
       return jsonResp({ ok: true, items });
+    }
+
+    if (body?.mode === "process_memo_bg") {
+      const memoIds: string[] = Array.isArray(body?.memo_ids) ? body.memo_ids.map(String).slice(0, 10) : [];
+      const partList: string[] = Array.isArray(body?.parts) ? body.parts.map(String).slice(0, 40) : [];
+      const explicitPartIds = new Set<string>(
+        Array.isArray(body?.explicit_part_ids) ? body.explicit_part_ids.map(String).slice(0, 10) : [],
+      );
+      const r = await processMemoBackground(supabaseAdmin, apiKey, userData.user.id, memoIds, partList, explicitPartIds);
+      return jsonResp({ ok: !r.error, ...r });
     }
 
     if (body?.mode === "consolidate_tasks") {

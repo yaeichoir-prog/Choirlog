@@ -779,7 +779,7 @@ async function loadAllData(options = {}) {
     // app_meta は肥大化しない設定キーのみピンポイント取得
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'gemini_ai_configured', 'instagram_url']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'gemini_ai_configured', 'instagram_url', 'nightly_batch_status']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -896,6 +896,7 @@ async function loadAllData(options = {}) {
     if (typeof metaMap.drive_gas_url === 'string') db.driveGasUrl = metaMap.drive_gas_url;
     if (typeof metaMap.instagram_url === 'string') db.instagramUrl = metaMap.instagram_url;
     if (typeof metaMap.gemini_ai_configured === 'boolean') db.geminiConfigured = metaMap.gemini_ai_configured;
+    if (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object') db.nightlyBatchStatus = metaMap.nightly_batch_status;
 
     if (!eventsTableRes?.error && Array.isArray(eventsTableRes?.data)) {
       db.events = eventsTableRes.data.map(mapEventRowToApp);

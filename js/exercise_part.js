@@ -52,18 +52,6 @@ function renderCreateExerciseView() {
   const items = draft.items;
   const subTab = ui.createExerciseSubTab || 'edit';
   const libCount = (db.voiceLibrary || []).length;
-  const msMin = ui.partMsMin || 15;
-  const msCands = [];
-  (db.songs || []).forEach(s => {
-    (Array.isArray(s.milestones) ? s.milestones : []).filter(x => !x.done && x.label).forEach(x => msCands.push({ song: s.title, label: x.label }));
-    const gs = new Set((db.memos || []).filter(m => m.song_id === s.id && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted' && m.status !== 'cleared').map(m => m.milestone_group));
-    gs.forEach(g => msCands.push({ song: s.title, label: g }));
-  });
-  const msPicker = `<div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
-    <div class="flex items-center gap-2 flex-wrap"><p class="text-[10px] font-extrabold text-emerald-950">🚩 マイルストーンから選んで追加</p>
-      <span class="text-[10px] text-slate-500">時間:</span>${[5, 10, 15, 20, 30].map(n => `<button type="button" data-cpart-min="${n}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${n === msMin ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200'}">${n}分</button>`).join('')}</div>
-    ${msCands.length ? `<div class="flex flex-wrap gap-1">${msCands.map(c => `<button type="button" data-cpart-ms="${esc('・' + c.song + '「' + c.label + '」')}" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold text-slate-700 max-w-full truncate">＋ ${esc(c.song)}：${esc(c.label)}</button>`).join('')}</div>` : '<p class="text-[10px] text-slate-400">候補なし（曲画面でマイルストーンを追加してください）</p>'}
-  </div>`;
   const isOffToday = typeof isEffectiveOffDay === 'function' && isEffectiveOffDay(today);
   const isExplicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
   const todayWd = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
@@ -299,13 +287,62 @@ function bindCreateExerciseEvents() {
   }));
 
   document.getElementById('ai-ex-btn')?.addEventListener('click', () => {
-    const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
-    const picks = catalog.slice(0, 4);
-    const items = picks.map(c => ({ id: genId('exi'), menuId: c.id, name: c.label, point: '深いブレスと共鳴位置を意識する' }));
-    const draft = ensureExDraft();
-    draft.items = items;
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+    const catalog = (Array.isArray(db.catalog) && db.catalog.length ? db.catalog : DEFAULT_CATALOG)
+      .filter(c => c && (c.label || c.id));
+    const libPinned = (Array.isArray(db.voiceLibrary) ? db.voiceLibrary : [])
+      .filter(it => it && it.title && it.pinned);
+    const libPool = libPinned.length ? libPinned : (Array.isArray(db.voiceLibrary) ? db.voiceLibrary : []).filter(it => it && it.title);
+
+    // 押すたびにパターンが切り替わるローテーション提案（同じ4件固定で変化が見えない問題を解消）
+    const rot = Number(ui.exSuggestCursor || 0);
+    ui.exSuggestCursor = rot + 1;
+
+    const pointPresets = [
+      '深いブレスと脱力を意識する',
+      '横隔膜の支えと息の流れを均一に保つ',
+      '母音の統一と響きの高さを揃える',
+      'ハーモニーの響きとピッチを聴き合う'
+    ];
+    const picked = [];
+    if (catalog.length) {
+      const count = Math.min(catalog.length, libPool.length ? 3 : 4);
+      const offset = catalog.length > count ? (rot % catalog.length) : 0;
+      for (let i = 0; i < count; i++) {
+        const c = catalog[(offset + i) % catalog.length];
+        picked.push({
+          id: genId('exi'),
+          menuId: c.id || '',
+          name: c.label || '発声・体操',
+          point: pointPresets[i % pointPresets.length]
+        });
+      }
+    }
+    if (libPool.length) {
+      const libItem = libPool[rot % libPool.length];
+      const catMeta = typeof getCategoryMeta === 'function' && typeof getItemCategories === 'function'
+        ? getCategoryMeta(getItemCategories(libItem)[0])
+        : null;
+      const icon = catMeta?.label?.split(' ')[0] || '📚';
+      const libName = `${icon} ${libItem.title}`;
+      if (!picked.some(p => p.name === libName)) {
+        picked.push({
+          id: genId('exi'),
+          menuId: '',
+          name: libName,
+          point: libItem.point || libItem.summary || '資料のポイントを意識する'
+        });
+      }
+    }
+    if (!picked.length) {
+      picked.push({ id: genId('exi'), menuId: 'ex_stretch', name: '🧘 動的ストレッチ', point: '深いブレスと脱力を意識する' });
+    }
+
+    ui.exDraft = { date: today, items: picked };
+    ui.createExerciseSubTab = 'edit';
     renderView();
-    showToast('✨ おすすめの発声・体操メニューを提案しました', 'success');
+    const dateLabel = today === getTodayISO() ? '今日' : formatJPDate(today);
+    showToast(`✨ ${dateLabel}のおすすめメニュー（${picked.length}種目）を反映しました`, 'success');
   });
 
   document.getElementById('cex-add-btn')?.addEventListener('click', () => {
@@ -325,7 +362,11 @@ function bindCreateExerciseEvents() {
   }));
 
   let cexMode = 'draft';
-  document.querySelectorAll('.cex-sub-btn').forEach(b => b.addEventListener('click', () => { cexMode = b.dataset.cexmode || 'draft'; }));
+  document.querySelectorAll('.cex-sub-btn').forEach(b => {
+    const setMode = () => { cexMode = b.dataset.cexmode || 'draft'; };
+    b.addEventListener('pointerdown', setMode);
+    b.addEventListener('click', setMode);
+  });
 
   document.getElementById('cex-form')?.addEventListener('submit', async e => {
     e.preventDefault();

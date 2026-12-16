@@ -184,6 +184,27 @@ function tkDraftBannerHtml(song, edit) {
     </div>`;
 }
 
+function tkNightlyStatusHtml() {
+  const st = db.nightlyBatchStatus;
+  if (!st || !st.ran_at) return '';
+  const when = new Date(st.ran_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const isErr = st.status === 'error';
+  const isWarn = st.status === 'partial' || st.status === 'skipped';
+  const tone = isErr
+    ? 'bg-rose-50 border-rose-200 text-rose-800'
+    : (isWarn ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-600');
+  const summaryParts = [];
+  if (Number(st.created) > 0) summaryParts.push(`課題+${st.created}`);
+  if (Number(st.merged) > 0) summaryParts.push(`統合${st.merged}`);
+  if (Number(st.deduped) > 0) summaryParts.push(`重複整理${st.deduped}`);
+  if (Number(st.draftedSongs) > 0) summaryParts.push(`提案${st.draftedSongs}曲`);
+  const detailText = summaryParts.length ? summaryParts.join('・') : (st.message || '変更なし');
+  return `<div class="px-2.5 py-1.5 rounded-xl border text-[10px] font-bold flex items-center justify-between gap-2 flex-wrap ${tone}">
+    <span>🌙 夜間AI最終実行：${esc(when)}</span>
+    <span>${esc(detailText)}</span>
+  </div>`;
+}
+
 // ---- 課題一覧 ----
 function renderTasksList() {
   const song = tkCurrentSong();
@@ -200,6 +221,7 @@ function renderTasksList() {
           <span id="tk-badge" class="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 text-[11px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
           ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-extrabold">${TK.running ? '⏳ 整理中…' : '🧹 今すぐまとめる'}</button>` : ''}
         </div>
+        ${tkNightlyStatusHtml()}
         ${tkSongSelectHtml()}
         <div class="flex items-center gap-1.5 flex-wrap">
           ${tkSegBtn('sort', 'measure', TK.sort, '小節数順')}${tkSegBtn('sort', 'tag', TK.sort, '分野別')}

@@ -1,5 +1,43 @@
-// ChoirLog つぶやき：観点タグ・AI自動分割・分割プレビュー/編集モーダル・タグ絞り込み
+// ChoirLog つぶやき：観点タグ・ローカル自動分類・編集モーダル・タグ絞り込み
 const MEMO_TAGS = ['発声', '音程', 'リズム', '言葉', '表現', 'その他'];
+
+const MEMO_TAG_RULES = [
+  { tag: '発声', re: /(ブレス|息|支え|横隔膜|共鳴|響き|声区|ファルセット|裏声|地声|頭声|胸声|喉|開け|脱力|声量|ハミング|リップロール|タングトリル|ロングトーン|姿勢|体幹|換声点|声質|倍音|ビブラート)/i },
+  { tag: '音程', re: /(音程|ピッチ|ぶら下が|上ず|低[いくけ]|高[いくけ]|フラット|シャープ|ハーモニー|ハモ|和声|和音|純正律|ユニゾン|跳躍|半音|全音|音取り|音ズレ|音ずれ|ズレ|ずれ|3度|5度|オクターブ)/i },
+  { tag: 'リズム', re: /(リズム|テンポ|拍[子感]?|アインザッツ|縦[のを]|揃[えうい]|休符|付点|シンコペ|走[るりっ]|もた[るれ]|遅れ|早[いく]|速[いく]|入り|切り|タイミング|メトロノーム|拍頭|弱起|アウフタクト)/i },
+  { tag: '言葉', re: /(言葉|発音|子音|母音|ディクション|語尾|語頭|滑舌|歌詞|テキスト|フレーズ終わり|濁音|鼻濁音|くっきり|はっきり|日本語|ラテン語|ドイツ語|英語|促音|撥音|さ行|た行|か行)/i },
+  { tag: '表現', re: /(表現|強弱|ダイナミクス|クレッシェンド|デクレッシェンド|ディミヌエンド|フォルテ|ピアノ|メゾ|スフォルツァンド|フレージング|フレーズ|レガート|スタッカート|テヌート|アクセント|ニュアンス|感情|表情|音楽性|盛り上|抑揚|歌い方|場面|情景|pp|ff|mf|mp|cresc|dim)/i }
+];
+
+function memoPartOptions() {
+  const grpParts = (typeof ALL_GROUP_PARTS === 'object' && ALL_GROUP_PARTS)
+    ? Object.values(ALL_GROUP_PARTS).flat()
+    : [];
+  const baseParts = Array.isArray(typeof PARTS !== 'undefined' ? PARTS : null) ? PARTS : [];
+  return [...new Set([...baseParts, ...grpParts])];
+}
+
+/** つぶやき本文から6分類タグをローカル辞書で即時自動判定（最大2件、該当なしは「その他」） */
+function detectMemoTagsLocally(text) {
+  const s = String(text || '').trim();
+  if (!s) return ['その他'];
+  const hit = [];
+  for (const rule of MEMO_TAG_RULES) {
+    if (rule.re.test(s)) {
+      hit.push(rule.tag);
+      if (hit.length >= 2) break;
+    }
+  }
+  return hit.length ? hit : ['その他'];
+}
+
+/** つぶやき本文から明示されたパート名を長い名称優先で即時抽出 */
+function detectMemoPartLocally(text) {
+  const s = String(text || '');
+  if (!s) return '';
+  const cands = memoPartOptions().sort((a, b) => b.length - a.length);
+  return cands.find(pt => pt && s.includes(pt)) || '';
+}
 
 function memoTagsOf(m) { return Array.isArray(m?.tags) ? m.tags.filter(t => MEMO_TAGS.includes(t)) : []; }
 
@@ -18,16 +56,15 @@ function memoTagBadgesHTML(m) {
     <button type="button" data-memo-tag="${esc(t)}" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${f.includes(t) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-800 border-indigo-200'}">#${esc(t)}</button>`).join('')}</div>`;
 }
 
-// ---- マイルストーン：つぶやきからAIが自動グループ分けした課題一覧 ----
+// ---- 過去の課題グループ表示（既存の milestone_group 付きデータのみ表示） ----
 function memoGoalGroupsHTML(songId) {
-  const list = (db.memos || []).filter(m => m.song_id === songId && (m.milestone_group || !m.analyzed_at) && m.scope !== 'personal' && m.status !== 'deleted');
+  const list = (db.memos || []).filter(m => m.song_id === songId && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted');
   if (!list.length) return '';
   const map = new Map();
-  const PENDING = '未分類（AI仕分け待ち）';
-  list.forEach(m => { const g = m.milestone_group || PENDING; if (!map.has(g)) map.set(g, []); map.get(g).push(m); });
-  const groups = [...map.entries()].sort((a, b) => (a[0] === PENDING) - (b[0] === PENDING) || b[1].length - a[1].length);
+  list.forEach(m => { const g = m.milestone_group; if (!map.has(g)) map.set(g, []); map.get(g).push(m); });
+  const groups = [...map.entries()].sort((a, b) => b[1].length - a[1].length);
   return `<section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2 shadow-sm">
-    <h3 class="text-xs font-extrabold text-slate-900">🤖 つぶやきからの自動課題グループ</h3>
+    <h3 class="text-xs font-extrabold text-slate-900">🚩 つぶやき課題グループ</h3>
     ${groups.map(([g, ms]) => `<details class="rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2">
       <summary class="text-xs font-extrabold text-slate-800 cursor-pointer">🚩 ${esc(g)} <span class="text-[10px] text-slate-500">(${ms.length}件)</span></summary>
       <ul class="mt-2 space-y-1.5">${ms.map(m => `<li class="text-[11px] text-slate-700"><span class="font-bold">${esc(m.goal_text || m.summary || m.raw_text)}</span>${m.goal_text ? `<br><span class="text-slate-400">元: ${esc(m.raw_text)}</span>` : ''}${m.section && m.section !== '全体' ? ` <span class="text-slate-400">（${esc(m.section)}）</span>` : ''}</li>`).join('')}</ul>
@@ -49,158 +86,7 @@ function memoTagFilterBarHTML() {
 
 const MEMO_EMPTY_FILTER_HTML = '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">該当するつぶやきがありません</div>';
 
-// ---- 投稿後の裏処理（AI分類・分割 → 課題化 → マイルストーン反映） ----
-const __bgMemoQueue = [];
-let __bgMemoDraining = false;
-
-function triggerBackgroundMemoProcessing(rows, explicitPart = false) {
-  if (!sb || !Array.isArray(rows) || !rows.length) return false;
-  const targets = rows.filter(r =>
-    r && r.id && r.kind === 'song' && String(r.raw_text || '').trim().length >= 3 && !/^🎙️/.test(String(r.raw_text || '').trim())
-  );
-  if (!targets.length) return false;
-  __bgMemoQueue.push({
-    memoIds: targets.map(r => r.id),
-    explicitPartIds: explicitPart ? targets.map(r => r.id) : []
-  });
-  void __drainBgMemoQueue();
-  return true;
-}
-
-async function __drainBgMemoQueue() {
-  if (__bgMemoDraining) return;
-  __bgMemoDraining = true;
-  let anyUpdated = false;
-  try {
-    while (__bgMemoQueue.length) {
-      const batch = __bgMemoQueue.shift();
-      if (!batch?.memoIds?.length || !sb) continue;
-      try {
-        const { data, error } = await sb.functions.invoke('gemini-assist', {
-          body: {
-            mode: 'process_memo_bg',
-            memo_ids: batch.memoIds,
-            parts: memoPartOptions(),
-            explicit_part_ids: batch.explicitPartIds
-          }
-        });
-        if (error || !data?.ok) {
-          console.warn('[process_memo_bg]', error || data?.error);
-          continue;
-        }
-        if ((data.processed || 0) > 0 || (data.tasks_created || 0) > 0 || (data.tasks_merged || 0) > 0 || (data.milestones_created || 0) > 0) {
-          anyUpdated = true;
-        }
-      } catch (err) {
-        console.warn('[process_memo_bg] catch', err);
-      }
-    }
-    if (anyUpdated && sb) {
-      try {
-        const [memRes] = await Promise.all([
-          sb.from('memos').select('*').order('created_at', { ascending: false }).limit(500),
-          typeof refreshMilestonesAndTasks === 'function' ? refreshMilestonesAndTasks() : Promise.resolve()
-        ]);
-        if (!memRes.error && Array.isArray(memRes.data)) {
-          db.memos = memRes.data;
-        }
-        const activeTag = document.activeElement?.tagName;
-        const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
-        const hasModal = !!(document.getElementById('modal-root')?.innerHTML?.trim());
-        if (!isTyping && !hasModal && typeof renderView === 'function') {
-          renderView();
-        }
-      } catch (e) {
-        console.warn('[process_memo_bg sync]', e);
-      }
-    }
-  } finally {
-    __bgMemoDraining = false;
-  }
-}
-
-// ---- AI分割 ----
-function memoPartOptions() {
-  return [...new Set([...PARTS, ...Object.values(ALL_GROUP_PARTS).flat()])];
-}
-
-async function splitMemoWithAI(text, groups) {
-  const res = await invokeGeminiAssist(
-    { mode: 'split_memo', text, parts: memoPartOptions(), groups: groups || [] },
-    { cooldownMs: 3000, minInputLength: 6, inputText: text, allowManualFallback: true }
-  );
-  if (!res.ok) throw new Error(res.error || 'AI分割を一時的に利用できませんでした。');
-  const data = res.data;
-  return (data.items || []).map(it => ({
-    measure: Number.isFinite(Number(it.measure)) && Number(it.measure) >= 1 ? Math.floor(Number(it.measure)) : null,
-    content: String(it.content || '').trim(),
-    part: memoPartOptions().includes(it.part) ? it.part : '',
-    tags: (it.tags || []).filter(t => MEMO_TAGS.includes(t)).slice(0, 2),
-    goal_text: String(it.goal_text || '').trim(),
-    group: String(it.group || '').trim()
-  })).filter(it => it.content);
-}
-
-/**
- * 投稿前のAI分割。戻り値: { cancel:true } | { items:null }（元のまま） | { items:[{keep:true,tags}] }（1件・タグのみ付与） | { items:[...] }（分割）
- */
-async function resolveMemoSplit(raw) {
-  // 極端に短い入力はAPIを呼ばずそのまま投稿（無駄撃ち・課金防止）
-  if (String(raw || '').trim().length < 6) return { items: null };
-  let items;
-  try {
-    items = await splitMemoWithAI(raw);
-    if (!items.length) throw new Error('結果が空です');
-  } catch (err) {
-    console.warn('[split_memo]', err);
-    showToast(err?.message || 'AI分割を一時的に利用できませんでした。そのまま投稿できます。', 'warn');
-    return window.confirm('AI分割を一時的に利用できませんでした。元の内容のまま投稿しますか？') ? { items: null } : { cancel: true };
-  }
-  if (items.length === 1) return { items: [{ keep: true, tags: items[0].tags, part: items[0].part }] };
-  const res = await openMemoEditorModal({
-    title: `✂️ ${items.length}件に分割しました（内容を確認）`,
-    items, allowDelete: true, mode: 'split', withPart: ui.recDraftScope !== 'personal'
-  });
-  if (res.action === 'cancel') return { cancel: true };
-  if (res.action === 'raw') return { items: null };
-  return { items: res.items };
-}
-
-/** パート指定あり→パート向け、指定なし→全体（個人メモ・ユーザーが明示選択したパート公開は維持） */
-function memoPartPatch(r, part, explicitPart = ui.recDraftScope === 'part') {
-  if (r.scope === 'personal') return {};
-  if (part) return { scope: 'part', target_part: part };
-  if (r.scope === 'part' && explicitPart) return {};
-  return { scope: 'all', target_part: '全体' };
-}
-
-/** 作成済みrowsに分割結果を展開する（曲のつぶやき行のみ。音源は先頭1件にだけ付与） */
-function expandMemoRowsWithSplit(rows, items) {
-  if (!items || !items.length) return rows;
-  const out = [];
-  rows.forEach(r => {
-    if (r.kind !== 'song') { out.push(r); return; }
-    if (items[0].keep) { out.push({ ...r, ...memoPartPatch(r, items[0].part), tags: items[0].tags }); return; }
-    items.forEach((it, i) => {
-      const n = it.measure;
-      out.push({
-        ...r,
-        ...memoPartPatch(r, it.part),
-        id: genId('memo'),
-        section: n ? `${n}小節〜` : '全体',
-        measure_num: n || 9999,
-        raw_text: it.content,
-        summary: it.content,
-        tags: it.tags,
-        audio_url: i === 0 ? r.audio_url : '',
-        audio_name: i === 0 ? r.audio_name : ''
-      });
-    });
-  });
-  return out;
-}
-
-// ---- 共通エディタモーダル（分割プレビュー／編集） ----
+// ---- 共通エディタモーダル（編集） ----
 function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withPart, withSong }) {
   return new Promise(resolve => {
     const state = items.map(it => ({ measure: it.measure ?? null, content: it.content || '', tags: [...(it.tags || [])], part: it.part || '', song_id: it.song_id || '' }));
@@ -285,11 +171,18 @@ async function openMemoEditModal(id) {
   });
   if (res.action !== 'save') return;
   const it = res.items[0];
-  const patch = { raw_text: it.content, summary: it.content, tags: it.tags };
-  // 本文が変わったら目標文・グループをリセットし、次の定期仕分けで再解析する
-  if (it.content !== (m.summary || m.raw_text || '')) Object.assign(patch, { goal_text: '', milestone_group: '', analyzed_at: null });
+  const resolvedTags = Array.isArray(it.tags) && it.tags.length ? it.tags.filter(t => MEMO_TAGS.includes(t)) : detectMemoTagsLocally(it.content);
+  const patch = { raw_text: it.content, summary: it.content, tags: resolvedTags, analyzed_at: new Date().toISOString() };
+  // 本文が変わったら次の夜間AIバッチで課題へ再反映する
+  if (it.content !== (m.summary || m.raw_text || '')) {
+    Object.assign(patch, { is_processed_to_task: false, processed_at: null });
+  }
   if (!isEx && it.song_id && it.song_id !== m.song_id) patch.song_id = it.song_id;
-  if (!isEx) { patch.section = it.measure ? `${it.measure}小節〜` : '全体'; patch.measure_num = it.measure || 9999; }
+  if (!isEx) {
+    const mNum = it.measure || parseMeasureInfo(detectSection(it.content, '')).num;
+    patch.section = mNum && mNum !== 9999 ? `${mNum}小節〜` : '全体';
+    patch.measure_num = mNum || 9999;
+  }
   if (!isEx && m.scope !== 'personal') {
     patch.scope = it.part ? 'part' : 'all';
     patch.target_part = it.part || '全体';

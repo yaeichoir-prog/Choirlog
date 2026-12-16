@@ -146,4 +146,11 @@
 - 完了(2026-12-15 v20.13): 体操・発声メニューの時間配分入力・合計/分数表示を廃止しメニューのみ編集に変更（`js/exercise_part.js`, `js/today_plans.js`, `js/library.js`, `js/record_diary.js`, `index.html`）。全JS構文チェック済。
 - 完了(2026-12-15 v20.14): プッシュ通知の全員ON促進ポップアップ、拒否時の端末別設定変更ガイドモーダル、画面上部＆通知パネル内の常設編集案内バナーを追加（`js/notify.js`, `index.html`）。GitHub Pages へ push 済。
 - 完了(2026-12-15 v20.15): つぶやき投稿前のAI待機を廃止し即保存化、投稿直後に裏で「分類・分割→課題化→マイルストーン自動反映（既存紐付け/自動作成）」を行う `process_memo_bg` を実装（`js/record_diary.js`, `js/memo_tags.js`, `supabase/functions/gemini-assist/index.ts`, `index.html`）。全JS構文チェック済。
-- 次: 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `gemini-assist` 再デプロイ（`verify_jwt: false`）＆ GitHub Pages へ commit & push して実機確認。
+- 反映済(2026-12-15): `v20.15` を GitHub Pages へ push（`67d8e97`）。
+
+## 11. 次期改修バックログ（2026-12-16 確定要件・全14項目）
+- **Phase 1（完了 v20.16）**: ①発声メニュー提案ボタン不具合修正＆対象日付連携（`js/exercise_part.js`, `js/library.js`）、②つぶやき仕分けの非AI化（`process_memo_bg`廃止・6分類タグ/パート/小節UI＋ローカル辞書自動補完：`js/memo_tags.js`, `js/record_diary.js`）、③夜間AIバッチ復旧・特化（`app_secrets` APIキーフォールバック・実行結果 `app_meta.nightly_batch_status` 保存＆課題画面表示：`scripts/consolidate-daily.mjs`, `js/core.js`, `js/tasks.js`）。全JS構文チェック済。
+- **Phase 2（未着手）**: ④事務タスク親詳細拡大 ⑤サブタスク期限＆日付順ソート ⑥サブタスク詳細欄 ⑦サブタスク複数担当 ⑧件数カウントをサブタスク基準に統一 ⑨昨年度同時期タスク自動提案（`js/admin_tasks.js`, `js/app.js`）。
+- **Phase 3（未着手）**: ⑩本番日程の作成・編集権限を部長・副部長へ開放 ⑪練習日誌と本番日程の紐付け（`js/core.js`, `js/events.js`, `js/today_plans.js`, `js/record_diary.js`, `js/stage_history.js`, RLS/DB）。
+- **Phase 4（未着手）**: ⑫欠席・遅刻連絡の日付UI修正 ⑬ページ別初回ミニチュートリアル ⑭メンバー誕生日記録＆お祝い表示（`js/absence_advisor.js`, `js/tutorial.js`, `js/app.js`, `js/today_plans.js`, `profiles`）。
+- 次: `v20.16` を GitHub へ commit & push → GitHub Actions 夜間バッチ手動実行テスト後、**Phase 2（事務タスク管理の本格改修）** へ進む。

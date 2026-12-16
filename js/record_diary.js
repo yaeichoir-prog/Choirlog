@@ -303,9 +303,11 @@ function syncRecordDraftFromDOM() {
   const rawEl = document.getElementById('rec-raw');
   const secEl = document.getElementById('rec-section');
   const urlEl = document.getElementById('rec-drive-url');
+  const partEl = document.getElementById('rec-target-part');
   if (rawEl) ui.recDraftRaw = rawEl.value;
   if (secEl) ui.recDraftSection = secEl.value;
   if (urlEl) ui.recDraftDriveUrl = urlEl.value;
+  if (partEl) ui.recDraftPart = partEl.value;
 }
 
 function revokeRecPreviewUrl() {
@@ -320,10 +322,14 @@ function renderRecordView() {
   const isAuto = ui.recordTargets.length === 0;
   const isOnlyEx = ui.recordTargets.length === 1 && ui.recordTargets[0] === '__exercise__';
   const draftScope = ui.recDraftScope || 'auto';
+  const draftTags = Array.isArray(ui.recDraftTags) ? ui.recDraftTags : [];
+  const draftPart = ui.recDraftPart || '';
+  const allParts = typeof memoPartOptions === 'function' ? memoPartOptions() : PARTS;
+  const tagChoices = typeof MEMO_TAGS !== 'undefined' ? MEMO_TAGS : ['発声', '音程', 'リズム', '言葉', '表現', 'その他'];
   const isVideoPreview = String(ui.recMime || '').startsWith('video/');
 
   const scopeOptions = [
-    { id: 'auto', label: '✨ 自動判定' },
+    { id: 'auto', label: '⚡ 自動判定' },
     { id: 'all', label: '🏫 全体共有' },
     { id: 'part', label: '🎵 パート' },
     { id: 'personal', label: '🔒 個人メモ' }
@@ -340,9 +346,9 @@ function renderRecordView() {
         <div class="flex items-start justify-between gap-2">
           <div>
             <h2 class="text-sm font-extrabold text-slate-900">✏️ つぶやく・録音する</h2>
-            <p class="text-[10px] text-slate-500 mt-0.5">練習の気づきや体操・発声の感想を投稿すると自動で整理されます（録音は軽量圧縮＆端末内自動バックアップ対応）</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">タグ・小節・パートを選んで即保存（未選択でも本文から自動で仕分けます）</p>
           </div>
-          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '✨ AI自動仕分け' : `${ui.recordTargets.length}件選択中`}</span>
+          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '⚡ 自動仕分け' : `${ui.recordTargets.length}件選択中`}</span>
         </div>
 
         ${(!ui.recUrl && ui.pendingRecBackupMeta) ? `
@@ -363,7 +369,7 @@ function renderRecordView() {
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
           <p class="text-[10px] font-extrabold text-slate-600">対象タグ（複数選択OK・未選択で自動判定）</p>
           <div class="flex flex-wrap gap-1.5">
-            <button type="button" data-rec-chip="auto" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${isAuto ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">✨ AIおまかせ</button>
+            <button type="button" data-rec-chip="auto" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${isAuto ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">⚡ 自動判定</button>
             <button type="button" data-rec-chip="__exercise__" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${ui.recordTargets.includes('__exercise__') ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">🤸 体操・発声</button>
             ${songs.map(s => {
               const picked = ui.recordTargets.includes(s.id);
@@ -387,6 +393,29 @@ function renderRecordView() {
                     ${opt.label}
                   </button>
                 `).join('')}
+              </div>
+            </div>
+
+            ${draftScope === 'part' ? `
+              <div>
+                <label for="rec-target-part" class="block text-[10px] font-extrabold text-slate-600 mb-1">対象パート（未選択時は本文または自分のパートを自動設定）</label>
+                <select id="rec-target-part" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                  <option value="">自動判定（本文 / 自分のパート）</option>
+                  ${allParts.map(pt => `<option value="${esc(pt)}" ${draftPart === pt ? 'selected' : ''}>${esc(pt)}</option>`).join('')}
+                </select>
+              </div>
+            ` : ''}
+
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-extrabold text-slate-600">🏷️ 観点タグ（複数選択OK・未選択で本文から自動判定）</span>
+                ${draftTags.length ? `<button type="button" id="rec-clear-tags" class="text-[10px] font-bold text-indigo-600 underline">自動に戻す</button>` : '<span class="text-[10px] font-bold text-slate-400">未選択＝自動判定</span>'}
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${tagChoices.map(t => {
+                  const on = draftTags.includes(t);
+                  return `<button type="button" data-rec-tag="${esc(t)}" class="rec-tag-chip px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white hover:bg-indigo-50 text-slate-600 border-slate-200'}">${on ? '✓ ' : '#'}${esc(t)}</button>`;
+                }).join('')}
               </div>
             </div>
 
@@ -458,6 +487,7 @@ function renderRecordView() {
                     ${m.kind === 'exercise' ? '🤸 体操・発声' : (m.scope === 'personal' ? '🔒 個人メモ' : esc(m.target_part || '全体'))}
                   </span>
                   ${m.section ? `<span class="text-slate-500">${esc(m.section)}</span>` : ''}
+                  ${Array.isArray(m.tags) && m.tags.length ? m.tags.map(t => `<span class="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-extrabold">#${esc(t)}</span>`).join('') : ''}
                 </div>
                 <p class="whitespace-pre-wrap break-words">${esc(m.summary)}</p>
               </div>
@@ -545,9 +575,28 @@ function bindRecordEvents() {
     showToast('未送信バックアップを破棄しました', 'info');
   });
 
-  // サイドバーや「一覧へ」で他画面へ移動しても入力中のつぶやき本文・小節・URLが消えないようリアルタイム同期
+  // サイドバーや「一覧へ」で他画面へ移動しても入力中のつぶやき本文・小節・URL・パートが消えないようリアルタイム同期
   ['rec-raw', 'rec-section', 'rec-drive-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', syncRecordDraftFromDOM);
+  });
+  document.getElementById('rec-target-part')?.addEventListener('change', syncRecordDraftFromDOM);
+
+  document.querySelectorAll('.rec-tag-chip').forEach(btn => btn.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    const t = btn.dataset.recTag || '';
+    if (!t) return;
+    const cur = Array.isArray(ui.recDraftTags) ? [...ui.recDraftTags] : [];
+    const idx = cur.indexOf(t);
+    if (idx >= 0) cur.splice(idx, 1);
+    else cur.push(t);
+    ui.recDraftTags = cur;
+    renderView();
+  }));
+
+  document.getElementById('rec-clear-tags')?.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    ui.recDraftTags = [];
+    renderView();
   });
 
   document.querySelectorAll('.rec-chip').forEach(chip => chip.addEventListener('click', () => {
@@ -784,11 +833,17 @@ function bindRecordEvents() {
         const mInfo = parseMeasureInfo(sec);
 
         // 細分化パート（ソプラノ1・メゾソプラノ・バリトン等）も長い名称優先で自動検出
-        const allCandidateParts = [...new Set([
-          ...Object.values(typeof ALL_GROUP_PARTS === 'object' ? ALL_GROUP_PARTS : {}).flat(),
-          ...PARTS
-        ])].sort((a, b) => b.length - a.length);
-        const mentionedPart = allCandidateParts.find(pt => raw.includes(pt));
+        const mentionedPart = typeof detectMemoPartLocally === 'function'
+          ? detectMemoPartLocally(raw)
+          : [...new Set([
+              ...Object.values(typeof ALL_GROUP_PARTS === 'object' ? ALL_GROUP_PARTS : {}).flat(),
+              ...PARTS
+            ])].sort((a, b) => b.length - a.length).find(pt => raw.includes(pt));
+        const selectedPart = document.getElementById('rec-target-part')?.value || ui.recDraftPart || '';
+        const selectedTags = Array.isArray(ui.recDraftTags) && ui.recDraftTags.length
+          ? [...ui.recDraftTags]
+          : (typeof detectMemoTagsLocally === 'function' ? detectMemoTagsLocally(raw) : ['その他']);
+        const nowStamp = new Date().toISOString();
 
         const chosenScope = ui.recDraftScope || 'auto';
         let scope = 'all';
@@ -811,7 +866,7 @@ function bindRecordEvents() {
             : '';
           const targetPart = scope === 'personal'
             ? (mySongPart || profile?.part || '個人')
-            : (scope === 'part' ? (mentionedPart || mySongPart || profile?.part || 'パート') : '全体');
+            : (scope === 'part' ? (selectedPart || mentionedPart || mySongPart || profile?.part || 'パート') : '全体');
 
           rows.push({
             id: genId('memo'),
@@ -827,6 +882,9 @@ function bindRecordEvents() {
             author_role: profile?.role || 'member',
             raw_text: raw || '🎙️ 録音記録',
             summary: raw || '🎙️ 録音記録',
+            tags: selectedTags,
+            analyzed_at: nowStamp,
+            is_processed_to_task: false,
             status: 'active',
             adopted_to_plan: false,
             pinned: false,
@@ -842,22 +900,20 @@ function bindRecordEvents() {
         showToast(error.message, 'error');
         return;
       }
-      const explicitPart = ui.recDraftScope === 'part';
       db.memos = [...rows, ...(db.memos || [])];
       ui.lastSavedMemos = rows;
       ui.recDraftRaw = '';
       ui.recDraftSection = '';
       ui.recDraftDriveUrl = '';
       ui.recDraftScope = 'auto';
+      ui.recDraftTags = [];
+      ui.recDraftPart = '';
       ui.recBlob = null;
       ui.recMime = '';
       revokeRecPreviewUrl();
       await clearPendingRecordingBackup();
       renderView();
-      const bgQueued = typeof triggerBackgroundMemoProcessing === 'function'
-        ? triggerBackgroundMemoProcessing(rows, explicitPart)
-        : false;
-      showToast(bgQueued ? `✨ ${rows.length}件記録しました！（裏でAI分類・課題化します）` : `✨ ${rows.length}件記録しました！`, 'success');
+      showToast(`✅ ${rows.length}件記録しました！（タグ・小節を即時反映）`, 'success');
     } catch (err) {
       showToast(`送信エラー：${err?.message || err}`, 'error');
     } finally {

@@ -226,12 +226,13 @@ function renderLibraryMediaBoxHTML(item) {
 // ----------------------------------------------------------------------------
 
 function getActiveExerciseItemsForLibrary() {
-  const today = getTodayISO();
+  const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
   if (ui.exDraft && ui.exDraft.date === today && Array.isArray(ui.exDraft.items)) {
     return ui.exDraft.items;
   }
-  if (typeof getTodayExercise === 'function' && Array.isArray(getTodayExercise().items)) {
-    return getTodayExercise().items;
+  const ex = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : (typeof getTodayExercise === 'function' ? getTodayExercise() : null);
+  if (ex && Array.isArray(ex.items)) {
+    return ex.items;
   }
   return [];
 }
@@ -1014,10 +1015,11 @@ function bindLibraryResultsEvents(scopeRoot) {
     ui.tab = 'createExercise';
     ui.createExerciseSubTab = 'edit';
     renderView();
+    const dateLabel = today === getTodayISO() ? '今日' : formatJPDate(today);
     showToast(
       wasInCreateExercise
-        ? `✅「${item.title}」を今日の発声メニューへ追加しました！`
-        : `🤸「${item.title}」を今日の発声メニュー案へ追加しました！`,
+        ? `✅「${item.title}」を${dateLabel}の発声メニューへ追加しました！`
+        : `🤸「${item.title}」を${dateLabel}の発声メニュー案へ追加しました！`,
       'success'
     );
   }));

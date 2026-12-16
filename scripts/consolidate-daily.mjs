@@ -1,18 +1,19 @@
 // 毎日03:00(JST) 夜間AI整理・見直しバッチ（GitHub Actions から実行）
-// 必要な環境変数: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, GEMINI_API_KEY
+// 必要な環境変数: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+// 任意環境変数: GEMINI_API_KEY（未設定時は Supabase public.app_secrets の gemini_api_key から自動取得）
 // 任意環境変数: FORCE_ALL ('true' で直近変化がない現役曲も全曲見直し)
 // ロジック方針は supabase/functions/gemini-assist/index.ts と統一（変更時は両方更新）
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
+const SERVICE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+let GEMINI_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const FORCE_ALL = String(process.env.FORCE_ALL || '').toLowerCase() === 'true';
 const GEMINI_MODELS = [
   process.env.GEMINI_MODEL_PRIMARY || 'gemini-3.8-flash',
   process.env.GEMINI_MODEL_FALLBACK || 'gemini-flash-latest',
 ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
-if (!SUPABASE_URL || !SERVICE_KEY || !GEMINI_KEY) {
-  console.error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / GEMINI_API_KEY が未設定です');
+if (!SUPABASE_URL || !SERVICE_KEY) {
+  console.error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY が未設定です');
   process.exit(1);
 }
 
@@ -56,6 +57,39 @@ async function acquireLock() {
 
 async function releaseLock() {
   await rest('PATCH', `app_locks?lock_key=eq.${LOCK_KEY}`, { locked_at: null, locked_by: null });
+}
+
+async function resolveGeminiKey() {
+  if (GEMINI_KEY) return GEMINI_KEY;
+  try {
+    const rows = await rest('GET', 'app_secrets?select=value&key=eq.gemini_api_key&limit=1');
+    const fetched = Array.isArray(rows) && rows[0]?.value ? String(rows[0].value).trim() : '';
+    if (fetched) {
+      GEMINI_KEY = fetched;
+      console.log('GEMINI_API_KEY を Supabase app_secrets から取得しました');
+      return GEMINI_KEY;
+    }
+  } catch (e) {
+    console.warn('app_secrets からの GEMINI_API_KEY 取得に失敗:', e.message);
+  }
+  return '';
+}
+
+async function saveBatchStatus(statusObj) {
+  try {
+    await rest(
+      'POST',
+      'app_meta?on_conflict=key',
+      {
+        key: 'nightly_batch_status',
+        value: statusObj,
+        updated_at: new Date().toISOString()
+      },
+      'resolution=merge-duplicates'
+    );
+  } catch (e) {
+    console.warn('nightly_batch_status 保存失敗:', e.message);
+  }
 }
 
 // ---- Phase A: 新規つぶやき → 課題化 ----
@@ -196,8 +230,19 @@ function normalizeMeasure(it) {
 }
 
 async function run() {
+  const startedAt = new Date().toISOString();
+  const key = await resolveGeminiKey();
+  if (!key) {
+    const msg = 'GEMINI_API_KEY が未設定です（GitHub Secrets またはアプリの Gemini AI設定を確認してください）';
+    console.error(msg);
+    await saveBatchStatus({ ran_at: startedAt, status: 'error', message: msg });
+    process.exit(1);
+  }
+
   if (!(await acquireLock())) {
-    console.log('現在整理処理を実行中です。スキップします。');
+    const msg = '現在整理処理を実行中のためスキップしました';
+    console.log(msg);
+    await saveBatchStatus({ ran_at: startedAt, status: 'skipped', message: msg });
     return;
   }
   const result = {
@@ -210,6 +255,8 @@ async function run() {
     failed: 0,
     remaining: 0
   };
+  let statusCode = 'ok';
+  let statusMsg = '';
   try {
     const songs = await rest('GET', 'songs?select=id,title,active');
     const songMap = new Map(songs.map(s => [s.id, s]));
@@ -218,7 +265,7 @@ async function run() {
     // ---- Phase A: 未整理つぶやきの課題化 ----
     const pend = await rest(
       'GET',
-      'memos?select=id,song_id,section,raw_text,summary,created_at&is_processed_to_task=eq.false&kind=eq.song&scope=neq.personal&song_id=neq.&order=created_at.asc&limit=1000'
+      'memos?select=id,song_id,section,raw_text,summary,tags,created_at&is_processed_to_task=eq.false&kind=eq.song&scope=neq.personal&song_id=neq.&order=created_at.asc&limit=1000'
     );
     const allMemos = (pend || []).filter(m => songMap.has(m.song_id));
     const memoText = m => String(m.summary || m.raw_text || '').trim();
@@ -239,7 +286,7 @@ async function run() {
         if (result.calls >= MAX_CALLS) { result.remaining += list.length - off; break; }
         const chunk = list.slice(off, off + CHUNK);
         const open = await rest('GET', `tasks?select=id,title,detail,measure,tags,source_post_ids&song_id=eq.${encodeURIComponent(songId)}&status=eq.open`);
-        const prompt = `曲: ${songMap.get(songId).title}\n\n【既存の未完了課題】\n${JSON.stringify(open.map(t => ({ id: t.id, title: t.title, detail: String(t.detail || '').slice(0, 100), measure: t.measure })))}\n\n【未整理のつぶやき】\n${JSON.stringify(chunk.map(m => ({ id: m.id, section: m.section || null, text: memoText(m).slice(0, 350) })))}`;
+        const prompt = `曲: ${songMap.get(songId).title}\n\n【既存の未完了課題】\n${JSON.stringify(open.map(t => ({ id: t.id, title: t.title, detail: String(t.detail || '').slice(0, 100), measure: t.measure })))}\n\n【未整理のつぶやき（タグ付与済）】\n${JSON.stringify(chunk.map(m => ({ id: m.id, section: m.section || null, tags: Array.isArray(m.tags) ? m.tags : [], text: memoText(m).slice(0, 350) })))}`;
         result.calls++;
         const out = await callGemini(CONSOLIDATE_SYSTEM, prompt, CONSOLIDATE_SCHEMA);
         if (!out || !Array.isArray(out.tasks)) { result.failed += chunk.length; continue; }
@@ -318,6 +365,7 @@ async function run() {
     }
 
     if (!reviewSongs.length) {
+      statusMsg = '差分なし（対象0曲）';
       console.log('夜間見直しの対象曲は0曲です（差分なし）。');
       return;
     }
@@ -427,8 +475,19 @@ ${JSON.stringify(open.map(t => ({
         }
       }
     }
+  } catch (e) {
+    statusCode = 'error';
+    statusMsg = e instanceof Error ? e.message : String(e);
+    throw e;
   } finally {
     try { await releaseLock(); } catch (e) { console.error('ロック解放失敗:', e.message); }
+    if (statusCode === 'ok' && result.failed > 0) statusCode = 'partial';
+    await saveBatchStatus({
+      ran_at: new Date().toISOString(),
+      status: statusCode,
+      ...result,
+      message: statusMsg || (result.failed > 0 ? `一部失敗(${result.failed}件)` : '正常終了')
+    });
     console.log('結果:', JSON.stringify(result));
   }
   if (result.failed > 0) process.exitCode = 1;

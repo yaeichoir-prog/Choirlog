@@ -151,6 +151,6 @@
 ## 11. 次期改修バックログ（2026-12-16 確定要件・全14項目）
 - **Phase 1（完了 v20.16）**: ①発声メニュー提案ボタン不具合修正＆対象日付連携（`js/exercise_part.js`, `js/library.js`）、②つぶやき仕分けの非AI化（`process_memo_bg`廃止・6分類タグ/パート/小節UI＋ローカル辞書自動補完：`js/memo_tags.js`, `js/record_diary.js`）、③夜間AIバッチ復旧・特化（`app_secrets` APIキーフォールバック・実行結果 `app_meta.nightly_batch_status` 保存＆課題画面表示：`scripts/consolidate-daily.mjs`, `js/core.js`, `js/tasks.js`）。全JS構文チェック済。
 - **Phase 2（完了 v20.17）**: ④親詳細拡大 ⑤サブタスク期限＆日付順ソート ⑥サブタスク詳細欄 ⑦サブタスク複数担当（RLS `docs/migration_admin_tasks_v20_17.sql` 作成・要SQL Editor実行） ⑧件数カウントをサブタスク基準に統一 ⑨昨年度同時期タスク自動提案（`js/admin_tasks.js`, `js/app.js`, `index.html`）。全JS構文チェック済、夜間バッチ（`49791445090`）成功確認。
-- **Phase 3（未着手）**: ⑩本番日程の作成・編集権限を部長・副部長へ開放 ⑪練習日誌と本番日程の紐付け（`js/core.js`, `js/events.js`, `js/today_plans.js`, `js/record_diary.js`, `js/stage_history.js`, RLS/DB）。
+- **Phase 3（完了 v20.18）**: ⑩本番日程の作成・編集・削除権限を部長・副部長へ開放（`js/core.js`, `js/events.js`） ⑪練習日誌・予定と本番日程の双方向紐付け（`daily_plans.event_id`＋本番当日自動検出＋本番/過去ステージ履歴カードからの日誌一覧＆ジャンプ：`docs/migration_phase3_v20_18.sql`, `js/core.js`, `js/events.js`, `js/today_plans.js`, `js/record_diary.js`, `js/stage_history.js`, `index.html`）。全JS構文チェック済。
 - **Phase 4（未着手）**: ⑫欠席・遅刻連絡の日付UI修正 ⑬ページ別初回ミニチュートリアル ⑭メンバー誕生日記録＆お祝い表示（`js/absence_advisor.js`, `js/tutorial.js`, `js/app.js`, `js/today_plans.js`, `profiles`）。
-- 次: Supabase SQL Editor で `docs/migration_admin_tasks_v20_17.sql` 実行後、**Phase 3（本番日程の部長・副部長権限開放＆練習日誌との紐付け）** へ進む。
+- 次: Supabase SQL Editor で `docs/migration_admin_tasks_v20_17.sql` と `docs/migration_phase3_v20_18.sql` を実行 → GitHub へ push して実機確認 → **Phase 4** へ進む。

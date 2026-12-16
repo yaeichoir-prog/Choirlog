@@ -1542,7 +1542,7 @@ function isNonSingingStaffProfile(p = profile) {
   return ['advisor', 'trainer'].includes(p.role) || (p.role === 'accompanist' && !p.cohort);
 }
 function canPublishDirectly() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
-function canManageEvents() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
+function canManageEvents() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role) || isPresidentOrVice(); }
 function canEditSongDatabase() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
 function canEditPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
 function canEditPartPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor', 'partLeader'].includes(profile?.role); }
@@ -2070,8 +2070,106 @@ function getPlanByDate(dateISO) {
     part_practice_time_range: '',
     has_exercise_slot: false,
     exercise_time_range: '',
-    actual_log: ''
+    actual_log: '',
+    event_id: ''
   };
+}
+
+/**
+ * 指定日に開催される本番イベント一覧を返す
+ */
+function getEventsOnDate(dateISO) {
+  const d = String(dateISO || '').slice(0, 10);
+  if (!d) return [];
+  const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  return list.filter(ev => ev && String(ev.date || '').slice(0, 10) === d);
+}
+
+/**
+ * 日別計画・練習日誌に紐づく本番イベントを解決する
+ * 明示的な event_id を優先し、未設定なら当日一致の本番を自動検出する
+ */
+function resolvePlanLinkedEvent(dp, dateISO) {
+  const d = String(dateISO || dp?.date || '').slice(0, 10);
+  const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const explicitId = String(dp?.event_id || '').trim();
+  if (explicitId) {
+    const ev = list.find(e => e && e.id === explicitId) || null;
+    if (ev) {
+      return { event: ev, isSameDay: String(ev.date || '').slice(0, 10) === d, isExplicit: true };
+    }
+  }
+  const sameDay = list.find(e => e && String(e.date || '').slice(0, 10) === d) || null;
+  if (sameDay) {
+    return { event: sameDay, isSameDay: true, isExplicit: false };
+  }
+  return { event: null, isSameDay: false, isExplicit: false };
+}
+
+/**
+ * 指定本番に紐づく練習日誌（event_id一致 または 本番当日）を日付降順で返す
+ */
+function getDiaryPlansForEvent(ev) {
+  if (!ev || !ev.id) return [];
+  const evDate = String(ev.date || '').slice(0, 10);
+  const plans = Object.values(db.dailyPlans || {});
+  return plans
+    .filter(p => {
+      if (!p || !p.date) return false;
+      const pd = String(p.date).slice(0, 10);
+      const byId = String(p.event_id || '') === ev.id;
+      const byDate = Boolean(evDate && pd === evDate);
+      if (!byId && !byDate) return false;
+      const hasContent = Boolean(
+        String(p.actual_log || '').trim() ||
+        String(p.goal || '').trim() ||
+        (Array.isArray(p.timetable) && p.timetable.length > 0)
+      );
+      return byId || hasContent;
+    })
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+}
+
+/**
+ * 本番選択 <select> 用の <option> HTML を生成する（今後／過去を分類）
+ */
+function buildEventSelectOptionsHTML(selectedEventId = '', emptyLabel = '紐付けなし（任意）') {
+  const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const upcoming = list.filter(ev => daysUntil(ev.date) >= 0);
+  const past = list.filter(ev => daysUntil(ev.date) < 0).slice().reverse();
+  const sel = String(selectedEventId || '');
+  const opt = ev => `<option value="${esc(ev.id)}" ${sel === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`;
+  let html = `<option value="">${esc(emptyLabel)}</option>`;
+  if (upcoming.length) {
+    html += `<optgroup label="🎤 今後の本番">${upcoming.map(opt).join('')}</optgroup>`;
+  }
+  if (past.length) {
+    html += `<optgroup label="🏛️ 過去の本番">${past.map(opt).join('')}</optgroup>`;
+  }
+  return html;
+}
+
+/**
+ * 指定日の練習日誌タブへ遷移する
+ */
+function openDiaryDateTab(dateISO) {
+  const d = String(dateISO || getTodayISO()).slice(0, 10);
+  ui.diaryDate = d;
+  ui.diarySubTab = 'diary';
+  ui.tab = 'diary';
+  renderView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/**
+ * 指定本番のカード（本番一覧タブ）へ遷移する
+ */
+function openEventDetailTab(eventId) {
+  if (!eventId) return;
+  ui.selectedEventId = eventId;
+  ui.tab = 'events';
+  renderView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function getTodayPlan() {

@@ -1248,6 +1248,12 @@ function renderDiaryAndSearchView() {
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
     ? renderDateAbsenceSummaryCard(targetDate, `🗓️ ${formatShortDate(targetDate)} の欠席・遅刻・早退`, false)
     : '';
+  const linkedEvInfo = typeof resolvePlanLinkedEvent === 'function'
+    ? resolvePlanLinkedEvent(dp, targetDate)
+    : { event: null, isSameDay: false, isExplicit: false };
+  const diarySelectedEventId = Object.prototype.hasOwnProperty.call(ui.diaryEventDrafts || {}, targetDate)
+    ? ui.diaryEventDrafts[targetDate]
+    : String(dp.event_id || (linkedEvInfo.isSameDay && linkedEvInfo.event ? linkedEvInfo.event.id : ''));
 
   return `
     <div class="space-y-3.5 animate-fade">
@@ -1310,6 +1316,24 @@ function renderDiaryAndSearchView() {
           <button type="button" id="diary-next-btn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-extrabold">翌日 ▶</button>
         </section>
 
+        ${linkedEvInfo.event ? `
+          <section class="p-3.5 rounded-3xl ${linkedEvInfo.isSameDay ? 'bg-amber-50 border-amber-300' : 'bg-indigo-50/70 border-indigo-200'} border flex items-center justify-between gap-2 flex-wrap shadow-sm">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-lg ${linkedEvInfo.isSameDay ? 'bg-amber-500 text-navy-950' : 'bg-indigo-600 text-white'} text-[10px] font-extrabold">
+                  ${linkedEvInfo.isSameDay ? '🎉 本番当日' : '🎤 紐づく本番'}
+                </span>
+                <span class="text-[11px] font-bold text-slate-600">${esc(formatJPDate(linkedEvInfo.event.date))}${linkedEvInfo.event.venue ? `・📍${esc(linkedEvInfo.event.venue)}` : ''}</span>
+              </div>
+              <p class="text-xs font-extrabold text-slate-900 mt-1 break-words">${esc(linkedEvInfo.event.name)}</p>
+            </div>
+            <button type="button" data-diary-jump-event="${esc(linkedEvInfo.event.id)}"
+              class="diary-jump-event-btn px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0 transition">
+              本番詳細を見る ›
+            </button>
+          </section>
+        ` : ''}
+
         <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
           <div class="lg:col-span-6 space-y-3.5">
             <div class="lg:hidden">${absenceCardHtml}</div>
@@ -1362,9 +1386,17 @@ function renderDiaryAndSearchView() {
 
             <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
               <h3 class="text-xs font-extrabold text-slate-900">✍️ 実施記録・振り返りメモ</h3>
+              ${typeof buildEventSelectOptionsHTML === 'function' ? `
+                <div>
+                  <label for="diary-event-in" class="block text-[10px] font-extrabold text-slate-600 mb-1">🎤 紐付ける本番日程（任意）</label>
+                  <select id="diary-event-in" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                    ${buildEventSelectOptionsHTML(diarySelectedEventId, '紐付けなし（通常練習）')}
+                  </select>
+                </div>
+              ` : ''}
               <textarea id="diary-actual-in" rows="4"  placeholder="実際にやったこと・変更点・反省など（部員全員が追記できます）"
                 class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.diaryActualDrafts || {}, targetDate) ? ui.diaryActualDrafts[targetDate] : (dp.actual_log || ''))}</textarea>
-              ${canEditPlan() ? `<button type="button" id="save-diary-log-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold transition">💾 日誌メモを保存する</button>` : ''}
+              <button type="button" id="save-diary-log-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold transition">💾 日誌メモ・本番紐付けを保存する</button>
             </section>
           </div>
 
@@ -1531,31 +1563,40 @@ function bindDiaryAndSearchEvents() {
     ui.diaryActualDrafts[d] = e.target.value;
   });
 
+  document.getElementById('diary-event-in')?.addEventListener('change', e => {
+    const d = ui.diaryDate || getTodayISO();
+    ui.diaryEventDrafts = ui.diaryEventDrafts || {};
+    ui.diaryEventDrafts[d] = e.target.value;
+  });
+
   document.getElementById('save-diary-log-btn')?.addEventListener('click', async e => {
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const btn = e.currentTarget;
     const d = ui.diaryDate || getTodayISO();
     const actual_log = document.getElementById('diary-actual-in')?.value.trim() || '';
+    const event_id = document.getElementById('diary-event-in')?.value ?? '';
     btn.disabled = true;
     btn.textContent = '保存中...';
     try {
       const { data: latest } = await sb.from('daily_plans').select('*').eq('date', d).maybeSingle();
       const existing = latest || db.dailyPlans[d] || { date: d, status: 'draft', goal: '' };
       const nowIso = new Date().toISOString();
-      const row = { ...existing, date: d, actual_log, updated_at: nowIso };
+      const row = { ...existing, date: d, actual_log, event_id, updated_at: nowIso };
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      // 既存行がある場合は actual_log のみ部分UPDATEし、タイムテーブルやパート計画の同時編集を上書きしない
-      // 一般部員でも actual_log のみ安全に更新できる専用RPC（status/timetable等は変更しない）
-      const { error } = await sb.rpc('update_actual_log', { p_date: d, p_actual_log: actual_log });
+      // 既存行がある場合は actual_log / event_id のみ部分UPDATEし、タイムテーブルやパート計画の同時編集を上書きしない
+      // 一般部員でも安全に更新できる専用RPC（status/timetable等は変更しない）
+      const { error } = await sb.rpc('update_actual_log', { p_date: d, p_actual_log: actual_log, p_event_id: event_id });
       if (error) { showToast(error.message, 'error'); return; }
       db.dailyPlans[d] = row;
       if (ui.diaryActualDrafts) delete ui.diaryActualDrafts[d];
+      if (ui.diaryEventDrafts) delete ui.diaryEventDrafts[d];
+      renderView();
       showToast('💾 日誌メモを保存しました', 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');
     } finally {
       btn.disabled = false;
-      btn.textContent = '💾 日誌メモを保存する';
+      btn.textContent = '💾 日誌メモ・本番紐付けを保存する';
     }
   });
 
@@ -1569,6 +1610,10 @@ function bindDiaryAndSearchEvents() {
       const sid = b.dataset.diaryJumpSong || '';
       if (!sid) return;
       if (typeof openSongDetailTab === 'function') openSongDetailTab(sid);
+    }));
+    document.querySelectorAll('.diary-jump-event-btn').forEach(b => b.addEventListener('click', () => {
+      const evId = b.dataset.diaryJumpEvent || '';
+      if (evId && typeof openEventDetailTab === 'function') openEventDetailTab(evId);
     }));
   }
 

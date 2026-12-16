@@ -185,6 +185,9 @@ function renderTodayView() {
   const partInfo = resolveMyBasicFourPart();
   const myPart = partInfo.part;
   const otherParts = myPart ? PARTS.filter(pt => pt !== myPart) : PARTS;
+  const linkedEvInfo = typeof resolvePlanLinkedEvent === 'function'
+    ? resolvePlanLinkedEvent(dp, today)
+    : { event: null, isSameDay: false, isExplicit: false };
 
   return `
     <div class="space-y-3.5 animate-fade">
@@ -452,6 +455,16 @@ function renderTodayView() {
               ` : ''}
             </div>
 
+            ${linkedEvInfo.event ? `
+              <button type="button" data-today-jump-event="${esc(linkedEvInfo.event.id)}"
+                class="today-jump-event-btn w-full px-3 py-2 rounded-2xl ${linkedEvInfo.isSameDay ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950' : 'bg-indigo-50/60 hover:bg-indigo-100/70 border-indigo-200 text-indigo-950'} border flex items-center justify-between gap-2 text-left transition">
+                <span class="text-[11px] font-extrabold truncate">
+                  ${linkedEvInfo.isSameDay ? '🎉 本番当日：' : '🎤 対象本番：'}${esc(linkedEvInfo.event.name)}（${esc(formatShortDate(linkedEvInfo.event.date))}）
+                </span>
+                <span class="text-[10px] font-extrabold shrink-0">本番詳細 ›</span>
+              </button>
+            ` : ''}
+
             ${isOffToday ? `
               <div class="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/90 space-y-1.5">
                 <p class="text-xs md:text-sm font-extrabold text-emerald-950">
@@ -573,6 +586,11 @@ function bindTodayEvents() {
     ui.tab = 'songs';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('.today-jump-event-btn').forEach(b => b.addEventListener('click', () => {
+    const evId = b.dataset.todayJumpEvent;
+    if (evId && typeof openEventDetailTab === 'function') openEventDetailTab(evId);
   }));
 
   document.getElementById('toggle-other-parts-btn')?.addEventListener('click', () => {
@@ -756,6 +774,8 @@ function ensurePlanDraft() {
               detail: s.detail || ''
             }))
           : buildDefaultTimetableForWindow(pStart, pEnd, defaultSongId));
+    const sameDayEvents = typeof getEventsOnDate === 'function' ? getEventsOnDate(today) : [];
+    const defaultEventId = String(dp.event_id || (sameDayEvents[0]?.id || ''));
     ui.planDraft = {
       date: today,
       isOffMode: Boolean(explicitOff),
@@ -763,6 +783,7 @@ function ensurePlanDraft() {
       practice_end: pEnd,
       goal: dp.goal || '',
       source_note: dp.source_note || '',
+      event_id: defaultEventId,
       selectedMilestoneId: '',
       timetable: rawTt
     };
@@ -776,10 +797,12 @@ function syncPlanDraftFromDOM() {
   const edEl = document.getElementById('cp-end');
   const goalEl = document.getElementById('cp-goal');
   const noteEl = document.getElementById('cp-source');
+  const evEl = document.getElementById('cp-event-id');
   if (stEl) draft.practice_start = stEl.value;
   if (edEl) draft.practice_end = edEl.value;
   if (goalEl) draft.goal = goalEl.value;
   if (noteEl) draft.source_note = noteEl.value;
+  if (evEl) draft.event_id = evEl.value;
 
   const cards = document.querySelectorAll('.cp-slot-card');
   if (cards.length) {
@@ -929,6 +952,14 @@ function renderCreatePlanView() {
               </div>
               <input id="cp-source" type="text" value="${esc(draft.source_note)}" placeholder="${isDraftOffMode ? '📌 補足（任意：次回練習の持ち物・自主練連絡など）' : '📌 逆算メモ・補足（任意：大会12日前マイルストーンより 等）'}"
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              ${typeof buildEventSelectOptionsHTML === 'function' ? `
+                <div>
+                  <label for="cp-event-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">🎤 紐付ける本番日程（任意・練習日誌と自動連動）</label>
+                  <select id="cp-event-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                    ${buildEventSelectOptionsHTML(draft.event_id || '', '紐付けなし（通常の練習）')}
+                  </select>
+                </div>
+              ` : ''}
             </div>
 
             <!-- マイルストーンから今日の目標を設定 ＋ 未達成課題を小見出しとして練習に組み込む -->
@@ -1395,6 +1426,7 @@ function bindCreatePlanEvents() {
         practice_end: draft.practice_end,
         goal: savedGoal,
         source_note: draft.source_note.trim(),
+        event_id: String(draft.event_id || ''),
         timetable,
         has_exercise_slot: exSlots.length > 0,
         exercise_time_range: exSlots.map(s => `${s.startTime}〜${s.endTime}`).join(' / '),

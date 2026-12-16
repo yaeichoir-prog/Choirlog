@@ -290,6 +290,43 @@ function renderEventsView() {
           ` : '<p class="text-[11px] text-slate-400">演奏曲はまだ設定されていません</p>')}
         </div>
         ${renderEventScheduleSectionHTML(ev, isPast)}
+        ${(() => {
+          const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+          const evDate = String(ev.date || '').slice(0, 10);
+          return `
+            <div class="pt-2.5 border-t border-slate-100 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <p class="text-[10px] font-extrabold text-slate-500">📖 関連する練習日誌（${linkedDiaries.length}件）</p>
+                ${evDate ? `
+                  <button type="button" data-ev-open-diary="${esc(evDate)}"
+                    class="ev-open-diary-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold transition">
+                    📖 本番当日の日誌を開く ›
+                  </button>
+                ` : ''}
+              </div>
+              ${linkedDiaries.length ? `
+                <div class="space-y-1.5">
+                  ${linkedDiaries.slice(0, 4).map(dp => {
+                    const pd = String(dp.date || '').slice(0, 10);
+                    const isSameDay = pd === evDate;
+                    const excerpt = String(dp.actual_log || dp.goal || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+                    return `
+                      <button type="button" data-ev-open-diary="${esc(pd)}"
+                        class="ev-open-diary-btn w-full px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+                        <div class="min-w-0 flex items-center gap-1.5">
+                          <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-extrabold text-slate-700 shrink-0">${esc(formatShortDate(pd))}</span>
+                          ${isSameDay ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">本番当日</span>' : ''}
+                          <span class="text-[11px] font-bold text-slate-700 truncate">${esc(excerpt || '練習記録を見る')}</span>
+                        </div>
+                        <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">日誌 ›</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        })()}
       </article>
     `;
   };
@@ -427,6 +464,11 @@ function bindEventsEvents() {
     }
   }));
 
+  document.querySelectorAll('.ev-open-diary-btn').forEach(b => b.addEventListener('click', () => {
+    const d = b.dataset.evOpenDiary;
+    if (d && typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
+  }));
+
   document.getElementById('toggle-past-ev-btn')?.addEventListener('click', () => {
     const past = getEventsList().filter(ev => daysUntil(ev.date) < 0);
     const selectedIsPast = Boolean(ui.selectedEventId && past.some(ev => ev.id === ui.selectedEventId));
@@ -546,7 +588,7 @@ function sortSongIdArrayBySuite(songIds) {
 
 function renderManageEventsView() {
   if (!canManageEvents()) {
-    return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-500">この画面は顧問・ボイストレーナー・伴奏者専用です</div>';
+    return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-500">この画面は顧問・ボイストレーナー・伴奏者・部長・副部長専用です</div>';
   }
 
   const events = getEventsList();

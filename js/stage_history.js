@@ -298,6 +298,8 @@ function renderStageHistoryView() {
             const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
             const manualSongs = getManualSongsNormalized(ev);
             const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
+            const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+            const evDate = String(ev.date || '').slice(0, 10);
 
             return `
               <article class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
@@ -376,8 +378,33 @@ function renderStageHistoryView() {
                 ` : ''}
                 ${ev.note ? `<p class="text-[11px] text-slate-500 whitespace-pre-wrap break-words">ℹ️ ${esc(ev.note)}</p>` : ''}
 
-                <!-- フッターリンク（録音URL・関連事務タスク） -->
-                ${(ev.recordingUrl || linkedTasks.length) ? `
+                <!-- 関連する練習日誌 -->
+                ${linkedDiaries.length ? `
+                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <p class="text-[10px] font-extrabold text-slate-600">📖 関連する練習日誌（${linkedDiaries.length}件）</p>
+                    <div class="space-y-1">
+                      ${linkedDiaries.slice(0, 3).map(dp => {
+                        const pd = String(dp.date || '').slice(0, 10);
+                        const isSameDay = pd === evDate;
+                        const excerpt = String(dp.actual_log || dp.goal || '').trim().replace(/\s+/g, ' ').slice(0, 56);
+                        return `
+                          <button type="button" data-sh-open-diary="${esc(pd)}"
+                            class="sh-open-diary-btn w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+                            <div class="min-w-0 flex items-center gap-1.5">
+                              <span class="text-[10px] font-extrabold text-slate-600 shrink-0">${esc(formatShortDate(pd))}</span>
+                              ${isSameDay ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">当日</span>' : ''}
+                              <span class="text-[11px] font-bold text-slate-700 truncate">${esc(excerpt || '日誌を見る')}</span>
+                            </div>
+                            <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ›</span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
+                <!-- フッターリンク（録音URL・関連事務タスク・当日日誌） -->
+                ${(ev.recordingUrl || linkedTasks.length || evDate) ? `
                   <div class="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
                     ${ev.recordingUrl ? `
                       <a href="${esc(ev.recordingUrl)}" target="_blank" rel="noopener noreferrer"
@@ -389,6 +416,12 @@ function renderStageHistoryView() {
                       <button type="button" data-sh-jump-tasks="${esc(ev.id)}"
                         class="sh-jump-tasks-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-amber-50 border border-slate-200 text-slate-700 text-[10px] font-extrabold">
                         📋 関連事務タスク (${linkedTasks.length}件) を見る ›
+                      </button>
+                    ` : ''}
+                    ${evDate ? `
+                      <button type="button" data-sh-open-diary="${esc(evDate)}"
+                        class="sh-open-diary-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-800 text-[10px] font-extrabold">
+                        📖 当日の練習日誌を開く ›
                       </button>
                     ` : ''}
                   </div>
@@ -442,6 +475,11 @@ function bindStageHistoryView() {
     ui.tab = 'adminTasks';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('.sh-open-diary-btn').forEach(btn => btn.addEventListener('click', () => {
+    const d = btn.dataset.shOpenDiary;
+    if (d && typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
   }));
 }
 

@@ -96,12 +96,24 @@ function getNavMenuGroups() {
     ? getAbsencesByDate(getTodayISO()).length
     : 0;
   const myUid = currentUser?.id || '';
-  const myOpenAdminTaskCount = (db.adminTasks || []).filter(t => {
-    if (!t || t.status !== 'open') return false;
-    const assignees = Array.isArray(t.assignee_ids) ? t.assignee_ids : [];
-    const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
-    return assignees.includes(myUid) || subs.some(s => s && !s.done && s.assignee_id === myUid);
-  }).length;
+  const myOpenAdminTaskCount = (typeof window.countAdminTaskUnits === 'function')
+    ? window.countAdminTaskUnits(db.adminTasks || [], { mode: 'mine', uid: myUid })
+    : (db.adminTasks || []).reduce((acc, t) => {
+        if (!t || t.status !== 'open') return acc;
+        const assignees = Array.isArray(t.assignee_ids) ? t.assignee_ids : [];
+        const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
+        if (subs.length > 0) {
+          const myUndone = subs.filter(s => {
+            if (!s || s.done) return false;
+            const sIds = Array.isArray(s.assignee_ids) ? s.assignee_ids : (s.assignee_id ? [s.assignee_id] : []);
+            return sIds.includes(myUid) || (sIds.length === 0 && assignees.includes(myUid));
+          }).length;
+          if (myUndone > 0) return acc + myUndone;
+          if (assignees.includes(myUid) && subs.every(s => s && s.done)) return acc + 1;
+          return acc;
+        }
+        return assignees.includes(myUid) ? acc + 1 : acc;
+      }, 0);
   const pastStageCount = (typeof getEventsList === 'function')
     ? getEventsList().filter(ev => ev?.date && daysUntil(ev.date) < 0).length
     : 0;

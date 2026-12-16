@@ -188,9 +188,40 @@ function renderTodayView() {
   const linkedEvInfo = typeof resolvePlanLinkedEvent === 'function'
     ? resolvePlanLinkedEvent(dp, today)
     : { event: null, isSameDay: false, isExplicit: false };
+  const birthdayTodayList = typeof getBirthdayMembersOnDate === 'function'
+    ? getBirthdayMembersOnDate(today)
+    : [];
+  const upcomingBirthdays = (isActualToday && typeof getUpcomingBirthdayMembers === 'function')
+    ? getUpcomingBirthdayMembers(today, 7)
+    : [];
 
   return `
     <div class="space-y-3.5 animate-fade">
+      <!-- 🎂 メンバー誕生日お祝いバナー -->
+      ${birthdayTodayList.length ? `
+        <section class="p-3.5 sm:p-4 rounded-3xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white shadow-md space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold">🎂 Happy Birthday!</span>
+            <span class="text-[10px] font-bold text-pink-100">${esc(formatJPDate(today))}</span>
+          </div>
+          <p class="text-sm sm:text-base font-extrabold leading-snug">
+            🎉 ${esc(birthdayTodayList.map(m => `${m.nickname || '部員'}さん${m.cohort ? `（${m.cohort}期）` : ''}`).join('・'))}、お誕生日おめでとうございます！
+          </p>
+        </section>
+      ` : ''}
+      ${upcomingBirthdays.length ? `
+        <div class="px-3 py-2 rounded-2xl bg-pink-50/80 border border-pink-200 flex items-center gap-2 flex-wrap text-[11px]">
+          <span class="font-extrabold text-pink-800 shrink-0">🎈 もうすぐ誕生日:</span>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${upcomingBirthdays.map(u => `
+              <span class="px-2 py-0.5 rounded-full bg-white border border-pink-200 text-pink-900 text-[10px] font-extrabold">
+                ${esc(u.md)} ${esc(u.member.nickname || '部員')}${u.member.cohort ? `(${u.member.cohort}期)` : ''}
+              </span>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
       <!-- 次の本番カウントダウンカード -->
       ${nextEv ? `
         <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">

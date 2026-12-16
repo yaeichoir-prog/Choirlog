@@ -51,7 +51,10 @@ function renderView() {
   }
 
   try {
-    root.innerHTML = extView.render();
+    const miniTutHtml = typeof renderPageMiniTutorialHTML === 'function'
+      ? renderPageMiniTutorialHTML(ui.tab)
+      : '';
+    root.innerHTML = miniTutHtml + extView.render();
     bindViewEvents();
     if (typeof extView.bind === 'function') extView.bind();
   } catch (err) {
@@ -74,6 +77,9 @@ function renderView() {
 // 2. 全画面共通のイベントバインド（画面間ジャンプボタン）
 // ----------------------------------------------------------------------------
 function bindViewEvents() {
+  if (typeof bindPageMiniTutorialEvents === 'function') {
+    bindPageMiniTutorialEvents(ui.tab);
+  }
   document.querySelectorAll('.jump-tab-btn').forEach(btn => btn.addEventListener('click', () => {
     ui.tab = btn.dataset.jumpTab;
     renderView();
@@ -458,6 +464,19 @@ function openProfileModal() {
             <p class="text-[10px] text-indigo-800/80">※引退・代交代で役職を引き継ぐ際も、旧担当→「一般部員」、新担当→「学生指揮者」等へ変更できます（部員の伴奏者設定は名簿管理から行えます）。</p>
           </div>
         ` : ''}
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">🎂 誕生日（月・日のみ／任意・ホームでお祝い表示）</label>
+          <div class="grid grid-cols-2 gap-2">
+            <select id="pe-birth-month" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <option value="">月（未設定）</option>
+              ${Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<option value="${m}" ${Number(profile?.birth_month) === m ? 'selected' : ''}>${m}月</option>`).join('')}
+            </select>
+            <select id="pe-birth-day" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <option value="">日（未設定）</option>
+              ${Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}" ${Number(profile?.birth_day) === d ? 'selected' : ''}>${d}日</option>`).join('')}
+            </select>
+          </div>
+        </div>
         <button type="submit" id="pe-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
           💾 氏名・プロフィールの変更を保存する
         </button>
@@ -572,7 +591,18 @@ function openProfileModal() {
       e.preventDefault();
       if (!sb || !currentUser) return;
       const nickname = root.querySelector('#pe-nick')?.value.trim() || profile?.nickname || '部員';
-      const patch = { nickname, updated_at: new Date().toISOString() };
+      const rawBm = root.querySelector('#pe-birth-month')?.value || '';
+      const rawBd = root.querySelector('#pe-birth-day')?.value || '';
+      if ((rawBm && !rawBd) || (!rawBm && rawBd)) {
+        showToast('誕生日は「月」と「日」を両方選択してください（未設定にする場合は両方空にしてください）', 'warn');
+        return;
+      }
+      const patch = {
+        nickname,
+        birth_month: rawBm ? Number(rawBm) : null,
+        birth_day: rawBd ? Number(rawBd) : null,
+        updated_at: new Date().toISOString()
+      };
       if (!isFixedStaffRole) {
         patch.part = root.querySelector('#pe-part')?.value || '';
         const rawCohort = root.querySelector('#pe-cohort')?.value || '';
@@ -1459,6 +1489,7 @@ function openMemberRosterModal() {
                   ${m.cohort ? `<span class="px-1.5 py-0.5 rounded ${retired ? 'bg-slate-300 text-slate-800' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold">${esc(m.cohort)}期生</span>` : '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 text-[10px] font-extrabold">指導・外部</span>'}
                   ${retired ? '<span class="px-1.5 py-0.5 rounded bg-slate-600 text-white text-[9px] font-extrabold">🎓 引退・OB</span>' : ''}
                   ${m.part ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">${esc(m.part)}</span>` : ''}
+                  ${(typeof formatBirthdayMD === 'function' && formatBirthdayMD(m)) ? `<span class="px-1.5 py-0.5 rounded bg-pink-50 border border-pink-200 text-pink-800 text-[10px] font-extrabold">🎂 ${esc(formatBirthdayMD(m))}</span>` : ''}
                   ${getSubRoleLabels(m).map(lb => `<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
                   ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[9px] font-extrabold">あなた</span>' : ''}
                 </div>
@@ -1494,6 +1525,17 @@ function openMemberRosterModal() {
                       `).join('')}
                     </div>
                   ` : ''}
+                  <div class="inline-flex items-center gap-1 bg-pink-50/70 border border-pink-200 rounded-xl px-1.5 py-1">
+                    <span class="text-[10px]">🎂</span>
+                    <select data-ros-bm="${esc(m.id)}" aria-label="誕生月" class="bg-white border border-pink-200 rounded-lg px-1 py-0.5 text-[10px] font-bold text-slate-700">
+                      <option value="">月</option>
+                      ${Array.from({ length: 12 }, (_, i) => i + 1).map(mo => `<option value="${mo}" ${Number(m.birth_month) === mo ? 'selected' : ''}>${mo}月</option>`).join('')}
+                    </select>
+                    <select data-ros-bd="${esc(m.id)}" aria-label="誕生日" class="bg-white border border-pink-200 rounded-lg px-1 py-0.5 text-[10px] font-bold text-slate-700">
+                      <option value="">日</option>
+                      ${Array.from({ length: 31 }, (_, i) => i + 1).map(dy => `<option value="${dy}" ${Number(m.birth_day) === dy ? 'selected' : ''}>${dy}日</option>`).join('')}
+                    </select>
+                  </div>
                   <button type="button" data-ros-save="${esc(m.id)}"
                     class="ros-save-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
                     保存
@@ -1514,7 +1556,15 @@ function openMemberRosterModal() {
           const roleSel = listEl.querySelector(`[data-ros-role="${targetId}"]`);
           const statusSel = listEl.querySelector(`[data-ros-status="${targetId}"]`);
           const nickIn = listEl.querySelector(`[data-ros-nick="${targetId}"]`);
+          const bmSel = listEl.querySelector(`[data-ros-bm="${targetId}"]`);
+          const bdSel = listEl.querySelector(`[data-ros-bd="${targetId}"]`);
           const subChecks = [...listEl.querySelectorAll(`[data-ros-sub="${targetId}"]`)];
+          const rawBm = bmSel ? bmSel.value : '';
+          const rawBd = bdSel ? bdSel.value : '';
+          if ((rawBm && !rawBd) || (!rawBm && rawBd)) {
+            showToast('誕生日は月と日を両方指定してください', 'warn');
+            return;
+          }
           const nextRole = roleSel ? roleSel.value : targetMem.role;
           const nextStatus = statusSel ? statusSel.value : (targetMem.member_status || 'active');
           const nextSubRoles = nextStatus === 'retired'
@@ -1526,6 +1576,8 @@ function openMemberRosterModal() {
             role: nextRole,
             sub_roles: nextSubRoles,
             member_status: nextStatus,
+            birth_month: rawBm ? Number(rawBm) : null,
+            birth_day: rawBd ? Number(rawBd) : null,
             updated_at: new Date().toISOString()
           };
           if (advisorMode) patch.nickname = nextNick;

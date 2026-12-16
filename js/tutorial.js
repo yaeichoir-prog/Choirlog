@@ -218,3 +218,229 @@ function maybeAutoOpenTutorial() {
     openTutorialModal({ autoOpen: true });
   }, 600);
 }
+
+// ----------------------------------------------------------------------------
+// 2. ページ別 初回ミニチュートリアル（タブ単位で初回表示・既読保存・再表示可）
+// ----------------------------------------------------------------------------
+const PAGE_TUTORIAL_SEEN_KEY = 'choirlog_page_tut_seen_v1';
+
+const PAGE_MINI_TUTORIALS = {
+  today: {
+    icon: '🏠',
+    title: '今日の練習計画の見方',
+    points: [
+      '上部の日付バーで今日〜数日先の予定・発声を確認できます（緑の点●は作成済み）。',
+      '「全体予定」「発声・体操」「パート練」をタブ切替でチェックできます。'
+    ]
+  },
+  record: {
+    icon: '✏️',
+    title: 'つぶやき・録音のコツ',
+    points: [
+      '曲・分類タグ・パート・小節を選んでサクッと投稿できます（公開範囲も選択可）。',
+      '録音は通信が切れても端末に自動バックアップされるので安心です。'
+    ]
+  },
+  voices: {
+    icon: '💭',
+    title: 'みんなのつぶやき',
+    points: [
+      '曲・パート・分野タグで絞り込んで、他の部員の気づきや録音を確認できます。',
+      '自分の投稿はカード右上のボタンから後から編集・曲目変更できます。'
+    ]
+  },
+  songs: {
+    icon: '🎼',
+    title: '曲・マイルストーン',
+    points: [
+      '上部で曲を選び、「マイルストーン / 課題 / つぶやき」を切り替えて進捗を確認できます。',
+      '自分の担当パートを選んでおくと、ホーム画面に自パート練習が優先表示されます。'
+    ]
+  },
+  tasks: {
+    icon: '✅',
+    title: '課題・マイルストーン整理',
+    points: [
+      'みんなのつぶやきが毎晩自動で課題に整理されます（手動まとめも可能）。',
+      '小節順・分野別で並べ替え、チェックした課題をマイルストーンに昇格できます。'
+    ]
+  },
+  adminTasks: {
+    icon: '📋',
+    title: '事務タスク（運営・係仕事）',
+    points: [
+      '「全体 / 自分担当 / 過去」タブで係の仕事を管理できます。',
+      'サブタスク単位で期限・複数担当・完了チェックができ、過去タスクの複製も可能です。'
+    ]
+  },
+  events: {
+    icon: '🎤',
+    title: '本番・ステージ予定',
+    points: [
+      '今後の本番日程・演奏曲・予定表（画像/PDF）をまとめて確認できます。',
+      '本番に紐づく練習日誌もカードから直接開けます。'
+    ]
+  },
+  stageHistory: {
+    icon: '🏛️',
+    title: '過去ステージ履歴',
+    points: [
+      '終了した本番やシステム導入前の演奏会記録を検索・閲覧できます。',
+      '顧問・学指揮・部長・副部長は過去の本番記録を手動で追記できます。'
+    ]
+  },
+  diary: {
+    icon: '📖',
+    title: '練習日誌・過去検索',
+    points: [
+      '練習の振り返りメモは承認済みメンバー全員で追記・共有できます。',
+      '「過去検索」タブから日付・キーワードで過去の日誌を振り返れます。'
+    ]
+  },
+  repertoire: {
+    icon: '🗄️',
+    title: '楽曲データベース（書庫）',
+    points: [
+      '部のレパートリーを編成・伴奏・曲調・キーワードで検索できます。',
+      '曲追加モーダルから楽曲DBの情報を自動で取り込めます。'
+    ]
+  },
+  library: {
+    icon: '📚',
+    title: '発声・参考資料ライブラリ',
+    points: [
+      '目的・音域・体の使い方タグで発声メニューや参考資料を探せます。',
+      '発声作成画面へそのままメニューを追加することもできます。'
+    ]
+  },
+  absence: {
+    icon: '🗓️',
+    title: '欠席・遅刻連絡',
+    points: [
+      '日付チップ（今日・明日・次回練習日）から素早く選んで連絡できます。',
+      '登録内容は当日の練習計画・予定作成画面に自動で反映されます。'
+    ]
+  },
+  advisorBox: {
+    icon: '💬',
+    title: '顧問BOX（個別相談）',
+    points: [
+      '送信した相談はあなたと顧問の先生だけに表示され、他の部員には見えません。',
+      '体調・パートの悩み・進路など何でも気軽に相談できます。'
+    ]
+  },
+  createPlan: {
+    icon: '📝',
+    title: '予定を作る',
+    points: [
+      '上部日付バーで今日〜数日先の予定を作成・申請できます。',
+      '対象の本番や未達成のマイルストーン課題を選んで時間割へ反映できます。'
+    ]
+  },
+  createExercise: {
+    icon: '🤸',
+    title: '発声メニューを作る',
+    points: [
+      '上部日付バーで対象日を選び、発声メニューを順番に組み立てられます。',
+      'ライブラリからの提案・追加ボタンも活用できます。'
+    ]
+  },
+  createPart: {
+    icon: '🎵',
+    title: 'パート練習を作る',
+    points: [
+      '曲のマイルストーンを選んでパートごとの練習メニューを共有できます。',
+      '保存した内容はホーム画面の「パート練」タブへ即時反映されます。'
+    ]
+  },
+  manageEvents: {
+    icon: '🎤',
+    title: '本番・演奏曲を管理する',
+    points: [
+      '本番日程の作成・編集・ステージ構成・予定表ファイル管理を行えます。',
+      '顧問・学指揮に加え、部長・副部長も編集可能です。'
+    ]
+  }
+};
+
+function readPageTutorialSeenMap() {
+  try {
+    const raw = localStorage.getItem(PAGE_TUTORIAL_SEEN_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function markPageTutorialSeen(tabKey) {
+  if (!tabKey) return;
+  try {
+    const map = readPageTutorialSeenMap();
+    map[tabKey] = 1;
+    localStorage.setItem(PAGE_TUTORIAL_SEEN_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function renderPageMiniTutorialHTML(tabKey) {
+  if (!profile?.is_approved) return '';
+  const def = PAGE_MINI_TUTORIALS[tabKey];
+  if (!def) return '';
+  const seenMap = readPageTutorialSeenMap();
+  const isForcedOpen = ui._openPageTutorialTab === tabKey;
+  const isSeen = Boolean(seenMap[tabKey]);
+
+  if (isSeen && !isForcedOpen) {
+    return `
+      <div class="flex justify-end mb-2">
+        <button type="button" id="page-mini-tut-reopen" data-page-tut="${esc(tabKey)}"
+          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200/80 text-indigo-700 text-[10px] font-extrabold transition">
+          <span>💡</span>
+          <span>このページの使い方</span>
+        </button>
+      </div>
+    `;
+  }
+
+  return `
+    <section id="page-mini-tut-card" class="mb-3 p-3 rounded-2xl bg-gradient-to-r from-indigo-50 via-white to-sky-50 border border-indigo-200 shadow-sm space-y-1.5 animate-fade">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[9px] font-extrabold shrink-0">はじめてガイド</span>
+          <span class="text-xs font-extrabold text-indigo-950 truncate">${def.icon} ${esc(def.title)}</span>
+        </div>
+        <button type="button" id="page-mini-tut-close" data-page-tut="${esc(tabKey)}"
+          class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0 transition">
+          わかった ✓
+        </button>
+      </div>
+      <ul class="space-y-0.5 pl-1">
+        ${def.points.map(pt => `
+          <li class="text-[11px] text-slate-700 leading-relaxed flex items-start gap-1.5">
+            <span class="text-indigo-500 font-extrabold shrink-0">•</span>
+            <span>${esc(pt)}</span>
+          </li>
+        `).join('')}
+      </ul>
+    </section>
+  `;
+}
+
+function bindPageMiniTutorialEvents(tabKey) {
+  const closeBtn = document.getElementById('page-mini-tut-close');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      markPageTutorialSeen(tabKey);
+      if (ui._openPageTutorialTab === tabKey) ui._openPageTutorialTab = '';
+      renderView();
+    });
+  }
+  const reopenBtn = document.getElementById('page-mini-tut-reopen');
+  if (reopenBtn) {
+    reopenBtn.addEventListener('click', () => {
+      ui._openPageTutorialTab = tabKey;
+      renderView();
+    });
+  }
+}

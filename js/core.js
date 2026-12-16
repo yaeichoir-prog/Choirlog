@@ -736,7 +736,7 @@ async function loadAllData(options = {}) {
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(60),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         sb.from('absences').select('*').order('target_date', { ascending: false }).limit(80),
-        sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved'),
+        sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
         sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300)
       ]);
 
@@ -815,7 +815,7 @@ async function loadAllData(options = {}) {
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
       sb.from('absences').select('*').order('target_date', { ascending: false }).limit(120),
-      sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved'),
+      sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }),
       sb.from('voice_library_items').select('*').order('updated_at', { ascending: false }),
@@ -2407,5 +2407,54 @@ async function invokeGeminiAssist(body, opts = {}) {
     __geminiLastRunAt.set(key, Date.now());
   }
 }
+/**
+ * メンバーの誕生日表示（例: "4/15"）。未設定時は空文字
+ */
+function formatBirthdayMD(member) {
+  const m = Number(member?.birth_month);
+  const d = Number(member?.birth_day);
+  if (!Number.isInteger(m) || !Number.isInteger(d) || m < 1 || m > 12 || d < 1 || d > 31) return '';
+  return `${m}/${d}`;
+}
+
+/**
+ * 指定日（YYYY-MM-DD）が誕生日の現役メンバー一覧を返す
+ */
+function getBirthdayMembersOnDate(dateIso) {
+  const clean = String(dateIso || getTodayISO()).slice(0, 10);
+  const parts = clean.split('-');
+  if (parts.length !== 3) return [];
+  const targetM = Number(parts[1]);
+  const targetD = Number(parts[2]);
+  if (!targetM || !targetD) return [];
+  return (db.members || [])
+    .filter(mem => {
+      if (!mem) return false;
+      if (typeof isRetiredMember === 'function' && isRetiredMember(mem)) return false;
+      return Number(mem.birth_month) === targetM && Number(mem.birth_day) === targetD;
+    })
+    .sort((a, b) => ((Number(a.cohort) || 999) - (Number(b.cohort) || 999)) || String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ja'));
+}
+
+/**
+ * 指定日の翌日〜withinDays日以内に誕生日を迎える現役メンバー一覧を返す
+ */
+function getUpcomingBirthdayMembers(baseDateIso, withinDays = 7) {
+  const clean = String(baseDateIso || getTodayISO()).slice(0, 10);
+  const base = new Date(`${clean}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return [];
+  const res = [];
+  for (let offset = 1; offset <= withinDays; offset++) {
+    const dt = new Date(base.getTime());
+    dt.setDate(dt.getDate() + offset);
+    const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const hits = getBirthdayMembersOnDate(iso);
+    hits.forEach(mem => {
+      res.push({ member: mem, daysUntil: offset, md: `${dt.getMonth() + 1}/${dt.getDate()}`, iso });
+    });
+  }
+  return res;
+}
+
 // ============================================================================
 // End of js/core.js

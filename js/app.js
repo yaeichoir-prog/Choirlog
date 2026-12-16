@@ -484,16 +484,16 @@ function openProfileModal() {
 
       ${canManageMemberRoles() ? `
         <button type="button" id="open-roster-from-prof-btn"
-          class="w-full py-2.5 px-3 rounded-2xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-extrabold flex items-center justify-between transition">
-          <span>👥 部員・スタッフ名簿 ＆ 役職・引退管理（代交代）</span>
-          <span>開く ›</span>
+          class="w-full py-2.5 px-3 rounded-2xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-extrabold flex items-center justify-between gap-2 text-left transition">
+          <span class="min-w-0">👥 部員・スタッフ名簿 ＆ 役職・引退管理（代交代）</span>
+          <span class="shrink-0 whitespace-nowrap">開く ›</span>
         </button>
       ` : ''}
       ${isAdvisor() ? `
         <button type="button" id="open-passcodes-from-prof-btn"
-          class="w-full py-2.5 px-3 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-extrabold flex items-center justify-between transition">
-          <span>🔑 合言葉・パスコード管理（部員用／スタッフ用／顧問用）</span>
-          <span>開く ›</span>
+          class="w-full py-2.5 px-3 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-extrabold flex items-center justify-between gap-2 text-left transition">
+          <span class="min-w-0">🔑 合言葉・パスコード管理（部員用／スタッフ用／顧問用）</span>
+          <span class="shrink-0 whitespace-nowrap">開く ›</span>
         </button>
       ` : ''}
 

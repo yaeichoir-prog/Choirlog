@@ -1023,19 +1023,19 @@ function renderAdminTasksView() {
     <div class="space-y-3">
       <!-- ヘッダー・作成ボタン -->
       <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm space-y-2.5">
-        <div class="flex items-start justify-between gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
           <div class="min-w-0">
             <h2 class="text-base font-extrabold">📋 事務タスク管理</h2>
             <p class="text-[11px] text-indigo-200 mt-0.5">運営・係仕事の担当振り分け・サブタスク管理・過去タスクの来年度再利用</p>
           </div>
           ${canManage ? `
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex items-center gap-1.5 flex-wrap shrink-0">
               <button type="button" id="atask-bulk-clone-open"
-                class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold transition">
+                class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold whitespace-nowrap transition">
                 📦 過去から一括
               </button>
               <button type="button" id="atask-new-btn"
-                class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm transition">
+                class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold whitespace-nowrap shadow-sm transition">
                 ＋ タスク作成
               </button>
             </div>

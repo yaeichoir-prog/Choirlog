@@ -80,9 +80,9 @@ function renderDateAbsenceSummaryCard(dateIso, titleLabel = '🗓️ 今日の�
   return `
     <section class="bg-white rounded-3xl border ${list.length ? 'border-rose-200' : 'border-slate-200'} p-3.5 space-y-2 shadow-sm">
       <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
           <h3 class="text-xs font-extrabold text-slate-900">${esc(titleLabel)}</h3>
-          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${list.length ? 'bg-rose-100 text-rose-800' : 'bg-emerald-50 text-emerald-700'}">${list.length ? `${list.length}名` : '予定なし'}</span>
+          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 whitespace-nowrap ${list.length ? 'bg-rose-100 text-rose-800' : 'bg-emerald-50 text-emerald-700'}">${list.length ? `${list.length}名` : '予定なし'}</span>
         </div>
         ${showLinkBtn ? `<button type="button" data-jump-tab="absence" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[10px] font-extrabold shrink-0">＋ 連絡・一覧</button>` : ''}
       </div>

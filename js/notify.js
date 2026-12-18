@@ -40,6 +40,10 @@ function navigateFromNotification(n) {
       const card = document.querySelector(`[data-event-card="${CSS.escape(tid)}"]`);
       if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     }
+    if (page === 'adminTasks' && tid) {
+      const card = document.querySelector(`[data-atask-card="${CSS.escape(tid)}"]`);
+      if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 }

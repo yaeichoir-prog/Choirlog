@@ -164,3 +164,6 @@
 
 - 完了(2026-12-18 v20.24): 事務タスク・サブタスクに提出フォーム（報告コメント＋URL・必須設定＆案内）と顧問確認/承認ボタン（既読代わり・確認待ちバナー・通知トリガー・権限ガード）を追加（`docs/migration_admin_task_submit_verify_v20_24.sql`, `js/admin_tasks.js`, `index.html`）。
 - 次: Supabase SQL Editor（`hcqthvfcmbhyrhqacqwx`）で `docs/migration_admin_task_submit_verify_v20_24.sql` を実行し、`git push` 後に実機確認。
+- 完了(2026-12-18 v20.25): 事務タスク・サブタスク完了／顧問確認時の通知対象をタスク関係者全員（親担当・サブタスク担当・作成者・顧問、本人除外）へ拡張し、宛先別の重複抑止に対応（`docs/migration_admin_task_stakeholder_notify_v20_25.sql`）。
+- 反映済(2026-12-18 v20.25): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `migration_admin_task_submit_verify_v20_24.sql`・`migration_admin_task_stakeholder_notify_v20_25.sql` 適用済、`origin/main` へ push 完了。
+- 次: 事務タスク（提出フォーム・顧問確認・関係者通知）の実機確認、Muse E2E疎通（トークン設定〜`classify_posts`候補承認）、運用仕上げ（Leaked Password Protection・合言葉3種変更）。

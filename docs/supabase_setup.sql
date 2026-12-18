@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   updated_at timestamp with time zone NOT NULL DEFAULT now(),
   member_status text NOT NULL DEFAULT 'active'::text
-    CONSTRAINT profiles_member_status_check CHECK (member_status = ANY (ARRAY['active'::text, 'retired'::text]))
+    CONSTRAINT profiles_member_status_check CHECK (member_status = ANY (ARRAY['active'::text, 'retired'::text])),
+  sub_roles jsonb NOT NULL DEFAULT '[]'::jsonb
 );
 
 -- 2-2. app_meta（アプリ共通設定: cohorts / drive_gas_url / gemini_ai_configured 等）
@@ -246,7 +247,6 @@ CREATE INDEX IF NOT EXISTS idx_absences_member_id ON public.absences USING btree
 CREATE INDEX IF NOT EXISTS idx_absences_target_date ON public.absences USING btree (target_date, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_advisor_messages_author ON public.advisor_messages USING btree (author_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_advisor_messages_author_id ON public.advisor_messages USING btree (author_id);
 
 CREATE INDEX IF NOT EXISTS idx_choir_events_date ON public.choir_events USING btree (date);
 
@@ -307,7 +307,7 @@ AS $function$
   );
 $function$;
 
--- 4-3b. my_profile_role（profiles RLS 自己参照回避用）
+-- 4-3b. my_profile_role / my_profile_sub_roles / my_profile_member_status（profiles RLS 自己参照回避用）
 CREATE OR REPLACE FUNCTION public.my_profile_role()
  RETURNS text
  LANGUAGE sql
@@ -317,6 +317,54 @@ AS $function$
   SELECT role FROM public.profiles
   WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
   LIMIT 1;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.my_profile_sub_roles()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT COALESCE(sub_roles, '[]'::jsonb) FROM public.profiles
+  WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
+  LIMIT 1;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.my_profile_member_status()
+ RETURNS text
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT COALESCE(member_status, 'active'::text) FROM public.profiles
+  WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
+  LIMIT 1;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.has_sub_role(target_sub_roles text[])
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
+      AND jsonb_typeof(sub_roles) = 'array' AND sub_roles ?| target_sub_roles
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION public.can_manage_admin_tasks()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
+      AND (role IN ('advisor', 'trainer', 'accompanist') OR (jsonb_typeof(sub_roles) = 'array' AND sub_roles ?| ARRAY['president', 'vicePresident']))
+  );
 $function$;
 
 -- 4-4. ping_choirlog（GitHub Actions Keep-Alive 用）
@@ -666,17 +714,17 @@ $function$;
 
 -- RPC 実行権限の設定
 GRANT EXECUTE ON FUNCTION public.ping_choirlog() TO anon, authenticated;
-REVOKE EXECUTE ON FUNCTION public.activate_member_profile(text, text, text, integer, text) FROM anon;
+REVOKE ALL ON FUNCTION public.activate_member_profile(text, text, text, integer, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.activate_member_profile(text, text, text, integer, text) TO authenticated;
-REVOKE EXECUTE ON FUNCTION public.manage_passcodes_for_advisor(text, text, text, text) FROM anon;
+REVOKE ALL ON FUNCTION public.manage_passcodes_for_advisor(text, text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.manage_passcodes_for_advisor(text, text, text, text) TO authenticated;
-REVOKE EXECUTE ON FUNCTION public.advisor_reset_member_password(uuid, text) FROM anon;
+REVOKE ALL ON FUNCTION public.advisor_reset_member_password(uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.advisor_reset_member_password(uuid, text) TO authenticated;
-REVOKE EXECUTE ON FUNCTION public.set_gemini_api_key(text) FROM anon;
+REVOKE ALL ON FUNCTION public.set_gemini_api_key(text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.set_gemini_api_key(text) TO authenticated;
-REVOKE EXECUTE ON FUNCTION public.save_daily_plan_atomic(jsonb) FROM anon;
+REVOKE ALL ON FUNCTION public.save_daily_plan_atomic(jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_daily_plan_atomic(jsonb) TO authenticated;
-REVOKE EXECUTE ON FUNCTION public.save_part_plan_atomic(date, text, text, text) FROM anon;
+REVOKE ALL ON FUNCTION public.save_part_plan_atomic(date, text, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.save_part_plan_atomic(date, text, text, text) TO authenticated;
 
 -- ============================================================================
@@ -711,7 +759,8 @@ CREATE POLICY absences_insert_member ON public.absences FOR INSERT TO authentica
 
 DROP POLICY IF EXISTS absences_update_owner_or_leader ON public.absences;
 CREATE POLICY absences_update_owner_or_leader ON public.absences FOR UPDATE TO authenticated
-  USING (public.is_approved_member() AND ((member_id = (SELECT auth.uid())) OR public.has_role(ARRAY['conductor'::text, 'partLeader'::text])));
+  USING (public.is_approved_member() AND ((member_id = (SELECT auth.uid())) OR public.has_role(ARRAY['conductor'::text, 'partLeader'::text])))
+  WITH CHECK (public.is_approved_member() AND ((member_id = (SELECT auth.uid())) OR public.has_role(ARRAY['conductor'::text, 'partLeader'::text])));
 
 DROP POLICY IF EXISTS absences_delete_owner_or_leader ON public.absences;
 CREATE POLICY absences_delete_owner_or_leader ON public.absences FOR DELETE TO authenticated
@@ -747,24 +796,42 @@ CREATE POLICY app_meta_select_anon_cohorts ON public.app_meta FOR SELECT TO anon
   USING (key = 'cohorts'::text);
 
 DROP POLICY IF EXISTS app_meta_write_advisor ON public.app_meta;
-CREATE POLICY app_meta_write_advisor ON public.app_meta FOR ALL TO authenticated
-  USING (public.is_advisor())
-  WITH CHECK (public.is_advisor());
-
 DROP POLICY IF EXISTS app_meta_write_song_attrs_leaders ON public.app_meta;
-CREATE POLICY app_meta_write_song_attrs_leaders ON public.app_meta FOR ALL TO authenticated
-  USING ((key = 'song_attrs'::text) AND public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
-  WITH CHECK ((key = 'song_attrs'::text) AND public.has_role(ARRAY['conductor'::text, 'partLeader'::text]));
-
 DROP POLICY IF EXISTS app_meta_write_staff ON public.app_meta;
-CREATE POLICY app_meta_write_staff ON public.app_meta FOR ALL TO authenticated
-  USING ((key = ANY (ARRAY['events'::text, 'song_database'::text, 'song_attrs'::text, 'voice_library'::text])) AND public.has_role(ARRAY['trainer'::text, 'accompanist'::text]))
-  WITH CHECK ((key = ANY (ARRAY['events'::text, 'song_database'::text, 'song_attrs'::text, 'voice_library'::text])) AND public.has_role(ARRAY['trainer'::text, 'accompanist'::text]));
-
 DROP POLICY IF EXISTS app_meta_write_voice_library_ex ON public.app_meta;
-CREATE POLICY app_meta_write_voice_library_ex ON public.app_meta FOR ALL TO authenticated
-  USING ((key = 'voice_library'::text) AND public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
-  WITH CHECK ((key = 'voice_library'::text) AND public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
+DROP POLICY IF EXISTS app_meta_insert ON public.app_meta;
+DROP POLICY IF EXISTS app_meta_update ON public.app_meta;
+DROP POLICY IF EXISTS app_meta_delete ON public.app_meta;
+
+CREATE POLICY app_meta_insert ON public.app_meta FOR INSERT TO authenticated
+  WITH CHECK (
+    public.is_advisor()
+    OR ((key = 'song_attrs'::text) AND public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
+    OR ((key = ANY (ARRAY['events'::text, 'song_database'::text, 'song_attrs'::text, 'voice_library'::text])) AND public.has_role(ARRAY['trainer'::text, 'accompanist'::text]))
+    OR ((key = 'voice_library'::text) AND public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
+  );
+
+CREATE POLICY app_meta_update ON public.app_meta FOR UPDATE TO authenticated
+  USING (
+    public.is_advisor()
+    OR ((key = 'song_attrs'::text) AND public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
+    OR ((key = ANY (ARRAY['events'::text, 'song_database'::text, 'song_attrs'::text, 'voice_library'::text])) AND public.has_role(ARRAY['trainer'::text, 'accompanist'::text]))
+    OR ((key = 'voice_library'::text) AND public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
+  )
+  WITH CHECK (
+    public.is_advisor()
+    OR ((key = 'song_attrs'::text) AND public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
+    OR ((key = ANY (ARRAY['events'::text, 'song_database'::text, 'song_attrs'::text, 'voice_library'::text])) AND public.has_role(ARRAY['trainer'::text, 'accompanist'::text]))
+    OR ((key = 'voice_library'::text) AND public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
+  );
+
+CREATE POLICY app_meta_delete ON public.app_meta FOR DELETE TO authenticated
+  USING (
+    public.is_advisor()
+    OR ((key = 'song_attrs'::text) AND public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
+    OR ((key = ANY (ARRAY['events'::text, 'song_database'::text, 'song_attrs'::text, 'voice_library'::text])) AND public.has_role(ARRAY['trainer'::text, 'accompanist'::text]))
+    OR ((key = 'voice_library'::text) AND public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
+  );
 
 -- choir_events
 DROP POLICY IF EXISTS choir_events_select ON public.choir_events;
@@ -790,9 +857,16 @@ CREATE POLICY daily_plans_select ON public.daily_plans FOR SELECT TO authenticat
   USING (public.is_approved_member());
 
 DROP POLICY IF EXISTS daily_plans_write_leaders ON public.daily_plans;
-CREATE POLICY daily_plans_write_leaders ON public.daily_plans FOR ALL TO authenticated
-  USING (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
-  WITH CHECK (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]));
+DROP POLICY IF EXISTS daily_plans_insert ON public.daily_plans;
+DROP POLICY IF EXISTS daily_plans_update ON public.daily_plans;
+DROP POLICY IF EXISTS daily_plans_delete ON public.daily_plans;
+CREATE POLICY daily_plans_insert ON public.daily_plans FOR INSERT TO authenticated
+  WITH CHECK (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]) OR public.can_manage_admin_tasks());
+CREATE POLICY daily_plans_update ON public.daily_plans FOR UPDATE TO authenticated
+  USING (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]) OR public.can_manage_admin_tasks())
+  WITH CHECK (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]) OR public.can_manage_admin_tasks());
+CREATE POLICY daily_plans_delete ON public.daily_plans FOR DELETE TO authenticated
+  USING (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]) OR public.can_manage_admin_tasks());
 
 -- exercise_catalog
 DROP POLICY IF EXISTS exercise_catalog_select ON public.exercise_catalog;
@@ -800,9 +874,16 @@ CREATE POLICY exercise_catalog_select ON public.exercise_catalog FOR SELECT TO a
   USING (public.is_approved_member());
 
 DROP POLICY IF EXISTS exercise_catalog_write_ex ON public.exercise_catalog;
-CREATE POLICY exercise_catalog_write_ex ON public.exercise_catalog FOR ALL TO authenticated
+DROP POLICY IF EXISTS exercise_catalog_insert ON public.exercise_catalog;
+DROP POLICY IF EXISTS exercise_catalog_update ON public.exercise_catalog;
+DROP POLICY IF EXISTS exercise_catalog_delete ON public.exercise_catalog;
+CREATE POLICY exercise_catalog_insert ON public.exercise_catalog FOR INSERT TO authenticated
+  WITH CHECK (public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
+CREATE POLICY exercise_catalog_update ON public.exercise_catalog FOR UPDATE TO authenticated
   USING (public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
   WITH CHECK (public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
+CREATE POLICY exercise_catalog_delete ON public.exercise_catalog FOR DELETE TO authenticated
+  USING (public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
 
 -- exercises
 DROP POLICY IF EXISTS exercises_select ON public.exercises;
@@ -810,9 +891,16 @@ CREATE POLICY exercises_select ON public.exercises FOR SELECT TO authenticated
   USING (public.is_approved_member());
 
 DROP POLICY IF EXISTS exercises_write_ex ON public.exercises;
-CREATE POLICY exercises_write_ex ON public.exercises FOR ALL TO authenticated
+DROP POLICY IF EXISTS exercises_insert ON public.exercises;
+DROP POLICY IF EXISTS exercises_update ON public.exercises;
+DROP POLICY IF EXISTS exercises_delete ON public.exercises;
+CREATE POLICY exercises_insert ON public.exercises FOR INSERT TO authenticated
+  WITH CHECK (public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
+CREATE POLICY exercises_update ON public.exercises FOR UPDATE TO authenticated
   USING (public.has_role(ARRAY['exercise'::text, 'conductor'::text]))
   WITH CHECK (public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
+CREATE POLICY exercises_delete ON public.exercises FOR DELETE TO authenticated
+  USING (public.has_role(ARRAY['exercise'::text, 'conductor'::text]));
 
 -- memos
 DROP POLICY IF EXISTS memos_select_privacy ON public.memos;
@@ -838,7 +926,7 @@ CREATE POLICY notifications_select ON public.notifications FOR SELECT TO authent
     (target_role = 'all'::text)
     OR (target_user_id = (SELECT auth.uid()))
     OR public.is_advisor()
-    OR (EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = (SELECT auth.uid()) AND p.role = notifications.target_role))
+    OR (public.my_profile_role() = target_role)
   ));
 
 DROP POLICY IF EXISTS notifications_insert ON public.notifications;
@@ -847,7 +935,18 @@ CREATE POLICY notifications_insert ON public.notifications FOR INSERT TO authent
 
 DROP POLICY IF EXISTS notifications_update_read ON public.notifications;
 CREATE POLICY notifications_update_read ON public.notifications FOR UPDATE TO authenticated
-  USING (public.is_approved_member());
+  USING (public.is_approved_member() AND (
+    (target_role = 'all'::text)
+    OR (target_user_id = (SELECT auth.uid()))
+    OR public.is_advisor()
+    OR (public.my_profile_role() = target_role)
+  ))
+  WITH CHECK (public.is_approved_member() AND (
+    (target_role = 'all'::text)
+    OR (target_user_id = (SELECT auth.uid()))
+    OR public.is_advisor()
+    OR (public.my_profile_role() = target_role)
+  ));
 
 -- profiles
 DROP POLICY IF EXISTS profiles_select_approved_members ON public.profiles;
@@ -866,6 +965,14 @@ CREATE POLICY profiles_update_self_or_leader ON public.profiles FOR UPDATE TO au
     AND ((role <> 'advisor'::text) OR public.is_advisor())
     AND ((role <> 'trainer'::text) OR public.is_advisor() OR ((id = (SELECT auth.uid())) AND (public.my_profile_role() = 'trainer'::text)))
     AND ((role <> 'accompanist'::text) OR public.is_advisor() OR (public.my_profile_role() = ANY (ARRAY['conductor'::text, 'accompanist'::text])))
+    AND (
+      public.is_advisor()
+      OR (public.my_profile_role() = 'conductor'::text)
+      OR (
+        COALESCE(sub_roles, '[]'::jsonb) = COALESCE(public.my_profile_sub_roles(), '[]'::jsonb)
+        AND COALESCE(member_status, 'active'::text) = COALESCE(public.my_profile_member_status(), 'active'::text)
+      )
+    )
   );
 
 -- repertoire_items
@@ -910,9 +1017,16 @@ CREATE POLICY songs_select ON public.songs FOR SELECT TO authenticated
   USING (public.is_approved_member());
 
 DROP POLICY IF EXISTS songs_write_leaders ON public.songs;
-CREATE POLICY songs_write_leaders ON public.songs FOR ALL TO authenticated
+DROP POLICY IF EXISTS songs_insert ON public.songs;
+DROP POLICY IF EXISTS songs_update ON public.songs;
+DROP POLICY IF EXISTS songs_delete ON public.songs;
+CREATE POLICY songs_insert ON public.songs FOR INSERT TO authenticated
+  WITH CHECK (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]));
+CREATE POLICY songs_update ON public.songs FOR UPDATE TO authenticated
   USING (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]))
   WITH CHECK (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]));
+CREATE POLICY songs_delete ON public.songs FOR DELETE TO authenticated
+  USING (public.has_role(ARRAY['conductor'::text, 'partLeader'::text]));
 
 -- voice_library_items
 DROP POLICY IF EXISTS voice_library_items_select ON public.voice_library_items;
@@ -1005,11 +1119,18 @@ grant select, insert, update, delete on all tables in schema public to authentic
 grant usage, select on all sequences in schema public to authenticated;
 revoke all on public.app_secrets from anon, authenticated;
 grant select on public.app_meta to anon;
-grant execute on function public.is_approved_member() to authenticated;
-grant execute on function public.is_advisor() to authenticated;
-grant execute on function public.has_role(text[]) to authenticated;
-revoke all on function public.my_profile_role() from public;
-grant execute on function public.my_profile_role() to authenticated;
+REVOKE ALL ON FUNCTION public.is_approved_member() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_approved_member() TO authenticated;
+REVOKE ALL ON FUNCTION public.is_advisor() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_advisor() TO authenticated;
+REVOKE ALL ON FUNCTION public.has_role(text[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.has_role(text[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.my_profile_role() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_profile_role() TO authenticated;
+REVOKE ALL ON FUNCTION public.my_profile_sub_roles() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_profile_sub_roles() TO authenticated;
+REVOKE ALL ON FUNCTION public.my_profile_member_status() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_profile_member_status() TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.update_my_song_parts(p_song_parts jsonb)
 RETURNS jsonb
@@ -1077,7 +1198,9 @@ AS $function$
   );
 $function$;
 
+REVOKE ALL ON FUNCTION public.has_sub_role(text[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.has_sub_role(text[]) TO authenticated;
+REVOKE ALL ON FUNCTION public.can_manage_admin_tasks() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.can_manage_admin_tasks() TO authenticated;
 
 CREATE TABLE IF NOT EXISTS public.admin_tasks (

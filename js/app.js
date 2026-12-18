@@ -14,7 +14,8 @@ function renderView() {
     (ui.tab === 'manageEvents' && !canManageEvents()) ||
     (ui.tab === 'createPlan' && !canEditPlan()) ||
     (ui.tab === 'createExercise' && !canEditExercise()) ||
-    (ui.tab === 'createPart' && !canEditPartPlan())
+    (ui.tab === 'createPart' && !canEditPartPlan()) ||
+    (ui.tab === 'muse' && !isAdvisor())
   ) {
     ui.tab = 'today';
   }
@@ -172,6 +173,7 @@ function getNavMenuGroups() {
         ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
         ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退管理' }] : []),
         ...((typeof canEditInstagramLink === 'function' && canEditInstagramLink()) ? [{ action: 'instagramSetting', label: '📷 Instagramリンク編集', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
+        ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・候補レビュー' }] : []),
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード管理' }] : []),
         ...(isAdvisor() ? [{ action: 'gemini', label: '🤖 Gemini AI 設定', badge: db.geminiConfigured ? 'ON' : '未設定', badgeTone: db.geminiConfigured ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先（録音・予定表）設定' }] : [])

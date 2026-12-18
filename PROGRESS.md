@@ -154,4 +154,8 @@
 - **Phase 3（完了 v20.18）**: ⑩本番日程の作成・編集・削除権限を部長・副部長へ開放（`js/core.js`, `js/events.js`） ⑪練習日誌・予定と本番日程の双方向紐付け（`daily_plans.event_id`＋本番当日自動検出＋本番/過去ステージ履歴カードからの日誌一覧＆ジャンプ：`docs/migration_phase3_v20_18.sql`, `js/core.js`, `js/events.js`, `js/today_plans.js`, `js/record_diary.js`, `js/stage_history.js`, `index.html`）。全JS構文チェック済。
 - **Phase 4（完了 v20.19）**: ⑫欠席・遅刻連絡の日付UI修正（幅見切れ防止・曜日表示・クイック日付チップ：`js/absence_advisor.js`） ⑬ページ別初回ミニチュートリアル（17画面対応・既読保存・再表示ボタン：`js/tutorial.js`, `js/app.js`） ⑭メンバー誕生日記録＆お祝い表示（`profiles.birth_month`/`birth_day`・プロフィール＆名簿編集・ホーム当日お祝い＆7日以内予告バナー：`docs/migration_phase4_v20_19.sql`, `js/core.js`, `js/app.js`, `js/today_plans.js`, `index.html`）。全JS構文チェック済。
 - 完了(2026-12-16 v20.20): 公開URLでPhase 2〜4の自動実機検証（API/コンソールエラー0件）を実施し、スマホ幅390pxで見つかった3点のUI崩れ（事務タスクヘッダー・ホーム欠席「予定なし」バッジ・プロフィール「開く ›」折り返し）を修正（`js/admin_tasks.js`, `js/absence_advisor.js`, `js/app.js`, `index.html`）。
-- 次: 実機スマホでの最終確認（生徒アカウントでのパート選択・Web Push・誕生日設定・合言葉3種の本番変更）および運用フィードバック対応。
+- 完了(2026-12-16 v20.21): Supabase セキュリティ＆RLS整理SQLを作成（`docs/migration_security_rls_cleanup.sql`, `docs/supabase_setup.sql`）。関数 `PUBLIC`/`anon` 権限剥奪、`profiles` `sub_roles`/`member_status` 自己昇格防止、`absences`/`notifications` `WITH CHECK` 強化、8テーブルの Multiple Permissive Policies 統合、重複インデックス削除。
+- 次: Supabase SQL Editor（`hcqthvfcmbhyrhqacqwx`）で `docs/migration_security_rls_cleanup.sql` 実行＆Leaked Password Protection有効化 → 実機スマホ最終確認（生徒パート選択・Web Push・誕生日・合言葉3種変更）。
+
+- 完了(2026-12-17 v20.22): Muse連携第1段階（`docs/migration_muse_v1.sql`, `supabase/functions/muse-api/index.ts`, `js/muse.js`, `js/app.js`, `index.html`）を実装・JS構文確認済。
+- 次: Supabase SQL Editorで `docs/migration_muse_v1.sql` 実行 → `muse-api` デプロイ（`--no-verify-jwt`）→ `git push` 後に受け入れ条件を実機確認。

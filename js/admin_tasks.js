@@ -58,6 +58,17 @@ function sortSubtasksByDueDate(subtasks) {
     .map(x => x.s);
 }
 
+function canVerifyAdminTask() {
+  return typeof canPublishDirectly === 'function' && canPublishDirectly();
+}
+
+function sanitizeExternalUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  return '';
+}
+
 function normalizeAdminTask(raw) {
   if (!raw) return null;
   const rawSubs = Array.isArray(raw.subtasks)
@@ -72,7 +83,14 @@ function normalizeAdminTask(raw) {
           assignee_ids: asgIds,
           assignee_id: asgIds[0] || '',
           done_by: s.done_by ? String(s.done_by) : '',
-          done_at: s.done_at || null
+          done_at: s.done_at || null,
+          require_submission: Boolean(s.require_submission),
+          submission_prompt: String(s.submission_prompt || ''),
+          submission_note: String(s.submission_note || ''),
+          submission_url: String(s.submission_url || ''),
+          verified_by: s.verified_by ? String(s.verified_by) : '',
+          verified_at: s.verified_at || null,
+          advisor_comment: String(s.advisor_comment || '')
         };
       })
     : [];
@@ -90,10 +108,32 @@ function normalizeAdminTask(raw) {
     status: ['open', 'done', 'archived'].includes(raw.status) ? raw.status : 'open',
     completed_by: raw.completed_by || null,
     completed_at: raw.completed_at || null,
+    require_submission: Boolean(raw.require_submission),
+    submission_prompt: String(raw.submission_prompt || ''),
+    submission_note: String(raw.submission_note || ''),
+    submission_url: String(raw.submission_url || ''),
+    verified_by: raw.verified_by || null,
+    verified_at: raw.verified_at || null,
+    advisor_comment: String(raw.advisor_comment || ''),
     created_by: raw.created_by || null,
     created_at: raw.created_at || '',
     updated_at: raw.updated_at || ''
   };
+}
+
+function getPendingVerifyItems(allTasks) {
+  const items = [];
+  for (const t of (allTasks || [])) {
+    if (t.status === 'done' && !t.verified_at) {
+      items.push({ kind: 'task', task: t, sub: null, doneAt: t.completed_at || t.updated_at || '' });
+    }
+    for (const s of (t.subtasks || [])) {
+      if (s.done && !s.verified_at) {
+        items.push({ kind: 'sub', task: t, sub: s, doneAt: s.done_at || t.updated_at || '' });
+      }
+    }
+  }
+  return items.sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
 }
 
 function isUserAssignedToAdminTask(task, uid = currentUser?.id) {
@@ -231,6 +271,13 @@ async function saveAdminTaskRow(row, isNew = false) {
     status: ['open', 'done', 'archived'].includes(row.status) ? row.status : 'open',
     completed_by: row.completed_by || null,
     completed_at: row.completed_at || null,
+    require_submission: Boolean(row.require_submission),
+    submission_prompt: String(row.submission_prompt || '').trim(),
+    submission_note: String(row.submission_note || '').trim(),
+    submission_url: String(row.submission_url || '').trim(),
+    verified_by: row.verified_by || null,
+    verified_at: row.verified_at || null,
+    advisor_comment: String(row.advisor_comment || '').trim(),
     updated_at: new Date().toISOString()
   };
   if (isNew) {
@@ -254,6 +301,257 @@ async function deleteAdminTaskRow(taskId) {
   const { error } = await sb.from('admin_tasks').delete().eq('id', taskId);
   if (error) throw error;
   db.adminTasks = (db.adminTasks || []).filter(t => t.id !== taskId);
+}
+
+function renderSubmissionBoxHTML(item, compact = false) {
+  const note = String(item?.submission_note || '').trim();
+  const safeUrl = sanitizeExternalUrl(item?.submission_url);
+  const rawUrl = String(item?.submission_url || '').trim();
+  if (!note && !rawUrl) return '';
+  return `
+    <div class="${compact ? 'p-2 rounded-lg text-[10px]' : 'p-2.5 rounded-xl text-xs'} bg-sky-50/80 border border-sky-200 space-y-1">
+      <p class="${compact ? 'text-[9px]' : 'text-[10px]'} font-extrabold text-sky-900">📨 提出・完了報告</p>
+      ${note ? `<p class="text-slate-800 whitespace-pre-wrap break-words leading-relaxed">${esc(note)}</p>` : ''}
+      ${safeUrl ? `
+        <a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 font-extrabold text-indigo-700 hover:underline break-all">
+          🔗 ${esc(safeUrl)}
+        </a>
+      ` : (rawUrl ? `<p class="text-slate-600 break-all">🔗 ${esc(rawUrl)}</p>` : '')}
+    </div>
+  `;
+}
+
+function renderVerificationBarHTML(task, sub = null) {
+  const isSub = Boolean(sub);
+  const target = isSub ? sub : task;
+  const isDone = isSub ? Boolean(sub.done) : (task.status === 'done' || task.status === 'archived');
+  if (!isDone) return '';
+  const canVerify = canVerifyAdminTask();
+  const verifiedAt = target.verified_at;
+  const verifiedBy = target.verified_by;
+  const advComment = String(target.advisor_comment || '').trim();
+  const dataAttrs = isSub
+    ? `data-verify-task="${esc(task.id)}" data-verify-sub="${esc(sub.id)}"`
+    : `data-verify-task="${esc(task.id)}" data-verify-sub=""`;
+
+  if (verifiedAt) {
+    return `
+      <div class="${isSub ? 'p-1.5 rounded-lg' : 'p-2 rounded-xl'} bg-emerald-50/80 border border-emerald-200 space-y-1">
+        <div class="flex items-center justify-between gap-1.5 flex-wrap">
+          <span class="${isSub ? 'text-[9px]' : 'text-[10px]'} font-extrabold text-emerald-800">
+            ✅ 顧問確認済（${esc(verifiedBy ? resolveMemberDisplayName(verifiedBy, '顧問') : '顧問')}・${esc(formatShortDate(verifiedAt))}）
+          </span>
+          ${canVerify ? `
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" ${dataAttrs} class="atask-verify-comment-btn px-1.5 py-0.5 rounded-md bg-white hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">💬 コメント</button>
+              <button type="button" ${dataAttrs} class="atask-unverify-btn px-1.5 py-0.5 rounded-md bg-white hover:bg-rose-50 border border-slate-200 text-slate-500 hover:text-rose-700 text-[9px] font-extrabold">取消</button>
+            </div>
+          ` : ''}
+        </div>
+        ${advComment ? `<p class="${isSub ? 'text-[10px]' : 'text-[11px]'} font-bold text-emerald-950 whitespace-pre-wrap break-words">🏫 ${esc(advComment)}</p>` : ''}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="flex items-center justify-between gap-1.5 flex-wrap ${isSub ? 'pt-0.5' : 'pt-1'}">
+      <span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-200 text-amber-900 ${isSub ? 'text-[9px]' : 'text-[10px]'} font-extrabold">
+        ⏳ 顧問確認待ち
+      </span>
+      ${canVerify ? `
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" ${dataAttrs}
+            class="atask-verify-btn px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white ${isSub ? 'text-[9px]' : 'text-[10px]'} font-extrabold shadow-sm">
+            👀 確認・承認
+          </button>
+          <button type="button" ${dataAttrs}
+            class="atask-verify-comment-btn px-2 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 ${isSub ? 'text-[9px]' : 'text-[10px]'} font-extrabold">
+            💬 コメント付
+          </button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+async function verifyAdminTaskTarget(task, sub = null, comment = null) {
+  if (!canVerifyAdminTask()) {
+    showToast('確認・承認は顧問・指導者のみ行えます', 'warn');
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const uid = currentUser?.id || null;
+  if (sub) {
+    const nextSubs = task.subtasks.map(s => {
+      if (s.id !== sub.id) return s;
+      return {
+        ...s,
+        verified_by: uid || '',
+        verified_at: s.verified_at || nowIso,
+        advisor_comment: comment !== null ? String(comment).trim() : (s.advisor_comment || '')
+      };
+    });
+    await saveAdminTaskRow({ ...task, subtasks: nextSubs }, false);
+  } else {
+    await saveAdminTaskRow({
+      ...task,
+      verified_by: uid,
+      verified_at: task.verified_at || nowIso,
+      advisor_comment: comment !== null ? String(comment).trim() : (task.advisor_comment || '')
+    }, false);
+  }
+}
+
+async function unverifyAdminTaskTarget(task, sub = null) {
+  if (!canVerifyAdminTask()) return;
+  if (sub) {
+    const nextSubs = task.subtasks.map(s => (s.id !== sub.id ? s : {
+      ...s,
+      verified_by: '',
+      verified_at: null,
+      advisor_comment: ''
+    }));
+    await saveAdminTaskRow({ ...task, subtasks: nextSubs }, false);
+  } else {
+    await saveAdminTaskRow({
+      ...task,
+      verified_by: null,
+      verified_at: null,
+      advisor_comment: ''
+    }, false);
+  }
+}
+
+function openAdminTaskVerifyModal(task, sub = null) {
+  if (!canVerifyAdminTask()) return;
+  const target = sub || task;
+  const targetTitle = sub ? `${task.title} ／ ${sub.title}` : task.title;
+  openModal(`
+    <form id="atask-verify-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">👀 確認・承認コメント</h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+      </div>
+      <p class="text-xs font-extrabold text-slate-700 break-words">${esc(targetTitle)}</p>
+      ${renderSubmissionBoxHTML(target, false)}
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-700 mb-1">顧問コメント（任意）</label>
+        <textarea id="at-verify-comment" rows="3" placeholder="例：確認しました！ありがとう！"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(target.advisor_comment || '')}</textarea>
+      </div>
+      <button type="submit" id="at-verify-save-btn" class="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+        ✅ 確認・承認して保存する
+      </button>
+    </form>
+  `, root => {
+    root.querySelector('#atask-verify-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = root.querySelector('#at-verify-save-btn');
+      const comment = root.querySelector('#at-verify-comment')?.value || '';
+      if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+      try {
+        await verifyAdminTaskTarget(task, sub, comment);
+        closeModal();
+        renderView();
+        showToast('✅ 確認・承認を保存しました', 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '✅ 確認・承認して保存する'; }
+        showToast(`保存エラー：${err?.message || err}`, 'error');
+      }
+    });
+  });
+}
+
+function openAdminTaskSubmitModal(task, sub = null) {
+  const isSub = Boolean(sub);
+  const target = isSub ? sub : task;
+  const isAlreadyDone = isSub ? Boolean(sub.done) : (task.status === 'done' || task.status === 'archived');
+  const reqSub = Boolean(target.require_submission);
+  const promptText = String(target.submission_prompt || '').trim();
+  const targetTitle = isSub ? `${task.title} ／ ${sub.title}` : task.title;
+
+  openModal(`
+    <form id="atask-submit-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">
+          ${isAlreadyDone ? '📝 提出内容・完了報告を編集' : '📨 提出・完了報告'}
+        </h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+      </div>
+      <p class="text-xs font-extrabold text-slate-800 break-words">${esc(targetTitle)}</p>
+      ${promptText ? `
+        <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950 whitespace-pre-wrap break-words">
+          📌 提出の案内：${esc(promptText)}
+        </div>
+      ` : ''}
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-700 mb-1">
+          報告・提出コメント ${reqSub ? '<span class="text-rose-600">（コメントかURLのどちらかを入力）</span>' : '（任意）'}
+        </label>
+        <textarea id="at-subm-note" rows="4" placeholder="完了した内容や確認してほしい点、提出物のメモなどを入力してください"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(target.submission_note || '')}</textarea>
+      </div>
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-700 mb-1">提出先URL（Googleドライブ・ドキュメント・フォーム等／任意）</label>
+        <input id="at-subm-url" type="url" value="${esc(target.submission_url || '')}"
+          placeholder="https://drive.google.com/..."
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+      </div>
+      <button type="submit" id="at-subm-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+        ${isAlreadyDone ? '💾 提出内容を更新する' : '📨 提出して完了にする'}
+      </button>
+    </form>
+  `, root => {
+    root.querySelector('#atask-submit-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const note = (root.querySelector('#at-subm-note')?.value || '').trim();
+      const url = (root.querySelector('#at-subm-url')?.value || '').trim();
+      if (reqSub && !note && !url) {
+        showToast('報告コメントまたは提出URLのいずれかを入力してください', 'warn');
+        return;
+      }
+      if (url && !sanitizeExternalUrl(url)) {
+        showToast('URLは https:// または http:// で始まる形式で入力してください', 'warn');
+        return;
+      }
+      const btn = root.querySelector('#at-subm-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = '送信中...'; }
+      try {
+        const nowIso = new Date().toISOString();
+        const uid = currentUser?.id || null;
+        if (isSub) {
+          const nextSubs = task.subtasks.map(s => {
+            if (s.id !== sub.id) return s;
+            return {
+              ...s,
+              done: true,
+              done_by: s.done_by || (uid || ''),
+              done_at: s.done_at || nowIso,
+              submission_note: note,
+              submission_url: url
+            };
+          });
+          await saveAdminTaskRow({ ...task, subtasks: nextSubs }, false);
+        } else {
+          await saveAdminTaskRow({
+            ...task,
+            status: 'done',
+            completed_by: task.completed_by || uid,
+            completed_at: task.completed_at || nowIso,
+            submission_note: note,
+            submission_url: url
+          }, false);
+        }
+        closeModal();
+        renderView();
+        showToast(isAlreadyDone ? '💾 提出内容を更新しました' : `📨「${isSub ? sub.title : task.title}」を提出・完了しました`, 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = isAlreadyDone ? '💾 提出内容を更新する' : '📨 提出して完了にする'; }
+        showToast(`送信エラー：${err?.message || err}`, 'error');
+      }
+    });
+  });
 }
 
 function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
@@ -290,6 +588,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
           <div class="flex items-center gap-1.5 flex-wrap">
             <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">${esc(t.fiscal_year)}年度</span>
             ${t.category ? `<span class="px-2 py-0.5 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🏷️ ${esc(t.category)}</span>` : ''}
+            ${t.require_submission ? `<span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">📝 提出あり</span>` : ''}
             ${t.priority !== 'normal' ? `<span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${prio.cls}">${esc(prio.text)}</span>` : ''}
             ${dueText ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${dueCls}">📅 ${esc(dueText)}</span>` : ''}
             ${evName ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-[10px] font-extrabold">🎤 ${esc(evName)}</span>` : ''}
@@ -297,6 +596,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
 
           <h3 class="text-sm font-extrabold ${isDone ? 'line-through text-slate-400' : 'text-slate-900'} break-words">${esc(t.title)}</h3>
           ${t.description ? `<div class="p-2.5 rounded-xl bg-slate-50/90 border border-slate-100 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(t.description)}</div>` : ''}
+          ${(!isDone && t.submission_prompt) ? `<p class="text-[11px] font-bold text-sky-800 bg-sky-50/60 border border-sky-200/80 px-2.5 py-1.5 rounded-xl break-words">📌 提出の案内：${esc(t.submission_prompt)}</p>` : ''}
 
           <!-- 担当者バッジ -->
           <div class="flex items-center gap-1 flex-wrap">
@@ -310,11 +610,24 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
               : '<span class="text-[10px] font-bold text-slate-400">未割当</span>'}
           </div>
 
+          ${renderSubmissionBoxHTML(t, false)}
+
           ${isDone && t.completed_at ? `
             <p class="text-[10px] font-bold text-emerald-700">
               ✅ ${esc(t.completed_by ? resolveMemberDisplayName(t.completed_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(t.completed_at))}）
             </p>
           ` : ''}
+
+          ${canToggle && !isPastMode ? `
+            <div class="pt-0.5">
+              <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub=""
+                class="atask-submit-btn px-2.5 py-1 rounded-xl ${isDone ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900' : (t.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm' : 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900')} text-[10px] font-extrabold">
+                ${isDone ? ((t.submission_note || t.submission_url) ? '📝 提出内容を編集' : '📝 報告・URLを追記') : (t.require_submission ? '📨 提出フォームを開いて完了' : '📝 報告・URLを添えて完了')}
+              </button>
+            </div>
+          ` : ''}
+
+          ${renderVerificationBarHTML(t, null)}
         </div>
       </div>
 
@@ -351,9 +664,11 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
                       <div class="flex-1 min-w-0 space-y-1">
                         <div class="flex items-center gap-1.5 flex-wrap">
                           <span class="text-[11px] font-bold break-words ${st.done ? 'line-through text-slate-400' : 'text-slate-800'}">${esc(st.title)}</span>
+                          ${st.require_submission ? `<span class="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-extrabold shrink-0">📝 提出あり</span>` : ''}
                           ${stDueText ? `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold shrink-0 ${stDueCls}">📅 ${esc(stDueText)}</span>` : ''}
                         </div>
                         ${st.description ? `<p class="text-[10px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(st.description)}</p>` : ''}
+                        ${(!st.done && st.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(st.submission_prompt)}</p>` : ''}
                         ${stAsgIds.length ? `
                           <div class="flex items-center gap-1 flex-wrap">
                             ${stAsgIds.map(uid => {
@@ -363,6 +678,21 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
                             }).join('')}
                           </div>
                         ` : ''}
+                        ${renderSubmissionBoxHTML(st, true)}
+                        ${st.done && st.done_at ? `
+                          <p class="text-[9px] font-bold text-emerald-700">
+                            ✅ ${esc(st.done_by ? resolveMemberDisplayName(st.done_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(st.done_at))}）
+                          </p>
+                        ` : ''}
+                        ${stCanToggle && !isPastMode ? `
+                          <div>
+                            <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
+                              class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold">
+                              ${st.done ? ((st.submission_note || st.submission_url) ? '📝 提出を編集' : '📝 報告を追記') : (st.require_submission ? '📨 提出して完了' : '📝 報告を添えて完了')}
+                            </button>
+                          </div>
+                        ` : ''}
+                        ${renderVerificationBarHTML(t, st)}
                       </div>
                     </div>
                   </div>
@@ -418,6 +748,8 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
   const initialFY = isClone ? curFY : (base ? base.fiscal_year : curFY);
   const initialDue = (base && !isClone) ? base.due_date : '';
   const initialPrio = base ? base.priority : 'normal';
+  const initialReqSub = base ? Boolean(base.require_submission) : false;
+  const initialSubPrompt = base ? String(base.submission_prompt || '') : '';
   const initialAssignees = new Set((base && !isClone) ? base.assignee_ids : []);
   let draftSubtasks = base
     ? sortSubtasksByDueDate(base.subtasks).map(s => ({
@@ -429,7 +761,14 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         assignee_ids: isClone ? [] : getSubtaskAssigneeIds(s),
         assignee_id: isClone ? '' : (getSubtaskAssigneeIds(s)[0] || ''),
         done_by: isClone ? '' : (s.done_by || ''),
-        done_at: isClone ? null : (s.done_at || null)
+        done_at: isClone ? null : (s.done_at || null),
+        require_submission: Boolean(s.require_submission),
+        submission_prompt: s.submission_prompt || '',
+        submission_note: isClone ? '' : (s.submission_note || ''),
+        submission_url: isClone ? '' : (s.submission_url || ''),
+        verified_by: isClone ? '' : (s.verified_by || ''),
+        verified_at: isClone ? null : (s.verified_at || null),
+        advisor_comment: isClone ? '' : (s.advisor_comment || '')
       }))
     : [];
   let newSubAssignees = new Set();
@@ -499,6 +838,19 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
           class="w-full min-h-[110px] resize-y px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(initialDesc)}</textarea>
       </div>
 
+      <!-- 提出フォーム設定 -->
+      <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2">
+        <label class="inline-flex items-center gap-2 text-xs font-extrabold text-sky-950 cursor-pointer">
+          <input type="checkbox" id="at-req-sub" ${initialReqSub ? 'checked' : ''} class="w-4 h-4 rounded text-indigo-600">
+          <span>📝 完了時に提出フォームを求める（報告コメント・URL）</span>
+        </label>
+        <div id="at-sub-prompt-wrap" class="${initialReqSub ? '' : 'hidden'}">
+          <input id="at-sub-prompt" type="text" maxlength="160" value="${esc(initialSubPrompt)}"
+            placeholder="提出内容の案内（任意：例 原稿のGoogleドライブURLを貼ってください）"
+            class="w-full px-3 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold">
+        </div>
+      </div>
+
       <!-- 担当者複数選択 -->
       <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1.5">
         <div class="flex items-center justify-between">
@@ -536,6 +888,14 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
           </div>
           <textarea id="at-sub-new-desc" rows="2" placeholder="サブタスクの詳細・手順メモ（任意）"
             class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] leading-relaxed"></textarea>
+          <div class="space-y-1">
+            <label class="inline-flex items-center gap-1.5 text-[10px] font-extrabold text-sky-900 cursor-pointer">
+              <input type="checkbox" id="at-sub-new-req" class="rounded text-indigo-600">
+              <span>📝 提出フォームを求める</span>
+            </label>
+            <input id="at-sub-new-prompt" type="text" maxlength="120" placeholder="提出案内（任意：例 フォーム回答結果のメモ）"
+              class="hidden w-full px-2.5 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
+          </div>
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
               <button type="button" id="at-sub-new-asg-toggle"
@@ -565,6 +925,13 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
     const form = root.querySelector('#atask-form');
     const subListEl = root.querySelector('#at-sub-list');
     const assigneeCountEl = root.querySelector('#at-assignee-count');
+
+    root.querySelector('#at-req-sub')?.addEventListener('change', e => {
+      root.querySelector('#at-sub-prompt-wrap')?.classList.toggle('hidden', !e.target.checked);
+    });
+    root.querySelector('#at-sub-new-req')?.addEventListener('change', e => {
+      root.querySelector('#at-sub-new-prompt')?.classList.toggle('hidden', !e.target.checked);
+    });
 
     root.querySelectorAll('.at-assignee-chk').forEach(chk => {
       chk.addEventListener('change', () => {
@@ -636,6 +1003,14 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
             </div>
             <textarea data-sub-desc-idx="${idx}" rows="1" placeholder="サブタスク詳細・メモ（任意）"
               class="at-sub-desc-in w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px] leading-relaxed">${esc(s.description || '')}</textarea>
+            <div class="space-y-1">
+              <label class="inline-flex items-center gap-1.5 text-[10px] font-extrabold text-sky-900 cursor-pointer">
+                <input type="checkbox" data-sub-req-idx="${idx}" class="at-sub-req-chk rounded text-indigo-600" ${s.require_submission ? 'checked' : ''}>
+                <span>📝 提出を求める</span>
+              </label>
+              <input type="text" data-sub-prompt-idx="${idx}" value="${esc(s.submission_prompt || '')}" maxlength="120" placeholder="提出案内（任意）"
+                class="at-sub-prompt-in ${s.require_submission ? '' : 'hidden'} w-full px-2 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
+            </div>
             <div class="flex items-center gap-1.5 flex-wrap">
               <button type="button" data-sub-asg-toggle="${idx}"
                 class="at-sub-asg-toggle px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
@@ -672,6 +1047,15 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         const i = Number(inp.dataset.subDescIdx);
         if (draftSubtasks[i]) draftSubtasks[i].description = inp.value;
       }));
+      subListEl.querySelectorAll('.at-sub-req-chk').forEach(chk => chk.addEventListener('change', () => {
+        const i = Number(chk.dataset.subReqIdx);
+        if (draftSubtasks[i]) draftSubtasks[i].require_submission = chk.checked;
+        renderSubList();
+      }));
+      subListEl.querySelectorAll('.at-sub-prompt-in').forEach(inp => inp.addEventListener('input', () => {
+        const i = Number(inp.dataset.subPromptIdx);
+        if (draftSubtasks[i]) draftSubtasks[i].submission_prompt = inp.value;
+      }));
       subListEl.querySelectorAll('.at-sub-asg-toggle').forEach(btn => btn.addEventListener('click', () => {
         const i = Number(btn.dataset.subAsgToggle);
         expandedSubAsgIdx = expandedSubAsgIdx === i ? -1 : i;
@@ -701,6 +1085,8 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
       const titleIn = root.querySelector('#at-sub-new-title');
       const dueIn = root.querySelector('#at-sub-new-due');
       const descIn = root.querySelector('#at-sub-new-desc');
+      const reqChk = root.querySelector('#at-sub-new-req');
+      const promptIn = root.querySelector('#at-sub-new-prompt');
       const tVal = (titleIn?.value || '').trim();
       if (!tVal) return;
       const asgIds = [...newSubAssignees];
@@ -711,12 +1097,21 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         due_date: dueIn?.value || '',
         done: false,
         assignee_ids: asgIds,
-        assignee_id: asgIds[0] || ''
+        assignee_id: asgIds[0] || '',
+        require_submission: Boolean(reqChk?.checked),
+        submission_prompt: (promptIn?.value || '').trim(),
+        submission_note: '',
+        submission_url: '',
+        verified_by: '',
+        verified_at: null,
+        advisor_comment: ''
       });
       draftSubtasks = sortSubtasksByDueDate(draftSubtasks);
       if (titleIn) titleIn.value = '';
       if (dueIn) dueIn.value = '';
       if (descIn) descIn.value = '';
+      if (reqChk) reqChk.checked = false;
+      if (promptIn) { promptIn.value = ''; promptIn.classList.add('hidden'); }
       newSubAssignees = new Set();
       showNewSubAsgPicker = false;
       root.querySelector('#at-sub-new-asg-picker')?.classList.add('hidden');
@@ -749,7 +1144,14 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                 assignee_ids: asgIds,
                 assignee_id: asgIds[0] || '',
                 done_by: s.done_by || '',
-                done_at: s.done_at || null
+                done_at: s.done_at || null,
+                require_submission: Boolean(s.require_submission),
+                submission_prompt: String(s.submission_prompt || '').trim(),
+                submission_note: String(s.submission_note || '').trim(),
+                submission_url: String(s.submission_url || '').trim(),
+                verified_by: s.verified_by || '',
+                verified_at: s.verified_at || null,
+                advisor_comment: String(s.advisor_comment || '').trim()
               };
             })
             .filter(s => s.title)
@@ -767,7 +1169,14 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
           subtasks: cleanedSubs,
           status: isNew ? 'open' : base.status,
           completed_by: isNew ? null : base.completed_by,
-          completed_at: isNew ? null : base.completed_at
+          completed_at: isNew ? null : base.completed_at,
+          require_submission: Boolean(root.querySelector('#at-req-sub')?.checked),
+          submission_prompt: root.querySelector('#at-sub-prompt')?.value || '',
+          submission_note: isNew ? '' : base.submission_note,
+          submission_url: isNew ? '' : base.submission_url,
+          verified_by: isNew ? null : base.verified_by,
+          verified_at: isNew ? null : base.verified_at,
+          advisor_comment: isNew ? '' : base.advisor_comment
         }, isNew);
         closeModal();
         renderView();
@@ -931,8 +1340,17 @@ function openBulkCloneAdminTasksModal() {
             due_date: '',
             done: false,
             assignee_ids: [],
-            assignee_id: ''
+            assignee_id: '',
+            require_submission: Boolean(s.require_submission),
+            submission_prompt: s.submission_prompt || ''
           })),
+          require_submission: Boolean(t.require_submission),
+          submission_prompt: t.submission_prompt || '',
+          submission_note: '',
+          submission_url: '',
+          verified_by: null,
+          verified_at: null,
+          advisor_comment: '',
           status: 'open',
           completed_by: null,
           completed_at: null,
@@ -977,6 +1395,7 @@ function renderAdminTasksView() {
   const openUnitCount = countAdminTaskUnits(all, { mode: 'open' });
   const myOpenUnitCount = countAdminTaskUnits(all, { mode: 'mine', uid: myUid });
   const pastUnitCount = countAdminTaskUnits(all, { mode: 'past' });
+  const pendingVerifyItems = canVerifyAdminTask() ? getPendingVerifyItems(all) : [];
 
   // ⑨ 昨年度同時期タスク自動提案（幹部のみ・allタブ）
   const seasonalSuggestions = (canManage && tab === 'all' && !ui.adminTaskHideSeasonal)
@@ -1058,6 +1477,54 @@ function renderAdminTasksView() {
           </button>
         </div>
       </section>
+
+      ${pendingVerifyItems.length ? `
+        <!-- 顧問・指導者向け：確認・承認待ち（既読代わり） -->
+        <section class="p-3.5 rounded-3xl bg-emerald-50/90 border border-emerald-300 space-y-2 shadow-sm">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-xs font-extrabold text-emerald-950">👀 顧問の確認・承認待ち（${pendingVerifyItems.length}件）</p>
+            <span class="text-[10px] font-bold text-emerald-800">確認ボタンを押すと生徒へ既読・承認が通知されます</span>
+          </div>
+          <div class="space-y-1.5">
+            ${pendingVerifyItems.slice(0, 8).map(item => {
+              const isSub = item.kind === 'sub';
+              const target = isSub ? item.sub : item.task;
+              const who = isSub
+                ? (target.done_by ? resolveMemberDisplayName(target.done_by, '部員') : '部員')
+                : (target.completed_by ? resolveMemberDisplayName(target.completed_by, '部員') : '部員');
+              const dataAttrs = isSub
+                ? `data-verify-task="${esc(item.task.id)}" data-verify-sub="${esc(item.sub.id)}"`
+                : `data-verify-task="${esc(item.task.id)}" data-verify-sub=""`;
+              return `
+                <div class="p-2.5 rounded-2xl bg-white border border-emerald-200 space-y-1.5">
+                  <div class="flex items-start justify-between gap-2 flex-wrap">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">${isSub ? '☑️ サブタスク' : '✅ タスク'}</span>
+                        <span class="text-[10px] font-bold text-slate-500">${esc(who)}・${item.doneAt ? esc(formatShortDate(item.doneAt)) : ''}</span>
+                      </div>
+                      <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words">${esc(isSub ? item.sub.title : item.task.title)}</p>
+                      ${isSub ? `<p class="text-[10px] text-slate-500 truncate">親タスク：${esc(item.task.title)}</p>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" ${dataAttrs}
+                        class="atask-verify-btn px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shadow-sm">
+                        👀 確認・承認
+                      </button>
+                      <button type="button" ${dataAttrs}
+                        class="atask-verify-comment-btn px-2 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
+                        💬
+                      </button>
+                    </div>
+                  </div>
+                  ${renderSubmissionBoxHTML(target, true)}
+                </div>
+              `;
+            }).join('')}
+            ${pendingVerifyItems.length > 8 ? `<p class="text-[10px] font-bold text-emerald-800 text-right">ほか ${pendingVerifyItems.length - 8}件（「過去・完了」タブや各タスクカードからも確認できます）</p>` : ''}
+          </div>
+        </section>
+      ` : ''}
 
       ${seasonalSuggestions.length ? `
         <!-- ⑨ 昨年度同時期タスク自動提案 -->
@@ -1182,8 +1649,17 @@ function bindAdminTasksView() {
           due_date: '',
           done: false,
           assignee_ids: [],
-          assignee_id: ''
+          assignee_id: '',
+          require_submission: Boolean(s.require_submission),
+          submission_prompt: s.submission_prompt || ''
         })),
+        require_submission: Boolean(t.require_submission),
+        submission_prompt: t.submission_prompt || '',
+        submission_note: '',
+        submission_url: '',
+        verified_by: null,
+        verified_at: null,
+        advisor_comment: '',
         status: 'open',
         completed_by: null,
         completed_at: null,
@@ -1241,13 +1717,20 @@ function bindAdminTasksView() {
     const t = normalizeAdminTask(raw);
     if (!t || !canToggleAdminTask(t)) return;
     const nextDone = t.status === 'open';
+    if (nextDone && t.require_submission) {
+      openAdminTaskSubmitModal(t, null);
+      return;
+    }
     btn.disabled = true;
     try {
       await saveAdminTaskRow({
         ...t,
         status: nextDone ? 'done' : 'open',
         completed_by: nextDone ? (currentUser?.id || null) : null,
-        completed_at: nextDone ? new Date().toISOString() : null
+        completed_at: nextDone ? new Date().toISOString() : null,
+        verified_by: nextDone ? t.verified_by : null,
+        verified_at: nextDone ? t.verified_at : null,
+        advisor_comment: nextDone ? t.advisor_comment : ''
       }, false);
       renderView();
       showToast(nextDone ? `✅「${t.title}」を完了にしました` : `↩️「${t.title}」を進行中に戻しました`, 'success');
@@ -1264,6 +1747,11 @@ function bindAdminTasksView() {
     const raw = (db.adminTasks || []).find(x => x.id === taskId);
     const t = normalizeAdminTask(raw);
     if (!t) return;
+    const targetSub = t.subtasks.find(s => s.id === subId);
+    if (targetSub && !targetSub.done && targetSub.require_submission) {
+      openAdminTaskSubmitModal(t, targetSub);
+      return;
+    }
     const nextSubs = t.subtasks.map(s => {
       if (s.id !== subId) return s;
       const nextDone = !s.done;
@@ -1271,7 +1759,10 @@ function bindAdminTasksView() {
         ...s,
         done: nextDone,
         done_by: nextDone ? (currentUser?.id || '') : '',
-        done_at: nextDone ? new Date().toISOString() : null
+        done_at: nextDone ? new Date().toISOString() : null,
+        verified_by: nextDone ? s.verified_by : '',
+        verified_at: nextDone ? s.verified_at : null,
+        advisor_comment: nextDone ? s.advisor_comment : ''
       };
     });
     btn.disabled = true;
@@ -1281,6 +1772,67 @@ function bindAdminTasksView() {
     } catch (err) {
       btn.disabled = false;
       showToast(`サブタスク更新エラー：${err?.message || err}`, 'error');
+    }
+  }));
+
+  // 提出フォームモーダル起動（親タスク・サブタスク共通）
+  document.querySelectorAll('.atask-submit-btn').forEach(btn => btn.addEventListener('click', () => {
+    const taskId = btn.dataset.ataskSubmit;
+    const subId = btn.dataset.submitSub || '';
+    const raw = (db.adminTasks || []).find(x => x.id === taskId);
+    const t = normalizeAdminTask(raw);
+    if (!t) return;
+    const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+    openAdminTaskSubmitModal(t, sub);
+  }));
+
+  // 顧問ワンタップ確認・承認
+  document.querySelectorAll('.atask-verify-btn').forEach(btn => btn.addEventListener('click', async () => {
+    const taskId = btn.dataset.verifyTask;
+    const subId = btn.dataset.verifySub || '';
+    const raw = (db.adminTasks || []).find(x => x.id === taskId);
+    const t = normalizeAdminTask(raw);
+    if (!t) return;
+    const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+    btn.disabled = true;
+    try {
+      await verifyAdminTaskTarget(t, sub, null);
+      renderView();
+      showToast(`👀「${sub ? sub.title : t.title}」を確認・承認しました`, 'success');
+    } catch (err) {
+      btn.disabled = false;
+      showToast(`確認エラー：${err?.message || err}`, 'error');
+    }
+  }));
+
+  // 顧問コメント付き確認・編集
+  document.querySelectorAll('.atask-verify-comment-btn').forEach(btn => btn.addEventListener('click', () => {
+    const taskId = btn.dataset.verifyTask;
+    const subId = btn.dataset.verifySub || '';
+    const raw = (db.adminTasks || []).find(x => x.id === taskId);
+    const t = normalizeAdminTask(raw);
+    if (!t) return;
+    const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+    openAdminTaskVerifyModal(t, sub);
+  }));
+
+  // 顧問確認の取消
+  document.querySelectorAll('.atask-unverify-btn').forEach(btn => btn.addEventListener('click', async () => {
+    const taskId = btn.dataset.verifyTask;
+    const subId = btn.dataset.verifySub || '';
+    const raw = (db.adminTasks || []).find(x => x.id === taskId);
+    const t = normalizeAdminTask(raw);
+    if (!t) return;
+    const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+    if (!confirm('顧問の確認・承認を取り消しますか？')) return;
+    btn.disabled = true;
+    try {
+      await unverifyAdminTaskTarget(t, sub);
+      renderView();
+      showToast('↩️ 確認・承認を取り消しました', 'success');
+    } catch (err) {
+      btn.disabled = false;
+      showToast(`取消エラー：${err?.message || err}`, 'error');
     }
   }));
 

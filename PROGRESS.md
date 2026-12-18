@@ -161,3 +161,6 @@
 - 反映済(2026-12-18 v20.22 / `833620b`): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `migration_muse_v1.sql`・`migration_security_rls_cleanup.sql` 適用、`muse-api` v1 デプロイ（`verify_jwt: false`）、GitHub Pages 反映完了。公開URLで顧問画面・トークン発行/失効・無認証 `401` を確認済。
 - 完了(2026-12-18 v20.23): 事務タスク＆サブタスク完了時の顧問向け通知トリガー（`docs/migration_admin_task_subtask_notify.sql`）と通知タップ時のタスクカードスクロール（`js/notify.js`, `index.html`）を実装。
 - 次: 本番Supabase SQL Editor（`hcqthvfcmbhyrhqacqwx`）で `docs/migration_admin_task_subtask_notify.sql` を実行して動作確認、Muse E2E疎通（トークン設定〜`classify_posts`候補承認）、および残り実機確認（Leaked Password Protection・合言葉3種変更等）。
+
+- 完了(2026-12-18 v20.24): 事務タスク・サブタスクに提出フォーム（報告コメント＋URL・必須設定＆案内）と顧問確認/承認ボタン（既読代わり・確認待ちバナー・通知トリガー・権限ガード）を追加（`docs/migration_admin_task_submit_verify_v20_24.sql`, `js/admin_tasks.js`, `index.html`）。
+- 次: Supabase SQL Editor（`hcqthvfcmbhyrhqacqwx`）で `docs/migration_admin_task_submit_verify_v20_24.sql` を実行し、`git push` 後に実機確認。

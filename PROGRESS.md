@@ -173,4 +173,8 @@
 - 反映済(2026-12-18 v20.25): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `migration_admin_task_submit_verify_v20_24.sql`・`migration_admin_task_stakeholder_notify_v20_25.sql` 適用済、`origin/main` へ push 完了。
 - 次: 事務タスク（提出フォーム・顧問確認・関係者通知）の実機確認、Muse E2E疎通（トークン設定〜`classify_posts`候補承認）、運用仕上げ（Leaked Password Protection・合言葉3種変更）。
 - 完了(2026-12-19 v20.26): イベント別事務タスクテンプレート一括生成を実装（全13種［本番逆算11・外部指導者レッスン・日常運営］、役職自動割当、重要工程の提出必須プリセット、本番カード／登録直後からのワンタップ導線：`js/admin_task_templates.js`, `js/admin_tasks.js`, `js/events.js`, `index.html`）。全JS構文＆ロジック検証済（DB変更なし）。
-- 次: `git push` してGitHub Pages反映後、実機でテンプレ生成・本番連動・提出/確認フローを動作確認。
+- 確認済(2026-12-19 v20.26): 公開URLで全13種テンプレ生成・本番カード連動・提出フォーム（コメント＋URL）・顧問確認/承認・削除原状復帰をコンソール/HTTPエラー0件で検証完了。
+- 確認済(2026-12-19): Muse E2E疎通検証を完了（テストトークン発行→`classify_posts`依頼→`muse-api`全エンドポイント［`403`禁止操作/`GET /requests`/`claim` `200`/`409`/`GET /posts` PII除外/`GET /context`/`suggestions` 冪等性/`complete`］→候補承認・未分類件数減→テストデータ削除・トークン失効後`401`確認、既存`Muse`トークン・未分類32件を維持）。
+- 次: 運用仕上げ（Supabase DashboardでのLeaked Password Protection有効化・公開URL顧問画面での合言葉3種の本番変更）。
+- 完了(2026-12-20): 運用仕上げ完了（Leaked Password ProtectionはSupabase Freeプラン対象外のためスキップ、合言葉3種は現行設定を本番用として確定）。
+- 次: 実機運用で発生した不具合・UI改善や新規機能要望への対応。

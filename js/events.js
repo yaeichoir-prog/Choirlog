@@ -291,6 +291,33 @@ function renderEventsView() {
         </div>
         ${renderEventScheduleSectionHTML(ev, isPast)}
         ${(() => {
+          const canAdmin = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
+          const linkedTasks = (db.adminTasks || []).filter(t => t && String(t.event_id || '') === String(ev.id));
+          if (!canAdmin && !linkedTasks.length) return '';
+          const openTasks = linkedTasks.filter(t => t.status === 'open').length;
+          return `
+            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-[10px] font-extrabold text-slate-500">
+                📋 準備・事務タスク${linkedTasks.length ? `（進行中 ${openTasks} / 全${linkedTasks.length}件）` : '（未作成）'}
+              </p>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${linkedTasks.length ? `
+                  <button type="button" data-ev-open-atasks="${esc(ev.id)}"
+                    class="ev-open-atasks-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
+                    📋 タスクを見る ›
+                  </button>
+                ` : ''}
+                ${canAdmin && !isPast ? `
+                  <button type="button" data-ev-tpl-id="${esc(ev.id)}" data-ev-tpl-name="${esc(ev.name || '')}" data-ev-tpl-date="${esc(String(ev.date || '').slice(0, 10))}"
+                    class="ev-create-tpl-task-btn px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">
+                    🧩 ${linkedTasks.length ? 'テンプレ追加' : '準備タスクをテンプレ作成'}
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          `;
+        })()}
+        ${(() => {
           const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
           const evDate = String(ev.date || '').slice(0, 10);
           return `
@@ -467,6 +494,23 @@ function bindEventsEvents() {
   document.querySelectorAll('.ev-open-diary-btn').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.evOpenDiary;
     if (d && typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
+  }));
+
+  document.querySelectorAll('.ev-open-atasks-btn').forEach(b => b.addEventListener('click', () => {
+    ui.tab = 'adminTasks';
+    ui.adminTaskTab = 'all';
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('.ev-create-tpl-task-btn').forEach(b => b.addEventListener('click', () => {
+    if (typeof openAdminTaskTemplateModal !== 'function') return;
+    openAdminTaskTemplateModal({
+      eventId: b.dataset.evTplId || '',
+      eventName: b.dataset.evTplName || '',
+      baseDate: b.dataset.evTplDate || '',
+      redirectToAdminTasks: true
+    });
   }));
 
   document.getElementById('toggle-past-ev-btn')?.addEventListener('click', () => {
@@ -1374,6 +1418,16 @@ function bindManageEventsEvents() {
       ui.selectedEventId = targetId;
       renderView();
       showToast(isEdit ? `✅ 本番「${name}」の構成を更新しました` : `🎤 本番「${name}」を登録しました`, 'success');
+      if (!isEdit && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function') {
+        if (confirm(`本番「${name}」を登録しました。\n続けてイベント別テンプレートから準備タスクを一括作成しますか？`)) {
+          openAdminTaskTemplateModal({
+            eventId: targetId,
+            eventName: name,
+            baseDate: String(nextItem.date || '').slice(0, 10),
+            redirectToAdminTasks: true
+          });
+        }
+      }
     } catch (err) {
       showToast(`保存エラー: ${err?.message || err}`, 'error');
     } finally {

@@ -2,6 +2,11 @@
 
 最終更新: 2026-12-11（v19.8 / コミット `8fa7bbc` `origin/main` 反映済）
 
+## 会話切り替え・引き継ぎ運用ルール
+- 1タスク完了時・同じエラー修正に2回連続失敗時・ユーザーから「引き継ぎ」指示があった時は、変更点と次のタスク（失敗時は原因候補と試したこと）を本ファイルへ3行以内で追記する。
+- 追記後、切り替え提案だけで終わらず `conversations` スキルの `ConversationService/CreateConversation` を使って同プロジェクト（`$ANTIGRAVITY_PROJECT_ID`）の新規会話を自動作成し、「`PROGRESS.md` を読んで次のタスクから再開して」旨の初回プロンプトを投入する。
+- 最後に作成した会話への移動リンク `[次の会話を開く](conversation://<id>)` を提示する。
+
 ## 1. プロジェクト・接続情報
 - **ローカルパス**: `C:\Users\souht\.gemini\antigravity\scratch\choirlog_v1`（ワークスペース未設定の場合はここを開く）
 - **GitHub**: `https://github.com/yaeichoir-prog/Choirlog`（公開URL: `https://yaeichoir-prog.github.io/Choirlog/`）
@@ -167,3 +172,5 @@
 - 完了(2026-12-18 v20.25): 事務タスク・サブタスク完了／顧問確認時の通知対象をタスク関係者全員（親担当・サブタスク担当・作成者・顧問、本人除外）へ拡張し、宛先別の重複抑止に対応（`docs/migration_admin_task_stakeholder_notify_v20_25.sql`）。
 - 反映済(2026-12-18 v20.25): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `migration_admin_task_submit_verify_v20_24.sql`・`migration_admin_task_stakeholder_notify_v20_25.sql` 適用済、`origin/main` へ push 完了。
 - 次: 事務タスク（提出フォーム・顧問確認・関係者通知）の実機確認、Muse E2E疎通（トークン設定〜`classify_posts`候補承認）、運用仕上げ（Leaked Password Protection・合言葉3種変更）。
+- 完了(2026-12-19 v20.26): イベント別事務タスクテンプレート一括生成を実装（全13種［本番逆算11・外部指導者レッスン・日常運営］、役職自動割当、重要工程の提出必須プリセット、本番カード／登録直後からのワンタップ導線：`js/admin_task_templates.js`, `js/admin_tasks.js`, `js/events.js`, `index.html`）。全JS構文＆ロジック検証済（DB変更なし）。
+- 次: `git push` してGitHub Pages反映後、実機でテンプレ生成・本番連動・提出/確認フローを動作確認。

@@ -183,4 +183,8 @@
 - 完了(2026-12-21 v20.30): 大会記録・つぶやき連携 Phase 2（講評スキャン/PDFのAI文字起こし＆要約下書き、つぶやき関連本番AI候補提示、過年度講評・スコア横断比較＆AI傾向分析：自動確定・自動公開なし・DB変更なし）を実装・全JS構文検証済（`supabase/functions/gemini-assist/index.ts`, `js/core.js`, `js/event_records.js`, `js/record_diary.js`, `index.html`）。
 - 反映・確認済(2026-12-21 v20.30): `gemini-assist` デプロイ＆Pages反映後、公開URLで v20.29（`event_type` DB適用＆3形式切替）＋ v20.30（講評OCR UI・関連本番AI提案）を実機確認。
 - 修正(2026-12-21): `gemini-assist` の546対策（`AbortController` 12s/28s制限）とフォールバック先を `gemini-flash-lite-latest` へ変更・再デプロイし、接続テスト・関連本番AI提案の `200` 応答を確認済。
-- 次: 同一 `series_key` 2件以上での「📊 過年度比較・AI分析」＆講評OCR実ファイル疎通、および旧テーブル参照（`event_results`/`event_judge_scores` 404）の整理検討。
+- 完了(2026-12-21 v20.31): 顧問BOXの顧問向け通知トリガー＋タップ時該当カード遷移、欠席連絡の複数日まとめて選択＆一括登録＋通知1通まとめ、大会記録の重複「大会演奏曲」セクション削除（`docs/migration_advisor_box_notify.sql`, `js/absence_advisor.js`, `js/notify.js`, `js/event_records.js`, `index.html`）。JS構文チェック済（要SQL実行＆git push）。
+- 次（承認済バックログ・順次実装）:
+  1. Phase A: つぶやき投稿時の曲必須・先頭曲自動割当を廃止（`song_id=''`許可、後から編集可）
+  2. Phase B: 会場DB（`venues` テーブル：本番/練習/両方、設備・アクセス・予約情報）＋つぶやき・本番・練習計画連携
+  3. Phase C: AI仕分けの顧問確認（承認制）統一＋承認待ち発生時の顧問向け🔔/Web Push通知

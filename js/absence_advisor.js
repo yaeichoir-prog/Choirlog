@@ -131,6 +131,13 @@ function renderAbsenceView() {
   const absDraft = (ui.absDraft && ui.absDraft.baseToday === today) ? ui.absDraft : null;
   const curAbsName = absDraft ? absDraft.name : defaultMemberName;
   const curAbsDate = absDraft ? absDraft.date : defaultAbsDate;
+  const curAbsDates = Array.from(new Set(
+    (absDraft && Array.isArray(absDraft.dates) ? absDraft.dates : [curAbsDate])
+      .map(d => String(d || '').slice(0, 10))
+      .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+  )).sort();
+  const curAbsRangeEnd = absDraft?.rangeEnd || '';
+  const curAbsSkipOff = absDraft ? absDraft.skipOff !== false : true;
   const curAbsType = absDraft ? absDraft.type : '欠席';
   const curAbsNote = absDraft ? absDraft.note : '';
   const absTypes = ['欠席', '遅刻', '早退', '途中抜け', '見学'];
@@ -151,14 +158,19 @@ function renderAbsenceView() {
       if (!isOff) addQuickDate(cand, '');
     }
   }
-  const isCurDateRegOff = typeof isRegularOffDay === 'function' && isRegularOffDay(curAbsDate);
+  const singleSelectedOff = curAbsDates.length === 1 && typeof isRegularOffDay === 'function' && isRegularOffDay(curAbsDates[0]);
+  const selectedBadgeText = curAbsDates.length === 0
+    ? '📅 日付未選択'
+    : (curAbsDates.length === 1
+        ? `📅 ${formatShortDateWithDay(curAbsDates[0])}${singleSelectedOff ? '（定休予定）' : ''}`
+        : `📅 ${curAbsDates.length}日選択中`);
 
   return `
     <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start animate-fade">
       <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-rose-200 p-4 md:p-5 space-y-3 shadow-sm">
         <div>
           <h2 class="text-sm font-extrabold text-slate-900">🗓️ 欠席・遅刻・早退を連絡する</h2>
-          <p class="text-[10px] text-slate-500 mt-0.5">登録した予定は部員全員で確認でき、当日の練習計画・予定作成にも自動反映されます</p>
+          <p class="text-[10px] text-slate-500 mt-0.5">複数日をまとめて選択・登録できます。当日の練習計画にも自動反映されます</p>
         </div>
         <form id="absence-form" class="space-y-2.5">
           <div>
@@ -168,24 +180,53 @@ function renderAbsenceView() {
           </div>
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <label for="abs-date" class="text-[10px] font-extrabold text-slate-600">日にち</label>
-              <span id="abs-date-badge" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isCurDateRegOff ? 'bg-amber-100 text-amber-900 border border-amber-200' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'}">
-                📅 ${esc(formatShortDateWithDay(curAbsDate))}${isCurDateRegOff ? '（定休予定）' : ''}
+              <label for="abs-date" class="text-[10px] font-extrabold text-slate-600">日にち（複数日まとめて選択可）</label>
+              <span id="abs-date-badge" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${singleSelectedOff ? 'bg-amber-100 text-amber-900 border border-amber-200' : (curAbsDates.length > 1 ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-indigo-50 text-indigo-800 border border-indigo-200')}">
+                ${esc(selectedBadgeText)}
               </span>
             </div>
-            <input id="abs-date" type="date" required value="${esc(curAbsDate)}"
-              class="w-full min-w-0 max-w-full box-border px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm sm:text-xs font-bold text-slate-900">
+            <div class="flex gap-1.5 items-center">
+              <input id="abs-date" type="date" value="${esc(curAbsDate)}"
+                class="flex-1 min-w-0 max-w-full box-border px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm sm:text-xs font-bold text-slate-900">
+              <button type="button" id="abs-add-date-btn" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0 whitespace-nowrap">＋ 日を追加</button>
+            </div>
             <div class="flex flex-wrap gap-1.5 pt-0.5">
               ${quickDates.map(q => {
-                const active = q.iso === curAbsDate;
+                const active = curAbsDates.includes(q.iso);
                 return `
                   <button type="button" data-abs-qdate="${esc(q.iso)}"
                     class="abs-qdate-btn px-2.5 py-1 rounded-xl border text-[10px] font-extrabold transition ${active ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-slate-50 hover:bg-rose-50 text-slate-700 border-slate-200'}">
-                    ${q.label ? `${esc(q.label)} ` : ''}${esc(q.short)}
+                    ${active ? '✓ ' : ''}${q.label ? `${esc(q.label)} ` : ''}${esc(q.short)}
                   </button>
                 `;
               }).join('')}
             </div>
+            <div id="abs-selected-dates" class="flex flex-wrap gap-1.5 p-2 rounded-2xl bg-slate-50 border border-slate-200/80 min-h-[38px] items-center">
+              ${curAbsDates.length ? curAbsDates.map(d => {
+                const isOff = typeof isRegularOffDay === 'function' && isRegularOffDay(d);
+                return `
+                  <span class="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg border text-[10px] font-extrabold ${isOff ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-rose-200 text-slate-800'}">
+                    <span>${esc(formatShortDateWithDay(d))}${isOff ? '(定休)' : ''}</span>
+                    <button type="button" data-abs-rm="${esc(d)}" aria-label="${esc(d)}を削除" class="abs-rm-date-btn w-4 h-4 rounded-full hover:bg-rose-100 text-slate-400 hover:text-rose-700 flex items-center justify-center leading-none">×</button>
+                  </span>
+                `;
+              }).join('') : '<span class="text-[10px] text-slate-400 px-1">上のカレンダーやボタンから日付を選んでください</span>'}
+            </div>
+            <details class="rounded-xl bg-slate-50/80 border border-slate-200/80 px-2.5 py-1.5">
+              <summary class="text-[10px] font-extrabold text-slate-600 cursor-pointer select-none">📅 連続期間でまとめて追加（例：〇日〜〇日）</summary>
+              <div class="mt-2 space-y-2">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[10px] font-bold text-slate-500">終了日：</span>
+                  <input id="abs-range-end" type="date" value="${esc(curAbsRangeEnd)}"
+                    class="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900">
+                  <button type="button" id="abs-add-range-btn" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold shrink-0">期間を追加</button>
+                </div>
+                <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-600 cursor-pointer">
+                  <input id="abs-skip-off" type="checkbox" ${curAbsSkipOff ? 'checked' : ''} class="rounded border-slate-300 text-rose-600">
+                  <span>定休日（木・日）を自動で除く</span>
+                </label>
+              </div>
+            </details>
           </div>
           ${defaultAbsDate !== today ? `
             <p class="text-[10px] font-bold text-amber-800 bg-amber-50/80 border border-amber-200 px-2.5 py-1.5 rounded-xl leading-relaxed">
@@ -206,7 +247,7 @@ function renderAbsenceView() {
             </div>
           </div>
           <button type="submit" id="abs-submit-btn" class="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-md transition">
-            📨 欠席・遅刻予定を登録する
+            ${curAbsDates.length > 1 ? `📨 ${curAbsDates.length}日分をまとめて登録する` : '📨 欠席・遅刻予定を登録する'}
           </button>
         </form>
       </section>
@@ -246,50 +287,129 @@ function renderAbsenceView() {
 }
 
 function bindAbsenceEvents() {
-  const syncAbsDraftFromDOM = () => {
+  const today = getTodayISO();
+  const defaultAbsDate = typeof getNextPracticeDateISO === 'function' ? getNextPracticeDateISO(today) : today;
+  const getDraftDates = () => {
+    const raw = (ui.absDraft && ui.absDraft.baseToday === today && Array.isArray(ui.absDraft.dates))
+      ? ui.absDraft.dates
+      : [document.getElementById('abs-date')?.value || defaultAbsDate];
+    return Array.from(new Set(
+      raw.map(d => String(d || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    )).sort();
+  };
+
+  const syncAbsDraftFromDOM = (overrideDates, multiTouchedOverride) => {
     const nameEl = document.getElementById('abs-name');
     const dateEl = document.getElementById('abs-date');
+    const rangeEndEl = document.getElementById('abs-range-end');
+    const skipOffEl = document.getElementById('abs-skip-off');
     const typeEl = document.getElementById('abs-type');
     const noteEl = document.getElementById('abs-note');
     if (!nameEl && !dateEl && !typeEl && !noteEl) return;
+    const prevTouched = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiTouched);
+    const dates = Array.isArray(overrideDates)
+      ? Array.from(new Set(overrideDates.map(d => String(d || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort()
+      : getDraftDates();
     ui.absDraft = {
-      baseToday: getTodayISO(),
+      baseToday: today,
       name: nameEl ? nameEl.value : '',
-      date: dateEl ? dateEl.value : getTodayISO(),
+      date: dateEl ? dateEl.value : defaultAbsDate,
+      dates,
+      rangeEnd: rangeEndEl ? rangeEndEl.value : (ui.absDraft?.rangeEnd || ''),
+      skipOff: skipOffEl ? skipOffEl.checked : (ui.absDraft ? ui.absDraft.skipOff !== false : true),
+      multiTouched: typeof multiTouchedOverride === 'boolean' ? multiTouchedOverride : (prevTouched || dates.length > 1),
       type: typeEl ? typeEl.value : '欠席',
       note: noteEl ? noteEl.value : ''
     };
   };
 
-  const updateDateVisuals = dateVal => {
-    const clean = String(dateVal || '').slice(0, 10);
-    const badge = document.getElementById('abs-date-badge');
-    const isOff = typeof isRegularOffDay === 'function' && isRegularOffDay(clean);
-    if (badge) {
-      badge.textContent = `📅 ${formatShortDateWithDay(clean)}${isOff ? '（定休予定）' : ''}`;
-      badge.className = `px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isOff ? 'bg-amber-100 text-amber-900 border border-amber-200' : 'bg-indigo-50 text-indigo-800 border border-indigo-200'}`;
-    }
-    document.querySelectorAll('.abs-qdate-btn').forEach(btn => {
-      const active = btn.dataset.absQdate === clean;
-      btn.className = `abs-qdate-btn px-2.5 py-1 rounded-xl border text-[10px] font-extrabold transition ${active ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-slate-50 hover:bg-rose-50 text-slate-700 border-slate-200'}`;
-    });
-  };
-
-  document.getElementById('abs-name')?.addEventListener('input', syncAbsDraftFromDOM);
+  document.getElementById('abs-name')?.addEventListener('input', () => syncAbsDraftFromDOM());
   document.getElementById('abs-date')?.addEventListener('change', e => {
-    syncAbsDraftFromDOM();
-    updateDateVisuals(e.target.value);
+    const clean = String(e.target.value || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) { syncAbsDraftFromDOM(); return; }
+    const curDates = getDraftDates();
+    const isMulti = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiTouched);
+    if (!isMulti && curDates.length <= 1) {
+      syncAbsDraftFromDOM([clean], false);
+    } else {
+      syncAbsDraftFromDOM([...curDates, clean], true);
+    }
+    renderView();
+  });
+  document.getElementById('abs-add-date-btn')?.addEventListener('click', () => {
+    const clean = String(document.getElementById('abs-date')?.value || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+      showToast('追加する日付を選択してください', 'warn');
+      return;
+    }
+    const curDates = getDraftDates();
+    if (curDates.includes(clean)) {
+      showToast(`${formatShortDateWithDay(clean)} はすでに選択中です`, 'info');
+      return;
+    }
+    syncAbsDraftFromDOM([...curDates, clean], true);
+    renderView();
   });
   document.querySelectorAll('.abs-qdate-btn').forEach(btn => btn.addEventListener('click', () => {
-    const dateEl = document.getElementById('abs-date');
-    if (dateEl && btn.dataset.absQdate) {
-      dateEl.value = btn.dataset.absQdate;
-      syncAbsDraftFromDOM();
-      updateDateVisuals(btn.dataset.absQdate);
+    const target = String(btn.dataset.absQdate || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return;
+    const curDates = getDraftDates();
+    let nextDates;
+    if (curDates.includes(target)) {
+      nextDates = curDates.filter(d => d !== target);
+    } else {
+      nextDates = [...curDates, target];
     }
+    const dateEl = document.getElementById('abs-date');
+    if (dateEl) dateEl.value = target;
+    syncAbsDraftFromDOM(nextDates, true);
+    renderView();
   }));
-  document.getElementById('abs-type')?.addEventListener('change', syncAbsDraftFromDOM);
-  document.getElementById('abs-note')?.addEventListener('input', syncAbsDraftFromDOM);
+  document.querySelectorAll('.abs-rm-date-btn').forEach(btn => btn.addEventListener('click', () => {
+    const rm = String(btn.dataset.absRm || '').slice(0, 10);
+    const nextDates = getDraftDates().filter(d => d !== rm);
+    syncAbsDraftFromDOM(nextDates, true);
+    renderView();
+  }));
+  document.getElementById('abs-range-end')?.addEventListener('change', () => syncAbsDraftFromDOM());
+  document.getElementById('abs-skip-off')?.addEventListener('change', () => syncAbsDraftFromDOM());
+  document.getElementById('abs-add-range-btn')?.addEventListener('click', () => {
+    const startStr = String(document.getElementById('abs-date')?.value || '').slice(0, 10);
+    const endStr = String(document.getElementById('abs-range-end')?.value || '').slice(0, 10);
+    const skipOff = document.getElementById('abs-skip-off')?.checked !== false;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr) || !/^\d{4}-\d{2}-\d{2}$/.test(endStr)) {
+      showToast('開始日（上の日にち）と終了日を入力してください', 'warn');
+      return;
+    }
+    const startD = new Date(`${startStr}T00:00:00`);
+    const endD = new Date(`${endStr}T00:00:00`);
+    if (Number.isNaN(startD.getTime()) || Number.isNaN(endD.getTime()) || endD < startD) {
+      showToast('終了日は開始日以降を指定してください', 'warn');
+      return;
+    }
+    const spanDays = Math.round((endD - startD) / 86400000) + 1;
+    if (spanDays > 31) {
+      showToast('一度に追加できる期間は最大31日間です', 'warn');
+      return;
+    }
+    const added = [];
+    for (let i = 0; i < spanDays; i++) {
+      const d = new Date(startD.getTime() + i * 86400000);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (skipOff && typeof isRegularOffDay === 'function' && isRegularOffDay(iso)) continue;
+      added.push(iso);
+    }
+    if (!added.length) {
+      showToast('指定期間に該当する練習日がありませんでした', 'warn');
+      return;
+    }
+    const curDates = getDraftDates();
+    syncAbsDraftFromDOM([...curDates, ...added], true);
+    renderView();
+    showToast(`📅 ${added.length}日分を選択に追加しました`, 'info');
+  });
+  document.getElementById('abs-type')?.addEventListener('change', () => syncAbsDraftFromDOM());
+  document.getElementById('abs-note')?.addEventListener('input', () => syncAbsDraftFromDOM());
 
   document.querySelectorAll('.abs-f-btn').forEach(b => b.addEventListener('click', () => {
     syncAbsDraftFromDOM();
@@ -302,37 +422,46 @@ function bindAbsenceEvents() {
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const btn = document.getElementById('abs-submit-btn');
     const member_name = document.getElementById('abs-name')?.value.trim() || '';
-    const target_date = document.getElementById('abs-date')?.value || '';
+    const dates = getDraftDates();
+    const fallbackDate = String(document.getElementById('abs-date')?.value || '').slice(0, 10);
+    const targetDates = dates.length ? dates : (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDate) ? [fallbackDate] : []);
     const absence_type = document.getElementById('abs-type')?.value || '欠席';
     const note = document.getElementById('abs-note')?.value.trim() || '';
-    if (!member_name || !target_date) {
-      showToast('名前と日にちを入力してください', 'warn');
+    if (!member_name || !targetDates.length) {
+      showToast('名前と1日以上の日にちを選択してください', 'warn');
       return;
     }
 
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
     try {
-      const row = {
+      const member_id = (!isAdvisor() && currentUser?.id) ? currentUser.id : null;
+      const rows = targetDates.map(target_date => ({
         id: genId('abs'),
         target_date,
-        member_id: (!isAdvisor() && currentUser?.id) ? currentUser.id : null,
+        member_id,
         member_name,
         absence_type,
         note
-      };
-      const { error } = await sb.from('absences').insert(row);
+      }));
+      const { error } = await sb.from('absences').insert(rows);
       if (error) {
         showToast(error.message, 'error');
         return;
       }
-      db.absences.unshift(row);
+      db.absences.unshift(...rows);
       ui.absDraft = null;
       renderView();
-      showToast(`🗓️ ${formatShortDateWithDay(target_date)} の${absence_type}予定を登録しました`, 'success');
+      const msg = targetDates.length === 1
+        ? `🗓️ ${formatShortDateWithDay(targetDates[0])} の${absence_type}予定を登録しました`
+        : `🗓️ ${targetDates.length}日分（${formatShortDateWithDay(targetDates[0])} ほか）の${absence_type}予定をまとめて登録しました`;
+      showToast(msg, 'success');
     } catch (err) {
       showToast(`通信エラー：${err?.message || err}`, 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '📨 欠席・遅刻予定を登録する'; }
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = targetDates.length > 1 ? `📨 ${targetDates.length}日分をまとめて登録する` : '📨 欠席・遅刻予定を登録する';
+      }
     }
   });
 
@@ -412,7 +541,7 @@ function renderAdvisorBoxView() {
         </div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
           ${shown.length ? shown.map(m => `
-            <article class="p-4 rounded-3xl bg-white border ${m.reply ? 'border-slate-200' : 'border-amber-300 shadow-sm'} space-y-2.5">
+            <article data-adv-card="${esc(m.id)}" class="p-4 rounded-3xl bg-white border ${m.reply ? 'border-slate-200' : 'border-amber-300 shadow-sm'} space-y-2.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="text-xs font-extrabold text-slate-900">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name)}</span>

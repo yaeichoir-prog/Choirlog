@@ -63,6 +63,9 @@ function navigateFromNotification(n) {
   } else if (page === 'tasks') {
     if (tid && typeof TK === 'object' && TK) TK.songId = tid;
     ui.tab = 'tasks';
+  } else if (page === 'advisorBox') {
+    if (ui.advisorFilter === 'replied') ui.advisorFilter = 'all';
+    ui.tab = 'advisorBox';
   } else {
     ui.tab = page;
   }
@@ -76,6 +79,10 @@ function navigateFromNotification(n) {
     }
     if (page === 'adminTasks' && tid) {
       const card = document.querySelector(`[data-atask-card="${CSS.escape(tid)}"]`);
+      if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+    }
+    if (page === 'advisorBox' && tid) {
+      const card = document.querySelector(`[data-adv-card="${CSS.escape(tid)}"]`);
       if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });

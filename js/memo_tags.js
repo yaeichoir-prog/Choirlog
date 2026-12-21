@@ -162,6 +162,10 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
 async function openMemoEditModal(id) {
   const m = (db.memos || []).find(x => x.id === id);
   if (!m || !sb || !canDeleteMemo(m)) return;
+  if ((m.kind === 'event' || m.event_id) && typeof openEventRecordEditModal === 'function') {
+    openEventRecordEditModal(id);
+    return;
+  }
   const isEx = m.kind === 'exercise' || m.scope === 'exercise';
   const cur = parseMeasureInfo(m.section).num;
   const res = await openMemoEditorModal({

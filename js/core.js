@@ -93,8 +93,18 @@ const db = {
   catalogFromDb: false,
   fetchedDiaryDates: {},
   fetchedSongMemoIds: {},
+  fetchedEventMemoIds: {},
   allMemosLoaded: false,
   memos: [],
+  eventResults: [],
+  eventJudgeScores: [],
+  competitionRecords: [],
+  competitionSongs: [],
+  competitionJudges: [],
+  competitionNotes: [],
+  competitionAttachments: [],
+  postEventLinks: [],
+  postAttachments: [],
   advisorMessages: [],
   internalMemos: {},
   absences: [],
@@ -136,10 +146,18 @@ const ui = {
   recBackupChecked: false,
   playingMemoId: '',
   voicesPerspective: 'all',
+  voicesEventId: '',
+  voicesEventFilter: '',
+  voicesSongFilter: '',
+  recEventTag: '',
+  recEventScope: 'all',
+  recLinkedEventId: '',
+  recPendingFiles: [],
   diarySubTab: 'diary',
   diaryDate: '',
   searchQuery: '',
   searchSongId: '',
+  searchEventId: '',
   searchPart: '',
   searchOnlyMedia: false,
   searchShowCleared: true,
@@ -228,8 +246,18 @@ function resetSessionState() {
   db.catalogFromDb = false;
   db.fetchedDiaryDates = {};
   db.fetchedSongMemoIds = {};
+  db.fetchedEventMemoIds = {};
   db.allMemosLoaded = false;
   db.memos = [];
+  db.eventResults = [];
+  db.eventJudgeScores = [];
+  db.competitionRecords = [];
+  db.competitionSongs = [];
+  db.competitionJudges = [];
+  db.competitionNotes = [];
+  db.competitionAttachments = [];
+  db.postEventLinks = [];
+  db.postAttachments = [];
   db.advisorMessages = [];
   db.internalMemos = {};
   db.absences = [];
@@ -267,10 +295,18 @@ function resetSessionState() {
   ui.recBackupChecked = false;
   ui.playingMemoId = '';
   ui.voicesPerspective = 'all';
+  ui.voicesEventId = '';
+  ui.voicesEventFilter = '';
+  ui.voicesSongFilter = '';
+  ui.recEventTag = '';
+  ui.recEventScope = 'all';
+  ui.recLinkedEventId = '';
+  ui.recPendingFiles = [];
   ui.diarySubTab = 'diary';
   ui.diaryDate = '';
   ui.searchQuery = '';
   ui.searchSongId = '';
+  ui.searchEventId = '';
   ui.searchPart = '';
   ui.searchOnlyMedia = false;
   ui.searchShowCleared = true;
@@ -391,7 +427,8 @@ function mapEventRowToApp(r) {
     reflection: String(r.reflection || ''),
     manualSongs: Array.isArray(r.manual_songs) ? r.manual_songs : [],
     scheduleFiles: Array.isArray(r.schedule_files) ? r.schedule_files : [],
-    scheduleUrl: String(r.schedule_url || '')
+    scheduleUrl: String(r.schedule_url || ''),
+    seriesKey: String(r.series_key || '')
   };
 }
 
@@ -412,8 +449,127 @@ function mapEventAppToRow(ev, nowIso) {
     manual_songs: Array.isArray(ev.manualSongs) ? ev.manualSongs : [],
     schedule_files: Array.isArray(ev.scheduleFiles) ? ev.scheduleFiles : [],
     schedule_url: String(ev.scheduleUrl || ''),
+    series_key: String(ev.seriesKey || '').trim() || null,
     updated_at: nowIso
   };
+}
+
+// ----------------------------------------------------------------------------
+// 3.6 大会記録・つぶやき添付ファイル（非公開Storage・署名付きURL）＆本番リンクヘルパー
+// ----------------------------------------------------------------------------
+const COMP_ATTACHMENT_BUCKET = 'competition-attachments';
+const COMP_ATTACHMENT_MAX_FILES = 5;
+const COMP_ATTACHMENT_MAX_BYTES = 15 * 1024 * 1024;
+const COMP_ATTACHMENT_ALLOWED_MIMES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+
+function validatePrivateAttachmentFile(file) {
+  if (!file) return 'ファイルが選択されていません';
+  if (file.size > COMP_ATTACHMENT_MAX_BYTES) {
+    return `「${file.name || 'ファイル'}」は15MBを超えています（上限15MB）`;
+  }
+  const mime = String(file.type || '').toLowerCase();
+  const name = String(file.name || '').toLowerCase();
+  const okMime = COMP_ATTACHMENT_ALLOWED_MIMES.includes(mime);
+  const okExt = /\.(pdf|jpe?g|png|webp)$/.test(name);
+  if (!okMime && !okExt) {
+    return `「${file.name || 'ファイル'}」は対応形式（PDF / JPEG / PNG / WebP）ではありません`;
+  }
+  return '';
+}
+
+function resolveAttachmentMime(file) {
+  const mime = String(file?.type || '').toLowerCase();
+  if (COMP_ATTACHMENT_ALLOWED_MIMES.includes(mime)) return mime;
+  const name = String(file?.name || '').toLowerCase();
+  if (name.endsWith('.pdf')) return 'application/pdf';
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
+function resolveAttachmentExt(file, mime) {
+  const m = String(file?.name || '').match(/\.([a-zA-Z0-9]{1,8})$/);
+  if (m) {
+    const ext = m[1].toLowerCase();
+    if (['pdf', 'jpg', 'jpeg', 'png', 'webp'].includes(ext)) return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+async function uploadPrivateAttachmentToStorage(storagePath, file) {
+  if (!sb) throw new Error('データベース未接続です');
+  const errMsg = validatePrivateAttachmentFile(file);
+  if (errMsg) throw new Error(errMsg);
+  const mime = resolveAttachmentMime(file);
+  const { error } = await sb.storage.from(COMP_ATTACHMENT_BUCKET).upload(storagePath, file, {
+    contentType: mime,
+    upsert: false
+  });
+  if (error) throw new Error(`ファイル送信失敗: ${error.message}`);
+  return {
+    storage_bucket: COMP_ATTACHMENT_BUCKET,
+    storage_path: storagePath,
+    file_name: String(file.name || 'attachment').slice(0, 180),
+    mime_type: mime,
+    file_size: Number(file.size) || 0
+  };
+}
+
+async function openPrivateAttachmentViewer(att) {
+  if (!sb || !att?.storage_path) return;
+  try {
+    const bucket = att.storage_bucket || COMP_ATTACHMENT_BUCKET;
+    const { data, error } = await sb.storage.from(bucket).createSignedUrl(att.storage_path, 300);
+    if (error || !data?.signedUrl) {
+      showToast(`ファイルを表示できません: ${error?.message || '権限またはURL生成エラー'}`, 'error');
+      return;
+    }
+    const url = data.signedUrl;
+    const isPdf = String(att.mime_type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(att.file_name || '');
+    if (isPdf) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    openModal(`
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-xs font-extrabold text-slate-900 truncate">🖼️ ${esc(att.file_name || '添付画像')}</h3>
+          <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-[10px] font-extrabold shrink-0">別タブで開く ↗</a>
+        </div>
+        <div class="max-h-[72vh] overflow-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center">
+          <img src="${esc(url)}" alt="${esc(att.file_name || '添付画像')}" class="max-w-full h-auto">
+        </div>
+        <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
+      </div>
+    `, null, { wide: true });
+  } catch (err) {
+    showToast(`ファイル表示エラー: ${err?.message || err}`, 'error');
+  }
+}
+
+function getMemoLinkedEventIds(m) {
+  if (!m || !m.id) return [];
+  const ids = new Set();
+  (db.postEventLinks || []).forEach(l => {
+    if (l && l.memo_id === m.id && l.event_id) ids.add(String(l.event_id));
+  });
+  if (m.event_id) ids.add(String(m.event_id));
+  return [...ids];
+}
+
+function getMemoAttachments(memoId) {
+  if (!memoId) return [];
+  return (db.postAttachments || []).filter(a => a && a.memo_id === memoId);
+}
+
+function canLinkMemoToEvent(m) {
+  if (!m || !profile?.is_approved) return false;
+  if (m.scope === 'advisor_only') return isAdvisor();
+  if (m.scope === 'personal') return Boolean((m.author_id && currentUser?.id && m.author_id === currentUser.id) || isAdvisor());
+  return Boolean((m.author_id && currentUser?.id && m.author_id === currentUser.id) || isAdvisor() || canManageAdminTasks());
 }
 
 function extractGoogleDriveFileId(url) {
@@ -805,7 +961,16 @@ async function loadAllData(options = {}) {
       voiceLibTableRes,
       repHeadRes,
       songAttrTableRes,
-      adminTasksTableRes
+      adminTasksTableRes,
+      eventResultsRes,
+      eventJudgeScoresRes,
+      compRecordsRes,
+      compSongsRes,
+      compJudgesRes,
+      compNotesRes,
+      compAttsRes,
+      postEvLinksRes,
+      postAttsRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(35),
@@ -821,7 +986,16 @@ async function loadAllData(options = {}) {
       sb.from('voice_library_items').select('*').order('updated_at', { ascending: false }),
       repHeadPromise,
       sb.from('song_attributes').select('*'),
-      sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300)
+      sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
+      sb.from('event_results').select('*').order('event_date_snapshot', { ascending: false }).limit(200),
+      sb.from('event_judge_scores').select('*').order('created_at', { ascending: false }).limit(400),
+      sb.from('competition_records').select('*').order('updated_at', { ascending: false }).limit(300),
+      sb.from('competition_songs').select('*').order('sort_order', { ascending: true }).limit(1000),
+      sb.from('competition_judges').select('*').order('sort_order', { ascending: true }).limit(600),
+      sb.from('competition_notes').select('*').order('created_at', { ascending: false }).limit(600),
+      sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
+      sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
+      sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000)
     ]);
 
     const coreResults = [songsRes, plansRes, exRes, catRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
@@ -908,6 +1082,39 @@ async function loadAllData(options = {}) {
     } else if (!preserveHistory) {
       db.adminTasks = [];
     }
+
+    if (!eventResultsRes?.error && Array.isArray(eventResultsRes?.data)) {
+      db.eventResults = eventResultsRes.data;
+    } else if (!preserveHistory) {
+      db.eventResults = [];
+    }
+
+    if (!eventJudgeScoresRes?.error && Array.isArray(eventJudgeScoresRes?.data)) {
+      db.eventJudgeScores = eventJudgeScoresRes.data;
+    } else if (!preserveHistory) {
+      db.eventJudgeScores = [];
+    }
+
+    if (!compRecordsRes?.error && Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
+    else if (!preserveHistory) db.competitionRecords = [];
+
+    if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
+    else if (!preserveHistory) db.competitionSongs = [];
+
+    if (!compJudgesRes?.error && Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
+    else if (!preserveHistory) db.competitionJudges = [];
+
+    if (!compNotesRes?.error && Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
+    else if (!preserveHistory) db.competitionNotes = [];
+
+    if (!compAttsRes?.error && Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
+    else if (!preserveHistory) db.competitionAttachments = [];
+
+    if (!postEvLinksRes?.error && Array.isArray(postEvLinksRes?.data)) db.postEventLinks = postEvLinksRes.data;
+    else if (!preserveHistory) db.postEventLinks = [];
+
+    if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
+    else if (!preserveHistory) db.postAttachments = [];
 
     if (!voiceLibTableRes?.error && Array.isArray(voiceLibTableRes?.data)) {
       db.voiceLibrary = voiceLibTableRes.data.map(mapVoiceLibRowToApp);
@@ -1266,8 +1473,33 @@ function applyRealtimePayloadToLocalDb(payload) {
         return true;
       }
       if (newRow?.id) {
-        if (newRow.scope === 'personal' && newRow.author_id !== currentUser?.id) return false;
+        if (newRow.scope === 'advisor_only' && !isAdvisor()) return false;
+        if (newRow.scope === 'personal' && newRow.author_id !== currentUser?.id && !isAdvisor()) return false;
         db.memos = upsertByIdInArray(db.memos, newRow, 'id', true);
+        return true;
+      }
+      return false;
+    }
+    case 'event_results': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.eventResults = (db.eventResults || []).filter(r => r.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        if (newRow.visibility === 'advisor_only' && !isAdvisor()) return false;
+        db.eventResults = upsertByIdInArray(db.eventResults, newRow, 'id', true);
+        return true;
+      }
+      return false;
+    }
+    case 'event_judge_scores': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.eventJudgeScores = (db.eventJudgeScores || []).filter(r => r.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        if (newRow.visibility === 'advisor_only' && !isAdvisor()) return false;
+        db.eventJudgeScores = upsertByIdInArray(db.eventJudgeScores, newRow, 'id', true);
         return true;
       }
       return false;
@@ -1427,6 +1659,37 @@ function applyRealtimePayloadToLocalDb(payload) {
         if (cleaned) nextMap[sid] = cleaned;
         else delete nextMap[sid];
         db.songAttrs = nextMap;
+        return true;
+      }
+      return false;
+    }
+    case 'competition_records':
+    case 'competition_songs':
+    case 'competition_judges':
+    case 'competition_notes':
+    case 'competition_attachments':
+    case 'post_event_links':
+    case 'post_attachments': {
+      const keyMap = {
+        competition_records: 'competitionRecords',
+        competition_songs: 'competitionSongs',
+        competition_judges: 'competitionJudges',
+        competition_notes: 'competitionNotes',
+        competition_attachments: 'competitionAttachments',
+        post_event_links: 'postEventLinks',
+        post_attachments: 'postAttachments'
+      };
+      const dbKey = keyMap[table];
+      if (evType === 'DELETE' && oldRow?.id) {
+        db[dbKey] = (db[dbKey] || []).filter(r => r.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        if (newRow.visibility === 'advisor_only' && !isAdvisor()) {
+          db[dbKey] = (db[dbKey] || []).filter(r => r.id !== newRow.id);
+          return true;
+        }
+        db[dbKey] = upsertByIdInArray(db[dbKey] || [], newRow, 'id', true);
         return true;
       }
       return false;
@@ -1764,6 +2027,34 @@ function openSongDetailTab(songId) {
   if (typeof renderView === 'function') renderView();
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+/**
+ * 初期ロード枠より過去の本番別大会記録をオンデマンドで取得してマージする
+ */
+async function ensureEventMemosLoaded(eventId) {
+  if (!sb || !eventId || db.allMemosLoaded) return false;
+  db.fetchedEventMemoIds = db.fetchedEventMemoIds || {};
+  if (db.fetchedEventMemoIds[eventId]) return false;
+  db.fetchedEventMemoIds[eventId] = true;
+  try {
+    const { data, error } = await sb
+      .from('memos')
+      .select('*')
+      .eq('event_id', eventId)
+      .order('created_at', { ascending: false })
+      .limit(500);
+    if (error || !Array.isArray(data) || !data.length) return false;
+    const known = new Set((db.memos || []).map(m => m.id));
+    const added = data.filter(m => m && !known.has(m.id));
+    if (!added.length) return false;
+    db.memos = [...(db.memos || []), ...added].sort((a, b) =>
+      String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
+    );
+    return true;
+  } catch (_) {
+    return false;
   }
 }
 

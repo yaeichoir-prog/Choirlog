@@ -265,11 +265,11 @@ async function run() {
     // ---- Phase A: 未整理つぶやきの課題化 ----
     const pend = await rest(
       'GET',
-      'memos?select=id,song_id,section,raw_text,summary,tags,created_at&is_processed_to_task=eq.false&kind=eq.song&scope=neq.personal&song_id=neq.&order=created_at.asc&limit=1000'
+      'memos?select=id,song_id,section,raw_text,summary,tags,created_at&is_processed_to_task=eq.false&kind=eq.song&scope=neq.personal&scope=neq.advisor_only&song_id=neq.&order=created_at.asc&limit=1000'
     );
     const allMemos = (pend || []).filter(m => songMap.has(m.song_id));
     const memoText = m => String(m.summary || m.raw_text || '').trim();
-    const blank = allMemos.filter(m => !memoText(m) || /^🎙️/.test(String(m.raw_text || '')));
+    const blank = allMemos.filter(m => !memoText(m) || /^(🎙️|📎)/.test(String(m.raw_text || '')));
     if (blank.length) {
       await rest('PATCH', `memos?id=${inList(blank.map(m => m.id))}`, { is_processed_to_task: true, processed_at: new Date().toISOString() });
     }

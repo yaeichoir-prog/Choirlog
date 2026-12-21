@@ -854,6 +854,51 @@ function renderRepertoireResultsSectionHTML() {
   const activeLookup = buildSongTitleLookupMap(activePool);
   const archivedLookup = buildSongTitleLookupMap(archivedPool);
 
+  // 楽曲DB ⇔ 大会記録（competition_songs）逆引きMapを1回だけ構築
+  const eventsById = new Map((db.events || []).map(ev => [String(ev.id), ev]));
+  const visibleRecByEventId = new Map(
+    (db.competitionRecords || [])
+      .filter(r => r && (r.visibility !== 'advisor_only' || isAdvisor()))
+      .map(r => [String(r.event_id), r])
+  );
+  const compHistByRepId = new Map();
+  const compHistByNormTitle = new Map();
+  const normRepKey = s => String(s || '').toLowerCase().replace(/[\s　「」『』()（）【】・\-_]/g, '').trim();
+  (db.competitionSongs || []).forEach(cs => {
+    const ev = eventsById.get(String(cs.event_id || ''));
+    if (!ev) return;
+    const rec = visibleRecByEventId.get(String(ev.id)) || null;
+    const entry = {
+      eventId: ev.id,
+      eventName: ev.name || '',
+      eventDate: ev.date || '',
+      categoryLabel: cs.category_label || '',
+      rankText: rec ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : '') || rec.award_label || '') : ''
+    };
+    if (cs.repertoire_id) {
+      const k = String(cs.repertoire_id);
+      if (!compHistByRepId.has(k)) compHistByRepId.set(k, []);
+      compHistByRepId.get(k).push(entry);
+    }
+    const nk = normRepKey(cs.song_title_snapshot);
+    if (nk.length >= 2) {
+      if (!compHistByNormTitle.has(nk)) compHistByNormTitle.set(nk, []);
+      compHistByNormTitle.get(nk).push(entry);
+    }
+  });
+  const getCompHistoryForRepItem = item => {
+    const merged = [];
+    const seen = new Set();
+    const pushAll = list => (list || []).forEach(x => {
+      const sig = `${x.eventId}::${x.categoryLabel}`;
+      if (!seen.has(sig)) { seen.add(sig); merged.push(x); }
+    });
+    pushAll(compHistByRepId.get(String(item.id)));
+    const nk = normRepKey(item.title);
+    if (nk.length >= 2) pushAll(compHistByNormTitle.get(nk));
+    return merged.sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
+  };
+
   // 段階的DOM描画（初期48件に抑えてスマホでのキー入力・スクロールを高速化）
   let limit = Math.max(48, Number(ui.repVisibleLimit) || 48);
   if (ui.playingRepId) {
@@ -957,6 +1002,31 @@ function renderRepertoireResultsSectionHTML() {
 
               <!-- 参考音源（YouTubeインライン試聴・秒数指定対応） -->
               ${renderRepertoireMediaBoxHTML(it)}
+
+              <!-- 過去の演奏本番・大会記録 逆引き -->
+              ${(() => {
+                const hist = getCompHistoryForRepItem(it);
+                if (!hist.length) return '';
+                return `
+                  <div class="p-2.5 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-1.5">
+                    <p class="text-[10px] font-extrabold text-amber-950">🏆 過去の演奏本番・大会記録（${hist.length}件）</p>
+                    <div class="space-y-1">
+                      ${hist.slice(0, 4).map(h => `
+                        <button type="button" data-rep-open-event="${esc(h.eventId)}"
+                          class="w-full px-2 py-1 rounded-xl bg-white hover:bg-amber-50 border border-amber-200 text-left flex items-center justify-between gap-1.5 transition">
+                          <span class="text-[10px] font-extrabold text-slate-800 truncate">
+                            <span class="text-indigo-700">${esc(formatShortDate(h.eventDate))}</span> ${esc(h.eventName)}${h.categoryLabel ? ` [${esc(h.categoryLabel)}]` : ''}
+                          </span>
+                          <span class="flex items-center gap-1 shrink-0">
+                            ${h.rankText ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold">${esc(h.rankText)}</span>` : ''}
+                            <span class="text-[10px] font-extrabold text-indigo-600">›</span>
+                          </span>
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                `;
+              })()}
             </div>
 
             <!-- カード下部アクション（練習中の曲への採用／過去履歴への移動） -->

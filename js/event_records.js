@@ -1,0 +1,1430 @@
+/** ChoirLog Competition Records & Integrated Timeline Module */
+// ============================================================================
+// ChoirLog 機能モジュール：本番詳細「大会記録」統合ビュー（セクションA〜D）[v20.28]
+// ============================================================================
+// 配置先：js/event_records.js
+// ・セクションA：同一 series_key 過去大会リンク ＋ 大会結果・他校結果メモ・総括・全体添付
+// ・セクションB：演奏曲リスト（楽曲DB選択＋未登録曲名保持・区分バッジ・指揮/伴奏メモ）
+// ・セクションC：審査員別点数・評価・講評スキャン添付・文字起こし・合計/平均集計
+// ・セクションD：[大会記録]（直接メモ＋添付）と [つぶやき由来] の統合タイムライン＆フィルタ
+// ============================================================================
+
+const EVENT_RECORD_TAGS = [
+  '会場・音響',
+  'ピアノ・伴奏',
+  '客席・反応',
+  '進行・運営',
+  '演奏・反省',
+  '審査・結果',
+  'その他'
+];
+
+const COMP_SONG_CATEGORIES = ['課題曲', '自由曲', '単曲', '1ステ', '2ステ', '3ステ', 'アンコール', 'その他'];
+
+// ----------------------------------------------------------------------------
+// 1. 権限・データ取得・集計ヘルパー
+// ----------------------------------------------------------------------------
+
+function canViewEventMemo(m) {
+  if (!m) return false;
+  if (m.scope === 'advisor_only') return isAdvisor();
+  if (m.scope === 'personal') return Boolean((m.author_id && currentUser?.id && m.author_id === currentUser.id) || isAdvisor());
+  return true;
+}
+
+function canViewVisibilityRow(row) {
+  if (!row) return false;
+  if (row.visibility === 'advisor_only') return isAdvisor();
+  return true;
+}
+
+function canEditCompRecord(rec = null) {
+  if (!profile?.is_approved) return false;
+  if (isAdvisor()) return true;
+  if (rec && rec.visibility === 'advisor_only') return false;
+  return typeof canManageAdminTasks === 'function' && canManageAdminTasks();
+}
+
+function canEditCompSongs() {
+  if (!profile?.is_approved) return false;
+  return isAdvisor() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks());
+}
+
+function canEditCompJudges() {
+  return Boolean(profile?.is_approved && isAdvisor());
+}
+
+function canEditCompNote(note) {
+  if (!note || !profile?.is_approved) return false;
+  if (isAdvisor()) return true;
+  if (note.visibility === 'advisor_only') return false;
+  return Boolean(note.author_id && currentUser?.id && note.author_id === currentUser.id);
+}
+
+function getCompRecordForEvent(eventId) {
+  if (!eventId) return null;
+  return (db.competitionRecords || []).find(r => r && String(r.event_id) === String(eventId) && canViewVisibilityRow(r)) || null;
+}
+
+function getCompSongsForEvent(eventId) {
+  if (!eventId) return [];
+  return (db.competitionSongs || [])
+    .filter(s => s && String(s.event_id) === String(eventId))
+    .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+}
+
+function getCompJudgesForEvent(eventId) {
+  if (!eventId) return [];
+  return (db.competitionJudges || [])
+    .filter(j => j && String(j.event_id) === String(eventId) && canViewVisibilityRow(j))
+    .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+}
+
+function getCompNotesForEvent(eventId) {
+  if (!eventId) return [];
+  return (db.competitionNotes || [])
+    .filter(n => n && String(n.event_id) === String(eventId) && canViewVisibilityRow(n))
+    .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+}
+
+function getCompAttachments(parentType, parentId) {
+  if (!parentType || !parentId) return [];
+  return (db.competitionAttachments || []).filter(
+    a => a && a.parent_type === parentType && String(a.parent_id) === String(parentId)
+  );
+}
+
+function getLinkedMemosForEvent(eventId) {
+  if (!eventId) return [];
+  const evKey = String(eventId);
+  const linkedIds = new Set(
+    (db.postEventLinks || [])
+      .filter(l => l && String(l.event_id) === evKey)
+      .map(l => String(l.memo_id))
+  );
+  return (db.memos || [])
+    .filter(m => m && canViewEventMemo(m) && (linkedIds.has(String(m.id)) || String(m.event_id || '') === evKey))
+    .sort((a, b) => String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || '')));
+}
+
+/** 本番一覧カード用：閲覧権限のある記録件数（顧問のみは非顧問に一切カウントしない） */
+function getEventVisibleRecordCount(eventId) {
+  return getCompNotesForEvent(eventId).length + getLinkedMemosForEvent(eventId).length;
+}
+
+function getEventVisibleJudgeCount(eventId) {
+  return getCompJudgesForEvent(eventId).length;
+}
+
+function normalizeEventSeriesKey(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[0-9０-９]{4}年度?/g, '')
+    .replace(/第[0-9０-９一二三四五六七八九十]+回/g, '')
+    .replace(/[0-9０-９]+/g, '')
+    .replace(/[\s　・\-_（）()【】「」]/g, '')
+    .trim();
+}
+
+/** 同一 series_key（未設定時は大会名正規化フォールバック）の過去・他回大会を新しい順に返す */
+function getRelatedPastEvents(ev) {
+  if (!ev || !ev.id) return [];
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const explicitKey = String(ev.seriesKey || '').trim().toLowerCase();
+  if (explicitKey) {
+    return allEvents
+      .filter(other => other && other.id !== ev.id && String(other.seriesKey || '').trim().toLowerCase() === explicitKey)
+      .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }
+  const baseKey = normalizeEventSeriesKey(ev.name);
+  if (baseKey.length < 2) return [];
+  return allEvents
+    .filter(other => {
+      if (!other || other.id === ev.id) return false;
+      const k = normalizeEventSeriesKey(other.name);
+      if (!k || k.length < 2) return false;
+      return k === baseKey || (baseKey.length >= 3 && (k.includes(baseKey) || baseKey.includes(k)));
+    })
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+}
+
+function formatScoreDisplay(score, maxScore) {
+  if (score === null || score === undefined || score === '') return '';
+  const s = Number(score);
+  if (!Number.isFinite(s)) return '';
+  const sStr = Number.isInteger(s) ? String(s) : s.toFixed(2).replace(/\.?0+$/, '');
+  const m = Number(maxScore);
+  if (maxScore !== null && maxScore !== undefined && maxScore !== '' && Number.isFinite(m) && m > 0) {
+    const mStr = Number.isInteger(m) ? String(m) : m.toFixed(2).replace(/\.?0+$/, '');
+    return `${sStr} / ${mStr}点`;
+  }
+  return `${sStr}点`;
+}
+
+function computeJudgeScoreSummary(judges) {
+  const scored = (judges || []).filter(j => j && j.score !== null && j.score !== undefined && j.score !== '' && Number.isFinite(Number(j.score)));
+  if (!scored.length) return null;
+  const total = scored.reduce((sum, j) => sum + Number(j.score), 0);
+  const avg = total / scored.length;
+  const maxes = scored.filter(j => j.max_score !== null && j.max_score !== undefined && j.max_score !== '' && Number.isFinite(Number(j.max_score)) && Number(j.max_score) > 0);
+  const totalMax = maxes.length === scored.length ? maxes.reduce((sum, j) => sum + Number(j.max_score), 0) : null;
+  const fmt = n => Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+  return {
+    count: scored.length,
+    totalText: totalMax ? `${fmt(total)} / ${fmt(totalMax)}点` : `${fmt(total)}点`,
+    avgText: `${fmt(avg)}点`
+  };
+}
+
+function formatIsoShortDateTime(iso) {
+  if (!iso) return '';
+  const d = String(iso).slice(0, 10);
+  const datePart = d && typeof formatShortDate === 'function' ? formatShortDate(d) : d;
+  try {
+    const dt = new Date(iso);
+    if (!Number.isNaN(dt.getTime())) {
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      return `${datePart} ${hh}:${mm}`;
+    }
+  } catch (_) {}
+  return datePart;
+}
+
+function renderCompAttachmentsChipsHTML(atts) {
+  if (!Array.isArray(atts) || !atts.length) return '';
+  return `
+    <div class="flex flex-wrap gap-1.5 pt-1">
+      ${atts.map(att => {
+        const isPdf = String(att.mime_type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(att.file_name || '');
+        const sizeLabel = att.file_size && typeof formatBytesShort === 'function' ? ` (${formatBytesShort(att.file_size)})` : '';
+        return `
+          <button type="button" data-open-comp-att="${esc(att.id)}"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold transition max-w-full">
+            <span>${isPdf ? '📄' : '🖼️'}</span>
+            <span class="truncate max-w-[180px]">${esc(att.file_name || '添付ファイル')}</span>
+            ${sizeLabel ? `<span class="opacity-70 shrink-0">${esc(sizeLabel)}</span>` : ''}
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+async function uploadCompAttachmentsBatch(eventId, parentType, parentId, files) {
+  if (!Array.isArray(files) || !files.length) return { uploaded: [], warn: '' };
+  const safeEv = String(eventId || 'ev').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const uploaded = [];
+  let warn = '';
+  for (const f of files) {
+    try {
+      const mime = typeof resolveAttachmentMime === 'function' ? resolveAttachmentMime(f) : (f.type || 'application/octet-stream');
+      const ext = typeof resolveAttachmentExt === 'function' ? resolveAttachmentExt(f, mime) : 'bin';
+      const path = `comp/${safeEv}/${parentType}/${parentId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const meta = await uploadPrivateAttachmentToStorage(path, f);
+      const { data, error } = await sb
+        .from('competition_attachments')
+        .insert({
+          event_id: eventId,
+          parent_type: parentType,
+          parent_id: parentId,
+          storage_bucket: meta.storage_bucket,
+          storage_path: meta.storage_path,
+          file_name: meta.file_name,
+          mime_type: meta.mime_type,
+          file_size: meta.file_size,
+          uploaded_by: currentUser?.id || null
+        })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      if (data) uploaded.push(data);
+    } catch (err) {
+      warn = err?.message || '一部ファイルの添付に失敗しました';
+    }
+  }
+  if (uploaded.length) {
+    db.competitionAttachments = [...(db.competitionAttachments || []), ...uploaded];
+  }
+  return { uploaded, warn };
+}
+
+async function deleteCompAttachmentById(attId) {
+  const att = (db.competitionAttachments || []).find(a => String(a.id) === String(attId));
+  if (!att || !sb) return;
+  const { error } = await sb.from('competition_attachments').delete().eq('id', att.id);
+  if (error) throw new Error(error.message);
+  sb.storage.from(att.storage_bucket || COMP_ATTACHMENT_BUCKET).remove([att.storage_path]).catch(() => {});
+  db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a.id) !== String(att.id));
+}
+
+// ----------------------------------------------------------------------------
+// 2. 本番詳細「大会記録」統合ビュー描画（セクションA〜D）
+// ----------------------------------------------------------------------------
+
+function renderEventRecordsSectionHTML(ev) {
+  if (!ev || !ev.id) return '';
+  const record = getCompRecordForEvent(ev.id);
+  const recordAtts = record ? getCompAttachments('record', record.id) : [];
+  const compSongs = getCompSongsForEvent(ev.id);
+  const judges = getCompJudgesForEvent(ev.id);
+  const judgeSummary = computeJudgeScoreSummary(judges);
+  const notes = getCompNotesForEvent(ev.id);
+  const linkedMemos = getLinkedMemosForEvent(ev.id);
+  const relatedPast = getRelatedPastEvents(ev);
+
+  // セクションD 統合タイムライン構築
+  const timelineRaw = [
+    ...notes.map(n => ({
+      source: 'note',
+      id: n.id,
+      sortKey: String(n.created_at || ''),
+      hasAtt: getCompAttachments('note', n.id).length > 0,
+      isAdvisorOnly: n.visibility === 'advisor_only',
+      data: n
+    })),
+    ...linkedMemos.map(m => ({
+      source: 'memo',
+      id: m.id,
+      sortKey: String(m.created_at || m.practice_date || ''),
+      hasAtt: (typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0) || Boolean(m.audio_url),
+      isAdvisorOnly: m.scope === 'advisor_only',
+      data: m
+    }))
+  ].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+
+  ui.evTimelineFilters = ui.evTimelineFilters || {};
+  const tlFilter = ui.evTimelineFilters[ev.id] || 'all';
+  const timeline = timelineRaw.filter(it => {
+    if (tlFilter === 'note') return it.source === 'note';
+    if (tlFilter === 'memo') return it.source === 'memo';
+    if (tlFilter === 'att') return it.hasAtt;
+    if (tlFilter === 'advisor') return it.isAdvisorOnly;
+    return true;
+  });
+
+  ui.evNoteDrafts = ui.evNoteDrafts || {};
+  const noteDraft = ui.evNoteDrafts[ev.id] || { body: '', tag: '', scope: 'all', files: [] };
+  const safeDraftScope = (isAdvisor() && noteDraft.scope === 'advisor_only') ? 'advisor_only' : 'all';
+  const draftFiles = Array.isArray(noteDraft.files) ? noteDraft.files : [];
+  const songTitleMap = new Map((db.songs || []).map(s => [s.id, s.title || '']));
+
+  return `
+    <div class="pt-3 border-t border-slate-200 space-y-4" data-ev-records-root="${esc(ev.id)}">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <h4 class="text-xs font-extrabold text-navy-900 flex items-center gap-1.5">
+          <span>🏆 大会記録・アーカイブ</span>
+          ${ev.seriesKey ? `<span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-extrabold">シリーズ: ${esc(ev.seriesKey)}</span>` : ''}
+        </h4>
+      </div>
+
+      <!-- ================================================================ -->
+      <!-- セクションA：同一シリーズ過去大会リンク ＋ 大会結果・他校メモ・総括・全体添付 -->
+      <!-- ================================================================ -->
+      <section class="p-3.5 rounded-2xl bg-amber-50/40 border border-amber-200/90 space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-[11px] font-extrabold text-amber-950">A. 大会結果・総括・過去回参照</p>
+          ${canEditCompRecord(record) ? `
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-comp-rec-edit="${esc(ev.id)}"
+                class="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shadow-sm transition">
+                ${record ? '✏️ 結果を編集' : '🏆 大会結果を登録'}
+              </button>
+              ${record ? `<button type="button" data-comp-rec-del="${esc(record.id)}" class="px-2 py-1 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>` : ''}
+            </div>
+          ` : ''}
+        </div>
+
+        ${relatedPast.length ? `
+          <div class="p-2.5 rounded-xl bg-white/90 border border-indigo-200/80 space-y-1.5">
+            <p class="text-[10px] font-extrabold text-indigo-900">📚 同一シリーズの過去大会（${relatedPast.length}件）</p>
+            <div class="space-y-1">
+              ${relatedPast.slice(0, 5).map(pev => {
+                const pRec = getCompRecordForEvent(pev.id);
+                const pJudges = getCompJudgesForEvent(pev.id);
+                const pSum = computeJudgeScoreSummary(pJudges);
+                const pCnt = getEventVisibleRecordCount(pev.id);
+                const rankBadge = pRec ? (pRec.rank_label || (pRec.rank_num ? `${pRec.rank_num}位` : '') || pRec.award_label || '') : '';
+                return `
+                  <button type="button" data-ev-jump-past="${esc(pev.id)}"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-indigo-50/50 hover:bg-indigo-100/70 border border-indigo-100 text-left flex items-center justify-between gap-2 transition">
+                    <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
+                      <span class="text-[10px] font-extrabold text-indigo-700 shrink-0">${esc(formatJPDate(pev.date))}</span>
+                      <span class="text-[11px] font-extrabold text-slate-900 truncate">${esc(pev.name)}</span>
+                      ${rankBadge ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold">🏆 ${esc(rankBadge)}</span>` : ''}
+                      ${pSum ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700 text-[9px] font-bold">平均 ${esc(pSum.avgText)}</span>` : ''}
+                      <span class="text-[9px] text-slate-500">記録${pCnt}件</span>
+                    </div>
+                    <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ›</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${record ? `
+          <div class="p-3 rounded-xl ${record.visibility === 'advisor_only' ? 'bg-amber-100/70 border-amber-300' : 'bg-white border-amber-200'} border space-y-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${(record.rank_label || record.rank_num) ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-extrabold">🏆 ${esc(record.rank_label || `${record.rank_num}位`)}</span>` : ''}
+              ${record.award_label ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🎖️ ${esc(record.award_label)}</span>` : ''}
+              ${formatScoreDisplay(record.total_score, record.max_score) ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">得点: ${esc(formatScoreDisplay(record.total_score, record.max_score))}</span>` : ''}
+              ${record.visibility === 'advisor_only' ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">🏫 全体公開</span>'}
+            </div>
+            ${record.other_schools_memo ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap"><span class="font-extrabold text-slate-900">📊 他校結果メモ：</span>${esc(record.other_schools_memo)}</p>` : ''}
+            ${record.summary ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(record.summary)}</p>` : ''}
+            ${renderCompAttachmentsChipsHTML(recordAtts)}
+          </div>
+        ` : '<p class="text-[11px] text-slate-500">大会結果・総括はまだ登録されていません</p>'}
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- セクションB：演奏曲リスト（楽曲DB選択＋未登録曲名保持・区分・指揮/伴奏） -->
+      <!-- ================================================================ -->
+      <section class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-[11px] font-extrabold text-slate-800">B. 大会演奏曲（${compSongs.length}曲）</p>
+          ${canEditCompSongs() ? `
+            <div class="flex items-center gap-1.5">
+              <button type="button" data-comp-song-add="${esc(ev.id)}"
+                class="px-2.5 py-1 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[10px] font-extrabold transition">
+                ＋ 演奏曲を追加
+              </button>
+            </div>
+          ` : ''}
+        </div>
+
+        ${compSongs.length ? `
+          <div class="space-y-1.5">
+            ${compSongs.map((cs, idx) => `
+              <div class="p-2.5 rounded-xl bg-white border border-slate-200 flex items-start justify-between gap-2">
+                <div class="min-w-0 space-y-1">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="w-5 h-5 rounded-md bg-slate-800 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">${idx + 1}</span>
+                    ${cs.category_label ? `<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${esc(cs.category_label)}</span>` : ''}
+                    <span class="text-xs font-extrabold text-slate-900 break-words">${esc(cs.song_title_snapshot || '（曲名未入力）')}</span>
+                    ${cs.composer_snapshot ? `<span class="text-[10px] text-slate-500">/ ${esc(cs.composer_snapshot)}</span>` : ''}
+                    ${cs.repertoire_id ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-bold">楽曲DB連携</span>' : ''}
+                  </div>
+                  ${(cs.conductor_note || cs.accompanist_note) ? `
+                    <p class="text-[10px] text-slate-600 pl-6">
+                      ${cs.conductor_note ? `🪄 指揮：${esc(cs.conductor_note)}` : ''}${(cs.conductor_note && cs.accompanist_note) ? '　' : ''}${cs.accompanist_note ? `🎹 伴奏：${esc(cs.accompanist_note)}` : ''}
+                    </p>
+                  ` : ''}
+                  ${cs.effort_note ? `<p class="text-[11px] text-slate-700 pl-6 whitespace-pre-wrap">${esc(cs.effort_note)}</p>` : ''}
+                </div>
+                ${canEditCompSongs() ? `
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" data-comp-song-edit="${esc(cs.id)}" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-[10px] font-extrabold">編集</button>
+                    <button type="button" data-comp-song-del="${esc(cs.id)}" class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-extrabold">削除</button>
+                  </div>
+                ` : ''}
+              </div>
+            `).join('')}
+          </div>
+        ` : '<p class="text-[11px] text-slate-400">大会演奏曲はまだ登録されていません（楽曲DBから選択、または未登録曲名でも登録できます）</p>'}
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- セクションC：審査員別点数・講評（スキャンPDF/画像・文字起こし・合計/平均） -->
+      <!-- ================================================================ -->
+      <section class="p-3.5 rounded-2xl bg-violet-50/40 border border-violet-200/90 space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <p class="text-[11px] font-extrabold text-violet-950">C. 審査員講評・点数（${judges.length}名）</p>
+            ${judgeSummary ? `
+              <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">
+                合計 ${esc(judgeSummary.totalText)} ／ 平均 ${esc(judgeSummary.avgText)}（${judgeSummary.count}名）
+              </span>
+            ` : ''}
+          </div>
+          ${canEditCompJudges() ? `
+            <button type="button" data-comp-judge-add="${esc(ev.id)}"
+              class="px-2.5 py-1 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold shadow-sm transition">
+              ＋ 審査員講評を追加
+            </button>
+          ` : ''}
+        </div>
+
+        ${judges.length ? `
+          <div class="space-y-2">
+            ${judges.map(j => {
+              const isAdv = j.visibility === 'advisor_only';
+              const jAtts = getCompAttachments('judge', j.id);
+              const scoreTxt = formatScoreDisplay(j.score, j.max_score);
+              return `
+                <div class="p-3 rounded-xl ${isAdv ? 'bg-amber-50/80 border-amber-300' : 'bg-white border-slate-200'} border space-y-1.5">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-xs font-extrabold text-slate-900">👤 ${esc(j.judge_name || '審査員')}</span>
+                      ${j.judge_role ? `<span class="text-[10px] text-slate-500 font-bold">(${esc(j.judge_role)})</span>` : ''}
+                      ${scoreTxt ? `<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">${esc(scoreTxt)}</span>` : ''}
+                      ${j.grade_label ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[10px] font-extrabold">${esc(j.grade_label)}</span>` : ''}
+                      ${isAdv ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">🏫 全体公開</span>'}
+                    </div>
+                    ${canEditCompJudges() ? `
+                      <div class="flex items-center gap-1">
+                        <button type="button" data-comp-judge-edit="${esc(j.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-indigo-700 text-[10px] font-extrabold">✏️ 編集</button>
+                        <button type="button" data-comp-judge-del="${esc(j.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">🗑️ 削除</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                  ${j.critique_text ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(j.critique_text)}</p>` : ''}
+                  ${renderCompAttachmentsChipsHTML(jAtts)}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<p class="text-[11px] text-slate-400">${isAdvisor() ? '審査員講評はまだ登録されていません（既定は「顧問のみ」で保護されます）' : '公開されている審査員講評はありません'}</p>`}
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- セクションD：統合タイムライン（[大会記録] ＋ [つぶやき由来]）＆ 絞り込み -->
+      <!-- ================================================================ -->
+      <section class="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-[11px] font-extrabold text-slate-900">D. 記録タイムライン（全${timelineRaw.length}件：大会記録 ${notes.length} ／ つぶやき由来 ${linkedMemos.length}）</p>
+          <div class="flex items-center gap-1 flex-wrap">
+            ${[
+              { id: 'all', label: 'すべて' },
+              { id: 'note', label: '大会記録' },
+              { id: 'memo', label: 'つぶやき由来' },
+              { id: 'att', label: '添付あり' },
+              ...(isAdvisor() ? [{ id: 'advisor', label: '🔒顧問のみ' }] : [])
+            ].map(f => `
+              <button type="button" data-comp-tl-filter="${esc(ev.id)}:${f.id}"
+                class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border transition ${tlFilter === f.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">
+                ${f.label}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+
+        ${timeline.length ? `
+          <div class="space-y-2">
+            ${timeline.map(item => {
+              if (item.source === 'note') {
+                const n = item.data;
+                const isAdv = n.visibility === 'advisor_only';
+                const nAtts = getCompAttachments('note', n.id);
+                const authorLbl = typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(n.author_id, n.author_name) : (n.author_name || '部員');
+                return `
+                  <div class="p-3 rounded-2xl ${isAdv ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'} border space-y-1.5">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-extrabold">🗒️ 大会記録</span>
+                        ${isAdv ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : ''}
+                        ${n.category_tag ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[9px] font-extrabold">🏷️ ${esc(n.category_tag)}</span>` : ''}
+                      </div>
+                      <span class="text-[10px] text-slate-500 font-bold">${esc(authorLbl)}・${esc(formatIsoShortDateTime(n.created_at))}</span>
+                    </div>
+                    ${n.body ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(n.body)}</p>` : ''}
+                    ${renderCompAttachmentsChipsHTML(nAtts)}
+                    ${canEditCompNote(n) ? `
+                      <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-200/70">
+                        <button type="button" data-comp-note-edit="${esc(n.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-indigo-700 text-[10px] font-extrabold">✏️ 編集</button>
+                        <button type="button" data-comp-note-del="${esc(n.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">🗑️ 削除</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }
+              const m = item.data;
+              const isAdv = m.scope === 'advisor_only';
+              const authorLbl = typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || '部員');
+              const songTitle = m.song_id ? (songTitleMap.get(m.song_id) || '') : '';
+              const canLink = typeof canLinkMemoToEvent === 'function' && canLinkMemoToEvent(m);
+              return `
+                <div class="p-3 rounded-2xl ${isAdv ? 'bg-amber-50/70 border-amber-200' : 'bg-emerald-50/30 border-emerald-200'} border space-y-1.5">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] font-extrabold">💭 つぶやき由来</span>
+                      ${isAdv ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : ''}
+                      ${songTitle ? `<span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">🎼 ${esc(songTitle)}</span>` : ''}
+                      ${m.section && m.section !== '全体' ? `<span class="px-1.5 py-0.5 rounded bg-navy-900 text-amber-300 text-[9px] font-extrabold">${esc(m.section)}</span>` : ''}
+                      ${m.event_tag ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[9px] font-extrabold">🏷️ ${esc(m.event_tag)}</span>` : ''}
+                    </div>
+                    <span class="text-[10px] text-slate-500 font-bold">${esc(authorLbl)}・${esc(formatIsoShortDateTime(m.created_at || m.practice_date))}</span>
+                  </div>
+                  <p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(m.raw_text || m.summary || '')}</p>
+                  ${typeof renderPostAttachmentsHTML === 'function' ? renderPostAttachmentsHTML(m) : ''}
+                  ${typeof renderMediaPlayerHTML === 'function' ? renderMediaPlayerHTML(m) : ''}
+                  <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-emerald-200/60 flex-wrap">
+                    <button type="button" data-ev-open-voices="${esc(ev.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-indigo-700 text-[10px] font-extrabold">💭 元つぶやき一覧 ›</button>
+                    ${canLink ? `<button type="button" data-link-memo-event="${esc(m.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-extrabold">🔗 付け替え・解除</button>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '<p class="text-[11px] text-slate-400 text-center py-3">該当する記録はまだありません</p>'}
+
+        <!-- 直接メモ投稿フォーム（competition_notes ＋ 添付最大5件） -->
+        ${profile?.is_approved ? `
+          <form data-comp-note-form="${esc(ev.id)}" class="p-3 rounded-2xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[10px] font-extrabold text-indigo-950">✏️ 大会記録メモを直接追加</span>
+              <div class="inline-flex rounded-xl bg-white border border-slate-200 p-0.5">
+                <button type="button" data-comp-note-scope="${esc(ev.id)}:all"
+                  class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition ${safeDraftScope !== 'advisor_only' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">🏫 全体公開</button>
+                ${isAdvisor() ? `
+                  <button type="button" data-comp-note-scope="${esc(ev.id)}:advisor_only"
+                    class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition ${safeDraftScope === 'advisor_only' ? 'bg-amber-600 text-white' : 'text-slate-600'}">🔒 顧問のみ</button>
+                ` : ''}
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-1">
+              ${EVENT_RECORD_TAGS.map(t => {
+                const on = noteDraft.tag === t;
+                return `<button type="button" data-comp-note-tag="${esc(ev.id)}:${esc(t)}" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border transition ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-600 border-slate-200'}">${on ? '✓ ' : ''}${esc(t)}</button>`;
+              }).join('')}
+            </div>
+            <textarea data-comp-note-body="${esc(ev.id)}" rows="2" placeholder="会場の響き・運営メモ・本番後の振り返りなど（添付のみ投稿も可）"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs leading-relaxed">${esc(noteDraft.body || '')}</textarea>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold cursor-pointer">
+                <span>📎 PDF・画像を添付（${draftFiles.length}/5）</span>
+                <input type="file" data-comp-note-files="${esc(ev.id)}" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
+              </label>
+              <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm shrink-0">メモを保存</button>
+            </div>
+            ${draftFiles.length ? `
+              <div class="space-y-1">
+                ${draftFiles.map((f, idx) => `
+                  <div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-sky-200 text-[10px]">
+                    <span class="truncate font-bold text-slate-700">📎 ${esc(f.name)}</span>
+                    <button type="button" data-comp-note-file-del="${esc(ev.id)}:${idx}" class="text-rose-600 font-extrabold shrink-0">削除</button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </form>
+        ` : ''}
+      </section>
+    </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// 3. モーダル群（セクションA：大会結果 / セクションB：演奏曲 / セクションC：審査員 / セクションD：メモ編集）
+// ----------------------------------------------------------------------------
+
+function openCompRecordModal(eventId) {
+  const ev = (db.events || []).find(x => x.id === eventId);
+  if (!ev) return;
+  const existing = getCompRecordForEvent(eventId);
+  if (!canEditCompRecord(existing)) {
+    showToast('大会結果の編集権限がありません', 'warn');
+    return;
+  }
+  const existingAtts = existing ? getCompAttachments('record', existing.id) : [];
+  let keptAttIds = new Set(existingAtts.map(a => a.id));
+  let pendingFiles = [];
+
+  openModal(`
+    <form id="comp-rec-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">🏆 大会結果・総括を${existing ? '編集' : '登録'}</h3>
+          <p class="text-[10px] text-slate-500">${esc(ev.name)}（${esc(formatJPDate(ev.date))}）</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">順位（数値）</label>
+          <input id="cr-rank-num" type="number" min="1" inputmode="numeric" value="${existing?.rank_num ?? ''}" placeholder="例：3"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">順位表示</label>
+          <input id="cr-rank-lbl" type="text" maxlength="40" value="${esc(existing?.rank_label || '')}" placeholder="例：3位"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">賞（任意）</label>
+          <input id="cr-award" type="text" maxlength="40" value="${esc(existing?.award_label || '')}" placeholder="例：金賞・県代表"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">公開範囲</label>
+          <select id="cr-vis" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="all" ${(existing?.visibility || 'all') === 'all' ? 'selected' : ''}>🏫 全体公開</option>
+            ${isAdvisor() ? `<option value="advisor_only" ${existing?.visibility === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ</option>` : ''}
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">合計点（任意）</label>
+          <input id="cr-total" type="number" step="0.01" inputmode="decimal" value="${existing?.total_score ?? ''}" placeholder="例：88.5"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">満点（任意）</label>
+          <input id="cr-max" type="number" step="0.01" inputmode="decimal" value="${existing?.max_score ?? ''}" placeholder="例：100"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">他校結果メモ（任意）</label>
+        <textarea id="cr-other" rows="2" placeholder="例：1位 〇〇高校、2位 △△高校"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existing?.other_schools_memo || '')}</textarea>
+      </div>
+
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">取り組み総括・次回への申し送り（任意）</label>
+        <textarea id="cr-summary" rows="3" placeholder="大会全体の手応え・反省・来年度への引き継ぎ"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existing?.summary || '')}</textarea>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] font-extrabold text-sky-950">📎 全体添付（結果表・プログラム等 / 最大5件・15MB）</span>
+          <label class="px-2.5 py-1 rounded-xl bg-white border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer">
+            ＋ 追加
+            <input id="cr-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
+          </label>
+        </div>
+        <div id="cr-files-list" class="space-y-1"></div>
+      </div>
+
+      <button type="submit" id="cr-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+        💾 大会結果を保存する
+      </button>
+    </form>
+  `, root => {
+    const listEl = root.querySelector('#cr-files-list');
+    const drawFiles = () => {
+      const kept = existingAtts.filter(a => keptAttIds.has(a.id));
+      const items = [
+        ...kept.map(a => `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-sky-200 text-[11px]"><span class="truncate font-bold">📎 ${esc(a.file_name)}</span><button type="button" data-rm-kept="${esc(a.id)}" class="text-[10px] font-extrabold text-rose-600">削除</button></div>`),
+        ...pendingFiles.map((f, i) => `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px]"><span class="truncate font-bold">🆕 ${esc(f.name)}</span><button type="button" data-rm-pend="${i}" class="text-[10px] font-extrabold text-rose-600">取消</button></div>`)
+      ];
+      listEl.innerHTML = items.length ? items.join('') : '<p class="text-[10px] text-slate-400">添付ファイルなし</p>';
+      listEl.querySelectorAll('[data-rm-kept]').forEach(b => b.addEventListener('click', () => { keptAttIds.delete(b.dataset.rmKept); drawFiles(); }));
+      listEl.querySelectorAll('[data-rm-pend]').forEach(b => b.addEventListener('click', () => { pendingFiles.splice(Number(b.dataset.rmPend), 1); drawFiles(); }));
+    };
+    drawFiles();
+
+    root.querySelector('#cr-files')?.addEventListener('change', e => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      for (const f of files) {
+        if (keptAttIds.size + pendingFiles.length >= COMP_ATTACHMENT_MAX_FILES) {
+          showToast('添付ファイルは最大5件までです', 'warn');
+          break;
+        }
+        const err = validatePrivateAttachmentFile(f);
+        if (err) { showToast(err, 'warn'); continue; }
+        pendingFiles.push(f);
+      }
+      drawFiles();
+    });
+
+    root.querySelector('#comp-rec-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = root.querySelector('#cr-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+      try {
+        const rNum = root.querySelector('#cr-rank-num')?.value;
+        const tVal = root.querySelector('#cr-total')?.value;
+        const mVal = root.querySelector('#cr-max')?.value;
+        const visVal = root.querySelector('#cr-vis')?.value === 'advisor_only' && isAdvisor() ? 'advisor_only' : 'all';
+        const nowIso = new Date().toISOString();
+        const payload = {
+          event_id: ev.id,
+          rank_num: rNum !== '' && rNum !== null ? parseInt(rNum, 10) : null,
+          rank_label: (root.querySelector('#cr-rank-lbl')?.value || '').trim(),
+          award_label: (root.querySelector('#cr-award')?.value || '').trim(),
+          total_score: tVal !== '' && tVal !== null ? Number(tVal) : null,
+          max_score: mVal !== '' && mVal !== null ? Number(mVal) : null,
+          other_schools_memo: (root.querySelector('#cr-other')?.value || '').trim(),
+          summary: (root.querySelector('#cr-summary')?.value || '').trim(),
+          visibility: visVal,
+          updated_by: currentUser?.id || null,
+          updated_at: nowIso
+        };
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { data, error } = existing
+          ? await sb.from('competition_records').update(payload).eq('id', existing.id).select('*').single()
+          : await sb.from('competition_records').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
+        if (error) throw new Error(error.message);
+
+        // 削除マークされた既存添付を削除
+        for (const a of existingAtts) {
+          if (!keptAttIds.has(a.id)) await deleteCompAttachmentById(a.id);
+        }
+        // 新規添付アップロード
+        const { warn } = await uploadCompAttachmentsBatch(ev.id, 'record', data.id, pendingFiles);
+        db.competitionRecords = upsertByIdInArray(db.competitionRecords || [], data, 'id', true);
+        closeModal();
+        renderView();
+        showToast(warn ? `結果は保存しましたが添付エラー: ${warn}` : '🏆 大会結果を保存しました', warn ? 'warn' : 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 大会結果を保存する'; }
+        showToast(`保存エラー: ${err?.message || err}`, 'error');
+      }
+    });
+  }, { wide: true });
+}
+
+function openCompSongModal(eventId, existingId = '') {
+  const ev = (db.events || []).find(x => x.id === eventId);
+  if (!ev || !canEditCompSongs()) return;
+  const existing = existingId ? (db.competitionSongs || []).find(s => String(s.id) === String(existingId)) : null;
+  const repList = typeof getSongDatabaseList === 'function' ? getSongDatabaseList() : (db.songDatabase || []);
+  const songsList = db.songs || [];
+  const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
+
+  openModal(`
+    <form id="comp-song-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">🎵 大会演奏曲を${existing ? '編集' : '追加'}</h3>
+          <p class="text-[10px] text-slate-500">${esc(ev.name)}</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+
+      ${(!existing && evSongs.length) ? `
+        <div class="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-1">
+          <p class="text-[10px] font-extrabold text-indigo-900">⚡ この本番の予定曲から入力補助</p>
+          <div class="flex flex-wrap gap-1">
+            ${evSongs.map(s => `<button type="button" data-cs-pick-song="${esc(s.id)}" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-bold">🎼 ${esc(s.title)}</button>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">楽曲DBから選択（任意：選ぶと楽曲DB側からも逆引き可能）</label>
+        <select id="cs-rep-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <option value="">（楽曲DB未連携／手入力）</option>
+          ${repList.map(r => `<option value="${esc(r.id)}" ${existing?.repertoire_id === r.id ? 'selected' : ''}>${esc(r.title)}${r.composer ? ` / ${esc(r.composer)}` : ''}</option>`).join('')}
+        </select>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div class="sm:col-span-2">
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">曲名 *</label>
+          <input id="cs-title" type="text" required maxlength="120" value="${esc(existing?.song_title_snapshot || '')}" placeholder="例：たましいのスケジュール"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">区分バッジ</label>
+          <input id="cs-cat" type="text" list="cs-cat-list" maxlength="30" value="${esc(existing?.category_label || '')}" placeholder="例：自由曲"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <datalist id="cs-cat-list">
+            ${COMP_SONG_CATEGORIES.map(c => `<option value="${esc(c)}"></option>`).join('')}
+          </datalist>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">作曲者（任意）</label>
+          <input id="cs-comp" type="text" maxlength="60" value="${esc(existing?.composer_snapshot || '')}" placeholder="例：横山 潤子"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">指揮メモ（任意）</label>
+          <input id="cs-cond" type="text" maxlength="60" value="${esc(existing?.conductor_note || '')}" placeholder="例：顧問 / 学生指揮"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">伴奏メモ（任意）</label>
+          <input id="cs-acc" type="text" maxlength="60" value="${esc(existing?.accompanist_note || '')}" placeholder="例：無伴奏 / ピアノ〇〇"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">曲ごとの取り組み・手応えメモ（任意）</label>
+        <textarea id="cs-effort" rows="2" placeholder="本番に向けて意識した点・当日の手応え"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existing?.effort_note || '')}</textarea>
+      </div>
+
+      <input id="cs-song-id" type="hidden" value="${esc(existing?.song_id || '')}">
+
+      <button type="submit" id="cs-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+        💾 演奏曲を保存する
+      </button>
+    </form>
+  `, root => {
+    const repSel = root.querySelector('#cs-rep-id');
+    const titleEl = root.querySelector('#cs-title');
+    const compEl = root.querySelector('#cs-comp');
+    const songIdEl = root.querySelector('#cs-song-id');
+
+    repSel?.addEventListener('change', () => {
+      const r = repList.find(x => String(x.id) === String(repSel.value));
+      if (r) {
+        if (titleEl) titleEl.value = r.title || '';
+        if (compEl) compEl.value = r.composer || '';
+      }
+    });
+
+    root.querySelectorAll('[data-cs-pick-song]').forEach(b => b.addEventListener('click', () => {
+      const s = songsList.find(x => String(x.id) === String(b.dataset.csPickSong));
+      if (!s) return;
+      if (songIdEl) songIdEl.value = s.id;
+      if (titleEl) titleEl.value = s.title || '';
+      if (compEl) compEl.value = s.composer || '';
+      const attrs = typeof getSongAttrs === 'function' ? getSongAttrs(s.id) : null;
+      const matchedRep = (attrs?.repertoireId && repList.find(r => r.id === attrs.repertoireId))
+        || repList.find(r => String(r.title || '').trim() === String(s.title || '').trim());
+      if (matchedRep && repSel) repSel.value = matchedRep.id;
+    }));
+
+    root.querySelector('#comp-song-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const title = (titleEl?.value || '').trim();
+      if (!title) { showToast('曲名を入力してください', 'warn'); return; }
+      const btn = root.querySelector('#cs-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+      try {
+        const curSongs = getCompSongsForEvent(ev.id);
+        const payload = {
+          event_id: ev.id,
+          song_id: (songIdEl?.value || '').trim() || null,
+          repertoire_id: (repSel?.value || '').trim() || null,
+          song_title_snapshot: title,
+          composer_snapshot: (compEl?.value || '').trim(),
+          category_label: (root.querySelector('#cs-cat')?.value || '').trim(),
+          conductor_note: (root.querySelector('#cs-cond')?.value || '').trim(),
+          accompanist_note: (root.querySelector('#cs-acc')?.value || '').trim(),
+          effort_note: (root.querySelector('#cs-effort')?.value || '').trim(),
+          sort_order: existing ? existing.sort_order : curSongs.length,
+          updated_at: new Date().toISOString()
+        };
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { data, error } = existing
+          ? await sb.from('competition_songs').update(payload).eq('id', existing.id).select('*').single()
+          : await sb.from('competition_songs').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
+        if (error) throw new Error(error.message);
+        db.competitionSongs = upsertByIdInArray(db.competitionSongs || [], data, 'id', false);
+        closeModal();
+        renderView();
+        showToast('🎵 大会演奏曲を保存しました', 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 演奏曲を保存する'; }
+        showToast(`保存エラー: ${err?.message || err}`, 'error');
+      }
+    });
+  }, { wide: true });
+}
+
+function openCompJudgeModal(eventId, existingId = '') {
+  const ev = (db.events || []).find(x => x.id === eventId);
+  if (!ev || !canEditCompJudges()) return;
+  const existing = existingId ? (db.competitionJudges || []).find(j => String(j.id) === String(existingId)) : null;
+  const existingAtts = existing ? getCompAttachments('judge', existing.id) : [];
+  let keptAttIds = new Set(existingAtts.map(a => a.id));
+  let pendingFiles = [];
+
+  openModal(`
+    <form id="comp-judge-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">👤 審査員講評を${existing ? '編集' : '追加'}</h3>
+          <p class="text-[10px] text-slate-500">${esc(ev.name)}（${esc(formatJPDate(ev.date))}）</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">審査員名 *</label>
+          <input id="cj-name" type="text" required maxlength="60" value="${esc(existing?.judge_name || '')}" placeholder="例：山田 太郎 先生"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">専門・担当（任意）</label>
+          <input id="cj-role" type="text" maxlength="60" value="${esc(existing?.judge_role || '')}" placeholder="例：声楽 / 作曲 / 指揮"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2">
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">数値点（任意）</label>
+          <input id="cj-score" type="number" step="0.01" inputmode="decimal" value="${existing?.score ?? ''}" placeholder="例：89"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">満点（任意）</label>
+          <input id="cj-max" type="number" step="0.01" inputmode="decimal" value="${existing?.max_score ?? ''}" placeholder="例：100"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">評価表記（任意）</label>
+          <input id="cj-grade" type="text" maxlength="20" value="${esc(existing?.grade_label || '')}" placeholder="例：A / 優秀"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">講評テキスト（手入力文字起こし）</label>
+        <textarea id="cj-critique" rows="4" placeholder="講評用紙の書き起こし・要点メモ"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(existing?.critique_text || '')}</textarea>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] font-extrabold text-sky-950">📄 講評用紙スキャン（PDF / 画像・最大5件・15MB）</span>
+          <label class="px-2.5 py-1 rounded-xl bg-white border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer">
+            ＋ 追加
+            <input id="cj-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
+          </label>
+        </div>
+        <div id="cj-files-list" class="space-y-1"></div>
+      </div>
+
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">公開範囲（既定：顧問のみ）</label>
+        <select id="cj-vis" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <option value="advisor_only" ${(existing?.visibility || 'advisor_only') === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ（部員・生徒幹部には非表示）</option>
+          <option value="all" ${existing?.visibility === 'all' ? 'selected' : ''}>🏫 全体公開（部員も閲覧・スキャン表示可）</option>
+        </select>
+      </div>
+
+      <button type="submit" id="cj-save-btn" class="w-full py-2.5 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold shadow-sm">
+        💾 審査員講評を保存する
+      </button>
+    </form>
+  `, root => {
+    const listEl = root.querySelector('#cj-files-list');
+    const drawFiles = () => {
+      const kept = existingAtts.filter(a => keptAttIds.has(a.id));
+      const items = [
+        ...kept.map(a => `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-sky-200 text-[11px]"><span class="truncate font-bold">📎 ${esc(a.file_name)}</span><button type="button" data-rm-kept="${esc(a.id)}" class="text-[10px] font-extrabold text-rose-600">削除</button></div>`),
+        ...pendingFiles.map((f, i) => `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px]"><span class="truncate font-bold">🆕 ${esc(f.name)}</span><button type="button" data-rm-pend="${i}" class="text-[10px] font-extrabold text-rose-600">取消</button></div>`)
+      ];
+      listEl.innerHTML = items.length ? items.join('') : '<p class="text-[10px] text-slate-400">スキャン未添付</p>';
+      listEl.querySelectorAll('[data-rm-kept]').forEach(b => b.addEventListener('click', () => { keptAttIds.delete(b.dataset.rmKept); drawFiles(); }));
+      listEl.querySelectorAll('[data-rm-pend]').forEach(b => b.addEventListener('click', () => { pendingFiles.splice(Number(b.dataset.rmPend), 1); drawFiles(); }));
+    };
+    drawFiles();
+
+    root.querySelector('#cj-files')?.addEventListener('change', e => {
+      const files = Array.from(e.target.files || []);
+      e.target.value = '';
+      for (const f of files) {
+        if (keptAttIds.size + pendingFiles.length >= COMP_ATTACHMENT_MAX_FILES) {
+          showToast('添付ファイルは最大5件までです', 'warn');
+          break;
+        }
+        const err = validatePrivateAttachmentFile(f);
+        if (err) { showToast(err, 'warn'); continue; }
+        pendingFiles.push(f);
+      }
+      drawFiles();
+    });
+
+    root.querySelector('#comp-judge-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const name = (root.querySelector('#cj-name')?.value || '').trim();
+      if (!name) { showToast('審査員名を入力してください', 'warn'); return; }
+      const btn = root.querySelector('#cj-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+      try {
+        const sRaw = root.querySelector('#cj-score')?.value;
+        const mRaw = root.querySelector('#cj-max')?.value;
+        const curJudges = getCompJudgesForEvent(ev.id);
+        const payload = {
+          event_id: ev.id,
+          judge_name: name,
+          judge_role: (root.querySelector('#cj-role')?.value || '').trim(),
+          score: sRaw !== '' && sRaw !== null ? Number(sRaw) : null,
+          max_score: mRaw !== '' && mRaw !== null ? Number(mRaw) : null,
+          grade_label: (root.querySelector('#cj-grade')?.value || '').trim(),
+          critique_text: (root.querySelector('#cj-critique')?.value || '').trim(),
+          visibility: root.querySelector('#cj-vis')?.value === 'all' ? 'all' : 'advisor_only',
+          sort_order: existing ? existing.sort_order : curJudges.length,
+          updated_by: currentUser?.id || null,
+          updated_at: new Date().toISOString()
+        };
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { data, error } = existing
+          ? await sb.from('competition_judges').update(payload).eq('id', existing.id).select('*').single()
+          : await sb.from('competition_judges').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
+        if (error) throw new Error(error.message);
+
+        for (const a of existingAtts) {
+          if (!keptAttIds.has(a.id)) await deleteCompAttachmentById(a.id);
+        }
+        const { warn } = await uploadCompAttachmentsBatch(ev.id, 'judge', data.id, pendingFiles);
+        db.competitionJudges = upsertByIdInArray(db.competitionJudges || [], data, 'id', false);
+        closeModal();
+        renderView();
+        showToast(warn ? `講評は保存しましたがスキャン送信エラー: ${warn}` : '👤 審査員講評を保存しました', warn ? 'warn' : 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 審査員講評を保存する'; }
+        showToast(`保存エラー: ${err?.message || err}`, 'error');
+      }
+    });
+  }, { wide: true });
+}
+
+function openCompNoteEditModal(noteId) {
+  const n = (db.competitionNotes || []).find(x => String(x.id) === String(noteId));
+  if (!n || !canEditCompNote(n)) return;
+  let curTag = n.category_tag || '';
+  let curVis = n.visibility === 'advisor_only' ? 'advisor_only' : 'all';
+
+  openModal(`
+    <form id="comp-note-edit-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-slate-900">✏️ 大会記録メモを編集</h3>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+      ${isAdvisor() ? `
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">公開範囲</label>
+          <select id="cne-vis" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="all" ${curVis === 'all' ? 'selected' : ''}>🏫 全体公開</option>
+            <option value="advisor_only" ${curVis === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ</option>
+          </select>
+        </div>
+      ` : ''}
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">カテゴリタグ（任意）</label>
+        <select id="cne-tag" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <option value="">（タグなし）</option>
+          ${EVENT_RECORD_TAGS.map(t => `<option value="${esc(t)}" ${curTag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">本文</label>
+        <textarea id="cne-body" rows="4" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(n.body || '')}</textarea>
+      </div>
+      <div class="flex gap-2">
+        <button type="button" data-close-modal="1" class="flex-1 py-2.5 rounded-2xl bg-slate-100 text-slate-600 text-xs font-extrabold">キャンセル</button>
+        <button type="submit" id="cne-save" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">保存する</button>
+      </div>
+    </form>
+  `, root => {
+    root.querySelector('#comp-note-edit-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const body = (root.querySelector('#cne-body')?.value || '').trim();
+      if (!body) { showToast('本文を入力してください', 'warn'); return; }
+      const btn = root.querySelector('#cne-save');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+      try {
+        const patch = {
+          body,
+          category_tag: root.querySelector('#cne-tag')?.value || '',
+          visibility: isAdvisor() && root.querySelector('#cne-vis')?.value === 'advisor_only' ? 'advisor_only' : 'all',
+          updated_at: new Date().toISOString()
+        };
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { error } = await sb.from('competition_notes').update(patch).eq('id', n.id);
+        if (error) throw new Error(error.message);
+        Object.assign(n, patch);
+        closeModal();
+        renderView();
+        showToast('✏️ 大会記録メモを更新しました', 'success');
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '保存する'; }
+        showToast(`更新エラー: ${err?.message || err}`, 'error');
+      }
+    });
+  });
+}
+
+// ----------------------------------------------------------------------------
+// 4. イベント委譲（1回のみバインド）
+// ----------------------------------------------------------------------------
+
+function jumpToEventCardInEventsTab(evId) {
+  if (!evId) return;
+  ui.selectedEventId = evId;
+  ui.showPastEvents = true;
+  ui.tab = 'events';
+  renderView();
+  requestAnimationFrame(() => {
+    const card = document.querySelector(`[data-event-card="${CSS.escape(evId)}"]`);
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+}
+
+let evRecordsDelegatedBound = false;
+function bindEventRecordDelegatedEvents() {
+  if (evRecordsDelegatedBound) return;
+  evRecordsDelegatedBound = true;
+
+  document.addEventListener('input', e => {
+    const ta = e.target.closest?.('[data-comp-note-body]');
+    if (!ta) return;
+    const evId = ta.dataset.compNoteBody;
+    ui.evNoteDrafts = ui.evNoteDrafts || {};
+    ui.evNoteDrafts[evId] = { ...(ui.evNoteDrafts[evId] || { tag: '', scope: 'all', files: [] }), body: ta.value };
+  });
+
+  document.addEventListener('change', e => {
+    const fileInp = e.target.closest?.('[data-comp-note-files]');
+    if (!fileInp) return;
+    const evId = fileInp.dataset.compNoteFiles;
+    const files = Array.from(fileInp.files || []);
+    fileInp.value = '';
+    if (!files.length) return;
+    ui.evNoteDrafts = ui.evNoteDrafts || {};
+    const cur = ui.evNoteDrafts[evId] || { body: '', tag: '', scope: 'all', files: [] };
+    const nextFiles = Array.isArray(cur.files) ? [...cur.files] : [];
+    for (const f of files) {
+      if (nextFiles.length >= COMP_ATTACHMENT_MAX_FILES) {
+        showToast('添付ファイルは最大5件までです', 'warn');
+        break;
+      }
+      const err = validatePrivateAttachmentFile(f);
+      if (err) { showToast(err, 'warn'); continue; }
+      nextFiles.push(f);
+    }
+    ui.evNoteDrafts[evId] = { ...cur, files: nextFiles };
+    renderView();
+  });
+
+  document.addEventListener('click', async e => {
+    // 楽曲DBからの過去本番逆引きジャンプ
+    const repEvBtn = e.target.closest?.('[data-rep-open-event]');
+    if (repEvBtn) {
+      e.stopPropagation();
+      jumpToEventCardInEventsTab(repEvBtn.dataset.repOpenEvent);
+      return;
+    }
+
+    // 過去大会リンクジャンプ
+    const jumpPastBtn = e.target.closest?.('[data-ev-jump-past]');
+    if (jumpPastBtn) {
+      jumpToEventCardInEventsTab(jumpPastBtn.dataset.evJumpPast);
+      return;
+    }
+
+    // 添付ファイル署名付きURLプレビュー
+    const compAttBtn = e.target.closest?.('[data-open-comp-att]');
+    if (compAttBtn) {
+      e.stopPropagation();
+      const att = (db.competitionAttachments || []).find(a => String(a.id) === String(compAttBtn.dataset.openCompAtt));
+      if (att && typeof openPrivateAttachmentViewer === 'function') openPrivateAttachmentViewer(att);
+      return;
+    }
+
+    // セクションA：大会結果 編集・削除
+    const recEdit = e.target.closest?.('[data-comp-rec-edit]');
+    if (recEdit) { openCompRecordModal(recEdit.dataset.compRecEdit); return; }
+
+    const recDel = e.target.closest?.('[data-comp-rec-del]');
+    if (recDel) {
+      const id = recDel.dataset.compRecDel;
+      const r = (db.competitionRecords || []).find(x => String(x.id) === String(id));
+      if (!r || !canEditCompRecord(r)) return;
+      if (!confirm('この大会結果と全体添付を削除しますか？')) return;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const atts = getCompAttachments('record', r.id);
+        for (const a of atts) await deleteCompAttachmentById(a.id);
+        const { error } = await sb.from('competition_records').delete().eq('id', r.id);
+        if (error) throw new Error(error.message);
+        db.competitionRecords = (db.competitionRecords || []).filter(x => String(x.id) !== String(r.id));
+        renderView();
+        showToast('🗑️ 大会結果を削除しました', 'info');
+      } catch (err) {
+        showToast(`削除エラー: ${err?.message || err}`, 'error');
+      }
+      return;
+    }
+
+    // セクションB：演奏曲 追加・編集・削除
+    const songAdd = e.target.closest?.('[data-comp-song-add]');
+    if (songAdd) { openCompSongModal(songAdd.dataset.compSongAdd); return; }
+
+    const songEdit = e.target.closest?.('[data-comp-song-edit]');
+    if (songEdit) {
+      const s = (db.competitionSongs || []).find(x => String(x.id) === String(songEdit.dataset.compSongEdit));
+      if (s) openCompSongModal(s.event_id, s.id);
+      return;
+    }
+
+    const songDel = e.target.closest?.('[data-comp-song-del]');
+    if (songDel) {
+      const id = songDel.dataset.compSongDel;
+      const s = (db.competitionSongs || []).find(x => String(x.id) === String(id));
+      if (!s || !canEditCompSongs()) return;
+      if (!confirm(`演奏曲「${s.song_title_snapshot || ''}」を削除しますか？`)) return;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { error } = await sb.from('competition_songs').delete().eq('id', s.id);
+        if (error) throw new Error(error.message);
+        db.competitionSongs = (db.competitionSongs || []).filter(x => String(x.id) !== String(s.id));
+        renderView();
+        showToast('🗑️ 演奏曲を削除しました', 'info');
+      } catch (err) {
+        showToast(`削除エラー: ${err?.message || err}`, 'error');
+      }
+      return;
+    }
+
+    // セクションC：審査員 追加・編集・削除
+    const jAdd = e.target.closest?.('[data-comp-judge-add]');
+    if (jAdd) { openCompJudgeModal(jAdd.dataset.compJudgeAdd); return; }
+
+    const jEdit = e.target.closest?.('[data-comp-judge-edit]');
+    if (jEdit) {
+      const j = (db.competitionJudges || []).find(x => String(x.id) === String(jEdit.dataset.compJudgeEdit));
+      if (j) openCompJudgeModal(j.event_id, j.id);
+      return;
+    }
+
+    const jDel = e.target.closest?.('[data-comp-judge-del]');
+    if (jDel) {
+      const id = jDel.dataset.compJudgeDel;
+      const j = (db.competitionJudges || []).find(x => String(x.id) === String(id));
+      if (!j || !canEditCompJudges()) return;
+      if (!confirm(`審査員「${j.judge_name || ''}」の講評とスキャンを削除しますか？`)) return;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const atts = getCompAttachments('judge', j.id);
+        for (const a of atts) await deleteCompAttachmentById(a.id);
+        const { error } = await sb.from('competition_judges').delete().eq('id', j.id);
+        if (error) throw new Error(error.message);
+        db.competitionJudges = (db.competitionJudges || []).filter(x => String(x.id) !== String(j.id));
+        renderView();
+        showToast('🗑️ 審査員講評を削除しました', 'info');
+      } catch (err) {
+        showToast(`削除エラー: ${err?.message || err}`, 'error');
+      }
+      return;
+    }
+
+    // セクションD：タイムラインフィルタ・直接メモ操作
+    const tlBtn = e.target.closest?.('[data-comp-tl-filter]');
+    if (tlBtn) {
+      const [evId, f] = String(tlBtn.dataset.compTlFilter || '').split(':');
+      if (!evId) return;
+      ui.evTimelineFilters = ui.evTimelineFilters || {};
+      ui.evTimelineFilters[evId] = f || 'all';
+      renderView();
+      return;
+    }
+
+    const scopeBtn = e.target.closest?.('[data-comp-note-scope]');
+    if (scopeBtn) {
+      const [evId, sc] = String(scopeBtn.dataset.compNoteScope || '').split(':');
+      if (!evId) return;
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      const cur = ui.evNoteDrafts[evId] || { body: '', tag: '', scope: 'all', files: [] };
+      ui.evNoteDrafts[evId] = { ...cur, scope: (sc === 'advisor_only' && isAdvisor()) ? 'advisor_only' : 'all' };
+      renderView();
+      return;
+    }
+
+    const tagBtn = e.target.closest?.('[data-comp-note-tag]');
+    if (tagBtn) {
+      const raw = String(tagBtn.dataset.compNoteTag || '');
+      const sep = raw.indexOf(':');
+      if (sep < 0) return;
+      const evId = raw.slice(0, sep);
+      const tag = raw.slice(sep + 1);
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      const cur = ui.evNoteDrafts[evId] || { body: '', tag: '', scope: 'all', files: [] };
+      ui.evNoteDrafts[evId] = { ...cur, tag: cur.tag === tag ? '' : tag };
+      renderView();
+      return;
+    }
+
+    const fileDelBtn = e.target.closest?.('[data-comp-note-file-del]');
+    if (fileDelBtn) {
+      const [evId, idxStr] = String(fileDelBtn.dataset.compNoteFileDel || '').split(':');
+      if (ui.evNoteDrafts?.[evId]?.files) {
+        ui.evNoteDrafts[evId].files.splice(Number(idxStr), 1);
+        renderView();
+      }
+      return;
+    }
+
+    const noteEdit = e.target.closest?.('[data-comp-note-edit]');
+    if (noteEdit) { openCompNoteEditModal(noteEdit.dataset.compNoteEdit); return; }
+
+    const noteDel = e.target.closest?.('[data-comp-note-del]');
+    if (noteDel) {
+      const id = noteDel.dataset.compNoteDel;
+      const n = (db.competitionNotes || []).find(x => String(x.id) === String(id));
+      if (!n || !canEditCompNote(n)) return;
+      if (!confirm('この大会記録メモを削除しますか？')) return;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const atts = getCompAttachments('note', n.id);
+        for (const a of atts) await deleteCompAttachmentById(a.id);
+        const { error } = await sb.from('competition_notes').delete().eq('id', n.id);
+        if (error) throw new Error(error.message);
+        db.competitionNotes = (db.competitionNotes || []).filter(x => String(x.id) !== String(n.id));
+        renderView();
+        showToast('🗑️ 大会記録メモを削除しました', 'info');
+      } catch (err) {
+        showToast(`削除エラー: ${err?.message || err}`, 'error');
+      }
+      return;
+    }
+
+    const openVoicesBtn = e.target.closest?.('[data-ev-open-voices]');
+    if (openVoicesBtn) {
+      ui.voicesEventId = openVoicesBtn.dataset.evOpenVoices || '';
+      ui.voicesEventFilter = openVoicesBtn.dataset.evOpenVoices || '';
+      ui.voicesPerspective = 'event';
+      ui.tab = 'voices';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+  });
+
+  // 直接メモ投稿フォーム送信
+  document.addEventListener('submit', async e => {
+    const form = e.target.closest?.('[data-comp-note-form]');
+    if (!form) return;
+    e.preventDefault();
+    const evId = form.dataset.compNoteForm;
+    if (!evId || !sb || !profile?.is_approved) return;
+    const draft = (ui.evNoteDrafts && ui.evNoteDrafts[evId]) || { body: '', tag: '', scope: 'all', files: [] };
+    const ta = form.querySelector(`[data-comp-note-body="${CSS.escape(evId)}"]`);
+    const body = String(ta ? ta.value : draft.body || '').trim();
+    const files = Array.isArray(draft.files) ? [...draft.files] : [];
+    if (!body && !files.length) {
+      showToast('メモ本文または添付ファイルを入力してください', 'warn');
+      return;
+    }
+    const btn = form.querySelector('button[type="submit"]');
+    if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+    try {
+      const visibility = (isAdvisor() && draft.scope === 'advisor_only') ? 'advisor_only' : 'all';
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      const { data, error } = await sb
+        .from('competition_notes')
+        .insert({
+          event_id: evId,
+          category_tag: draft.tag || '',
+          body: body || `📎 ${files.map(f => f.name).join(' / ').slice(0, 120)}`,
+          visibility,
+          author_id: currentUser?.id || null,
+          author_name: profile?.nickname || '部員'
+        })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+
+      const { warn } = await uploadCompAttachmentsBatch(evId, 'note', data.id, files);
+      db.competitionNotes = [data, ...(db.competitionNotes || [])];
+      if (ui.evNoteDrafts) ui.evNoteDrafts[evId] = { body: '', tag: '', scope: 'all', files: [] };
+      renderView();
+      showToast(warn ? `メモは保存しましたが添付エラー: ${warn}` : (visibility === 'advisor_only' ? '🔒 顧問のみでメモを保存しました' : '✅ 大会記録メモを保存しました'), warn ? 'warn' : 'success');
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'メモを保存'; }
+      showToast(`保存エラー: ${err?.message || err}`, 'error');
+    }
+  });
+}
+
+bindEventRecordDelegatedEvents();

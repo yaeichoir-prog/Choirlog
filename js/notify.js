@@ -4,6 +4,40 @@ let notifChannel = null;
 let notifVisibilityBound = false;
 let notifSwMsgBound = false;
 let pushPromptShownInSession = false;
+let pushSubSyncedInSession = false;
+const PUSH_DEVICE_KEY_STORAGE = 'choirlog_push_device_key_v1';
+
+function getOrCreatePushDeviceKey() {
+  try {
+    let k = localStorage.getItem(PUSH_DEVICE_KEY_STORAGE);
+    if (k && k.trim()) return k.trim();
+    k = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(PUSH_DEVICE_KEY_STORAGE, k);
+    return k;
+  } catch (_) {
+    return '';
+  }
+}
+
+async function savePushSubscriptionDedup(sub) {
+  if (!sb || !currentUser || !sub) return { error: null };
+  const j = sub.toJSON();
+  const deviceKey = getOrCreatePushDeviceKey();
+  const rpcRes = await sb.rpc('upsert_push_subscription', {
+    p_endpoint: j.endpoint,
+    p_p256dh: j.keys.p256dh,
+    p_auth: j.keys.auth,
+    p_device_key: deviceKey || null
+  });
+  if (!rpcRes.error) return { error: null };
+  // マイグレーション未適用環境へのフォールバック
+  const fb = await sb.from('push_subscriptions').upsert({
+    endpoint: j.endpoint, user_id: currentUser.id, p256dh: j.keys.p256dh, auth: j.keys.auth
+  }, { onConflict: 'endpoint' });
+  return { error: fb.error || null };
+}
 
 function navigateFromNotification(n) {
   if (!n) return;
@@ -418,6 +452,14 @@ async function syncPushUi({ allowAutoPopup = false } = {}) {
   renderPushStatusBanner(state);
   if (document.getElementById('push-row')) renderPushRow();
 
+  // 既存購読がある端末は1セッション1回だけ device_key を同期して旧endpoint重複を自動統合
+  if (state === 'enabled' && !pushSubSyncedInSession && sb && currentUser) {
+    pushSubSyncedInSession = true;
+    getPushSubSafe().then(({ sub }) => {
+      if (sub) savePushSubscriptionDedup(sub).catch(() => {});
+    }).catch(() => {});
+  }
+
   if (allowAutoPopup && !pushPromptShownInSession && state !== 'enabled' && state !== 'unsupported') {
     pushPromptShownInSession = true;
     setTimeout(() => {
@@ -480,10 +522,7 @@ async function enablePush() {
     }
     const { reg, sub: old } = await getPushSub();
     const sub = old || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKeyBytes() });
-    const j = sub.toJSON();
-    const { error } = await sb.from('push_subscriptions').upsert({
-      endpoint: j.endpoint, user_id: currentUser.id, p256dh: j.keys.p256dh, auth: j.keys.auth
-    }, { onConflict: 'endpoint' });
+    const { error } = await savePushSubscriptionDedup(sub);
     if (error) { showToast(error.message, 'error'); return false; }
     renderNotifBadge();
     await syncPushUi({ allowAutoPopup: false });

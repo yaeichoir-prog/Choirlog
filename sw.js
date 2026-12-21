@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.7（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push受信・該当画面遷移）
-const CACHE_VERSION = 'choirlog-cache-v20.7';
+// ChoirLog Service Worker v20.27（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push重複抑止・該当画面遷移）
+const CACHE_VERSION = 'choirlog-cache-v20.27';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -35,13 +35,16 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: 'ChoirLog', body: e.data ? e.data.text() : '' }; }
+  const tag = d.tag || (d.source_id ? `choirlog-src-${d.source_id}` : (d.notification_id ? `choirlog-notif-${d.notification_id}` : undefined));
+  const notifOpts = {
+    body: d.body || '',
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    data: { page: d.page || '', sub_tab: d.sub_tab || '', target_id: d.target_id || '' }
+  };
+  if (tag) notifOpts.tag = tag;
   const tasks = [
-    self.registration.showNotification(d.title || 'ChoirLog', {
-      body: d.body || '',
-      icon: 'icons/icon-192.png',
-      badge: 'icons/icon-192.png',
-      data: { page: d.page || '', sub_tab: d.sub_tab || '', target_id: d.target_id || '' }
-    })
+    self.registration.showNotification(d.title || 'ChoirLog', notifOpts)
   ];
   if (self.navigator && 'setAppBadge' in self.navigator && typeof self.navigator.setAppBadge === 'function') {
     const badgeNum = Number.isFinite(Number(d.badge)) && Number(d.badge) > 0 ? Math.floor(Number(d.badge)) : 1;

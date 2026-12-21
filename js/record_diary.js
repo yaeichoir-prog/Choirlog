@@ -238,6 +238,174 @@ function renderMediaPlayerHTML(m) {
 }
 
 /**
+ * つぶやきに添付された非公開PDF・画像ファイル一覧HTMLを返す（署名付きURLで閲覧）
+ */
+function renderPostAttachmentsHTML(m) {
+  if (!m || !m.id || typeof getMemoAttachments !== 'function') return '';
+  const atts = getMemoAttachments(m.id);
+  if (!atts.length) return '';
+  return `
+    <div class="flex flex-wrap gap-1.5 pt-0.5">
+      ${atts.map(att => {
+        const isPdf = String(att.mime_type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(att.file_name || '');
+        const sizeLabel = att.file_size ? ` (${formatBytesShort(att.file_size)})` : '';
+        return `
+          <button type="button" data-open-post-att="${esc(att.id)}"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10px] font-extrabold transition max-w-full">
+            <span>${isPdf ? '📄' : '🖼️'}</span>
+            <span class="truncate max-w-[180px]">${esc(att.file_name || '添付ファイル')}</span>
+            ${sizeLabel ? `<span class="opacity-70 shrink-0">${esc(sizeLabel)}</span>` : ''}
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+/**
+ * つぶやきカード用の関連本番バッジHTMLを返す（クリックで本番詳細へ遷移）
+ */
+function renderMemoEventBadgesHTML(m, eventTitleMap) {
+  const evIds = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m?.event_id ? [m.event_id] : []);
+  if (!evIds.length) return '';
+  return evIds.map(evId => {
+    const title = eventTitleMap ? (eventTitleMap.get(evId) || '') : ((db.events || []).find(e => e.id === evId)?.name || '');
+    if (!title) return '';
+    return `<button type="button" data-jump-event-from-memo="${esc(evId)}" class="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold transition">🎤 ${esc(title)} ›</button>`;
+  }).join('');
+}
+
+/**
+ * つぶやきと本番の結びつけ／付け替え／解除モーダル
+ */
+function openMemoEventLinkModal(memoId) {
+  const m = (db.memos || []).find(x => x.id === memoId);
+  if (!m || !sb) return;
+  if (typeof canLinkMemoToEvent === 'function' && !canLinkMemoToEvent(m)) {
+    showToast('このつぶやきの本番連携を変更する権限がありません', 'warn');
+    return;
+  }
+  const eventsList = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []))
+    .slice()
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const currentIds = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m.event_id ? [m.event_id] : []);
+  const currentId = currentIds[0] || '';
+
+  openModal(`
+    <form id="memo-evlink-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-slate-900">🔗 関連する本番・大会の設定</h3>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+      <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 line-clamp-3">
+        ${esc(m.summary || m.raw_text || '')}
+      </div>
+      <div>
+        <label for="memo-evlink-select" class="block text-[10px] font-extrabold text-slate-600 mb-1">結びつける本番・大会（解除する場合は「未設定」）</label>
+        <select id="memo-evlink-select" class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-300 text-xs font-bold">
+          <option value="">（結びつけなし・解除する）</option>
+          ${eventsList.map(ev => `<option value="${esc(ev.id)}" ${currentId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="flex gap-2">
+        ${currentIds.length ? `<button type="button" id="memo-evlink-clear" class="px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">連携解除</button>` : ''}
+        <button type="button" data-close-modal="1" class="flex-1 py-2.5 rounded-2xl bg-slate-100 text-slate-600 text-xs font-extrabold">キャンセル</button>
+        <button type="submit" id="memo-evlink-save" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">保存する</button>
+      </div>
+    </form>
+  `, root => {
+    const applyLinkChange = async nextEventId => {
+      const saveBtn = root.querySelector('#memo-evlink-save');
+      const clearBtn = root.querySelector('#memo-evlink-clear');
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中…'; }
+      if (clearBtn) clearBtn.disabled = true;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        // 既存リンクを削除してから必要なら新規登録（付け替え・解除を安全に反映）
+        const { error: delErr } = await sb.from('post_event_links').delete().eq('memo_id', m.id);
+        if (delErr) throw new Error(delErr.message);
+
+        let insertedLink = null;
+        if (nextEventId) {
+          const { data: insData, error: insErr } = await sb
+            .from('post_event_links')
+            .insert({
+              memo_id: m.id,
+              event_id: nextEventId,
+              linked_by: currentUser?.id || null
+            })
+            .select('*')
+            .single();
+          if (insErr) throw new Error(insErr.message);
+          insertedLink = insData;
+        }
+
+        // 後方互換: memos.event_id が存在すれば同期（失敗しても post_event_links が正のため継続）
+        if (Object.prototype.hasOwnProperty.call(m, 'event_id')) {
+          try {
+            await sb.from('memos').update({ event_id: nextEventId || null }).eq('id', m.id);
+            m.event_id = nextEventId || null;
+          } catch (_) {}
+        }
+
+        db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== m.id);
+        if (insertedLink) db.postEventLinks = [insertedLink, ...db.postEventLinks];
+
+        closeModal();
+        renderView();
+        showToast(nextEventId ? '🔗 関連本番を更新しました' : '🔗 本番との連携を解除しました', 'success');
+      } catch (err) {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存する'; }
+        if (clearBtn) clearBtn.disabled = false;
+        showToast(`更新エラー: ${err?.message || err}`, 'error');
+      }
+    };
+
+    root.querySelector('#memo-evlink-clear')?.addEventListener('click', () => applyLinkChange(''));
+    root.querySelector('#memo-evlink-form')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const val = root.querySelector('#memo-evlink-select')?.value || '';
+      applyLinkChange(val);
+    });
+  });
+}
+
+// 添付プレビュー・本番連携・本番ジャンプのグローバル委譲（1回のみ登録）
+if (!window._choirPostLinkDelegated) {
+  window._choirPostLinkDelegated = true;
+  document.addEventListener('click', e => {
+    const attBtn = e.target.closest?.('[data-open-post-att]');
+    if (attBtn) {
+      e.stopPropagation();
+      const attId = attBtn.dataset.openPostAtt;
+      const att = (db.postAttachments || []).find(a => String(a.id) === String(attId));
+      if (att && typeof openPrivateAttachmentViewer === 'function') {
+        openPrivateAttachmentViewer(att);
+      }
+      return;
+    }
+    const linkBtn = e.target.closest?.('[data-link-memo-event]');
+    if (linkBtn) {
+      e.stopPropagation();
+      openMemoEventLinkModal(linkBtn.dataset.linkMemoEvent);
+      return;
+    }
+    const jumpEvBtn = e.target.closest?.('[data-jump-event-from-memo]');
+    if (jumpEvBtn) {
+      e.stopPropagation();
+      const evId = jumpEvBtn.dataset.jumpEventFromMemo;
+      if (evId && typeof openEventDetailTab === 'function') {
+        openEventDetailTab(evId);
+      } else if (evId) {
+        ui.selectedEventId = evId;
+        ui.tab = 'events';
+        renderView();
+      }
+    }
+  });
+}
+
+/**
  * 端末ブラウザ（iOS Safari / Android Chrome / PC）に最適な録音MIMEタイプを選定する
  */
 function pickSupportedAudioMime() {
@@ -304,10 +472,12 @@ function syncRecordDraftFromDOM() {
   const secEl = document.getElementById('rec-section');
   const urlEl = document.getElementById('rec-drive-url');
   const partEl = document.getElementById('rec-target-part');
+  const evSelEl = document.getElementById('rec-linked-event');
   if (rawEl) ui.recDraftRaw = rawEl.value;
   if (secEl) ui.recDraftSection = secEl.value;
   if (urlEl) ui.recDraftDriveUrl = urlEl.value;
   if (partEl) ui.recDraftPart = partEl.value;
+  if (evSelEl) ui.recLinkedEventId = evSelEl.value;
 }
 
 function revokeRecPreviewUrl() {
@@ -319,13 +489,23 @@ function revokeRecPreviewUrl() {
 
 function renderRecordView() {
   const songs = getActiveSongs();
+  const eventsForRec = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const selectedEventIds = (ui.recordTargets || []).filter(t => String(t).startsWith('__event__:')).map(t => String(t).slice('__event__:'.length));
+  const selectedNonEventTargets = (ui.recordTargets || []).filter(t => !String(t).startsWith('__event__:'));
+  const hasEventTarget = selectedEventIds.length > 0;
+  const isOnlyEvent = hasEventTarget && selectedNonEventTargets.length === 0;
   const isAuto = ui.recordTargets.length === 0;
   const isOnlyEx = ui.recordTargets.length === 1 && ui.recordTargets[0] === '__exercise__';
   const draftScope = ui.recDraftScope || 'auto';
+  const draftEventScope = (isAdvisor() && ui.recEventScope === 'advisor_only') ? 'advisor_only' : 'all';
+  const draftEventTag = ui.recEventTag || '';
+  const draftLinkedEventId = ui.recLinkedEventId || '';
+  const pendingDocs = Array.isArray(ui.recPendingFiles) ? ui.recPendingFiles : [];
   const draftTags = Array.isArray(ui.recDraftTags) ? ui.recDraftTags : [];
   const draftPart = ui.recDraftPart || '';
   const allParts = typeof memoPartOptions === 'function' ? memoPartOptions() : PARTS;
   const tagChoices = typeof MEMO_TAGS !== 'undefined' ? MEMO_TAGS : ['発声', '音程', 'リズム', '言葉', '表現', 'その他'];
+  const evTagChoices = typeof EVENT_RECORD_TAGS !== 'undefined' ? EVENT_RECORD_TAGS : ['会場・音響', 'ピアノ・伴奏', '客席・反応', '進行・運営', '演奏・反省', '審査・結果', 'その他'];
   const isVideoPreview = String(ui.recMime || '').startsWith('video/');
 
   const scopeOptions = [
@@ -337,7 +517,9 @@ function renderRecordView() {
 
   const todayIso = getTodayISO();
   const todayRecentMemos = (db.memos || [])
-    .filter(m => String(m.practice_date || '').slice(0, 10) === todayIso && (m.scope !== 'personal' || m.author_id === currentUser?.id))
+    .filter(m => String(m.practice_date || '').slice(0, 10) === todayIso
+      && (m.scope !== 'advisor_only' || isAdvisor())
+      && (m.scope !== 'personal' || m.author_id === currentUser?.id))
     .slice(0, 6);
 
   return `
@@ -376,10 +558,54 @@ function renderRecordView() {
               return `<button type="button" data-rec-chip="${esc(s.id)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${picked ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-700 border-slate-200'}">${picked ? '✓ ' : ''}🎼 ${esc(s.title)}</button>`;
             }).join('')}
           </div>
+          ${eventsForRec.length ? `
+            <div class="pt-1.5 border-t border-slate-200/80 space-y-1">
+              <p class="text-[10px] font-extrabold text-violet-800">🎤 本番・大会（選ぶと本番詳細の大会記録にも表示されます）</p>
+              <div class="flex flex-wrap gap-1.5">
+                ${eventsForRec.slice(0, 12).map(ev => {
+                  const token = `__event__:${ev.id}`;
+                  const picked = ui.recordTargets.includes(token);
+                  return `<button type="button" data-rec-chip="${esc(token)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50 text-violet-900 border-violet-200'}">${picked ? '✓ ' : ''}🎤 ${esc(ev.name)}<span class="opacity-75 text-[9px] ml-1">${esc(formatShortDate(ev.date))}</span></button>`;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
         </div>
 
         <form id="record-form" class="space-y-3">
-          ${!isOnlyEx ? `
+          ${eventsForRec.length ? `
+            <div class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <label for="rec-linked-event" class="text-[10px] font-extrabold text-amber-950">🎤 関連する本番・大会（任意）</label>
+                ${draftLinkedEventId ? `<span class="text-[10px] font-bold text-amber-800">大会記録タイムラインにも連携</span>` : '<span class="text-[10px] text-slate-400">未選択でも投稿OK</span>'}
+              </div>
+              <select id="rec-linked-event" class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs font-bold text-slate-800">
+                <option value="">（関連する本番なし）</option>
+                ${eventsForRec.map(ev => `<option value="${esc(ev.id)}" ${draftLinkedEventId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
+              </select>
+            </div>
+          ` : ''}
+          ${(hasEventTarget || draftLinkedEventId) ? `
+            <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[10px] font-extrabold text-violet-950">🎤 大会記録の公開範囲</span>
+                <div class="inline-flex rounded-xl bg-white border border-violet-200 p-0.5">
+                  <button type="button" data-rec-ev-scope="all" class="rec-ev-scope-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draftEventScope !== 'advisor_only' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">🏫 全体</button>
+                  ${isAdvisor() ? `<button type="button" data-rec-ev-scope="advisor_only" class="rec-ev-scope-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draftEventScope === 'advisor_only' ? 'bg-amber-600 text-white' : 'text-slate-600'}">🔒 顧問のみ</button>` : ''}
+                </div>
+              </div>
+              <div class="space-y-1">
+                <span class="text-[10px] font-extrabold text-violet-950">🏷️ 大会記録の観点タグ（任意・1つまで）</span>
+                <div class="flex flex-wrap gap-1">
+                  ${evTagChoices.map(t => {
+                    const on = draftEventTag === t;
+                    return `<button type="button" data-rec-ev-tag="${esc(t)}" class="rec-ev-tag-chip px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-600 border-slate-200'}">${on ? '✓ ' : ''}${esc(t)}</button>`;
+                  }).join('')}
+                </div>
+              </div>
+            </div>
+          ` : ''}
+          ${(!isOnlyEx && !isOnlyEvent) ? `
             <!-- 公開範囲（全体 / パート / 自分だけの個人メモ） -->
             <div class="space-y-1">
               <div class="flex items-center justify-between">
@@ -464,6 +690,30 @@ function renderRecordView() {
               </div>
             ` : ''}
             <input id="rec-drive-url" type="url" value="${esc(ui.recDraftDriveUrl || '')}" placeholder="または Googleドライブ・YouTube等の共有リンクを貼り付け" class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs">
+          </div>
+
+          <!-- PDF・画像ファイル添付（非公開Storage保存・最大5件/15MB） -->
+          <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <span class="text-[11px] font-extrabold text-sky-950">📎 PDF・画像を添付（任意・最大5件）</span>
+                <p class="text-[10px] text-sky-800/80">メッセージカードや配布資料など（PDF / JPEG / PNG / WebP・1件15MBまで）</p>
+              </div>
+              <label class="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer shrink-0">
+                ＋ ファイルを選ぶ
+                <input id="rec-doc-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
+              </label>
+            </div>
+            ${pendingDocs.length ? `
+              <div class="space-y-1">
+                ${pendingDocs.map((f, idx) => `
+                  <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-[11px]">
+                    <span class="font-bold text-slate-800 truncate">${String(f.type || '').includes('pdf') || /\.pdf$/i.test(f.name || '') ? '📄' : '🖼️'} ${esc(f.name || 'ファイル')} <span class="text-slate-400 font-normal">(${esc(formatBytesShort(f.size))})</span></span>
+                    <button type="button" data-rec-doc-del="${idx}" class="rec-doc-del-btn text-[10px] font-extrabold text-rose-600 shrink-0">削除</button>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
           </div>
 
           <button type="submit" id="rec-submit-btn" ${ui.isRecording ? 'disabled' : ''}
@@ -580,6 +830,41 @@ function bindRecordEvents() {
     document.getElementById(id)?.addEventListener('input', syncRecordDraftFromDOM);
   });
   document.getElementById('rec-target-part')?.addEventListener('change', syncRecordDraftFromDOM);
+  document.getElementById('rec-linked-event')?.addEventListener('change', () => {
+    syncRecordDraftFromDOM();
+    renderView();
+  });
+
+  document.getElementById('rec-doc-files')?.addEventListener('change', e => {
+    syncRecordDraftFromDOM();
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    const cur = Array.isArray(ui.recPendingFiles) ? [...ui.recPendingFiles] : [];
+    for (const f of files) {
+      if (cur.length >= (typeof COMP_ATTACHMENT_MAX_FILES !== 'undefined' ? COMP_ATTACHMENT_MAX_FILES : 5)) {
+        showToast('添付ファイルは1回の投稿につき最大5件までです', 'warn');
+        break;
+      }
+      const errMsg = typeof validatePrivateAttachmentFile === 'function' ? validatePrivateAttachmentFile(f) : '';
+      if (errMsg) {
+        showToast(errMsg, 'warn');
+        continue;
+      }
+      cur.push(f);
+    }
+    ui.recPendingFiles = cur;
+    renderView();
+  });
+
+  document.querySelectorAll('.rec-doc-del-btn').forEach(b => b.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    const idx = Number(b.dataset.recDocDel);
+    if (Array.isArray(ui.recPendingFiles)) {
+      ui.recPendingFiles.splice(idx, 1);
+    }
+    renderView();
+  }));
 
   document.querySelectorAll('.rec-tag-chip').forEach(btn => btn.addEventListener('click', () => {
     syncRecordDraftFromDOM();
@@ -615,6 +900,19 @@ function bindRecordEvents() {
   document.querySelectorAll('.rec-scope-btn').forEach(btn => btn.addEventListener('click', () => {
     syncRecordDraftFromDOM();
     ui.recDraftScope = btn.dataset.recScope || 'auto';
+    renderView();
+  }));
+
+  document.querySelectorAll('.rec-ev-scope-btn').forEach(btn => btn.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    ui.recEventScope = btn.dataset.recEvScope === 'advisor_only' ? 'advisor_only' : 'all';
+    renderView();
+  }));
+
+  document.querySelectorAll('.rec-ev-tag-chip').forEach(btn => btn.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    const t = btn.dataset.recEvTag || '';
+    ui.recEventTag = ui.recEventTag === t ? '' : t;
     renderView();
   }));
 
@@ -750,8 +1048,9 @@ function bindRecordEvents() {
     const raw = document.getElementById('rec-raw')?.value.trim() || '';
     const secIn = document.getElementById('rec-section')?.value.trim() || '';
     const manualUrl = document.getElementById('rec-drive-url')?.value.trim() || '';
-    if (!raw && !ui.recBlob && !manualUrl) {
-      showToast('つぶやき本文または録音を入力してください', 'warn');
+    const pendingDocs = Array.isArray(ui.recPendingFiles) ? [...ui.recPendingFiles] : [];
+    if (!raw && !ui.recBlob && !manualUrl && !pendingDocs.length) {
+      showToast('つぶやき本文、録音、または添付ファイルを入力してください', 'warn');
       return;
     }
     if (manualUrl && !/^https?:\/\//i.test(manualUrl)) {
@@ -795,10 +1094,53 @@ function bindRecordEvents() {
 
       const activeSongs = getActiveSongs();
       const hasExTag = ui.recordTargets.includes('__exercise__');
-      const targetSongIds = ui.recordTargets.filter(id => id !== '__exercise__');
+      const chipEventIds = ui.recordTargets.filter(id => String(id).startsWith('__event__:')).map(id => String(id).slice('__event__:'.length));
+      const selectEventId = document.getElementById('rec-linked-event')?.value || ui.recLinkedEventId || '';
+      const targetEventIds = [...new Set([...chipEventIds, ...(selectEventId ? [selectEventId] : [])])];
+      const targetSongIds = ui.recordTargets.filter(id => id !== '__exercise__' && !String(id).startsWith('__event__:'));
       const isExAuto = ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw);
       const nick = profile?.nickname || '部員';
+      const fallbackText = pendingDocs.length
+        ? `📎 ${pendingDocs.map(f => f.name || '添付ファイル').join(' / ').slice(0, 120)}`
+        : '🎙️ 録音記録';
+      const effectiveText = raw || fallbackText;
+      const isAttachmentOnly = !raw && pendingDocs.length > 0;
+      const safeEvScope = (isAdvisor() && ui.recEventScope === 'advisor_only') ? 'advisor_only' : 'all';
       let rows = [];
+
+      // 0) 本番タグのみ選択されている場合（二重投稿せず1件の大会記録として保存）
+      if (targetEventIds.length > 0 && targetSongIds.length === 0 && !hasExTag) {
+        const evScope = safeEvScope;
+        const nowStamp = new Date().toISOString();
+        targetEventIds.forEach(evId => {
+          rows.push({
+            id: genId('evrec'),
+            practice_date: getTodayISO(),
+            kind: 'event',
+            song_id: '',
+            event_id: evId,
+            event_tag: ui.recEventTag || '',
+            section: '',
+            measure_num: 9999,
+            scope: evScope,
+            target_part: evScope === 'advisor_only' ? '顧問' : '全体',
+            author_id: currentUser?.id || null,
+            author_name: nick,
+            author_role: profile?.role || 'member',
+            raw_text: effectiveText,
+            summary: effectiveText,
+            tags: [],
+            analyzed_at: nowStamp,
+            is_processed_to_task: true,
+            status: 'active',
+            adopted_to_plan: false,
+            pinned: false,
+            audio_url: audioUrl,
+            audio_name: audioName,
+            time_label: nowTimeStr()
+          });
+        });
+      }
 
       // ① 体操・発声タグが選択されている（またはAI自動判定で体操感想と判定された）場合
       if (hasExTag || isExAuto) {
@@ -807,6 +1149,8 @@ function bindRecordEvents() {
           practice_date: getTodayISO(),
           kind: 'exercise',
           song_id: '',
+          event_id: targetEventIds[0] || null,
+          event_tag: targetEventIds.length ? (ui.recEventTag || '') : '',
           section: '',
           measure_num: 9999,
           scope: 'exercise',
@@ -814,8 +1158,8 @@ function bindRecordEvents() {
           author_id: currentUser?.id || null,
           author_name: profile?.part ? `${nick}（${profile.part}）` : nick,
           author_role: profile?.role || 'member',
-          raw_text: raw || '🎙️ 録音記録',
-          summary: raw || '🎙️ 録音記録',
+          raw_text: effectiveText,
+          summary: effectiveText,
           status: 'active',
           adopted_to_plan: false,
           pinned: false,
@@ -825,8 +1169,8 @@ function bindRecordEvents() {
         });
       }
 
-      // ② 曲タグが選択されている、または体操専用でない通常のつぶやきの場合
-      if (targetSongIds.length > 0 || (!hasExTag && !isExAuto)) {
+      // ② 曲タグが選択されている、または体操/本番専用でない通常のつぶやきの場合
+      if (targetSongIds.length > 0 || (!hasExTag && !isExAuto && targetEventIds.length === 0)) {
         const songsByTitleLen = [...activeSongs].sort((a, b) => String(b.title || '').length - String(a.title || '').length);
         const resolvedSongId = targetSongIds[0] || (songsByTitleLen.find(s => s.title && raw.toLowerCase().includes(s.title.toLowerCase()))?.id || activeSongs[0]?.id || '');
         const sec = detectSection(raw, secIn);
@@ -867,24 +1211,27 @@ function bindRecordEvents() {
           const targetPart = scope === 'personal'
             ? (mySongPart || profile?.part || '個人')
             : (scope === 'part' ? (selectedPart || mentionedPart || mySongPart || profile?.part || 'パート') : '全体');
+          const finalScope = (targetEventIds.length && safeEvScope === 'advisor_only') ? 'advisor_only' : scope;
 
           rows.push({
             id: genId('memo'),
             practice_date: getTodayISO(),
             kind: 'song',
             song_id: sid,
+            event_id: targetEventIds[0] || null,
+            event_tag: targetEventIds.length ? (ui.recEventTag || '') : '',
             section: sec,
             measure_num: mInfo.num,
-            scope,
-            target_part: targetPart,
+            scope: finalScope,
+            target_part: finalScope === 'advisor_only' ? '顧問' : targetPart,
             author_id: currentUser?.id || null,
             author_name: nick,
             author_role: profile?.role || 'member',
-            raw_text: raw || '🎙️ 録音記録',
-            summary: raw || '🎙️ 録音記録',
+            raw_text: effectiveText,
+            summary: effectiveText,
             tags: selectedTags,
             analyzed_at: nowStamp,
-            is_processed_to_task: false,
+            is_processed_to_task: isAttachmentOnly || finalScope === 'advisor_only',
             status: 'active',
             adopted_to_plan: false,
             pinned: false,
@@ -895,25 +1242,96 @@ function bindRecordEvents() {
         });
       }
 
+      if (typeof markLocalWrite === 'function') markLocalWrite();
       const { error } = await sb.from('memos').insert(rows);
       if (error) {
         showToast(error.message, 'error');
         return;
       }
-      db.memos = [...rows, ...(db.memos || [])];
-      ui.lastSavedMemos = rows;
+
+      // 関連本番リンク（post_event_links）を全生成行へ引き継いで保存
+      if (targetEventIds.length && rows.length) {
+        const linkPayloads = [];
+        rows.forEach(r => {
+          const linkEvs = r.kind === 'event' && r.event_id ? [r.event_id] : targetEventIds;
+          linkEvs.forEach(evId => {
+            linkPayloads.push({
+              memo_id: r.id,
+              event_id: evId,
+              linked_by: currentUser?.id || null
+            });
+          });
+        });
+        if (linkPayloads.length) {
+          const { data: linkedRows, error: linkErr } = await sb
+            .from('post_event_links')
+            .upsert(linkPayloads, { onConflict: 'memo_id,event_id' })
+            .select('*');
+          if (!linkErr && Array.isArray(linkedRows)) {
+            db.postEventLinks = [...linkedRows, ...(db.postEventLinks || [])];
+          }
+        }
+      }
+
+      // 添付PDF・画像を非公開Storageへアップロードし post_attachments へ保存（先頭行へ紐づけ）
+      let attachWarn = '';
+      if (pendingDocs.length && rows.length) {
+        const hostMemoId = rows[0].id;
+        const safeMemo = String(hostMemoId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const uploadedAtts = [];
+        for (const f of pendingDocs) {
+          try {
+            const mime = typeof resolveAttachmentMime === 'function' ? resolveAttachmentMime(f) : (f.type || 'application/octet-stream');
+            const ext = typeof resolveAttachmentExt === 'function' ? resolveAttachmentExt(f, mime) : 'bin';
+            const path = `post/${safeMemo}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+            const meta = await uploadPrivateAttachmentToStorage(path, f);
+            const { data: attRow, error: attErr } = await sb
+              .from('post_attachments')
+              .insert({
+                memo_id: hostMemoId,
+                storage_bucket: meta.storage_bucket,
+                storage_path: meta.storage_path,
+                file_name: meta.file_name,
+                mime_type: meta.mime_type,
+                file_size: meta.file_size,
+                uploaded_by: currentUser?.id || null
+              })
+              .select('*')
+              .single();
+            if (attErr) throw new Error(attErr.message);
+            if (attRow) uploadedAtts.push(attRow);
+          } catch (attFail) {
+            attachWarn = attFail?.message || '一部ファイルの添付に失敗しました';
+          }
+        }
+        if (uploadedAtts.length) {
+          db.postAttachments = [...(db.postAttachments || []), ...uploadedAtts];
+        }
+      }
+
+      const visibleInserted = rows.filter(r => r.scope !== 'advisor_only' || isAdvisor());
+      db.memos = [...visibleInserted, ...(db.memos || [])];
+      ui.lastSavedMemos = visibleInserted;
       ui.recDraftRaw = '';
       ui.recDraftSection = '';
       ui.recDraftDriveUrl = '';
       ui.recDraftScope = 'auto';
       ui.recDraftTags = [];
       ui.recDraftPart = '';
+      ui.recEventTag = '';
+      ui.recEventScope = 'all';
+      ui.recLinkedEventId = '';
+      ui.recPendingFiles = [];
       ui.recBlob = null;
       ui.recMime = '';
       revokeRecPreviewUrl();
       await clearPendingRecordingBackup();
       renderView();
-      showToast(`✅ ${rows.length}件記録しました！（タグ・小節を即時反映）`, 'success');
+      if (attachWarn) {
+        showToast(`記録は保存しましたが添付で一部エラー: ${attachWarn}`, 'warn');
+      } else {
+        showToast(`✅ ${rows.length}件記録しました！`, 'success');
+      }
     } catch (err) {
       showToast(`送信エラー：${err?.message || err}`, 'error');
     } finally {
@@ -931,8 +1349,10 @@ function bindRecordEvents() {
 // ----------------------------------------------------------------------------
 
 function renderVoicesView() {
-  const memos = db.memos || [];
+  const memos = (db.memos || []).filter(m => m && (m.scope !== 'advisor_only' || isAdvisor()));
   const songs = db.songs || [];
+  const eventsList = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const eventTitleMap = new Map(eventsList.map(ev => [ev.id, ev.name || '']));
   const activeSearchSongs = songs.filter(s => s.active !== false);
   const archivedSearchSongs = songs.filter(s => s.active === false);
   const selectedSearchSong = ui.searchSongId ? songs.find(s => s.id === ui.searchSongId) : null;
@@ -951,9 +1371,26 @@ function renderVoicesView() {
   });
   const personalList = memos.filter(m => m.kind !== 'exercise' && m.scope === 'personal' && m.author_id === currentUser?.id);
   const exList = memos.filter(m => m.kind === 'exercise' || m.scope === 'exercise');
+  const memoHasEvent = (m, evId) => {
+    const ids = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m.event_id ? [m.event_id] : []);
+    return evId ? ids.includes(String(evId)) : ids.length > 0;
+  };
+  const eventListAll = memos.filter(m => memoHasEvent(m, ''));
+  const selectedVoicesEventId = ui.voicesEventId || '';
+  const eventList = selectedVoicesEventId
+    ? eventListAll.filter(m => memoHasEvent(m, selectedVoicesEventId))
+    : eventListAll;
 
   const p = ui.voicesPerspective || 'all';
-  const shown = (p === 'all' ? allList : (p === 'part' ? partList : (p === 'personal' ? personalList : exList))).filter(memoMatchesTagFilter);
+  const baseShown = p === 'all' ? allList : (p === 'part' ? partList : (p === 'personal' ? personalList : (p === 'event' ? eventList : exList)));
+  const vEvFilter = ui.voicesEventFilter || '';
+  const vSongFilter = ui.voicesSongFilter || '';
+  const shown = baseShown.filter(m => {
+    if (p !== 'event' && !memoMatchesTagFilter(m)) return false;
+    if (vEvFilter && !memoHasEvent(m, vEvFilter)) return false;
+    if (vSongFilter && String(m.song_id || '') !== String(vSongFilter)) return false;
+    return true;
+  });
   const songTitleMap = new Map(songs.map(s => [s.id, s.title || '']));
   const visibleLimit = Math.max(40, Number(ui.voicesVisibleLimit) || 40);
   let visibleShown = shown.slice(0, visibleLimit);
@@ -965,27 +1402,52 @@ function renderVoicesView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
-      <div class="grid grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
-        <button type="button" data-vpersp="all" class="vpersp-btn py-2 px-1 rounded-xl text-[11px] font-extrabold ${p === 'all' ? 'bg-navy-900 text-white' : 'text-slate-600'}">🏫 全体(${allList.filter(m => m.status !== 'cleared').length})</button>
-        <button type="button" data-vpersp="part" class="vpersp-btn py-2 px-1 rounded-xl text-[11px] font-extrabold truncate ${p === 'part' ? 'bg-violet-600 text-white' : 'text-slate-600'}">🎵 ${esc(partTabLabel)}(${partList.filter(m => m.status !== 'cleared').length})</button>
-        <button type="button" data-vpersp="personal" class="vpersp-btn py-2 px-1 rounded-xl text-[11px] font-extrabold ${p === 'personal' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">👤 個人(${personalList.filter(m => m.status !== 'cleared').length})</button>
-        <button type="button" data-vpersp="exercise" class="vpersp-btn py-2 px-1 rounded-xl text-[11px] font-extrabold ${p === 'exercise' ? 'bg-emerald-600 text-white' : 'text-slate-600'}">🤸 体操(${exList.length})</button>
+      <div class="grid grid-cols-5 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+        <button type="button" data-vpersp="all" class="vpersp-btn py-2 px-1 rounded-xl text-[10px] sm:text-[11px] font-extrabold ${p === 'all' ? 'bg-navy-900 text-white' : 'text-slate-600'}">🏫 全体(${allList.filter(m => m.status !== 'cleared').length})</button>
+        <button type="button" data-vpersp="part" class="vpersp-btn py-2 px-1 rounded-xl text-[10px] sm:text-[11px] font-extrabold truncate ${p === 'part' ? 'bg-violet-600 text-white' : 'text-slate-600'}">🎵 ${esc(partTabLabel)}(${partList.filter(m => m.status !== 'cleared').length})</button>
+        <button type="button" data-vpersp="personal" class="vpersp-btn py-2 px-1 rounded-xl text-[10px] sm:text-[11px] font-extrabold ${p === 'personal' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">👤 個人(${personalList.filter(m => m.status !== 'cleared').length})</button>
+        <button type="button" data-vpersp="exercise" class="vpersp-btn py-2 px-1 rounded-xl text-[10px] sm:text-[11px] font-extrabold ${p === 'exercise' ? 'bg-emerald-600 text-white' : 'text-slate-600'}">🤸 体操(${exList.length})</button>
+        <button type="button" data-vpersp="event" class="vpersp-btn py-2 px-1 rounded-xl text-[10px] sm:text-[11px] font-extrabold ${p === 'event' ? 'bg-amber-600 text-white' : 'text-slate-600'}">🎤 本番(${eventListAll.length})</button>
       </div>
 
-      ${memoTagFilterBarHTML()}
+      ${p === 'event' ? `
+        <div class="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style="scrollbar-width:none">
+          <button type="button" data-voices-ev="" class="voices-ev-chip shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${!selectedVoicesEventId ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-200'}">すべての本番(${eventListAll.length})</button>
+          ${eventsList.map(ev => {
+            const cnt = eventListAll.filter(m => memoHasEvent(m, ev.id)).length;
+            const on = selectedVoicesEventId === ev.id;
+            return `<button type="button" data-voices-ev="${esc(ev.id)}" class="voices-ev-chip shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${on ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-200'}">🎤 ${esc(ev.name)}(${cnt})</button>`;
+          }).join('')}
+        </div>
+      ` : memoTagFilterBarHTML()}
+
+      <div class="grid grid-cols-2 gap-2">
+        <select id="voices-song-filter" class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
+          <option value="">🎼 すべての曲</option>
+          ${songs.map(s => `<option value="${esc(s.id)}" ${vSongFilter === s.id ? 'selected' : ''}>${s.active === false ? '🗂️ ' : ''}${esc(s.title)}</option>`).join('')}
+        </select>
+        <select id="voices-event-filter" class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
+          <option value="">🎤 すべての関連本番</option>
+          ${eventsList.map(ev => `<option value="${esc(ev.id)}" ${vEvFilter === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
+        </select>
+      </div>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
         ${visibleShown.length ? visibleShown.map(m => {
           const songTitle = songTitleMap.get(m.song_id) || '';
           const isCleared = m.status === 'cleared';
-          const canManage = typeof canManageMemo === 'function' ? canManageMemo(m) : canEditPartPlan();
+          const canManage = m.kind === 'event' ? false : (typeof canManageMemo === 'function' ? canManageMemo(m) : canEditPartPlan());
           const canDel = canDeleteMemo(m);
+          const canLink = typeof canLinkMemoToEvent === 'function' && canLinkMemoToEvent(m);
           const isPlayingThis = ui.playingMemoId === m.id;
           return `
             <article class="${isPlayingThis ? 'md:col-span-2 ' : ''}p-3.5 md:p-4 rounded-3xl bg-white border ${isCleared ? 'border-slate-200 opacity-65' : 'border-slate-200 shadow-sm'} space-y-2">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  ${m.kind !== 'exercise' ? `<span class="px-2 py-0.5 rounded-lg bg-navy-900 text-amber-300 text-[10px] font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>` : '<span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold">🤸 体操・発声</span>'}
+                  ${m.kind === 'event' ? '<span class="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[10px] font-extrabold">🎤 大会記録</span>' : (m.kind !== 'exercise' ? `<span class="px-2 py-0.5 rounded-lg bg-navy-900 text-amber-300 text-[10px] font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>` : '<span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold">🤸 体操・発声</span>')}
+                  ${renderMemoEventBadgesHTML(m, eventTitleMap)}
+                  ${m.event_tag ? `<span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🏷️ ${esc(m.event_tag)}</span>` : ''}
+                  ${m.scope === 'advisor_only' ? '<span class="px-2 py-0.5 rounded-lg bg-amber-700 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>' : ''}
                   ${songTitle ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">${esc(songTitle)}</span>` : ''}
                   ${m.scope === 'part' && m.target_part ? `<span class="px-2 py-0.5 rounded-lg bg-violet-50 text-violet-800 text-[10px] font-extrabold">${esc(m.target_part)}</span>` : ''}
                   ${m.scope === 'personal' ? '<span class="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-extrabold">🔒 個人メモ</span>' : ''}
@@ -996,11 +1458,12 @@ function renderVoicesView() {
               </div>
               <p class="text-xs font-bold text-slate-900 leading-relaxed whitespace-pre-wrap break-words ${isCleared ? 'line-through text-slate-500' : ''}">${esc(m.summary || m.raw_text)}</p>
               ${memoTagBadgesHTML(m)}
+              ${renderPostAttachmentsHTML(m)}
               ${renderMediaPlayerHTML(m)}
-              ${(canManage || canDel) ? `
-                <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
-                  <div>
-                    ${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-2 py-1 rounded-xl text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">🗑️ 削除</button>` : ''}${memoEditBtnHTML(m)}
+              ${(canManage || canDel || canLink) ? `
+                <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100 flex-wrap">
+                  <div class="flex items-center gap-1 flex-wrap">
+                    ${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-2 py-1 rounded-xl text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">🗑️ 削除</button>` : ''}${memoEditBtnHTML(m)}${canLink ? `<button type="button" data-link-memo-event="${esc(m.id)}" class="px-2 py-1 rounded-xl text-[10px] font-extrabold text-amber-800 hover:bg-amber-50">🔗 本番連携</button>` : ''}
                   </div>
                   ${canManage ? `
                     <div class="flex items-center gap-1.5">
@@ -1012,7 +1475,7 @@ function renderVoicesView() {
               ` : ''}
             </article>
           `;
-        }).join('') : ((ui.memoTagFilter || []).length ? MEMO_EMPTY_FILTER_HTML : '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">この視点のつぶやきはまだありません</div>')}
+        }).join('') : ((ui.memoTagFilter || []).length || vEvFilter || vSongFilter ? MEMO_EMPTY_FILTER_HTML : '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">この視点のつぶやきはまだありません</div>')}
       </div>
 
       ${remainingVoices > 0 ? `
@@ -1056,6 +1519,8 @@ function bindDeleteMemoButtons(scopeRoot = document) {
         return;
       }
       db.memos = (db.memos || []).filter(x => x.id !== id);
+      db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== id);
+      db.postAttachments = (db.postAttachments || []).filter(a => a.memo_id !== id);
       ui.lastSavedMemos = (ui.lastSavedMemos || []).filter(x => x.id !== id);
       if (ui.playingMemoId === id) ui.playingMemoId = '';
       renderView();
@@ -1073,6 +1538,24 @@ function bindVoicesEvents() {
     ui.voicesVisibleLimit = 40;
     renderView();
   }));
+
+  document.querySelectorAll('.voices-ev-chip').forEach(b => b.addEventListener('click', () => {
+    ui.voicesEventId = b.dataset.voicesEv || '';
+    ui.voicesVisibleLimit = 40;
+    renderView();
+  }));
+
+  document.getElementById('voices-song-filter')?.addEventListener('change', e => {
+    ui.voicesSongFilter = e.target.value || '';
+    ui.voicesVisibleLimit = 40;
+    renderView();
+  });
+
+  document.getElementById('voices-event-filter')?.addEventListener('change', e => {
+    ui.voicesEventFilter = e.target.value || '';
+    ui.voicesVisibleLimit = 40;
+    renderView();
+  });
 
   document.getElementById('voices-show-more-btn')?.addEventListener('click', () => {
     ui.voicesVisibleLimit = (Number(ui.voicesVisibleLimit) || 40) + 40;
@@ -1142,18 +1625,27 @@ function bindVoicesEvents() {
  */
 function renderArchiveSearchResultsHTML() {
   const songs = db.songs || [];
+  const eventsList = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []));
+  const eventTitleMap = new Map(eventsList.map(ev => [ev.id, ev.name || '']));
   const activeSearchSongs = songs.filter(s => s.active !== false);
   const archivedSearchSongs = songs.filter(s => s.active === false);
   const selectedSearchSong = ui.searchSongId ? songs.find(s => s.id === ui.searchSongId) : null;
   const q = (ui.searchQuery || '').trim().toLowerCase();
 
   const searchResults = (db.memos || []).filter(m => {
+    // 顧問のみ記録は顧問以外の検索結果から除外
+    if (m.scope === 'advisor_only' && !isAdvisor()) return false;
     // 他の部員の個人メモ（scope === 'personal'）は画面共有時のプライバシー保護のため除外
     if (m.scope === 'personal' && m.author_id !== currentUser?.id) return false;
     if (!ui.searchShowCleared && m.status === 'cleared') return false;
     if (!memoMatchesTagFilter(m)) return false;
-    if (ui.searchOnlyMedia && !m.audio_url) return false;
+    const hasAtts = typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0;
+    if (ui.searchOnlyMedia && !m.audio_url && !hasAtts) return false;
     if (ui.searchSongId && m.song_id !== ui.searchSongId) return false;
+    if (ui.searchEventId) {
+      const linkedEvs = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m.event_id ? [m.event_id] : []);
+      if (!linkedEvs.includes(String(ui.searchEventId))) return false;
+    }
     if (ui.searchPart) {
       if (ui.searchPart === '__exercise__') {
         if (m.kind !== 'exercise' && m.scope !== 'exercise') return false;
@@ -1163,8 +1655,9 @@ function renderArchiveSearchResultsHTML() {
     }
     if (q) {
       const st = songs.find(s => s.id === m.song_id)?.title || '';
+      const evNames = (typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : []).map(id => eventTitleMap.get(id) || '').join(' ');
       const resolvedAuthor = displayMemoAuthor(m);
-      const hay = `${m.summary || ''} ${m.raw_text || ''} ${m.section || ''} ${m.author_name || ''} ${resolvedAuthor} ${m.target_part || ''} ${st}`.toLowerCase();
+      const hay = `${m.summary || ''} ${m.raw_text || ''} ${m.section || ''} ${m.author_name || ''} ${resolvedAuthor} ${m.target_part || ''} ${st} ${evNames}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1201,17 +1694,20 @@ function renderArchiveSearchResultsHTML() {
                   ? '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-extrabold">🤸 体操・発声</span>'
                   : `${st ? `<button type="button" data-arch-jump-song="${esc(m.song_id)}" class="arch-jump-song-btn px-2 py-0.5 rounded ${isArchivedSong ? 'bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800'} font-extrabold transition">${isArchivedSong ? '🗂️ ' : '🎼 '}${esc(st)} ›</button>` : ''}
                      <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-950 font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>`}
+                ${renderMemoEventBadgesHTML(m, eventTitleMap)}
+                ${m.scope === 'advisor_only' ? '<span class="px-1.5 py-0.5 rounded bg-amber-700 text-white font-extrabold">🔒 顧問のみ</span>' : ''}
                 ${m.scope === 'part' && m.target_part ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 font-extrabold">${esc(m.target_part)}</span>` : ''}
                 ${m.scope === 'personal' ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-extrabold">🔒 個人メモ</span>' : ''}
                 ${m.status === 'cleared' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold">✓ 解決済</span>' : ''}
               </div>
               <div class="flex items-center gap-1.5">
                 <span class="text-slate-400">${esc(displayMemoAuthor(m))}</span>
-                ${memoEditBtnHTML(m)}${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">削除</button>` : ''}
+                ${typeof canLinkMemoToEvent === 'function' && canLinkMemoToEvent(m) ? `<button type="button" data-link-memo-event="${esc(m.id)}" class="px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-amber-800 hover:bg-amber-50">🔗</button>` : ''}${memoEditBtnHTML(m)}${canDel ? `<button type="button" data-del-memo="${esc(m.id)}" class="del-memo-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">削除</button>` : ''}
               </div>
             </div>
             <p class="text-xs font-bold text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${esc(m.summary || m.raw_text)}</p>
             ${memoTagBadgesHTML(m)}
+            ${renderPostAttachmentsHTML(m)}
             ${renderMediaPlayerHTML(m)}
           </article>
         `;
@@ -1237,6 +1733,7 @@ function renderDiaryAndSearchView() {
   const ex = db.exercises[targetDate] || { date: targetDate, items: [] };
   const dayMemos = (db.memos || []).filter(m =>
     String(m.practice_date || '').slice(0, 10) === targetDate &&
+    (m.scope !== 'advisor_only' || isAdvisor()) &&
     (m.scope !== 'personal' || m.author_id === currentUser?.id)
   );
   const songs = db.songs || [];
@@ -1264,7 +1761,7 @@ function renderDiaryAndSearchView() {
 
       ${ui.diarySubTab === 'search' ? `
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-          <div class="grid grid-cols-2 md:grid-cols-[1fr_190px_170px] gap-2">
+          <div class="grid grid-cols-2 md:grid-cols-[1fr_170px_170px_140px] gap-2">
             <div class="col-span-2 md:col-span-1 relative">
               <input id="arch-q" type="text" value="${esc(ui.searchQuery)}" placeholder="🔍 キーワード（例：ブレス、24小節、子音...）"
                 class="w-full pl-3.5 pr-9 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -1281,6 +1778,10 @@ function renderDiaryAndSearchView() {
                 </optgroup>
               ` : songs.map(s => `<option value="${esc(s.id)}" ${ui.searchSongId === s.id ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}
             </select>
+            <select id="arch-event" class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <option value="">🎤 すべての関連本番</option>
+              ${(typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).map(ev => `<option value="${esc(ev.id)}" ${ui.searchEventId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
+            </select>
             <select id="arch-part" class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
               <option value="">🎵 すべての対象</option>
               <option value="全体" ${ui.searchPart === '全体' ? 'selected' : ''}>🏫 全体</option>
@@ -1290,7 +1791,7 @@ function renderDiaryAndSearchView() {
           </div>
           <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] font-bold text-slate-600 pt-0.5">
             <div class="flex items-center gap-3 flex-wrap">
-              <label class="flex items-center gap-1.5 cursor-pointer"><input id="arch-media" type="checkbox" ${ui.searchOnlyMedia ? 'checked' : ''}> 🎙️ 録音・動画ありのみ</label>
+              <label class="flex items-center gap-1.5 cursor-pointer"><input id="arch-media" type="checkbox" ${ui.searchOnlyMedia ? 'checked' : ''}> 🎙️ 録音・添付ありのみ</label>
               <label class="flex items-center gap-1.5 cursor-pointer"><input id="arch-cleared" type="checkbox" ${ui.searchShowCleared ? 'checked' : ''}> ✓ 解決済の履歴も含む</label>
             </div>
             ${selectedSearchSong ? `
@@ -1422,6 +1923,7 @@ function renderDiaryAndSearchView() {
                     <span class="text-slate-400">${esc(displayMemoAuthor(m))}</span>
                   </div>
                   <p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(m.summary || m.raw_text)}</p>
+                  ${renderPostAttachmentsHTML(m)}
                   ${renderMediaPlayerHTML(m)}
                 </article>
                 `;
@@ -1659,6 +2161,7 @@ function bindDiaryAndSearchEvents() {
   });
 
   document.getElementById('arch-song')?.addEventListener('change', e => { ui.searchSongId = e.target.value; renderView(); });
+  document.getElementById('arch-event')?.addEventListener('change', e => { ui.searchEventId = e.target.value; renderView(); });
   document.getElementById('arch-part')?.addEventListener('change', e => { ui.searchPart = e.target.value; renderView(); });
   document.getElementById('arch-media')?.addEventListener('change', e => { ui.searchOnlyMedia = e.target.checked; renderView(); });
   document.getElementById('arch-cleared')?.addEventListener('change', e => { ui.searchShowCleared = e.target.checked; renderView(); });

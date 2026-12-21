@@ -135,6 +135,15 @@ function getCombinedSongReferences(song) {
   return out;
 }
 
+function getSongsForCurrentScope() {
+  const allSongs = db.songs || [];
+  const scope = ui.songListScope || 'active';
+  const pool = scope === 'archived'
+    ? (typeof getArchivedSongs === 'function' ? getArchivedSongs() : allSongs.filter(s => s.active === false))
+    : (scope === 'all' ? allSongs : getActiveSongs());
+  return (ui.songSortMode || 'suite') === 'suite' ? sortSongsBySuite(pool) : pool;
+}
+
 function renderSongsView() {
   const allSongs = db.songs || [];
   const allActiveSongs = getActiveSongs();
@@ -1000,8 +1009,6 @@ function bindSongsEvents(opts = {}) {
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
-
-  const song = (db.songs || []).find(s => s.id === ui.selectedSongId);
 
   // 直近300件より過去の曲別つぶやき・録音履歴をオンデマンドで自動補完
   if (song && typeof ensureSongMemosLoaded === 'function') {

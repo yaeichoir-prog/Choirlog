@@ -255,10 +255,14 @@ function renderEventsView() {
             <h3 class="text-base font-extrabold text-slate-900 mt-1 break-words">${evMeta.icon} ${esc(ev.name)}</h3>
             ${ev.venue || ev.venueId ? (() => {
               const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-              const vName = ev.venue || vObj?.name || '';
+              const vName = vObj?.name || ev.venue || '';
               if (!vName) return '';
+              const mapUrl = vObj?.map_url && /^https?:\/\//i.test(String(vObj.map_url).trim()) ? String(vObj.map_url).trim() : '';
               return vObj
-                ? `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words"><button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 会場：${esc(vName)} ›</button></p>`
+                ? `<div class="flex items-center gap-1.5 flex-wrap mt-1">
+                    <button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 会場：${esc(vName)} ›</button>
+                    ${mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">🗺️ Googleマップ ↗</a>` : ''}
+                  </div>`
                 : `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words">📍 会場：${esc(vName)}</p>`;
             })() : ''}
             ${ev.note ? `<p class="text-[11px] text-slate-500 mt-0.5 whitespace-pre-wrap break-words">📝 ${esc(ev.note)}</p>` : ''}
@@ -745,16 +749,46 @@ function renderManageEventsView() {
               </datalist>
             </div>
           </div>
-          ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('event').length ? `
-            <div>
-              <label for="ev-venue-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">📍 会場DBから選択（選ぶと会場名を自動入力・詳細リンク連携）</label>
-              <select id="ev-venue-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
-                ${buildVenueSelectOptionsHTML(draft.venueId || '', '（会場DBから選択しない／手入力のみ）', 'event')}
-              </select>
-            </div>
-          ` : ''}
+          ${typeof buildVenueSelectOptionsHTML === 'function' ? (() => {
+            const eventVenues = typeof getVenuesList === 'function' ? getVenuesList('event') : [];
+            const venueCands = (!draft.venueId && String(draft.venue || '').trim() && typeof suggestVenuesForText === 'function')
+              ? suggestVenuesForText(draft.venue, 'event')
+              : [];
+            return `
+              <div class="p-2.5 rounded-2xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <label for="ev-venue-id" class="text-[10px] font-extrabold text-indigo-950">📍 会場データベースから選択（任意・未定も可）</label>
+                  <div class="flex items-center gap-1.5">
+                    ${typeof canManageVenues === 'function' && canManageVenues() && typeof openVenueFormModal === 'function' ? `
+                      <button type="button" id="ev-quick-add-venue-btn" class="px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">＋ 新規会場を登録</button>
+                    ` : ''}
+                    <button type="button" data-jump-tab="venues" class="jump-tab-btn px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 会場DBを開く</button>
+                  </div>
+                </div>
+                ${eventVenues.length ? `
+                  <input id="ev-venue-search" type="search" placeholder="🔍 会場名・最寄駅などで絞り込み..."
+                    class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs">
+                  <select id="ev-venue-id" class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-slate-800">
+                    ${buildVenueSelectOptionsHTML(draft.venueId || '', '（未定／会場DBから選択しない）', 'event')}
+                  </select>
+                ` : '<p class="text-[10px] text-slate-500">会場データベースに本番会場がまだ登録されていません</p>'}
+                ${venueCands.length ? `
+                  <div class="p-2 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+                    <p class="text-[10px] font-extrabold text-amber-900">💡 入力中の会場テキスト「${esc(draft.venue)}」に一致する候補（タップで紐づけ）：</p>
+                    <div class="flex flex-wrap gap-1">
+                      ${venueCands.map(cv => `
+                        <button type="button" data-ev-pick-venue="${esc(cv.id)}" class="ev-pick-venue-cand px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
+                          📍 ${esc(cv.name)} を紐づける
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          })() : ''}
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <input id="ev-venue" type="text" value="${esc(draft.venue)}" placeholder="会場（例：〇〇市民会館・任意）"
+            <input id="ev-venue" type="text" value="${esc(draft.venue)}" placeholder="会場テキスト（補足・未登録会場の手入力・任意）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
             <input id="ev-note" type="text" value="${esc(draft.note)}" placeholder="メモ（開場・開演・集合時間など・任意）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
@@ -1059,7 +1093,12 @@ function renderManageEventsView() {
                       ${useStg ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${stgList.length}ステージ制</span>` : ''}
                     </div>
                     <p class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(ev.name)}</p>
-                    ${ev.venue ? `<p class="text-[10px] text-slate-600 break-words">📍 ${esc(ev.venue)}</p>` : ''}
+                    ${(() => {
+                      const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+                      const vName = vObj?.name || ev.venue || '';
+                      if (!vName) return '';
+                      return `<p class="text-[10px] text-slate-600 break-words">📍 ${esc(vName)}${vObj ? ' <span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-extrabold">会場DB連携済</span>' : ''}</p>`;
+                    })()}
                     ${ev.note ? `<p class="text-[10px] text-slate-500 break-words">📝 ${esc(ev.note)}</p>` : ''}
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
@@ -1108,6 +1147,25 @@ function bindManageEventsEvents() {
   ['ev-name', 'ev-venue', 'ev-series-key', 'ev-note', 'ev-schedule-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', syncEventDraftInputs);
   });
+  document.getElementById('ev-venue-search')?.addEventListener('input', e => {
+    const q = String(e.target?.value || '').trim().toLowerCase();
+    const sel = document.getElementById('ev-venue-id');
+    if (!sel || typeof getVenuesList !== 'function') return;
+    const curVal = sel.value || '';
+    const all = getVenuesList('event');
+    const filtered = q
+      ? all.filter(v => {
+          if (String(v.id) === String(curVal)) return true;
+          const hay = `${v.name || ''} ${v.address || ''} ${v.access_info || ''}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : all;
+    const iconOf = t => (typeof VENUE_TYPE_META === 'object' && VENUE_TYPE_META?.[t]?.icon) || '📍';
+    sel.innerHTML = [
+      `<option value="">（未定／会場DBから選択しない）</option>`,
+      ...filtered.map(v => `<option value="${esc(v.id)}" ${String(v.id) === String(curVal) ? 'selected' : ''}>${iconOf(v.venue_type)} ${esc(v.name)}</option>`)
+    ].join('');
+  });
   document.getElementById('ev-venue-id')?.addEventListener('change', e => {
     const draft = syncEventDraftInputs();
     const vid = e.target.value || '';
@@ -1119,6 +1177,29 @@ function bindManageEventsEvents() {
         const venueIn = document.getElementById('ev-venue');
         if (venueIn) venueIn.value = vObj.name;
       }
+    }
+    renderView();
+  });
+  document.querySelectorAll('.ev-pick-venue-cand').forEach(b => b.addEventListener('click', () => {
+    const draft = syncEventDraftInputs();
+    const vid = b.dataset.evPickVenue || '';
+    const vObj = vid && typeof getVenueById === 'function' ? getVenueById(vid) : null;
+    if (!vObj) return;
+    draft.venueId = vObj.id;
+    draft.venue = vObj.name;
+    renderView();
+    showToast(`📍 会場「${vObj.name}」を選択しました（保存で確定）`, 'info');
+  }));
+  document.getElementById('ev-quick-add-venue-btn')?.addEventListener('click', () => {
+    const draft = syncEventDraftInputs();
+    if (typeof openVenueFormModal === 'function') {
+      openVenueFormModal(null, saved => {
+        if (saved && saved.id) {
+          draft.venueId = saved.id;
+          draft.venue = saved.name || draft.venue;
+        }
+        renderView();
+      });
     }
   });
   document.getElementById('ev-event-type')?.addEventListener('change', syncEventDraftInputs);

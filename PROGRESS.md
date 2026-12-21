@@ -203,3 +203,5 @@
 - 完了(2026-12-21 v20.39): 会場DBのGoogleマップURL一覧/詳細リンク整備（`js/venues.js`）、練習日誌の同日複数本番表示＆つぶやき本番選択の統合（`js/core.js`, `js/record_diary.js`）、事務タスクコメント欄＆関係者/顧問通知＋コメント欄直通遷移（`docs/migration_admin_task_comment_notify.sql`, `js/admin_tasks.js`, `js/notify.js`）、本番/練習予定表記統一（`js/app.js`, `js/events.js`, `js/today_plans.js`, `js/exercise_part.js`, `js/tutorial.js`, `index.html`）。
 - 次: Supabase SQL Editor で `docs/migration_admin_task_comment_notify.sql` を実行 → `git commit & push`（ユーザー確認後）→ 実機確認。
 - 反映済(2026-12-21): 本番会場データベース全15件（既存14件＋海老名市文化会館小ホール）のGoogleマップURL（`map_url`）を調査・記入・リロード永続化確認済（他項目無変更）。
+- 完了(2026-12-21 v20.40): 会場DB連携を仕上げ（本番/過去ステージ履歴の検索付き会場DBセレクタ・新規会場登録導線・テキスト候補サジェスト・Googleマップリンク、会場詳細の本番結果表示＆「会場・音響」大会記録集約［顧問のみ除外］、会場削除時の紐づけ解除案内＆ローカル整合：`js/venues.js`, `js/events.js`, `js/stage_history.js`, `index.html`）。構文＆ロジック検証済（DB追加マイグレーション不要）。
+- 次: ユーザー確認後に `git commit & push` → 公開URLで実機受け入れ確認。

@@ -57,18 +57,43 @@ function openStageHistoryEditorModal(existingEv = null) {
         </div>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
-          <label class="block text-[10px] font-extrabold text-slate-700 mb-1">会場（任意）</label>
-          <input id="sh-venue" type="text" maxlength="80" value="${esc(ev?.venue || '')}"
-            placeholder="例：神奈川県立音楽堂"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+      <div class="p-2.5 rounded-2xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <label for="sh-venue-id" class="text-[10px] font-extrabold text-indigo-950">📍 会場データベースから選択（任意・未定も可）</label>
+          <button type="button" id="sh-open-venues-btn" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 会場DBを開く</button>
         </div>
-        <div>
-          <label class="block text-[10px] font-extrabold text-slate-700 mb-1">結果・賞（任意）</label>
-          <input id="sh-result" type="text" maxlength="60" value="${esc(ev?.result || '')}"
-            placeholder="例：金賞・県代表 / 満席御礼"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('event').length ? `
+          <input id="sh-venue-search" type="search" placeholder="🔍 会場名・最寄駅などで絞り込み..."
+            class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs">
+          <select id="sh-venue-id" class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-slate-800">
+            ${buildVenueSelectOptionsHTML(ev?.venueId || '', '（未定／会場DBから選択しない）', 'event')}
+          </select>
+        ` : ''}
+        ${(!ev?.venueId && ev?.venue && typeof suggestVenuesForText === 'function') ? (() => {
+          const cands = suggestVenuesForText(ev.venue, 'event');
+          if (!cands.length) return '';
+          return `
+            <div class="p-2 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
+              <p class="text-[10px] font-extrabold text-amber-900">💡 会場テキスト「${esc(ev.venue)}」の候補（タップで選択）：</p>
+              <div class="flex flex-wrap gap-1">
+                ${cands.map(cv => `<button type="button" data-sh-pick-venue="${esc(cv.id)}" data-sh-pick-vname="${esc(cv.name)}" class="sh-pick-venue-cand px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">📍 ${esc(cv.name)}</button>`).join('')}
+              </div>
+            </div>
+          `;
+        })() : ''}
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-700 mb-1">会場テキスト（補足・任意）</label>
+            <input id="sh-venue" type="text" maxlength="80" value="${esc(ev?.venue || '')}"
+              placeholder="例：神奈川県立音楽堂"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-700 mb-1">結果・賞（任意）</label>
+            <input id="sh-result" type="text" maxlength="60" value="${esc(ev?.result || '')}"
+              placeholder="例：金賞・県代表 / 満席御礼"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+          </div>
         </div>
       </div>
 
@@ -129,6 +154,42 @@ function openStageHistoryEditorModal(existingEv = null) {
   `, root => {
     const listEl = root.querySelector('#sh-msongs-list');
 
+    root.querySelector('#sh-open-venues-btn')?.addEventListener('click', () => {
+      closeModal();
+      ui.tab = 'venues';
+      renderView();
+    });
+    root.querySelector('#sh-venue-search')?.addEventListener('input', e => {
+      const q = String(e.target?.value || '').trim().toLowerCase();
+      const sel = root.querySelector('#sh-venue-id');
+      if (!sel || typeof getVenuesList !== 'function') return;
+      const curVal = sel.value || '';
+      const all = getVenuesList('event');
+      const filtered = q
+        ? all.filter(v => String(v.id) === String(curVal) || `${v.name || ''} ${v.address || ''} ${v.access_info || ''}`.toLowerCase().includes(q))
+        : all;
+      const iconOf = t => (typeof VENUE_TYPE_META === 'object' && VENUE_TYPE_META?.[t]?.icon) || '📍';
+      sel.innerHTML = [
+        `<option value="">（未定／会場DBから選択しない）</option>`,
+        ...filtered.map(v => `<option value="${esc(v.id)}" ${String(v.id) === String(curVal) ? 'selected' : ''}>${iconOf(v.venue_type)} ${esc(v.name)}</option>`)
+      ].join('');
+    });
+    root.querySelector('#sh-venue-id')?.addEventListener('change', e => {
+      const vid = e.target?.value || '';
+      const vObj = vid && typeof getVenueById === 'function' ? getVenueById(vid) : null;
+      const venIn = root.querySelector('#sh-venue');
+      if (vObj?.name && venIn) venIn.value = vObj.name;
+    });
+    root.querySelectorAll('.sh-pick-venue-cand').forEach(b => b.addEventListener('click', () => {
+      const vid = b.dataset.shPickVenue || '';
+      const vname = b.dataset.shPickVname || '';
+      const sel = root.querySelector('#sh-venue-id');
+      const venIn = root.querySelector('#sh-venue');
+      if (sel) sel.value = vid;
+      if (venIn && vname) venIn.value = vname;
+      showToast(`📍 会場「${vname}」を選択しました（保存で確定）`, 'info');
+    }));
+
     const renderManualList = () => {
       if (!listEl) return;
       listEl.innerHTML = draftManualSongs.length ? draftManualSongs.map((ms, idx) => `
@@ -177,11 +238,13 @@ function openStageHistoryEditorModal(existingEv = null) {
       try {
         const recUrlRaw = String(root.querySelector('#sh-rec-url')?.value || '').trim();
         const recUrl = /^https?:\/\//i.test(recUrlRaw) ? recUrlRaw : '';
+        const selectedVenueId = String(root.querySelector('#sh-venue-id')?.value || '').trim();
         const nextEv = {
           id: ev?.id || genId('ev'),
           name,
           date,
           venue: String(root.querySelector('#sh-venue')?.value || '').trim(),
+          venueId: selectedVenueId,
           note: String(root.querySelector('#sh-note')?.value || '').trim(),
           stages: Array.isArray(ev?.stages) ? ev.stages : [],
           songIds: Array.isArray(ev?.songIds) ? ev.songIds : [],
@@ -227,9 +290,11 @@ function renderStageHistoryView() {
     if (kw) {
       const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
       const manualSongs = getManualSongsNormalized(ev);
+      const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
       const hay = [
         ev.name,
         ev.venue,
+        vObj?.name || '',
         ev.result,
         ev.conductor,
         ev.accompanist,
@@ -310,8 +375,18 @@ function renderStageHistoryView() {
                       ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
                     </div>
                     <h3 class="text-base font-extrabold text-slate-900 break-words">🎤 ${esc(ev.name)}</h3>
-                    <div class="flex items-center gap-x-3 gap-y-0.5 flex-wrap text-[11px] font-bold text-slate-600">
-                      ${ev.venue ? `<span>📍 ${esc(ev.venue)}</span>` : ''}
+                    <div class="flex items-center gap-x-2.5 gap-y-1 flex-wrap text-[11px] font-bold text-slate-600">
+                      ${(() => {
+                        const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+                        const vName = vObj?.name || ev.venue || '';
+                        if (!vName) return '';
+                        const mapUrl = vObj?.map_url && /^https?:\/\//i.test(String(vObj.map_url).trim()) ? String(vObj.map_url).trim() : '';
+                        if (vObj) {
+                          return `<button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 ${esc(vName)} ›</button>`
+                            + (mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">🗺️ Googleマップ ↗</a>` : '');
+                        }
+                        return `<span>📍 ${esc(vName)}</span>`;
+                      })()}
                       ${ev.conductor ? `<span>🎼 指揮：${esc(ev.conductor)}</span>` : ''}
                       ${ev.accompanist ? `<span>🎹 伴奏：${esc(ev.accompanist)}</span>` : ''}
                     </div>

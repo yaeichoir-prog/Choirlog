@@ -13,6 +13,51 @@ function venueTypeMeta(t) {
   return { label: '本番・練習 両方', icon: '🏛️', cls: 'bg-indigo-100 text-indigo-900 border-indigo-200' };
 }
 
+/** 既存の自由記述テキストから会場DBの紐づけ候補を返す（自動確定はせず提示専用） */
+function suggestVenuesForText(rawText, filterType = '') {
+  const norm = s => String(s || '')
+    .toLowerCase()
+    .replace(/[\s　・\-_（）()【】「」『』,，.。/／]/g, '')
+    .trim();
+  const q = norm(rawText);
+  if (q.length < 2) return [];
+  const list = typeof getVenuesList === 'function' ? getVenuesList(filterType) : (db.venues || []);
+  const scored = [];
+  list.forEach(v => {
+    if (!v || !v.name) return;
+    const vn = norm(v.name);
+    if (!vn) return;
+    let score = 0;
+    if (vn === q) score = 100;
+    else if (vn.includes(q) || q.includes(vn)) score = 80;
+    else {
+      // スペース区切りトークン（2文字以上）の部分一致
+      const tokens = String(rawText || '').split(/[\s　・/／()（）]+/).map(norm).filter(t => t.length >= 2);
+      const hit = tokens.filter(t => vn.includes(t)).length;
+      if (hit > 0) score = 40 + hit * 15;
+    }
+    if (score > 0) scored.push({ venue: v, score });
+  });
+  return scored
+    .sort((a, b) => b.score - a.score || String(a.venue.name).localeCompare(String(b.venue.name), 'ja'))
+    .slice(0, 3)
+    .map(x => x.venue);
+}
+
+/** 会場詳細の本番履歴カードに表示する結果サマリ（公開範囲を守って取得） */
+function getEventResultSummaryForVenue(ev) {
+  if (!ev) return '';
+  if (ev.result && String(ev.result).trim()) return String(ev.result).trim();
+  if (typeof getCompRecordForEvent === 'function') {
+    const rec = getCompRecordForEvent(ev.id);
+    if (rec) {
+      const parts = [rec.award, rec.rank_text].map(x => String(x || '').trim()).filter(Boolean);
+      if (parts.length) return parts.join(' / ');
+    }
+  }
+  return '';
+}
+
 function getVenueLinkedStats(venueId) {
   const vid = String(venueId || '');
   const events = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []))
@@ -26,10 +71,74 @@ function getVenueLinkedStats(venueId) {
       && (m.scope !== 'advisor_only' || isAdvisor())
       && (m.scope !== 'personal' || m.author_id === currentUser?.id))
     .sort((a, b) => String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || '')));
-  return { events, plans, memos };
+
+  // この会場に紐づく本番の「会場・音響」観点の大会記録（公開範囲を厳守）
+  const evMap = new Map(events.map(ev => [String(ev.id), ev]));
+  const venueRecords = [];
+  const seenRecKeys = new Set();
+
+  (db.competitionNotes || []).forEach(n => {
+    if (!n || !evMap.has(String(n.event_id || ''))) return;
+    if (String(n.category_tag || '') !== '会場・音響') return;
+    if (n.visibility === 'advisor_only' && !isAdvisor()) return;
+    const ev = evMap.get(String(n.event_id));
+    const key = `note:${n.id}`;
+    if (seenRecKeys.has(key)) return;
+    seenRecKeys.add(key);
+    venueRecords.push({
+      source: 'note',
+      id: n.id,
+      eventId: ev.id,
+      eventName: ev.name || '',
+      eventDate: ev.date || '',
+      sortKey: String(n.created_at || ev.date || ''),
+      body: String(n.body || '').trim(),
+      authorName: typeof resolveMemberDisplayName === 'function'
+        ? resolveMemberDisplayName(n.author_id, n.author_name || '')
+        : (n.author_name || ''),
+      isAdvisorOnly: n.visibility === 'advisor_only',
+      tag: n.category_tag || '会場・音響'
+    });
+  });
+
+  // 本番に紐づくつぶやきのうち「会場・音響」タグが付いたもの
+  const linkedMemoEvMap = new Map();
+  (db.postEventLinks || []).forEach(l => {
+    if (!l || !evMap.has(String(l.event_id || ''))) return;
+    const mid = String(l.memo_id || '');
+    if (mid && !linkedMemoEvMap.has(mid)) linkedMemoEvMap.set(mid, String(l.event_id));
+  });
+  (db.memos || []).forEach(m => {
+    if (!m || String(m.event_tag || '') !== '会場・音響') return;
+    if (m.scope === 'advisor_only' && !isAdvisor()) return;
+    if (m.scope === 'personal' && m.author_id !== currentUser?.id && !isAdvisor()) return;
+    const evId = evMap.has(String(m.event_id || ''))
+      ? String(m.event_id)
+      : (linkedMemoEvMap.get(String(m.id)) || '');
+    if (!evId || !evMap.has(evId)) return;
+    const ev = evMap.get(evId);
+    const key = `memo:${m.id}`;
+    if (seenRecKeys.has(key)) return;
+    seenRecKeys.add(key);
+    venueRecords.push({
+      source: 'memo',
+      id: m.id,
+      eventId: ev.id,
+      eventName: ev.name || '',
+      eventDate: ev.date || m.practice_date || '',
+      sortKey: String(m.created_at || m.practice_date || ev.date || ''),
+      body: String(m.summary || m.raw_text || '').trim(),
+      authorName: typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || ''),
+      isAdvisorOnly: m.scope === 'advisor_only',
+      tag: m.event_tag || '会場・音響'
+    });
+  });
+
+  venueRecords.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+  return { events, plans, memos, venueRecords };
 }
 
-function openVenueFormModal(existing = null) {
+function openVenueFormModal(existing = null, onSaved = null) {
   if (!canManageVenues()) {
     showToast('会場の登録・編集権限がありません', 'warn');
     return;
@@ -154,9 +263,13 @@ function openVenueFormModal(existing = null) {
       const saved = data || row;
       db.venues = upsertByIdInArray(db.venues || [], saved, 'id', false)
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
-      ui.selectedVenueId = saved.id;
       closeModal();
-      renderView();
+      if (typeof onSaved === 'function') {
+        onSaved(saved);
+      } else {
+        ui.selectedVenueId = saved.id;
+        renderView();
+      }
       showToast(isEdit ? '📍 会場情報を更新しました' : '📍 新しい会場を登録しました', 'success');
     } catch (err) {
       showToast(`保存エラー: ${err?.message || err}`, 'error');
@@ -169,7 +282,7 @@ function openVenueFormModal(existing = null) {
 function renderVenueDetailHTML(v) {
   if (!v) return '';
   const meta = venueTypeMeta(v.venue_type);
-  const { events, plans, memos } = getVenueLinkedStats(v.id);
+  const { events, plans, memos, venueRecords } = getVenueLinkedStats(v.id);
   const canEdit = canManageVenues();
   const songsMap = new Map((db.songs || []).map(s => [s.id, s.title || '']));
 
@@ -227,19 +340,49 @@ function renderVenueDetailHTML(v) {
         </div>
       </div>
 
-      <!-- 紐づく本番・練習計画・つぶやき -->
-      <div class="space-y-2.5 pt-2 border-t border-slate-100">
+      <!-- 紐づく本番・会場音響記録・練習計画・つぶやき -->
+      <div class="space-y-3 pt-2 border-t border-slate-100">
         <div class="space-y-1.5">
           <p class="text-[11px] font-extrabold text-slate-700">🎤 この会場の本番・大会（${events.length}件）</p>
           ${events.length ? `
-            <div class="flex flex-wrap gap-1.5">
-              ${events.map(ev => `
-                <button type="button" data-ven-jump-ev="${esc(ev.id)}" class="ven-jump-ev-btn px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-[11px] font-extrabold transition">
-                  ${esc(formatShortDate(ev.date))} ${esc(ev.name)} ›
-                </button>
-              `).join('')}
+            <div class="space-y-1.5">
+              ${events.map(ev => {
+                const resText = getEventResultSummaryForVenue(ev);
+                return `
+                  <button type="button" data-ven-jump-ev="${esc(ev.id)}" class="ven-jump-ev-btn w-full px-3 py-2 rounded-2xl bg-amber-50/70 hover:bg-amber-100 border border-amber-200 text-left flex items-center justify-between gap-2 transition">
+                    <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-extrabold text-amber-900 shrink-0">${esc(formatShortDate(ev.date))}</span>
+                      <span class="text-xs font-extrabold text-amber-950 break-words">${esc(ev.name)}</span>
+                      ${resText ? `<span class="px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950 text-[10px] font-extrabold">🏆 ${esc(resText)}</span>` : ''}
+                    </div>
+                    <span class="text-[10px] font-extrabold text-amber-800 shrink-0">詳細 ›</span>
+                  </button>
+                `;
+              }).join('')}
             </div>
           ` : '<p class="text-[11px] text-slate-400">紐づく本番はまだありません</p>'}
+        </div>
+
+        <div class="space-y-1.5">
+          <p class="text-[11px] font-extrabold text-slate-700">🏛️ 会場・音響に関する大会記録（${venueRecords.length}件）</p>
+          ${venueRecords.length ? `
+            <div class="space-y-1.5">
+              ${venueRecords.slice(0, 15).map(rec => `
+                <div class="p-2.5 rounded-2xl bg-violet-50/50 border border-violet-200/80 space-y-1">
+                  <div class="flex items-center justify-between gap-2 flex-wrap text-[10px]">
+                    <div class="flex items-center gap-1 flex-wrap font-extrabold">
+                      <button type="button" data-ven-jump-ev="${esc(rec.eventId)}" class="ven-jump-ev-btn px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900">🎤 ${esc(formatShortDate(rec.eventDate))} ${esc(rec.eventName)} ›</button>
+                      <span class="px-1.5 py-0.5 rounded ${rec.source === 'note' ? 'bg-violet-100 text-violet-900' : 'bg-indigo-50 text-indigo-800'}">${rec.source === 'note' ? '大会記録' : 'つぶやき由来'}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-white border border-violet-200 text-violet-800">🏷️ ${esc(rec.tag)}</span>
+                      ${rec.isAdvisorOnly ? '<span class="px-1.5 py-0.5 rounded bg-amber-700 text-white">🔒 顧問のみ</span>' : ''}
+                    </div>
+                    <span class="text-slate-400">${esc(rec.authorName)}</span>
+                  </div>
+                  <p class="text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed">${esc(rec.body)}</p>
+                </div>
+              `).join('')}
+            </div>
+          ` : '<p class="text-[11px] text-slate-400">この会場に紐づく「会場・音響」タグの大会記録はまだありません</p>'}
         </div>
 
         <div class="space-y-1.5">
@@ -355,6 +498,7 @@ window.ChoirViews.venues = {
                 <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-extrabold text-slate-500">
                   <div class="flex items-center gap-2 flex-wrap">
                     <span>🎤 本番 ${stats.events.length}</span>
+                    ${stats.venueRecords.length ? `<span>🏛️ 音響記録 ${stats.venueRecords.length}</span>` : ''}
                     <span>📅 練習 ${stats.plans.length}</span>
                     <span>💭 つぶやき ${stats.memos.length}</span>
                   </div>
@@ -429,22 +573,40 @@ window.ChoirViews.venues = {
 
     document.querySelectorAll('.ven-del-btn').forEach(b => b.addEventListener('click', async () => {
       if (!sb || !canManageVenues()) return;
+      const vid = b.dataset.venDel;
       if (b.dataset.confirmStep !== '1') {
         b.dataset.confirmStep = '1';
         b.textContent = '本当に削除？';
         b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold';
         return;
       }
-      const vid = b.dataset.venDel;
+      const linked = getVenueLinkedStats(vid);
+      const totalLinked = linked.events.length + linked.plans.length + linked.memos.length;
+      if (totalLinked > 0) {
+        const parts = [];
+        if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
+        if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
+        if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
+        if (!confirm(`この会場には ${parts.join('・')} が紐づいています。\n\n会場を削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`)) {
+          b.dataset.confirmStep = '';
+          b.textContent = '🗑️ 削除';
+          b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold';
+          return;
+        }
+      }
       b.disabled = true;
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
         const { error } = await sb.from('venues').delete().eq('id', vid);
         if (error) { showToast(`削除失敗: ${error.message}`, 'error'); b.disabled = false; return; }
         db.venues = (db.venues || []).filter(x => x.id !== vid);
+        // DB側 ON DELETE SET NULL に合わせてローカルキャッシュの紐づけも即座に解除
+        (db.events || []).forEach(ev => { if (ev && String(ev.venueId || '') === String(vid)) ev.venueId = ''; });
+        (db.memos || []).forEach(m => { if (m && String(m.venue_id || '') === String(vid)) m.venue_id = null; });
+        Object.values(db.dailyPlans || {}).forEach(p => { if (p && String(p.venue_id || '') === String(vid)) p.venue_id = null; });
         if (ui.selectedVenueId === vid) ui.selectedVenueId = '';
         renderView();
-        showToast('🗑️ 会場を削除しました', 'info');
+        showToast('🗑️ 会場を削除しました（関連データの紐づけを解除）', 'info');
       } catch (err) {
         b.disabled = false;
         showToast(`削除エラー: ${err?.message || err}`, 'error');

@@ -227,3 +227,5 @@
 - 次: 実機でコンクール日付ズレ既存タスクの1タップ同期および本番日付変更時の自動連動を確認。
 - 修正・反映済(2026-12-22 v20.49 / 緊急): `notifications.source_memo_id` 欠落によるつぶやき投稿失敗に対し、カラム・重複防止ユニークインデックス・`push_delivery_logs` 補完＋`notify_on_memo_insert()` ベストエフォート保護（`EXCEPTION WHEN OTHERS`）を作成・本番DB適用し、全体共有投稿成功＆通知重複なしを確認（`docs/migration_fix_notifications_source_memo_id.sql`, `docs/MIGRATION_CHECKLIST.md`）。
 - 次: 実機で通常運用（つぶやき投稿・本番日付同期・戻るボタン・事務タスクリマインド）の継続確認（DB先行マイグレーション順序を厳守）。
+- 完了(2026-12-22 v20.50): SWの `?v=` 付き静的資産（JS/CSS/画像）をCache-First化（HTMLはNetwork-First維持）し、起動時・`deltaOnly`復帰時のSupabaseクエリを1ラウンド統合＋低頻度10クエリ（`competition_*`/`post_*`/`voice_library_items`/`exercise_catalog`）を対象タブ初回表示時の遅延取得へ移行（`sw.js`, `js/core.js`, `js/app.js`, `index.html`）。
+- 次: ユーザー確認後に `git commit & push` し、実機で初回起動・2回目起動（SWキャッシュヒット）・大会記録/つぶやき/発声ライブラリ各タブ初回遷移時の自動取得を確認。

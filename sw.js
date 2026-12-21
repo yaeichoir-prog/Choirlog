@@ -1,9 +1,9 @@
-// ChoirLog Service Worker v20.48（事前ビルドCSS＆固定CDNオフラインキャッシュ・ignoreSearch対応・Web Push遷移）
-const CACHE_VERSION = 'choirlog-cache-v20.48';
+// ChoirLog Service Worker v20.50（静的アセットCache-First高速化・HTML更新検知・Web Push遷移）
+const CACHE_VERSION = 'choirlog-cache-v20.50';
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './css/tailwind.css',
+  './css/tailwind.css?v=20.50',
   './manifest.webmanifest',
   './icons/icon-192.png'
 ];
@@ -33,8 +33,15 @@ self.addEventListener('fetch', e => {
   const isPinnedCdn = ALLOWED_CDN_HOSTS.has(url.hostname);
   if (!isSameOrigin && !isPinnedCdn) return;
 
-  // バージョン固定済みCDN（@supabase/supabase-js@2.49.1 等）はCache-Firstで高速化＆圏外対応
-  if (isPinnedCdn) {
+  // Service Worker 本体へのリクエストはブラウザ標準の更新チェックに任せる
+  if (isSameOrigin && url.pathname.endsWith('/sw.js')) return;
+
+  // 固定CDN および 自サイトの静的アセット（?v= 付きJS/CSS・アイコン画像）は Cache-First で起動通信待ちを解消
+  const isStaticAsset = isSameOrigin
+    && req.mode !== 'navigate'
+    && /\.(?:js|css|png|jpg|jpeg|gif|svg|webp|ico|woff2?)$/i.test(url.pathname);
+
+  if (isPinnedCdn || isStaticAsset) {
     e.respondWith(
       caches.match(req).then(cached => {
         if (cached) return cached;
@@ -44,13 +51,16 @@ self.addEventListener('fetch', e => {
             caches.open(CACHE_VERSION).then(c => c.put(req, copy)).catch(() => {});
           }
           return res;
+        }).catch(async () => {
+          const fallback = await caches.match(req, { ignoreSearch: true });
+          return fallback || Response.error();
         });
       })
     );
     return;
   }
 
-  // 自サイト資産はNetwork-First、オフライン時は ?notif_page=... や ?v=... クエリ違いも ignoreSearch で確実にヒットさせる
+  // HTMLナビゲーション・manifest等はNetwork-Firstで更新を即時検知、オフライン時は ignoreSearch で確実にヒットさせる
   e.respondWith(
     fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then(res => {

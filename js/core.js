@@ -112,7 +112,10 @@ const db = {
   cohorts: [7, 8, 9, 10],
   driveGasUrl: '',
   driveGasToken: '',
-  geminiConfigured: false
+  geminiConfigured: false,
+  _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false },
+  _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null },
+  _lazyRetryAfter: {}
 };
 
 const ui = {
@@ -275,6 +278,9 @@ function resetSessionState() {
   db.instagramUrl = '';
   db.geminiConfigured = false;
   db.nightlyBatchStatus = null;
+  db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false };
+  db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null };
+  db._lazyRetryAfter = {};
 
   ui.tab = 'today';
   ui.syncStatusIcon = '⚡';
@@ -997,7 +1003,7 @@ async function loadAllData(options = {}) {
     const prevSongMemoIds = preserveHistory && db.fetchedSongMemoIds ? { ...db.fetchedSongMemoIds } : {};
     const prevDiaryDates = preserveHistory && db.fetchedDiaryDates ? { ...db.fetchedDiaryDates } : {};
 
-    // 画面復帰時（visibilitychange）の軽量差分同期モード：日常変動するテーブルの直近分のみ取得（数KB）
+    // 画面復帰時（visibilitychange）の軽量差分同期モード：日常変動するコアテーブルのみ1ラウンドで取得
     if (deltaOnly) {
       const DELTA_MEMO_LIMIT = 60;
       const DELTA_ABS_LIMIT = 80;
@@ -1011,15 +1017,9 @@ async function loadAllData(options = {}) {
         profRes,
         adminTasksRes,
         eventsRes,
-        venuesRes,
-        compRecordsRes,
-        compSongsRes,
-        compJudgesRes,
-        compNotesRes,
-        compAttsRes,
-        postEvLinksRes,
-        postAttsRes,
-        lockedCompRes
+        msRes,
+        tkRes,
+        drRes
       ] = await Promise.all([
         sb.from('songs').select('*').order('target_date', { ascending: true }),
         sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(14),
@@ -1030,15 +1030,9 @@ async function loadAllData(options = {}) {
         sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
         sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
         sb.from('choir_events').select('*').order('date', { ascending: true }),
-        sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
-        sb.from('competition_records').select('*').order('updated_at', { ascending: false }).limit(300),
-        sb.from('competition_songs').select('*').order('sort_order', { ascending: true }).limit(1000),
-        sb.from('competition_judges').select('*').order('sort_order', { ascending: true }).limit(600),
-        sb.from('competition_notes').select('*').order('created_at', { ascending: false }).limit(600),
-        sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
-        sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
-        sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
-        !isAdvisor() ? sb.rpc('get_advisor_locked_comp_event_ids').then(r => r, () => ({ data: null })) : Promise.resolve({ data: [] })
+        sb.from('milestones').select('*').order('due_date', { ascending: true }),
+        sb.from('tasks').select('*').order('created_at', { ascending: true }),
+        sb.from('milestone_drafts').select('*').eq('status', 'pending')
       ]);
 
       if (Array.isArray(songsRes?.data)) db.songs = songsRes.data;
@@ -1047,19 +1041,10 @@ async function loadAllData(options = {}) {
         db.events = eventsRes.data.map(mapEventRowToApp);
         db.eventsInitialized = true;
       }
-      if (!venuesRes?.error && Array.isArray(venuesRes?.data)) {
-        db.venues = venuesRes.data.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
-      }
-      if (!compRecordsRes?.error && Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
-      if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
-      if (!compJudgesRes?.error && Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
-      if (!compNotesRes?.error && Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
-      if (!compAttsRes?.error && Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
-      if (!postEvLinksRes?.error && Array.isArray(postEvLinksRes?.data)) db.postEventLinks = postEvLinksRes.data;
-      if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
-      if (Array.isArray(lockedCompRes?.data)) db.advisorLockedCompEventIds = lockedCompRes.data;
-
-      await refreshMilestonesAndTasks();
+      if (!msRes?.error && Array.isArray(msRes?.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
+      if (!tkRes?.error && Array.isArray(tkRes?.data)) db.tasks = tkRes.data;
+      if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
+      rebuildSongMilestones();
       (plansRes?.data || []).forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
       (exRes?.data || []).forEach(e => { db.exercises[String(e.date).slice(0, 10)] = e; });
 
@@ -1131,7 +1116,6 @@ async function loadAllData(options = {}) {
       songsRes,
       plansRes,
       exRes,
-      catRes,
       memosRes,
       advRes,
       intRes,
@@ -1139,24 +1123,17 @@ async function loadAllData(options = {}) {
       profRes,
       metaRes,
       eventsTableRes,
-      voiceLibTableRes,
       repHeadRes,
       songAttrTableRes,
       adminTasksTableRes,
-      compRecordsRes,
-      compSongsRes,
-      compJudgesRes,
-      compNotesRes,
-      compAttsRes,
-      postEvLinksRes,
-      postAttsRes,
       venuesRes,
-      lockedCompRes
+      msRes,
+      tkRes,
+      drRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(35),
       sb.from('exercises').select('*').order('date', { ascending: false }).limit(35),
-      sb.from('exercise_catalog').select('*').order('sort_order', { ascending: true }),
       sb.from('memos').select('*').order('created_at', { ascending: false }).limit(180),
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
@@ -1164,29 +1141,26 @@ async function loadAllData(options = {}) {
       sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }),
-      sb.from('voice_library_items').select('*').order('updated_at', { ascending: false }),
       repHeadPromise,
       sb.from('song_attributes').select('*'),
       sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
-      sb.from('competition_records').select('*').order('updated_at', { ascending: false }).limit(300),
-      sb.from('competition_songs').select('*').order('sort_order', { ascending: true }).limit(1000),
-      sb.from('competition_judges').select('*').order('sort_order', { ascending: true }).limit(600),
-      sb.from('competition_notes').select('*').order('created_at', { ascending: false }).limit(600),
-      sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
-      sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
-      sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
       sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
-      !isAdvisor() ? sb.rpc('get_advisor_locked_comp_event_ids').then(r => r, () => ({ data: null })) : Promise.resolve({ data: [] })
+      sb.from('milestones').select('*').order('due_date', { ascending: true }),
+      sb.from('tasks').select('*').order('created_at', { ascending: true }),
+      sb.from('milestone_drafts').select('*').eq('status', 'pending')
     ]);
 
-    const coreResults = [songsRes, plansRes, exRes, catRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
+    const coreResults = [songsRes, plansRes, exRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
     const firstErr = coreResults.find(r => r && r.error)?.error;
     if (firstErr) {
       console.warn('[ChoirLog loadAllData partial warning]', firstErr);
     }
 
     db.songs = songsRes.data || [];
-    await refreshMilestonesAndTasks();
+    if (!msRes?.error && Array.isArray(msRes?.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
+    if (!tkRes?.error && Array.isArray(tkRes?.data)) db.tasks = tkRes.data;
+    if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
+    rebuildSongMilestones();
 
     const nextPlans = preserveHistory ? { ...db.dailyPlans } : {};
     (plansRes.data || []).forEach(p => { nextPlans[String(p.date).slice(0, 10)] = p; });
@@ -1196,8 +1170,10 @@ async function loadAllData(options = {}) {
     (exRes.data || []).forEach(e => { nextEx[String(e.date).slice(0, 10)] = e; });
     db.exercises = nextEx;
 
-    db.catalogFromDb = Boolean(catRes.data && catRes.data.length);
-    db.catalog = db.catalogFromDb ? catRes.data : DEFAULT_CATALOG.map(c => ({ ...c }));
+    if (!db._lazyLoaded?.voiceCatalog) {
+      db.catalogFromDb = false;
+      db.catalog = DEFAULT_CATALOG.map(c => ({ ...c }));
+    }
 
     const freshMemos = memosRes.data || [];
     if (preserveHistory && prevMemos.length) {
@@ -1247,7 +1223,6 @@ async function loadAllData(options = {}) {
     // メタ情報の初期化（アカウント切替時の残留防止）
     db.events = [];
     db.eventsInitialized = false;
-    db.voiceLibrary = [];
     db.songDatabase = [];
     db.songDatabaseInitialized = false;
     db.songAttrs = {};
@@ -1255,6 +1230,19 @@ async function loadAllData(options = {}) {
     db.driveGasToken = '';
     db.instagramUrl = '';
     db.geminiConfigured = false;
+    if (!preserveHistory || forceFull) {
+      db.voiceLibrary = [];
+      db.competitionRecords = [];
+      db.advisorLockedCompEventIds = [];
+      db.competitionSongs = [];
+      db.competitionJudges = [];
+      db.competitionNotes = [];
+      db.competitionAttachments = [];
+      db.postEventLinks = [];
+      db.postAttachments = [];
+      db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false };
+      db._lazyRetryAfter = {};
+    }
 
     const metaMap = {};
     (metaRes.data || []).forEach(r => { metaMap[r.key] = r.value; });
@@ -1276,37 +1264,14 @@ async function loadAllData(options = {}) {
       db.adminTasks = [];
     }
 
-    if (!compRecordsRes?.error && Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
-    else if (!preserveHistory) db.competitionRecords = [];
-    if (Array.isArray(lockedCompRes?.data)) db.advisorLockedCompEventIds = lockedCompRes.data;
-    else if (!preserveHistory) db.advisorLockedCompEventIds = [];
-
-    if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
-    else if (!preserveHistory) db.competitionSongs = [];
-
-    if (!compJudgesRes?.error && Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
-    else if (!preserveHistory) db.competitionJudges = [];
-
-    if (!compNotesRes?.error && Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
-    else if (!preserveHistory) db.competitionNotes = [];
-
-    if (!compAttsRes?.error && Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
-    else if (!preserveHistory) db.competitionAttachments = [];
-
-    if (!postEvLinksRes?.error && Array.isArray(postEvLinksRes?.data)) db.postEventLinks = postEvLinksRes.data;
-    else if (!preserveHistory) db.postEventLinks = [];
-
-    if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
-    else if (!preserveHistory) db.postAttachments = [];
-
     if (!venuesRes?.error && Array.isArray(venuesRes?.data)) {
       db.venues = venuesRes.data.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
     } else if (!preserveHistory) {
       db.venues = [];
     }
 
-    if (!voiceLibTableRes?.error && Array.isArray(voiceLibTableRes?.data)) {
-      db.voiceLibrary = voiceLibTableRes.data.map(mapVoiceLibRowToApp);
+    if (forceFull) {
+      await ensureTabDataLoaded(ui.tab, { force: true });
     }
 
     // 書庫データのキャッシュヒット判定（一致時は0Bで即復元、差分がある場合のみバックグラウンドまたは即時取得）
@@ -1347,6 +1312,102 @@ async function loadAllData(options = {}) {
     setSyncIcon('⚠️');
     if (!silent) showToast(`データ同期エラー：${err.message || err}`, 'error');
   }
+}
+
+const LAZY_TAB_GROUPS = {
+  events: ['competition', 'postExtras'],
+  manageEvents: ['competition', 'postExtras'],
+  stageHistory: ['competition', 'postExtras'],
+  venues: ['competition', 'postExtras'],
+  repertoire: ['competition'],
+  record: ['competition', 'postExtras'],
+  voices: ['competition', 'postExtras'],
+  diary: ['competition', 'postExtras'],
+  songs: ['postExtras'],
+  library: ['voiceCatalog'],
+  createExercise: ['voiceCatalog'],
+  createPart: ['voiceCatalog']
+};
+
+async function loadLazyGroupOnce(group, force = false) {
+  if (!sb || !group) return false;
+  if (!db._lazyLoaded) db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false };
+  if (!db._lazyInFlight) db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null };
+  if (!db._lazyRetryAfter) db._lazyRetryAfter = {};
+
+  if (!force && db._lazyLoaded[group]) return false;
+  if (!force && (db._lazyRetryAfter[group] || 0) > Date.now()) return false;
+  if (db._lazyInFlight[group]) return db._lazyInFlight[group];
+
+  const task = (async () => {
+    try {
+      if (group === 'competition') {
+        const [
+          compRecordsRes,
+          compSongsRes,
+          compJudgesRes,
+          compNotesRes,
+          compAttsRes,
+          lockedCompRes
+        ] = await Promise.all([
+          sb.from('competition_records').select('*').order('updated_at', { ascending: false }).limit(300),
+          sb.from('competition_songs').select('*').order('sort_order', { ascending: true }).limit(1000),
+          sb.from('competition_judges').select('*').order('sort_order', { ascending: true }).limit(600),
+          sb.from('competition_notes').select('*').order('created_at', { ascending: false }).limit(600),
+          sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
+          !isAdvisor() ? sb.rpc('get_advisor_locked_comp_event_ids').then(r => r, () => ({ data: null })) : Promise.resolve({ data: [] })
+        ]);
+        if (compRecordsRes?.error) throw compRecordsRes.error;
+        if (Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
+        if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
+        if (!compJudgesRes?.error && Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
+        if (!compNotesRes?.error && Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
+        if (!compAttsRes?.error && Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
+        if (Array.isArray(lockedCompRes?.data)) db.advisorLockedCompEventIds = lockedCompRes.data;
+      } else if (group === 'postExtras') {
+        const [postEvLinksRes, postAttsRes] = await Promise.all([
+          sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
+          sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000)
+        ]);
+        if (postEvLinksRes?.error) throw postEvLinksRes.error;
+        if (Array.isArray(postEvLinksRes?.data)) db.postEventLinks = postEvLinksRes.data;
+        if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
+      } else if (group === 'voiceCatalog') {
+        const [voiceLibTableRes, catRes] = await Promise.all([
+          sb.from('voice_library_items').select('*').order('updated_at', { ascending: false }),
+          sb.from('exercise_catalog').select('*').order('sort_order', { ascending: true })
+        ]);
+        if (voiceLibTableRes?.error) throw voiceLibTableRes.error;
+        if (Array.isArray(voiceLibTableRes?.data)) {
+          db.voiceLibrary = voiceLibTableRes.data.map(mapVoiceLibRowToApp);
+        }
+        if (!catRes?.error) {
+          db.catalogFromDb = Boolean(catRes?.data && catRes.data.length);
+          db.catalog = db.catalogFromDb ? catRes.data : DEFAULT_CATALOG.map(c => ({ ...c }));
+        }
+      }
+      db._lazyLoaded[group] = true;
+      delete db._lazyRetryAfter[group];
+      return true;
+    } catch (err) {
+      console.warn(`[ChoirLog lazy load warning: ${group}]`, err);
+      db._lazyRetryAfter[group] = Date.now() + 15000;
+      return false;
+    } finally {
+      db._lazyInFlight[group] = null;
+    }
+  })();
+
+  db._lazyInFlight[group] = task;
+  return task;
+}
+
+async function ensureTabDataLoaded(tab = ui.tab, options = {}) {
+  const groups = LAZY_TAB_GROUPS[tab] || [];
+  if (!groups.length) return false;
+  const force = Boolean(options && options.force);
+  const results = await Promise.all(groups.map(g => loadLazyGroupOnce(g, force)));
+  return results.some(Boolean);
 }
 
 /**

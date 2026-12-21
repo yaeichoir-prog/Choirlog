@@ -167,6 +167,17 @@ function renderView() {
     root.innerHTML = miniTutHtml + extView.render();
     bindViewEvents();
     if (typeof extView.bind === 'function') extView.bind();
+    if (typeof ensureTabDataLoaded === 'function' && currentUser && profile?.is_approved) {
+      const targetTab = ui.tab;
+      ensureTabDataLoaded(targetTab).then(loaded => {
+        if (!loaded) return;
+        if (ui.tab === targetTab && (typeof isSafeForAutoRender !== 'function' || isSafeForAutoRender())) {
+          renderView();
+        } else {
+          ui.pendingBackgroundRender = true;
+        }
+      });
+    }
   } catch (err) {
     console.error('[ChoirLog renderView error]', err);
     root.innerHTML = `

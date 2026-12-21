@@ -691,6 +691,7 @@ function renderManageEventsView() {
   const assignedSet = new Set(draft.songIds);
   const selectedSongsFlat = draft.songIds.map(id => allSongs.find(s => s.id === id)).filter(Boolean);
   const unassignedSongs = activePickerSongs.filter(s => !assignedSet.has(s.id));
+  const archivedPickerSongs = allSongs.filter(s => s.active === false && !assignedSet.has(s.id));
 
   // ステージ制のとき：他のステージに入っているが、現在の追加先ステージには入っていない曲（アンコール再掲などに利用可）
   const activeStageSongSet = new Set(activeStage ? activeStage.songIds : []);
@@ -1001,6 +1002,29 @@ function renderManageEventsView() {
                         <button type="button" data-ev-add="${esc(s.id)}" class="ev-add-btn p-1.5 rounded-xl bg-white hover:bg-amber-50 border border-slate-200 flex items-center justify-between gap-2 text-left text-[11px]">
                           <span class="font-extrabold text-slate-800 truncate">＋ ${esc(s.title)}</span>
                           <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-bold shrink-0">${esc(inLabels)}で選択中</span>
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+            ${archivedPickerSongs.length ? `
+              <div class="pt-1 border-t border-slate-200/80 space-y-1.5">
+                <button type="button" id="ev-toggle-archived-btn" class="text-[10px] font-extrabold text-amber-800 hover:text-amber-950 underline">
+                  ${draft.showArchivedSongs ? '▲ 過去曲（アーカイブ済み）を閉じる' : `▼ 過去曲（アーカイブ済み・${archivedPickerSongs.length}曲）から追加する`}
+                </button>
+                ${draft.showArchivedSongs ? `
+                  <div class="grid grid-cols-1 gap-1 max-h-40 overflow-y-auto">
+                    ${archivedPickerSongs.map(s => {
+                      const at = getSongAttrs(s.id);
+                      return `
+                        <button type="button" data-ev-add="${esc(s.id)}" class="ev-add-btn p-1.5 rounded-xl bg-amber-50/50 hover:bg-amber-100/70 border border-amber-200 flex items-center justify-between gap-2 text-left text-[11px]">
+                          <div class="min-w-0 flex-1">
+                            <p class="font-extrabold text-slate-800 truncate">＋ ${esc(s.title)}</p>
+                            ${at.suiteName ? `<p class="text-[9px] font-bold text-indigo-600 truncate">📚 ${esc(at.suiteName)}${at.suiteOrder ? ` #${at.suiteOrder}` : ''}</p>` : ''}
+                          </div>
+                          <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">過去曲</span>
                         </button>
                       `;
                     }).join('')}
@@ -1341,6 +1365,12 @@ function bindManageEventsEvents() {
   document.getElementById('ev-open-song-mgr-btn')?.addEventListener('click', () => {
     syncEventDraftInputs();
     if (typeof openSongManagerModal === 'function') openSongManagerModal();
+  });
+
+  document.getElementById('ev-toggle-archived-btn')?.addEventListener('click', () => {
+    const draft = syncEventDraftInputs();
+    draft.showArchivedSongs = !draft.showArchivedSongs;
+    renderView();
   });
 
   // 曲の追加（ステージ制なら現在選択中のステージへ追加、通常ならフラット配列へ追加）

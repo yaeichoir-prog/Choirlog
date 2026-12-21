@@ -73,6 +73,57 @@ function getCompSongsForEvent(eventId) {
     .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
 }
 
+/** 本番の登録曲（ステージ構成・演奏曲・手動曲目）と旧 competition_songs を統合して返す */
+function getCombinedSongsForEvent(ev) {
+  if (!ev || !ev.id) return [];
+  const out = [];
+  const seenKeys = new Set();
+  const normKey = t => String(t || '').toLowerCase().replace(/[\s　「」『』()（）【】・\-_]/g, '').trim();
+  const pushItem = (stageLabel, songId, title, composer, isArchived) => {
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) return;
+    const cleanStage = String(stageLabel || '').trim();
+    const k = `${cleanStage}::${songId ? `id:${songId}` : `t:${normKey(cleanTitle)}`}`;
+    if (seenKeys.has(k)) return;
+    seenKeys.add(k);
+    out.push({
+      stageLabel: cleanStage,
+      songId: songId || '',
+      title: cleanTitle,
+      composer: String(composer || '').trim(),
+      isArchived: Boolean(isArchived)
+    });
+  };
+
+  if (typeof hasEventStages === 'function' && hasEventStages(ev) && typeof getEventStagesWithSongs === 'function') {
+    getEventStagesWithSongs(ev).forEach(st => {
+      (st.songs || []).forEach(s => pushItem(st.label, s.id, s.title, s.composer, s.active === false));
+    });
+  } else if (typeof getEventSongs === 'function') {
+    getEventSongs(ev).forEach(s => pushItem('', s.id, s.title, s.composer, s.active === false));
+  }
+
+  if (Array.isArray(ev.manualSongs)) {
+    ev.manualSongs.forEach(ms => {
+      if (!ms || !String(ms.title || '').trim()) return;
+      const nk = normKey(ms.title);
+      const stLbl = String(ms.stage || '').trim();
+      if (out.some(x => normKey(x.title) === nk && (!stLbl || x.stageLabel === stLbl))) return;
+      pushItem(stLbl, '', ms.title, ms.composer || '', false);
+    });
+  }
+
+  getCompSongsForEvent(ev.id).forEach(cs => {
+    const title = cs.song_title_snapshot || '';
+    const nk = normKey(title);
+    if (!nk) return;
+    if (out.some(x => (cs.song_id && x.songId === cs.song_id) || normKey(x.title) === nk)) return;
+    pushItem(cs.category_label || '', cs.song_id || '', title, '', false);
+  });
+
+  return out;
+}
+
 function getCompJudgesForEvent(eventId) {
   if (!eventId) return [];
   return (db.competitionJudges || [])
@@ -266,7 +317,7 @@ function renderEventRecordsSectionHTML(ev) {
   if (!ev || !ev.id) return '';
   const record = getCompRecordForEvent(ev.id);
   const recordAtts = record ? getCompAttachments('record', record.id) : [];
-  const compSongs = getCompSongsForEvent(ev.id);
+  const combinedSongs = getCombinedSongsForEvent(ev);
   const judges = getCompJudgesForEvent(ev.id);
   const judgeSummary = computeJudgeScoreSummary(judges);
   const notes = getCompNotesForEvent(ev.id);
@@ -398,6 +449,42 @@ function renderEventRecordsSectionHTML(ev) {
             </div>
           </div>
         ` : ''}
+
+        <div class="p-2.5 rounded-xl bg-white/90 border border-slate-200/90 space-y-1.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-[10px] font-extrabold text-slate-700">🎼 取り組んだ楽曲（${combinedSongs.length}曲）</p>
+            ${!combinedSongs.length && typeof canManageEvents === 'function' && canManageEvents() ? `
+              <button type="button" data-ev-jump-edit="${esc(ev.id)}" class="ev-jump-edit-btn px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold">
+                ✏️ 曲を設定
+              </button>
+            ` : ''}
+          </div>
+          ${combinedSongs.length ? `
+            <div class="flex flex-wrap gap-1.5">
+              ${combinedSongs.map(s => {
+                const badge = s.stageLabel ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold shrink-0">${esc(s.stageLabel)}</span>` : '';
+                const arch = s.isArchived ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">過去</span>` : '';
+                if (s.songId) {
+                  return `
+                    <button type="button" data-open-song-from-ev="${esc(s.songId)}"
+                      class="open-song-from-ev-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-[11px] font-extrabold text-slate-800 transition max-w-full">
+                      ${badge}
+                      <span class="truncate max-w-[200px]">${esc(s.title)}</span>
+                      ${arch}
+                      <span class="text-indigo-600 text-[10px] shrink-0">›</span>
+                    </button>
+                  `;
+                }
+                return `
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700 max-w-full">
+                    ${badge}
+                    <span class="truncate max-w-[200px]">${esc(s.title)}</span>
+                  </span>
+                `;
+              }).join('')}
+            </div>
+          ` : '<p class="text-[11px] text-slate-400">演奏曲はまだ登録されていません</p>'}
+        </div>
 
         ${record ? `
           <div class="p-3 rounded-xl ${record.visibility === 'advisor_only' ? 'bg-amber-100/70 border-amber-300' : 'bg-white border-slate-200'} border space-y-2">
@@ -1264,7 +1351,7 @@ function openSeriesComparisonModal(eventId) {
   const seriesTitle = baseEv.seriesKey || baseEv.name;
   const rows = seriesEvents.map(ev => {
     const rec = getCompRecordForEvent(ev.id);
-    const songs = getCompSongsForEvent(ev.id);
+    const songs = getCombinedSongsForEvent(ev);
     const judges = getCompJudgesForEvent(ev.id);
     const jSum = computeJudgeScoreSummary(judges);
     const evMeta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(ev) : { hasRanking: true, hasJudgeScores: true };
@@ -1355,7 +1442,7 @@ function openSeriesComparisonModal(eventId) {
                 </div>
                 ${!r.isCurrent ? `<button type="button" data-cmp-jump-ev="${esc(r.ev.id)}" class="text-[10px] font-extrabold text-indigo-600 hover:underline">開く ›</button>` : '<span class="text-[9px] font-extrabold text-indigo-700">表示中</span>'}
               </div>
-              ${r.songs.length ? `<div class="text-[11px] text-slate-700"><span class="font-extrabold">🎼 演奏曲:</span> ${r.songs.map(s => esc(`${s.category_label ? `[${s.category_label}]` : ''}${s.song_title_snapshot}`)).join(' / ')}</div>` : ''}
+              ${r.songs.length ? `<div class="text-[11px] text-slate-700"><span class="font-extrabold">🎼 演奏曲:</span> ${r.songs.map(s => esc(`${s.stageLabel ? `[${s.stageLabel}]` : ''}${s.title}`)).join(' / ')}</div>` : ''}
               ${r.rec?.summary ? `<div class="text-[11px] text-slate-700 whitespace-pre-wrap"><span class="font-extrabold">📝 総括:</span> ${esc(r.rec.summary)}</div>` : ''}
               ${r.judges.length ? `
                 <div class="space-y-1 pt-1 border-t border-slate-100">

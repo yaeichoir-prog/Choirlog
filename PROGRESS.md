@@ -192,3 +192,6 @@
 
 - 修正(2026-12-21 v20.36): `applyRealtimePayloadToLocalDb` 内の未定義変数参照 `keyMap[table]` を `keyMap[tbl]` に修正（`js/core.js`, `index.html`）。
 - 次: 変更を `git push` して実機で本番連携（`post_event_links` 等のRealtime反映）および Phase A〜C の動作確認を実施。
+
+- 完了(2026-12-21 v20.37): 大会記録セクション＆過年度比較に本番登録曲・手動曲目・旧 `competition_songs` の統合表示を追加、楽曲DB逆引きにも本番登録曲を反映、本番編集画面で過去曲（アーカイブ済み）も追加可能に対応（`js/event_records.js`, `js/song_database.js`, `js/events.js`, `index.html`）。JS構文チェック済。
+- 次: `git push` して本番反映後、大会記録の楽曲表示・過年度比較・楽曲DB逆引き・過去曲追加の実機確認を実施。

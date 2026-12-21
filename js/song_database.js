@@ -864,26 +864,61 @@ function renderRepertoireResultsSectionHTML() {
   const compHistByRepId = new Map();
   const compHistByNormTitle = new Map();
   const normRepKey = s => String(s || '').toLowerCase().replace(/[\s　「」『』()（）【】・\-_]/g, '').trim();
+  const registerCompHistEntry = (repId, titleText, entry) => {
+    if (repId) {
+      const k = String(repId);
+      if (!compHistByRepId.has(k)) compHistByRepId.set(k, []);
+      compHistByRepId.get(k).push(entry);
+    }
+    const nk = normRepKey(titleText);
+    if (nk.length >= 2) {
+      if (!compHistByNormTitle.has(nk)) compHistByNormTitle.set(nk, []);
+      compHistByNormTitle.get(nk).push(entry);
+    }
+  };
   (db.competitionSongs || []).forEach(cs => {
     const ev = eventsById.get(String(cs.event_id || ''));
     if (!ev) return;
     const rec = visibleRecByEventId.get(String(ev.id)) || null;
-    const entry = {
+    registerCompHistEntry(cs.repertoire_id, cs.song_title_snapshot, {
       eventId: ev.id,
       eventName: ev.name || '',
       eventDate: ev.date || '',
       categoryLabel: cs.category_label || '',
       rankText: rec ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : '') || rec.award_label || '') : ''
+    });
+  });
+  (db.events || []).forEach(ev => {
+    if (!ev || !ev.id) return;
+    const rec = visibleRecByEventId.get(String(ev.id)) || null;
+    const rankText = rec ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : '') || rec.award_label || '') : (ev.result || '');
+    const pushSongObj = (s, categoryLabel = '') => {
+      if (!s || !s.title) return;
+      const at = typeof getSongAttrs === 'function' ? getSongAttrs(s.id) : {};
+      registerCompHistEntry(at.repertoireId || '', s.title, {
+        eventId: ev.id,
+        eventName: ev.name || '',
+        eventDate: ev.date || '',
+        categoryLabel: categoryLabel || '',
+        rankText
+      });
     };
-    if (cs.repertoire_id) {
-      const k = String(cs.repertoire_id);
-      if (!compHistByRepId.has(k)) compHistByRepId.set(k, []);
-      compHistByRepId.get(k).push(entry);
+    if (typeof hasEventStages === 'function' && hasEventStages(ev) && typeof getEventStagesWithSongs === 'function') {
+      getEventStagesWithSongs(ev).forEach(st => (st.songs || []).forEach(s => pushSongObj(s, st.label || '')));
+    } else if (typeof getEventSongs === 'function') {
+      getEventSongs(ev).forEach(s => pushSongObj(s, ''));
     }
-    const nk = normRepKey(cs.song_title_snapshot);
-    if (nk.length >= 2) {
-      if (!compHistByNormTitle.has(nk)) compHistByNormTitle.set(nk, []);
-      compHistByNormTitle.get(nk).push(entry);
+    if (Array.isArray(ev.manualSongs)) {
+      ev.manualSongs.forEach(ms => {
+        if (!ms || !String(ms.title || '').trim()) return;
+        registerCompHistEntry('', ms.title, {
+          eventId: ev.id,
+          eventName: ev.name || '',
+          eventDate: ev.date || '',
+          categoryLabel: String(ms.stage || '').trim(),
+          rankText
+        });
+      });
     }
   });
   const getCompHistoryForRepItem = item => {
@@ -891,7 +926,10 @@ function renderRepertoireResultsSectionHTML() {
     const seen = new Set();
     const pushAll = list => (list || []).forEach(x => {
       const sig = `${x.eventId}::${x.categoryLabel}`;
-      if (!seen.has(sig)) { seen.add(sig); merged.push(x); }
+      if (seen.has(sig)) return;
+      if (!x.categoryLabel && merged.some(m => m.eventId === x.eventId)) return;
+      seen.add(sig);
+      merged.push(x);
     });
     pushAll(compHistByRepId.get(String(item.id)));
     const nk = normRepKey(item.title);

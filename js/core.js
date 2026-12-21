@@ -2424,24 +2424,42 @@ function getEventsOnDate(dateISO) {
 }
 
 /**
+ * 日別計画・練習日誌に紐づく本番イベントを複数解決する
+ * 明示的な event_id に加え、当日一致する全本番を重複排除して返す
+ */
+function resolvePlanLinkedEvents(dp, dateISO) {
+  const d = String(dateISO || dp?.date || '').slice(0, 10);
+  const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const explicitId = String(dp?.event_id || '').trim();
+  const seen = new Set();
+  const out = [];
+
+  if (explicitId) {
+    const ev = list.find(e => e && e.id === explicitId) || null;
+    if (ev) {
+      seen.add(ev.id);
+      out.push({ event: ev, isSameDay: String(ev.date || '').slice(0, 10) === d, isExplicit: true });
+    }
+  }
+
+  list.forEach(e => {
+    if (!e || !e.id || seen.has(e.id)) return;
+    if (String(e.date || '').slice(0, 10) === d) {
+      seen.add(e.id);
+      out.push({ event: e, isSameDay: true, isExplicit: false });
+    }
+  });
+
+  return out;
+}
+
+/**
  * 日別計画・練習日誌に紐づく本番イベントを解決する
  * 明示的な event_id を優先し、未設定なら当日一致の本番を自動検出する
  */
 function resolvePlanLinkedEvent(dp, dateISO) {
-  const d = String(dateISO || dp?.date || '').slice(0, 10);
-  const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
-  const explicitId = String(dp?.event_id || '').trim();
-  if (explicitId) {
-    const ev = list.find(e => e && e.id === explicitId) || null;
-    if (ev) {
-      return { event: ev, isSameDay: String(ev.date || '').slice(0, 10) === d, isExplicit: true };
-    }
-  }
-  const sameDay = list.find(e => e && String(e.date || '').slice(0, 10) === d) || null;
-  if (sameDay) {
-    return { event: sameDay, isSameDay: true, isExplicit: false };
-  }
-  return { event: null, isSameDay: false, isExplicit: false };
+  const items = resolvePlanLinkedEvents(dp, dateISO);
+  return items[0] || { event: null, isSameDay: false, isExplicit: false };
 }
 
 /**

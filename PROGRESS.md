@@ -197,4 +197,9 @@
 - 確認済(2026-12-21 v20.37 / `92e9026`): 公開URLで v20.37（大会記録の楽曲表示・楽曲DB逆引き・本番編集）と Phase A〜C（曲未指定フィルタ・会場DB・AI顧問承認待ち）の正常動作を確認（過年度比較・過去曲選択はデータ0件のためコード存在確認のみ）。
 - 次: 起動時の `event_results` / `event_judge_scores` HTTP 404 解消（`docs/migration_event_records_and_push_fix.sql` 適用 または `js/core.js` の旧テーブル読込整理）と、実データ投入後の過年度比較・過去曲追加の確認。
 - 完了(2026-12-21 v20.38): 未使用の旧 `event_results` / `event_judge_scores` 読込・Realtime処理を削除して起動時 HTTP 404 を解消、本番削除時の関連データ確認・ローカル同期を現行 `competition_*` / `postEventLinks` へ統一（`js/core.js`, `js/events.js`, `index.html`）。JS構文チェック済。
-- 次: `git commit & push` して本番反映後、起動時 HTTP 404 解消および実データ投入後の過年度比較・過去曲追加を確認。
+- 確認済(2026-12-21 v20.38 / `7507e08`): 公開URLで初期ロード全48件HTTP 200・コンソールエラー0件（`event_results`/`event_judge_scores` 404解消）、一時データでの過年度比較モーダル＆過去曲（アーカイブ済み曲）の本番追加を確認し原状復帰完了。
+- 次: 実機運用で出てきた新規要望・不具合対応（未対応のバックログはなし）。
+
+- 完了(2026-12-21 v20.39): 会場DBのGoogleマップURL一覧/詳細リンク整備（`js/venues.js`）、練習日誌の同日複数本番表示＆つぶやき本番選択の統合（`js/core.js`, `js/record_diary.js`）、事務タスクコメント欄＆関係者/顧問通知＋コメント欄直通遷移（`docs/migration_admin_task_comment_notify.sql`, `js/admin_tasks.js`, `js/notify.js`）、本番/練習予定表記統一（`js/app.js`, `js/events.js`, `js/today_plans.js`, `js/exercise_part.js`, `js/tutorial.js`, `index.html`）。
+- 次: Supabase SQL Editor で `docs/migration_admin_task_comment_notify.sql` を実行 → `git commit & push`（ユーザー確認後）→ 実機確認。
+- 反映済(2026-12-21): 本番会場データベース全15件（既存14件＋海老名市文化会館小ホール）のGoogleマップURL（`map_url`）を調査・記入・リロード永続化確認済（他項目無変更）。

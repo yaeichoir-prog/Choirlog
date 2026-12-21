@@ -94,6 +94,15 @@ function normalizeAdminTask(raw) {
         };
       })
     : [];
+  const rawComments = Array.isArray(raw.comments)
+    ? raw.comments.filter(c => c && (c.body || c.text)).map((c, idx) => ({
+        id: String(c.id || `cmt_${idx + 1}`),
+        author_id: c.author_id ? String(c.author_id) : '',
+        author_name: String(c.author_name || ''),
+        body: String(c.body || c.text || ''),
+        created_at: c.created_at || ''
+      }))
+    : [];
   return {
     id: String(raw.id || ''),
     title: String(raw.title || ''),
@@ -105,6 +114,7 @@ function normalizeAdminTask(raw) {
     priority: ['high', 'normal', 'low'].includes(raw.priority) ? raw.priority : 'normal',
     assignee_ids: Array.isArray(raw.assignee_ids) ? raw.assignee_ids.filter(Boolean).map(String) : [],
     subtasks: sortSubtasksByDueDate(rawSubs),
+    comments: rawComments,
     status: ['open', 'done', 'archived'].includes(raw.status) ? raw.status : 'open',
     completed_by: raw.completed_by || null,
     completed_at: raw.completed_at || null,
@@ -301,6 +311,64 @@ async function deleteAdminTaskRow(taskId) {
   const { error } = await sb.from('admin_tasks').delete().eq('id', taskId);
   if (error) throw error;
   db.adminTasks = (db.adminTasks || []).filter(t => t.id !== taskId);
+}
+
+async function addAdminTaskComment(taskId, body) {
+  if (!sb) throw new Error('データベース未接続です');
+  const trimmed = String(body || '').trim();
+  if (!trimmed) throw new Error('コメントを入力してください');
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const { data, error } = await sb.rpc('add_admin_task_comment', {
+    p_task_id: taskId,
+    p_body: trimmed
+  });
+  if (error) throw error;
+  if (data && data.id) {
+    db.adminTasks = upsertByIdInArray(db.adminTasks, data, 'id', true);
+  }
+  return data;
+}
+
+function renderAdminTaskCommentsHTML(t, { isPastMode = false } = {}) {
+  const comments = Array.isArray(t.comments) ? t.comments : [];
+  if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
+  const isOpen = ui.openAdminTaskCommentIds.has(t.id);
+  const count = comments.length;
+  return `
+    <div data-atask-comments="${esc(t.id)}" class="pl-8 pt-1 space-y-2 border-t border-slate-100">
+      <div class="flex items-center justify-between gap-2">
+        <button type="button" data-atask-toggle-comments="${esc(t.id)}"
+          class="atask-toggle-comments-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-xl ${isOpen ? 'bg-indigo-50 border-indigo-200 text-indigo-900' : 'bg-slate-50 hover:bg-indigo-50 border-slate-200 text-slate-700'} border text-[10px] font-extrabold transition">
+          💬 コメント${count ? `（${count}件）` : ''} ${isOpen ? '▲' : '▼'}
+        </button>
+        ${!isOpen && count ? `<span class="text-[10px] text-slate-400 truncate max-w-[60%]">最新：${esc(comments[count - 1].author_id ? resolveMemberDisplayName(comments[count - 1].author_id, comments[count - 1].author_name || '部員') : (comments[count - 1].author_name || '部員'))}</span>` : ''}
+      </div>
+      ${isOpen ? `
+        <div class="space-y-1.5">
+          ${count ? comments.map(c => {
+            const name = c.author_id ? resolveMemberDisplayName(c.author_id, c.author_name || '部員') : (c.author_name || '部員');
+            const isMe = c.author_id && c.author_id === currentUser?.id;
+            return `
+              <div class="p-2 rounded-xl ${isMe ? 'bg-indigo-50/70 border-indigo-200/80' : 'bg-slate-50 border-slate-200/80'} border space-y-0.5">
+                <div class="flex items-center justify-between gap-2 text-[9px]">
+                  <span class="font-extrabold ${isMe ? 'text-indigo-900' : 'text-slate-700'}">${esc(name)}</span>
+                  <span class="text-slate-400">${c.created_at ? esc(formatShortDate(c.created_at)) : ''}</span>
+                </div>
+                <p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words leading-relaxed">${esc(c.body)}</p>
+              </div>
+            `;
+          }).join('') : '<p class="text-[10px] text-slate-400">まだコメントはありません</p>'}
+          ${!isPastMode ? `
+            <form data-atask-comment-form="${esc(t.id)}" class="atask-comment-form flex items-center gap-1.5 pt-0.5">
+              <input type="text" maxlength="1000" placeholder="コメントを入力（担当者・作成者・顧問へ通知）..."
+                class="atask-comment-input flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
+              <button type="submit" class="atask-comment-send px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">送信</button>
+            </form>
+          ` : ''}
+        </div>
+      ` : ''}
+    </div>
+  `;
 }
 
 function renderSubmissionBoxHTML(item, compact = false) {
@@ -702,6 +770,8 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
           ` : ''}
         </div>
       ` : ''}
+
+      ${renderAdminTaskCommentsHTML(t, { isPastMode })}
 
       <!-- アクションボタン -->
       ${canManage ? `
@@ -2192,6 +2262,43 @@ function bindAdminTasksView() {
     } catch (err) {
       btn.disabled = false;
       showToast(`取消エラー：${err?.message || err}`, 'error');
+    }
+  }));
+
+  // コメント欄の開閉・送信
+  document.querySelectorAll('.atask-toggle-comments-btn').forEach(btn => btn.addEventListener('click', () => {
+    const id = btn.dataset.ataskToggleComments;
+    if (!id) return;
+    if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
+    if (ui.openAdminTaskCommentIds.has(id)) ui.openAdminTaskCommentIds.delete(id);
+    else ui.openAdminTaskCommentIds.add(id);
+    const y = window.scrollY;
+    renderView();
+    window.scrollTo(0, y);
+  }));
+
+  document.querySelectorAll('.atask-comment-form').forEach(form => form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const id = form.dataset.ataskCommentForm;
+    const inp = form.querySelector('.atask-comment-input');
+    const btn = form.querySelector('.atask-comment-send');
+    const text = String(inp?.value || '').trim();
+    if (!id || !text) {
+      showToast('コメントを入力してください', 'warn');
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = '送信中…'; }
+    try {
+      await addAdminTaskComment(id, text);
+      if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
+      ui.openAdminTaskCommentIds.add(id);
+      const y = window.scrollY;
+      renderView();
+      window.scrollTo(0, y);
+      showToast('💬 コメントを送信しました', 'success');
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = '送信'; }
+      showToast(`コメント送信エラー：${err?.message || err}`, 'error');
     }
   }));
 

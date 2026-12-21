@@ -171,8 +171,8 @@ function getNavMenuGroups() {
       label: '🛠️ 運営・作成メニュー',
       hidden: !(canManageEvents() || canEditPlan() || canEditPartPlan() || canEditExercise() || canManageMemberRoles() || (typeof canEditInstagramLink === 'function' && canEditInstagramLink())),
       items: [
-        ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番・演奏曲を管理する' }] : []),
-        ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 予定を作る（今日〜数日先）' }] : []),
+        ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番の予定作成・管理' }] : []),
+        ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 練習予定を作る（今日〜数日先）' }] : []),
         ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 発声を作る（今日〜数日先）' }] : []),
         ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
         ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退管理' }] : []),

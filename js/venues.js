@@ -72,8 +72,11 @@ function openVenueFormModal(existing = null) {
             class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs">
           <textarea id="ven-access" rows="2" placeholder="最寄駅・バス・集合場所・搬入口の案内など"
             class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs">${esc(v.access_info || '')}</textarea>
-          <input id="ven-map-url" type="url" value="${esc(v.map_url || '')}" placeholder="Googleマップ URL（https://...）"
-            class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs">
+          <div class="space-y-1">
+            <label for="ven-map-url" class="block text-[10px] font-extrabold text-indigo-800">📍 GoogleマップURL（任意・一覧/詳細からワンタップで開けます）</label>
+            <input id="ven-map-url" type="url" value="${esc(v.map_url || '')}" placeholder="Googleマップの共有URLを貼り付け（https://maps.app.goo.gl/... など）"
+              class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs">
+          </div>
         </div>
 
         <div class="p-3 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-2">
@@ -196,7 +199,7 @@ function renderVenueDetailHTML(v) {
           <p class="text-[11px] font-extrabold text-slate-800">🗺️ 所在地・アクセス</p>
           ${v.address ? `<p class="text-xs font-bold text-slate-800 break-words">${esc(v.address)}</p>` : ''}
           ${v.access_info ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${esc(v.access_info)}</p>` : ''}
-          ${v.map_url ? `<a href="${esc(v.map_url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 地図を開く ↗</a>` : ''}
+          ${(v.map_url && /^https?:\/\//i.test(String(v.map_url).trim())) ? `<a href="${esc(String(v.map_url).trim())}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 Googleマップを開く ↗</a>` : ''}
           ${(!v.address && !v.access_info && !v.map_url) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
         </div>
 
@@ -349,10 +352,18 @@ window.ChoirViews.venues = {
                 </div>
                 ${v.address || v.access_info ? `<p class="text-[11px] text-slate-600 line-clamp-2 break-words">🗺️ ${esc(v.access_info || v.address)}</p>` : ''}
                 ${v.piano_info ? `<p class="text-[11px] font-bold text-indigo-800 truncate">🎹 ${esc(v.piano_info)}</p>` : ''}
-                <div class="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-extrabold text-slate-500">
-                  <span>🎤 本番 ${stats.events.length}</span>
-                  <span>📅 練習 ${stats.plans.length}</span>
-                  <span>💭 つぶやき ${stats.memos.length}</span>
+                <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-extrabold text-slate-500">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span>🎤 本番 ${stats.events.length}</span>
+                    <span>📅 練習 ${stats.plans.length}</span>
+                    <span>💭 つぶやき ${stats.memos.length}</span>
+                  </div>
+                  ${(v.map_url && /^https?:\/\//i.test(String(v.map_url).trim())) ? `
+                    <a href="${esc(String(v.map_url).trim())}" target="_blank" rel="noopener noreferrer"
+                      class="ven-card-map-link inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold shrink-0">
+                      📍 Googleマップ ↗
+                    </a>
+                  ` : ''}
                 </div>
               </article>
             `;
@@ -393,6 +404,10 @@ window.ChoirViews.venues = {
     document.querySelectorAll('.ven-type-chip').forEach(b => b.addEventListener('click', () => {
       ui.venueTypeFilter = b.dataset.venType || '';
       renderView();
+    }));
+
+    document.querySelectorAll('.ven-card-map-link').forEach(a => a.addEventListener('click', e => {
+      e.stopPropagation();
     }));
 
     document.querySelectorAll('.ven-card').forEach(card => card.addEventListener('click', () => {

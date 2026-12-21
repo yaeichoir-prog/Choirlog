@@ -580,16 +580,17 @@ function revokeRecPreviewUrl() {
 function renderRecordView() {
   const songs = getActiveSongs();
   const eventsForRec = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  const selectedEventIds = (ui.recordTargets || []).filter(t => String(t).startsWith('__event__:')).map(t => String(t).slice('__event__:'.length));
+  const chipEventIdsRaw = (ui.recordTargets || []).filter(t => String(t).startsWith('__event__:')).map(t => String(t).slice('__event__:'.length));
+  const selectedEventIds = [...new Set([...chipEventIdsRaw, ...(ui.recLinkedEventId ? [ui.recLinkedEventId] : [])])];
   const selectedNonEventTargets = (ui.recordTargets || []).filter(t => !String(t).startsWith('__event__:'));
   const hasEventTarget = selectedEventIds.length > 0;
   const isOnlyEvent = hasEventTarget && selectedNonEventTargets.length === 0;
-  const isAuto = ui.recordTargets.length === 0;
-  const isOnlyEx = ui.recordTargets.length === 1 && ui.recordTargets[0] === '__exercise__';
+  const isAuto = selectedNonEventTargets.length === 0;
+  const isOnlyEx = selectedNonEventTargets.length === 1 && selectedNonEventTargets[0] === '__exercise__';
   const draftScope = ui.recDraftScope || 'auto';
   const draftEventScope = (isAdvisor() && ui.recEventScope === 'advisor_only') ? 'advisor_only' : 'all';
   const draftEventTag = ui.recEventTag || '';
-  const draftLinkedEventId = ui.recLinkedEventId || '';
+  const draftLinkedEventId = selectedEventIds[0] || '';
   const pendingDocs = Array.isArray(ui.recPendingFiles) ? ui.recPendingFiles : [];
   const draftTags = Array.isArray(ui.recDraftTags) ? ui.recDraftTags : [];
   const draftPart = ui.recDraftPart || '';
@@ -648,29 +649,24 @@ function renderRecordView() {
               return `<button type="button" data-rec-chip="${esc(s.id)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${picked ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-700 border-slate-200'}">${picked ? '✓ ' : ''}🎼 ${esc(s.title)}</button>`;
             }).join('')}
           </div>
-          ${eventsForRec.length ? `
-            <div class="pt-1.5 border-t border-slate-200/80 space-y-1">
-              <p class="text-[10px] font-extrabold text-violet-800">🎤 本番・大会（選ぶと本番詳細の大会記録にも表示されます）</p>
-              <div class="flex flex-wrap gap-1.5">
-                ${eventsForRec.slice(0, 12).map(ev => {
-                  const token = `__event__:${ev.id}`;
-                  const picked = ui.recordTargets.includes(token);
-                  return `<button type="button" data-rec-chip="${esc(token)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50 text-violet-900 border-violet-200'}">${picked ? '✓ ' : ''}🎤 ${esc(ev.name)}<span class="opacity-75 text-[9px] ml-1">${esc(formatShortDate(ev.date))}</span></button>`;
-                }).join('')}
-              </div>
-            </div>
-          ` : ''}
         </div>
 
         <form id="record-form" class="space-y-3">
           ${eventsForRec.length ? `
-            <div class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-1.5">
+            <div class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
               <div class="flex items-center justify-between gap-2 flex-wrap">
-                <label for="rec-linked-event" class="text-[10px] font-extrabold text-amber-950">🎤 関連する本番・大会（任意）</label>
+                <label for="rec-linked-event" class="text-[10px] font-extrabold text-amber-950">🎤 関連する本番・大会（任意・選ぶと大会記録にも表示されます）</label>
                 <div class="flex items-center gap-1.5">
                   <button type="button" id="rec-ai-suggest-ev-btn" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">🤖 AI候補を提案</button>
-                  ${draftLinkedEventId ? `<span class="text-[10px] font-bold text-amber-800">大会記録へ連携</span>` : ''}
+                  ${hasEventTarget ? `<span class="text-[10px] font-bold text-amber-800">大会記録へ連携（${selectedEventIds.length}件）</span>` : ''}
                 </div>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${eventsForRec.slice(0, 12).map(ev => {
+                  const token = `__event__:${ev.id}`;
+                  const picked = selectedEventIds.includes(ev.id);
+                  return `<button type="button" data-rec-chip="${esc(token)}" class="rec-chip px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-white hover:bg-violet-50 text-violet-900 border-violet-200'}">${picked ? '✓ ' : ''}🎤 ${esc(ev.name)}<span class="opacity-75 text-[9px] ml-1">${esc(formatShortDate(ev.date))}</span></button>`;
+                }).join('')}
               </div>
               ${Array.isArray(ui.recAiEventSuggestions) && ui.recAiEventSuggestions.length ? `
                 <div class="p-2 rounded-xl bg-violet-50/70 border border-violet-200 space-y-1">
@@ -682,14 +678,14 @@ function renderRecordView() {
                     ${ui.recAiEventSuggestions.map(sg => {
                       const ev = eventsForRec.find(e => String(e.id) === String(sg.event_id));
                       if (!ev) return '';
-                      const picked = draftLinkedEventId === ev.id;
+                      const picked = selectedEventIds.includes(ev.id);
                       return `<button type="button" data-rec-pick-ai-ev="${esc(ev.id)}" class="rec-pick-ai-ev-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-white hover:bg-violet-100 text-violet-950 border-violet-300'}">${picked ? '✓ ' : '🎤 '}${esc(ev.name)} <span class="${picked ? 'opacity-85' : 'text-slate-500'} font-normal">(${esc(sg.reason || '候補')})</span></button>`;
                     }).join('')}
                   </div>
                 </div>
               ` : ''}
               <select id="rec-linked-event" class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs font-bold text-slate-800">
-                <option value="">（関連する本番なし）</option>
+                <option value="">（一覧から本番・大会を選ぶ／解除する）</option>
                 ${eventsForRec.map(ev => `<option value="${esc(ev.id)}" ${draftLinkedEventId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
               </select>
             </div>
@@ -969,8 +965,20 @@ function bindRecordEvents() {
   });
   document.getElementById('rec-target-part')?.addEventListener('change', syncRecordDraftFromDOM);
   document.getElementById('rec-venue-id')?.addEventListener('change', syncRecordDraftFromDOM);
-  document.getElementById('rec-linked-event')?.addEventListener('change', () => {
+  document.getElementById('rec-linked-event')?.addEventListener('change', e => {
     syncRecordDraftFromDOM();
+    const val = String(e.target?.value || '').trim();
+    const nonEv = (ui.recordTargets || []).filter(t => !String(t).startsWith('__event__:'));
+    if (val) {
+      const token = `__event__:${val}`;
+      const existingEvs = (ui.recordTargets || []).filter(t => String(t).startsWith('__event__:'));
+      const nextEvs = existingEvs.includes(token) ? existingEvs : [token, ...existingEvs.filter(x => x !== token)];
+      ui.recordTargets = [...nonEv, ...nextEvs];
+      ui.recLinkedEventId = val;
+    } else {
+      ui.recordTargets = nonEv;
+      ui.recLinkedEventId = '';
+    }
     renderView();
   });
 
@@ -1017,7 +1025,19 @@ function bindRecordEvents() {
 
   document.querySelectorAll('.rec-pick-ai-ev-btn').forEach(b => b.addEventListener('click', () => {
     syncRecordDraftFromDOM();
-    ui.recLinkedEventId = b.dataset.recPickAiEv || '';
+    const evId = b.dataset.recPickAiEv || '';
+    if (evId) {
+      const token = `__event__:${evId}`;
+      const idx = ui.recordTargets.indexOf(token);
+      if (idx >= 0) {
+        ui.recordTargets.splice(idx, 1);
+        const rem = ui.recordTargets.find(t => String(t).startsWith('__event__:'));
+        ui.recLinkedEventId = rem ? String(rem).slice('__event__:'.length) : '';
+      } else {
+        ui.recordTargets.push(token);
+        ui.recLinkedEventId = evId;
+      }
+    }
     renderView();
     showToast('🎤 関連本番を選択しました（投稿ボタンで確定します）', 'info');
   }));
@@ -1127,7 +1147,18 @@ function bindRecordEvents() {
     syncRecordDraftFromDOM();
     const v = chip.dataset.recChip;
     if (v === 'auto') {
-      ui.recordTargets = [];
+      ui.recordTargets = (ui.recordTargets || []).filter(t => String(t).startsWith('__event__:'));
+    } else if (String(v).startsWith('__event__:')) {
+      const evId = String(v).slice('__event__:'.length);
+      const i = ui.recordTargets.indexOf(v);
+      if (i >= 0) {
+        ui.recordTargets.splice(i, 1);
+        const rem = ui.recordTargets.find(t => String(t).startsWith('__event__:'));
+        ui.recLinkedEventId = rem ? String(rem).slice('__event__:'.length) : '';
+      } else {
+        ui.recordTargets.push(v);
+        ui.recLinkedEventId = evId;
+      }
     } else {
       const i = ui.recordTargets.indexOf(v);
       if (i >= 0) ui.recordTargets.splice(i, 1);
@@ -1998,9 +2029,15 @@ function renderDiaryAndSearchView() {
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
     ? renderDateAbsenceSummaryCard(targetDate, `🗓️ ${formatShortDate(targetDate)} の欠席・遅刻・早退`, false)
     : '';
-  const linkedEvInfo = typeof resolvePlanLinkedEvent === 'function'
-    ? resolvePlanLinkedEvent(dp, targetDate)
-    : { event: null, isSameDay: false, isExplicit: false };
+  const linkedEvItems = typeof resolvePlanLinkedEvents === 'function'
+    ? resolvePlanLinkedEvents(dp, targetDate)
+    : (() => {
+        const one = typeof resolvePlanLinkedEvent === 'function'
+          ? resolvePlanLinkedEvent(dp, targetDate)
+          : { event: null, isSameDay: false, isExplicit: false };
+        return one.event ? [one] : [];
+      })();
+  const linkedEvInfo = linkedEvItems[0] || { event: null, isSameDay: false, isExplicit: false };
   const diarySelectedEventId = Object.prototype.hasOwnProperty.call(ui.diaryEventDrafts || {}, targetDate)
     ? ui.diaryEventDrafts[targetDate]
     : String(dp.event_id || (linkedEvInfo.isSameDay && linkedEvInfo.event ? linkedEvInfo.event.id : ''));
@@ -2071,22 +2108,26 @@ function renderDiaryAndSearchView() {
           <button type="button" id="diary-next-btn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-extrabold">翌日 ▶</button>
         </section>
 
-        ${linkedEvInfo.event ? `
-          <section class="p-3.5 rounded-3xl ${linkedEvInfo.isSameDay ? 'bg-amber-50 border-amber-300' : 'bg-indigo-50/70 border-indigo-200'} border flex items-center justify-between gap-2 flex-wrap shadow-sm">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2 py-0.5 rounded-lg ${linkedEvInfo.isSameDay ? 'bg-amber-500 text-navy-950' : 'bg-indigo-600 text-white'} text-[10px] font-extrabold">
-                  ${linkedEvInfo.isSameDay ? '🎉 本番当日' : '🎤 紐づく本番'}
-                </span>
-                <span class="text-[11px] font-bold text-slate-600">${esc(formatJPDate(linkedEvInfo.event.date))}${linkedEvInfo.event.venue ? `・📍${esc(linkedEvInfo.event.venue)}` : ''}</span>
-              </div>
-              <p class="text-xs font-extrabold text-slate-900 mt-1 break-words">${esc(linkedEvInfo.event.name)}</p>
-            </div>
-            <button type="button" data-diary-jump-event="${esc(linkedEvInfo.event.id)}"
-              class="diary-jump-event-btn px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0 transition">
-              本番詳細を見る ›
-            </button>
-          </section>
+        ${linkedEvItems.length ? `
+          <div class="space-y-2">
+            ${linkedEvItems.map((item, idx) => `
+              <section class="p-3.5 rounded-3xl ${item.isSameDay ? 'bg-amber-50 border-amber-300' : 'bg-indigo-50/70 border-indigo-200'} border flex items-center justify-between gap-2 flex-wrap shadow-sm">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-lg ${item.isSameDay ? 'bg-amber-500 text-navy-950' : 'bg-indigo-600 text-white'} text-[10px] font-extrabold">
+                      ${item.isSameDay ? (linkedEvItems.filter(x => x.isSameDay).length > 1 ? `🎉 本番当日 (${idx + 1}/${linkedEvItems.filter(x => x.isSameDay).length})` : '🎉 本番当日') : '🎤 紐づく本番'}
+                    </span>
+                    <span class="text-[11px] font-bold text-slate-600">${esc(formatJPDate(item.event.date))}${item.event.venue ? `・📍${esc(item.event.venue)}` : ''}</span>
+                  </div>
+                  <p class="text-xs font-extrabold text-slate-900 mt-1 break-words">${esc(item.event.name)}</p>
+                </div>
+                <button type="button" data-diary-jump-event="${esc(item.event.id)}"
+                  class="diary-jump-event-btn px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0 transition">
+                  本番詳細を見る ›
+                </button>
+              </section>
+            `).join('')}
+          </div>
         ` : ''}
 
         <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">

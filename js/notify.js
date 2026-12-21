@@ -76,6 +76,19 @@ function navigateFromNotification(n) {
   } else if (page === 'advisorBox') {
     if (ui.advisorFilter === 'replied') ui.advisorFilter = 'all';
     ui.tab = 'advisorBox';
+  } else if (page === 'adminTasks') {
+    ui.adminTaskTab = 'all';
+    if (tid) {
+      const targetTask = (db.adminTasks || []).find(t => t && t.id === tid);
+      if (targetTask && (targetTask.status === 'done' || targetTask.status === 'archived')) {
+        ui.adminTaskShowDone = true;
+      }
+      if (sub === 'comments') {
+        if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
+        ui.openAdminTaskCommentIds.add(tid);
+      }
+    }
+    ui.tab = 'adminTasks';
   } else {
     ui.tab = page;
   }
@@ -88,8 +101,18 @@ function navigateFromNotification(n) {
       if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     }
     if (page === 'adminTasks' && tid) {
-      const card = document.querySelector(`[data-atask-card="${CSS.escape(tid)}"]`);
-      if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+      const targetEl = (sub === 'comments' && document.querySelector(`[data-atask-comments="${CSS.escape(tid)}"]`))
+        || document.querySelector(`[data-atask-card="${CSS.escape(tid)}"]`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        targetEl.classList.add('ring-2', 'ring-indigo-400', 'rounded-2xl');
+        setTimeout(() => targetEl.classList.remove('ring-2', 'ring-indigo-400'), 2500);
+        if (sub === 'comments') {
+          const inp = targetEl.querySelector('.atask-comment-input');
+          if (inp) { try { inp.focus({ preventScroll: true }); } catch (_) {} }
+        }
+        return;
+      }
     }
     if (page === 'advisorBox' && tid) {
       const card = document.querySelector(`[data-adv-card="${CSS.escape(tid)}"]`);

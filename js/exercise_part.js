@@ -74,7 +74,7 @@ function renderCreateExerciseView() {
       ${isOffToday ? `
         <div class="p-3 rounded-2xl ${isExplicitOff ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-emerald-50 border-emerald-200 text-emerald-950'} border text-[11px] font-bold leading-relaxed">
           ${isExplicitOff
-            ? '⚠️ 本日の全体予定は「🌿 練習休み（OFF）」に設定されています。練習ありに変更する場合は「📝 今日の予定を作る」から時間枠を切り替えてください。'
+            ? '⚠️ 本日の全体予定は「🌿 練習休み（OFF）」に設定されています。練習ありに変更する場合は「📝 今日の練習予定を作る」から時間枠を切り替えてください。'
             : `🌿 本日（${esc(todayWd)}曜）は通常の定休日です。<strong>例外・臨時練習がある日</strong>はこのまま発声メニューを作成・保存すると当日の練習計画に反映されます。`}
         </div>
       ` : ''}
@@ -456,7 +456,7 @@ function renderCreatePartView() {
       ${isOffToday ? `
         <div class="p-3 rounded-2xl ${isExplicitOff ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-emerald-50 border-emerald-200 text-emerald-950'} border text-[11px] font-bold leading-relaxed">
           ${isExplicitOff
-            ? '⚠️ 本日の全体予定は「🌿 練習休み（OFF）」に設定されています。練習ありに変更する場合は学指揮・顧問が「📝 今日の予定を作る」から切り替えます。'
+            ? '⚠️ 本日の全体予定は「🌿 練習休み（OFF）」に設定されています。練習ありに変更する場合は学指揮・顧問が「📝 今日の練習予定を作る」から切り替えます。'
             : `🌿 本日（${esc(todayWd)}曜）は通常の定休日です。<strong>例外・臨時練習がある日</strong>はこのままパート練習メニューを保存すると当日の練習計画に反映されます。`}
         </div>
       ` : ''}

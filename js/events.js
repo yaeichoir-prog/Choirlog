@@ -388,7 +388,7 @@ function renderEventsView() {
         </div>
         ${canManageEvents() ? `
           <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">
-            ⚙️ 本番・構成を管理
+            🎤 本番の予定作成・管理
           </button>
         ` : ''}
       </section>
@@ -400,7 +400,7 @@ function renderEventsView() {
       ` : `
         <div class="p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
           <p class="text-xs font-bold text-slate-500">予定されている今後の本番ステージはまだ登録されていません</p>
-          ${canManageEvents() ? `<button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-amber-500 text-navy-950 text-xs font-extrabold">🎤 本番を登録する</button>` : ''}
+          ${canManageEvents() ? `<button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-amber-500 text-navy-950 text-xs font-extrabold">🎤 本番の予定を作成する</button>` : ''}
         </div>
       `}
 
@@ -705,7 +705,7 @@ function renderManageEventsView() {
       <section class="lg:col-span-7 bg-white rounded-3xl border border-amber-300 p-4 md:p-5 space-y-3 shadow-sm">
         <div class="flex items-center justify-between gap-2">
           <div>
-            <h2 class="text-sm font-extrabold text-slate-900">${editingEv ? '✏️ 本番ステージ・構成を編集' : '🎤 新しい本番ステージを追加'}</h2>
+            <h2 class="text-sm font-extrabold text-slate-900">${editingEv ? '✏️ 本番の予定を編集' : '🎤 本番の予定作成'}</h2>
             <p class="text-[10px] text-slate-500 mt-0.5">定期演奏会の「第1ステージ・第2ステージ・アンコール」などの区分けや曲順を自由に組めます</p>
           </div>
           ${editingEv ? `<button type="button" id="cancel-edit-ev-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 text-[10px] font-extrabold shrink-0">新規作成に戻る</button>` : ''}
@@ -1623,7 +1623,7 @@ window.ChoirViews.events = {
 };
 
 window.ChoirViews.manageEvents = {
-  title: '🎤 本番・演奏曲を管理する',
+  title: '🎤 本番の予定作成・管理',
   render: renderManageEventsView,
   bind: bindManageEventsEvents
 };

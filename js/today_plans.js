@@ -577,7 +577,7 @@ function renderTodayView() {
               ` : `
                 <div class="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
                   <p class="text-xs font-bold text-slate-500">今日のタイムテーブルはまだ作成されていません</p>
-                  ${canEditPlan() ? `<button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">📝 今日の予定を作成する</button>` : ''}
+                  ${canEditPlan() ? `<button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">📝 今日の練習予定を作る</button>` : ''}
                 </div>
               `
             ) : ''}
@@ -911,7 +911,7 @@ function renderCreatePlanView() {
     .slice(0, 6);
 
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
-    ? renderDateAbsenceSummaryCard(today, `🗓️ ${dateWord}の欠席・遅刻（予定作成の参考）`, false)
+    ? renderDateAbsenceSummaryCard(today, `🗓️ ${dateWord}の欠席・遅刻（練習予定作成の参考）`, false)
     : '';
 
   const isDraftOffMode = Boolean(
@@ -933,7 +933,7 @@ function renderCreatePlanView() {
           <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3.5 shadow-sm">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-1.5">
-                <h2 class="text-sm font-extrabold text-slate-900">📝 ${esc(dateWord)}の予定を作る</h2>
+                <h2 class="text-sm font-extrabold text-slate-900">📝 ${esc(dateWord)}の練習予定を作る</h2>
                 ${statusBadge(dp.status)}
               </div>
               <button type="button" id="cp-reset-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">保存済に戻す</button>
@@ -1526,7 +1526,7 @@ window.ChoirViews.today = {
 };
 
 window.ChoirViews.createPlan = {
-  title: '📝 今日の予定を作る',
+  title: '📝 今日の練習予定を作る',
   render: renderCreatePlanView,
   bind: bindCreatePlanEvents
 };

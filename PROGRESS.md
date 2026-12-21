@@ -194,4 +194,7 @@
 - 次: 変更を `git push` して実機で本番連携（`post_event_links` 等のRealtime反映）および Phase A〜C の動作確認を実施。
 
 - 完了(2026-12-21 v20.37): 大会記録セクション＆過年度比較に本番登録曲・手動曲目・旧 `competition_songs` の統合表示を追加、楽曲DB逆引きにも本番登録曲を反映、本番編集画面で過去曲（アーカイブ済み）も追加可能に対応（`js/event_records.js`, `js/song_database.js`, `js/events.js`, `index.html`）。JS構文チェック済。
-- 次: `git push` して本番反映後、大会記録の楽曲表示・過年度比較・楽曲DB逆引き・過去曲追加の実機確認を実施。
+- 確認済(2026-12-21 v20.37 / `92e9026`): 公開URLで v20.37（大会記録の楽曲表示・楽曲DB逆引き・本番編集）と Phase A〜C（曲未指定フィルタ・会場DB・AI顧問承認待ち）の正常動作を確認（過年度比較・過去曲選択はデータ0件のためコード存在確認のみ）。
+- 次: 起動時の `event_results` / `event_judge_scores` HTTP 404 解消（`docs/migration_event_records_and_push_fix.sql` 適用 または `js/core.js` の旧テーブル読込整理）と、実データ投入後の過年度比較・過去曲追加の確認。
+- 完了(2026-12-21 v20.38): 未使用の旧 `event_results` / `event_judge_scores` 読込・Realtime処理を削除して起動時 HTTP 404 を解消、本番削除時の関連データ確認・ローカル同期を現行 `competition_*` / `postEventLinks` へ統一（`js/core.js`, `js/events.js`, `index.html`）。JS構文チェック済。
+- 次: `git commit & push` して本番反映後、起動時 HTTP 404 解消および実データ投入後の過年度比較・過去曲追加を確認。

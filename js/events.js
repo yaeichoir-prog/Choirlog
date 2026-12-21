@@ -1565,10 +1565,18 @@ function bindManageEventsEvents() {
     const target = current.find(ev => ev.id === id);
     if (!target) return;
     const linkedRecCount = (db.memos || []).filter(m => String(m.event_id || '') === String(id)).length;
-    const linkedJudgeCount = (db.eventJudgeScores || []).filter(j => String(j.event_id || '') === String(id)).length;
-    const hasResult = (db.eventResults || []).some(r => String(r.event_id || '') === String(id));
-    if (linkedRecCount > 0 || linkedJudgeCount > 0 || hasResult) {
-      const msg = `本番「${target.name}」には関連データ（大会記録 ${linkedRecCount}件${linkedJudgeCount ? `・審査講評 ${linkedJudgeCount}件` : ''}${hasResult ? '・大会結果' : ''}）があります。\n\n本番を削除しても記録や審査データは消えず「紐付け解除」として残ります。削除しますか？`;
+    const linkedPostLinks = (db.postEventLinks || []).filter(l => String(l.event_id || '') === String(id)).length;
+    const linkedJudgeCount = (db.competitionJudges || []).filter(j => String(j.event_id || '') === String(id)).length;
+    const linkedNoteCount = (db.competitionNotes || []).filter(n => String(n.event_id || '') === String(id)).length;
+    const hasResult = (db.competitionRecords || []).some(r => String(r.event_id || '') === String(id));
+    const totalMemoLinks = linkedRecCount + linkedPostLinks;
+    if (totalMemoLinks > 0 || linkedJudgeCount > 0 || linkedNoteCount > 0 || hasResult) {
+      const details = [];
+      if (hasResult) details.push('大会結果');
+      if (linkedJudgeCount) details.push(`審査講評 ${linkedJudgeCount}件`);
+      if (linkedNoteCount) details.push(`大会メモ ${linkedNoteCount}件`);
+      if (totalMemoLinks) details.push(`紐付けつぶやき ${totalMemoLinks}件`);
+      const msg = `本番「${target.name}」には関連データ（${details.join('・')}）があります。\n\n本番を削除すると大会結果・審査講評・大会メモは削除され、つぶやき本体は紐付け解除として残ります。削除しますか？`;
       if (!confirm(msg)) {
         b.dataset.confirmStep = '';
         b.textContent = '🗑️ 削除';
@@ -1583,10 +1591,14 @@ function bindManageEventsEvents() {
       } else {
         await saveEventsToSupabase(current.filter(ev => ev.id !== id));
       }
-      // DB側 ON DELETE SET NULL と一致するようローカルも紐付け解除を反映
+      // DB側 ON DELETE SET NULL / ON DELETE CASCADE と一致するようローカルも反映
       (db.memos || []).forEach(m => { if (String(m.event_id || '') === String(id)) m.event_id = null; });
-      (db.eventResults || []).forEach(r => { if (String(r.event_id || '') === String(id)) r.event_id = null; });
-      (db.eventJudgeScores || []).forEach(j => { if (String(j.event_id || '') === String(id)) j.event_id = null; });
+      db.competitionRecords = (db.competitionRecords || []).filter(r => String(r.event_id || '') !== String(id));
+      db.competitionSongs = (db.competitionSongs || []).filter(s => String(s.event_id || '') !== String(id));
+      db.competitionJudges = (db.competitionJudges || []).filter(j => String(j.event_id || '') !== String(id));
+      db.competitionNotes = (db.competitionNotes || []).filter(n => String(n.event_id || '') !== String(id));
+      db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a.event_id || '') !== String(id));
+      db.postEventLinks = (db.postEventLinks || []).filter(l => String(l.event_id || '') !== String(id));
       if (ui.editingEventId === id) {
         ui.editingEventId = '';
         ui.evDraft = null;

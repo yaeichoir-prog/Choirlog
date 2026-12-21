@@ -97,8 +97,6 @@ const db = {
   fetchedEventMemoIds: {},
   allMemosLoaded: false,
   memos: [],
-  eventResults: [],
-  eventJudgeScores: [],
   competitionRecords: [],
   competitionSongs: [],
   competitionJudges: [],
@@ -254,8 +252,6 @@ function resetSessionState() {
   db.fetchedEventMemoIds = {};
   db.allMemosLoaded = false;
   db.memos = [];
-  db.eventResults = [];
-  db.eventJudgeScores = [];
   db.competitionRecords = [];
   db.competitionSongs = [];
   db.competitionJudges = [];
@@ -1033,8 +1029,6 @@ async function loadAllData(options = {}) {
       repHeadRes,
       songAttrTableRes,
       adminTasksTableRes,
-      eventResultsRes,
-      eventJudgeScoresRes,
       compRecordsRes,
       compSongsRes,
       compJudgesRes,
@@ -1059,8 +1053,6 @@ async function loadAllData(options = {}) {
       repHeadPromise,
       sb.from('song_attributes').select('*'),
       sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
-      sb.from('event_results').select('*').order('event_date_snapshot', { ascending: false }).limit(200),
-      sb.from('event_judge_scores').select('*').order('created_at', { ascending: false }).limit(400),
       sb.from('competition_records').select('*').order('updated_at', { ascending: false }).limit(300),
       sb.from('competition_songs').select('*').order('sort_order', { ascending: true }).limit(1000),
       sb.from('competition_judges').select('*').order('sort_order', { ascending: true }).limit(600),
@@ -1154,18 +1146,6 @@ async function loadAllData(options = {}) {
       db.adminTasks = adminTasksTableRes.data;
     } else if (!preserveHistory) {
       db.adminTasks = [];
-    }
-
-    if (!eventResultsRes?.error && Array.isArray(eventResultsRes?.data)) {
-      db.eventResults = eventResultsRes.data;
-    } else if (!preserveHistory) {
-      db.eventResults = [];
-    }
-
-    if (!eventJudgeScoresRes?.error && Array.isArray(eventJudgeScoresRes?.data)) {
-      db.eventJudgeScores = eventJudgeScoresRes.data;
-    } else if (!preserveHistory) {
-      db.eventJudgeScores = [];
     }
 
     if (!compRecordsRes?.error && Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
@@ -1555,30 +1535,6 @@ function applyRealtimePayloadToLocalDb(payload) {
         if (newRow.scope === 'advisor_only' && !isAdvisor()) return false;
         if (newRow.scope === 'personal' && newRow.author_id !== currentUser?.id && !isAdvisor()) return false;
         db.memos = upsertByIdInArray(db.memos, newRow, 'id', true);
-        return true;
-      }
-      return false;
-    }
-    case 'event_results': {
-      if (evType === 'DELETE' && oldRow?.id) {
-        db.eventResults = (db.eventResults || []).filter(r => r.id !== oldRow.id);
-        return true;
-      }
-      if (newRow?.id) {
-        if (newRow.visibility === 'advisor_only' && !isAdvisor()) return false;
-        db.eventResults = upsertByIdInArray(db.eventResults, newRow, 'id', true);
-        return true;
-      }
-      return false;
-    }
-    case 'event_judge_scores': {
-      if (evType === 'DELETE' && oldRow?.id) {
-        db.eventJudgeScores = (db.eventJudgeScores || []).filter(r => r.id !== oldRow.id);
-        return true;
-      }
-      if (newRow?.id) {
-        if (newRow.visibility === 'advisor_only' && !isAdvisor()) return false;
-        db.eventJudgeScores = upsertByIdInArray(db.eventJudgeScores, newRow, 'id', true);
         return true;
       }
       return false;

@@ -1573,6 +1573,8 @@ function bindManageEventsEvents() {
       : [...new Set(draft.songIds)];
 
     const targetId = isEdit ? ui.editingEventId : genId('ev');
+    const prevEventObj = isEdit ? getEventsList().find(ev => ev.id === targetId) : null;
+    const prevEventDate = String(prevEventObj?.date || '').slice(0, 10);
     const nextItem = {
       id: targetId,
       name,
@@ -1615,6 +1617,33 @@ function bindManageEventsEvents() {
       ui.selectedEventId = targetId;
       renderView();
       showToast(isEdit ? `✅ 本番「${name}」の構成を更新しました` : `🎤 本番「${name}」を登録しました`, 'success');
+      const nextEventDate = String(nextItem.date || '').slice(0, 10);
+      if (
+        isEdit && prevEventDate && nextEventDate && prevEventDate !== nextEventDate &&
+        typeof canManageAdminTasks === 'function' && canManageAdminTasks() &&
+        typeof syncAdminTasksForEventDateChange === 'function'
+      ) {
+        const linkedOpenCount = (db.adminTasks || []).filter(t => t && t.status === 'open' && String(t.event_id || '') === String(targetId)).length;
+        if (linkedOpenCount > 0) {
+          const pA = prevEventDate.split('-').map(Number);
+          const pB = nextEventDate.split('-').map(Number);
+          const diffDays = (pA.length === 3 && pB.length === 3)
+            ? Math.round((Date.UTC(pB[0], pB[1] - 1, pB[2]) - Date.UTC(pA[0], pA[1] - 1, pA[2])) / 86400000)
+            : 0;
+          const diffLabel = diffDays > 0 ? `+${diffDays}日` : `${diffDays}日`;
+          if (confirm(`本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の期限・サブタスク期限・本番日表記も一括で更新しますか？`)) {
+            try {
+              const updatedCount = await syncAdminTasksForEventDateChange(targetId, prevEventDate, nextEventDate);
+              if (updatedCount > 0) {
+                renderView();
+                showToast(`🔄 紐づく事務タスク ${updatedCount}件 の期限を新しい本番日に同期しました`, 'success');
+              }
+            } catch (syncErr) {
+              showToast(`事務タスク同期エラー：${syncErr?.message || syncErr}`, 'error');
+            }
+          }
+        }
+      }
       if (!isEdit && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function') {
         if (confirm(`本番「${name}」を登録しました。\n続けてイベント別テンプレートから準備タスクを一括作成しますか？`)) {
           openAdminTaskTemplateModal({

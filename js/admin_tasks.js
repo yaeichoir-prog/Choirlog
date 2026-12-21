@@ -469,6 +469,75 @@ function getEventNameById(eventId) {
   return ev ? `${ev.name} (${formatShortDate(ev.date)})` : '';
 }
 
+function diffCalendarDaysISO(fromISO, toISO) {
+  const a = String(fromISO || '').slice(0, 10).split('-').map(Number);
+  const b = String(toISO || '').slice(0, 10).split('-').map(Number);
+  if (a.length !== 3 || b.length !== 3 || a.some(n => !Number.isFinite(n)) || b.some(n => !Number.isFinite(n))) {
+    return null;
+  }
+  return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 86400000);
+}
+
+function shiftDateISOByDays(dateISO, deltaDays) {
+  const iso = String(dateISO || '').slice(0, 10);
+  if (!iso || !Number.isFinite(deltaDays)) return iso;
+  const p = iso.split('-').map(Number);
+  if (p.length !== 3 || p.some(n => !Number.isFinite(n))) return iso;
+  return new Date(Date.UTC(p[0], p[1] - 1, p[2] + deltaDays)).toISOString().slice(0, 10);
+}
+
+function calcFiscalYearFromISO(dateISO) {
+  const p = String(dateISO || '').slice(0, 10).split('-').map(Number);
+  if (p.length !== 3 || p.some(n => !Number.isFinite(n))) return getCurrentFiscalYear();
+  return p[1] >= 4 ? p[0] : (p[0] - 1);
+}
+
+async function syncSingleAdminTaskToEventDate(task, oldDateISO, newDateISO) {
+  const t = normalizeAdminTask(task);
+  if (!t || !newDateISO) return false;
+  const baseOld = String(oldDateISO || t.due_date || '').slice(0, 10);
+  const targetNew = String(newDateISO).slice(0, 10);
+  if (!baseOld || baseOld === targetNew) return false;
+  const delta = diffCalendarDaysISO(baseOld, targetNew);
+  if (delta === null || delta === 0) return false;
+
+  const nextDue = t.due_date ? shiftDateISOByDays(t.due_date, delta) : targetNew;
+  const nextSubs = (t.subtasks || []).map(st => ({
+    ...st,
+    due_date: st.due_date ? shiftDateISOByDays(st.due_date, delta) : ''
+  }));
+  const nextDesc = String(t.description || '').split(baseOld).join(targetNew);
+  const nextFy = calcFiscalYearFromISO(targetNew);
+
+  await saveAdminTaskRow({
+    ...t,
+    due_date: nextDue,
+    subtasks: nextSubs,
+    description: nextDesc,
+    fiscal_year: nextFy
+  }, false);
+  return true;
+}
+
+async function syncAdminTasksForEventDateChange(eventId, oldDateISO, newDateISO) {
+  if (!eventId || !oldDateISO || !newDateISO) return 0;
+  const oldIso = String(oldDateISO).slice(0, 10);
+  const newIso = String(newDateISO).slice(0, 10);
+  if (!oldIso || !newIso || oldIso === newIso) return 0;
+  const targets = (db.adminTasks || [])
+    .map(normalizeAdminTask)
+    .filter(t => t && t.status === 'open' && String(t.event_id || '') === String(eventId));
+  if (!targets.length) return 0;
+
+  let updated = 0;
+  for (const t of targets) {
+    const ok = await syncSingleAdminTaskToEventDate(t, oldIso, newIso);
+    if (ok) updated += 1;
+  }
+  return updated;
+}
+window.syncAdminTasksForEventDateChange = syncAdminTasksForEventDateChange;
+
 async function saveAdminTaskRow(row, isNew = false) {
   if (!sb) throw new Error('データベース未接続です');
   if (typeof markLocalWrite === 'function') markLocalWrite();
@@ -858,6 +927,11 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
     ? ''
     : (isDone ? `期限 ${formatShortDate(t.due_date)}` : (dueDays < 0 ? `期限超過(${formatShortDate(t.due_date)})` : (dueDays === 0 ? '本日期限！' : `期限 ${formatShortDate(t.due_date)} (あと${dueDays}日)`)));
   const evName = getEventNameById(t.event_id);
+  const linkedEvObj = t.event_id
+    ? (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).find(e => e.id === t.event_id)
+    : null;
+  const linkedEvDate = String(linkedEvObj?.date || '').slice(0, 10);
+  const hasEventDateMismatch = !isDone && !isPastMode && Boolean(linkedEvDate) && Boolean(t.due_date) && String(t.due_date).slice(0, 10) !== linkedEvDate && canManageAdminTasks();
   const subTotal = t.subtasks.length;
   const subDone = t.subtasks.filter(s => s.done).length;
   const subPct = subTotal ? Math.round((subDone / subTotal) * 100) : 0;
@@ -978,6 +1052,15 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
             ${dueText ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${dueCls}">📅 ${esc(dueText)}</span>` : ''}
             ${evName ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-[10px] font-extrabold">🎤 ${esc(evName)}</span>` : ''}
           </div>
+          ${hasEventDateMismatch ? `
+            <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-[11px] font-extrabold text-amber-950">⚠️ 本番日（${esc(formatShortDate(linkedEvDate))}）とタスク期限（${esc(formatShortDate(t.due_date))}）がずれています</p>
+              <button type="button" data-atask-sync-evdate="${esc(t.id)}"
+                class="atask-sync-evdate-btn px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shadow-sm shrink-0">
+                🔄 本番日に合わせて期限を同期
+              </button>
+            </div>
+          ` : ''}
 
           <h3 class="text-sm font-extrabold ${isDone ? 'line-through text-slate-400' : 'text-slate-900'} break-words">${esc(t.title)}</h3>
           ${t.description ? `<div class="p-2.5 rounded-xl bg-slate-50/90 border border-slate-100 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(t.description)}</div>` : ''}
@@ -2415,6 +2498,32 @@ function bindAdminTasksView() {
     ui.adminTaskEventShowDone = e.target.checked;
     renderView();
   });
+  document.querySelectorAll('.atask-sync-evdate-btn').forEach(b => b.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    const tid = btn.dataset.ataskSyncEvdate || '';
+    const raw = (db.adminTasks || []).find(x => x && x.id === tid);
+    const t = normalizeAdminTask(raw);
+    if (!t || !t.event_id || !t.due_date) return;
+    const ev = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).find(x => x.id === t.event_id);
+    const evDate = String(ev?.date || '').slice(0, 10);
+    if (!evDate || evDate === String(t.due_date).slice(0, 10)) return;
+    const delta = diffCalendarDaysISO(t.due_date, evDate);
+    if (delta === null || delta === 0) return;
+    const sign = delta > 0 ? `+${delta}日` : `${delta}日`;
+    if (!confirm(`「${t.title}」の親期限・全サブタスク期限を、本番日（${formatShortDate(evDate)}）に合わせて ${sign} ずらして同期しますか？`)) return;
+    btn.disabled = true;
+    btn.textContent = '同期中...';
+    try {
+      await syncSingleAdminTaskToEventDate(t, t.due_date, evDate);
+      renderView();
+      showToast(`🔄 本番日（${formatShortDate(evDate)}）に合わせて期限を同期しました`, 'success');
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = '🔄 本番日に合わせて期限を同期';
+      showToast(`同期エラー：${err?.message || err}`, 'error');
+    }
+  }));
+
   document.querySelectorAll('.atask-dismiss-parent-btn').forEach(b => b.addEventListener('click', () => {
     const tid = b.dataset.dismissParentDone || '';
     if (!tid) return;

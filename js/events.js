@@ -229,6 +229,9 @@ function renderEventsView() {
       ? `全${evSongs.length}曲・延べ${totalSongCount}曲`
       : `計${totalSongCount}曲`;
     const isHighlight = Boolean(ui.selectedEventId && ui.selectedEventId === ev.id);
+    const evMeta = typeof getEventTypeMeta === 'function'
+      ? getEventTypeMeta(ev)
+      : { icon: '🎤', shortLabel: '演奏会', badgeCls: 'bg-indigo-50 border-indigo-200 text-indigo-900', hasJudges: false, hasRanking: false };
 
     return `
       <article data-event-card="${esc(ev.id)}" class="p-4 rounded-3xl bg-white border ${isHighlight ? 'border-indigo-400 ring-2 ring-indigo-100' : (isPast ? 'border-slate-200 opacity-85' : 'border-slate-200 shadow-sm')} space-y-3">
@@ -236,16 +239,20 @@ function renderEventsView() {
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
+              <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${evMeta.badgeCls}">${evMeta.icon} ${esc(evMeta.shortLabel)}</span>
               <span class="text-[11px] font-bold text-slate-600">${esc(formatJPDate(ev.date))}</span>
               ${ev.seriesKey ? `<span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-extrabold">🏷️ ${esc(ev.seriesKey)}</span>` : ''}
               ${useStg ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🗂️ ${stagesWithSongs.length}区分</span>` : ''}
               ${(() => {
                 const recCnt = typeof getEventVisibleRecordCount === 'function' ? getEventVisibleRecordCount(ev.id) : 0;
                 const jCnt = typeof getEventVisibleJudgeCount === 'function' ? getEventVisibleJudgeCount(ev.id) : 0;
-                return `<span class="px-2 py-0.5 rounded-lg ${recCnt ? 'bg-violet-50 border border-violet-200 text-violet-800' : 'bg-slate-100 text-slate-500'} text-[10px] font-extrabold">🗒️ 記録 ${recCnt}件</span>${jCnt ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">🏆 審査 ${jCnt}名</span>` : ''}`;
+                const jBadge = (evMeta.hasJudges && jCnt)
+                  ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${evMeta.hasRanking ? '🏆 審査' : '📝 講評'} ${jCnt}名</span>`
+                  : '';
+                return `<span class="px-2 py-0.5 rounded-lg ${recCnt ? 'bg-violet-50 border border-violet-200 text-violet-800' : 'bg-slate-100 text-slate-500'} text-[10px] font-extrabold">🗒️ 記録 ${recCnt}件</span>${jBadge}`;
               })()}
             </div>
-            <h3 class="text-base font-extrabold text-slate-900 mt-1 break-words">🎤 ${esc(ev.name)}</h3>
+            <h3 class="text-base font-extrabold text-slate-900 mt-1 break-words">${evMeta.icon} ${esc(ev.name)}</h3>
             ${ev.venue ? `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words">📍 会場：${esc(ev.venue)}</p>` : ''}
             ${ev.note ? `<p class="text-[11px] text-slate-500 mt-0.5 whitespace-pre-wrap break-words">📝 ${esc(ev.note)}</p>` : ''}
           </div>
@@ -559,6 +566,9 @@ function ensureEventDraft() {
       venue: editingEv?.venue || '',
       note: editingEv?.note || '',
       seriesKey: editingEv?.seriesKey || '',
+      eventType: editingEv
+        ? (typeof resolveEventType === 'function' ? resolveEventType(editingEv) : (editingEv.eventType || 'concert'))
+        : 'concert',
       scheduleUrl: editingEv?.scheduleUrl || '',
       scheduleFiles: Array.isArray(editingEv?.scheduleFiles) ? editingEv.scheduleFiles.map(f => ({ ...f })) : [],
       result: editingEv?.result || '',
@@ -597,12 +607,14 @@ function syncEventDraftInputs() {
   const venueEl = document.getElementById('ev-venue');
   const noteEl = document.getElementById('ev-note');
   const seriesEl = document.getElementById('ev-series-key');
+  const typeEl = document.getElementById('ev-event-type');
   const schUrlEl = document.getElementById('ev-schedule-url');
   if (nameEl) draft.name = nameEl.value;
   if (dateEl) draft.date = dateEl.value;
   if (venueEl) draft.venue = venueEl.value;
   if (noteEl) draft.note = noteEl.value;
   if (seriesEl) draft.seriesKey = seriesEl.value;
+  if (typeEl) draft.eventType = typeEl.value;
   if (schUrlEl) draft.scheduleUrl = schUrlEl.value;
 
   if (draft.useStages && Array.isArray(draft.stages)) {
@@ -701,17 +713,30 @@ function renderManageEventsView() {
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             </div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label for="ev-event-type" class="block text-[10px] font-extrabold text-slate-600 mb-1">本番形式（記録欄の表示項目を自動切替）</label>
+              <select id="ev-event-type" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                <option value="concert" ${(draft.eventType || 'concert') === 'concert' ? 'selected' : ''}>🎤 定期演奏会・コンサート（順位・講評なし）</option>
+                <option value="festival" ${draft.eventType === 'festival' ? 'selected' : ''}>🎶 合唱祭・講評会（順位なし・講評あり）</option>
+                <option value="competition" ${draft.eventType === 'competition' ? 'selected' : ''}>🏆 コンクール（順位・点数・講評あり）</option>
+              </select>
+            </div>
+            <div>
+              <label for="ev-series-key" class="block text-[10px] font-extrabold text-slate-600 mb-1">シリーズ名（例：定期演奏会・高文連・任意）</label>
+              <input id="ev-series-key" type="text" list="ev-series-suggestions" maxlength="40" value="${esc(draft.seriesKey || '')}" placeholder="過去回をまとめる名前（任意）"
+                class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <datalist id="ev-series-suggestions">
+                ${[...new Set([
+                  ...(events || []).map(e => String(e.seriesKey || '').trim()).filter(Boolean),
+                  '高文連', '合唱コンクール', 'Nコン', '定期演奏会', '合唱祭'
+                ])].map(k => `<option value="${esc(k)}"></option>`).join('')}
+              </datalist>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input id="ev-venue" type="text" value="${esc(draft.venue)}" placeholder="会場（例：〇〇市民会館・任意）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-            <input id="ev-series-key" type="text" list="ev-series-suggestions" maxlength="40" value="${esc(draft.seriesKey || '')}" placeholder="大会シリーズ名（例：高文連・任意）"
-              class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-            <datalist id="ev-series-suggestions">
-              ${[...new Set([
-                ...(events || []).map(e => String(e.seriesKey || '').trim()).filter(Boolean),
-                '高文連', '合唱コンクール', 'Nコン', '定期演奏会', '合唱祭'
-              ])].map(k => `<option value="${esc(k)}"></option>`).join('')}
-            </datalist>
             <input id="ev-note" type="text" value="${esc(draft.note)}" placeholder="メモ（開場・開演・集合時間など・任意）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
           </div>
@@ -1041,6 +1066,7 @@ function bindManageEventsEvents() {
   ['ev-name', 'ev-venue', 'ev-series-key', 'ev-note', 'ev-schedule-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', syncEventDraftInputs);
   });
+  document.getElementById('ev-event-type')?.addEventListener('change', syncEventDraftInputs);
   document.getElementById('ev-schedule-file-inp')?.addEventListener('change', async e => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -1404,6 +1430,7 @@ function bindManageEventsEvents() {
       venue,
       note,
       seriesKey: String(draft.seriesKey || '').trim(),
+      eventType: String(draft.eventType || '').trim() || (typeof inferEventTypeFromName === 'function' ? inferEventTypeFromName(name, draft.seriesKey) : 'concert'),
       stages: cleanedStages,
       songIds,
       scheduleFiles: Array.isArray(draft.scheduleFiles) ? draft.scheduleFiles : [],

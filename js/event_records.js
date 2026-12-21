@@ -308,27 +308,57 @@ function renderEventRecordsSectionHTML(ev) {
   const safeDraftScope = (isAdvisor() && noteDraft.scope === 'advisor_only') ? 'advisor_only' : 'all';
   const draftFiles = Array.isArray(noteDraft.files) ? noteDraft.files : [];
   const songTitleMap = new Map((db.songs || []).map(s => [s.id, s.title || '']));
+  const evType = typeof resolveEventType === 'function' ? resolveEventType(ev) : 'competition';
+  const evMeta = typeof getEventTypeMeta === 'function'
+    ? getEventTypeMeta(evType)
+    : {
+        id: 'competition',
+        icon: '🏆',
+        shortLabel: 'コンクール',
+        recordTitle: '🏆 大会記録・アーカイブ',
+        noteLabel: '大会記録',
+        hasRanking: true,
+        hasJudges: true,
+        hasJudgeScores: true
+      };
+  const showRanking = Boolean(evMeta.hasRanking);
+  const showJudges = Boolean(evMeta.hasJudges);
+  const showJudgeScores = Boolean(evMeta.hasJudgeScores);
+  const timelineSecLabel = showJudges ? 'D' : 'C';
 
   return `
     <div class="pt-3 border-t border-slate-200 space-y-4" data-ev-records-root="${esc(ev.id)}">
       <div class="flex items-center justify-between gap-2 flex-wrap">
-        <h4 class="text-xs font-extrabold text-navy-900 flex items-center gap-1.5">
-          <span>🏆 大会記録・アーカイブ</span>
+        <h4 class="text-xs font-extrabold text-navy-900 flex items-center gap-1.5 flex-wrap">
+          <span>${esc(evMeta.recordTitle)}</span>
           ${ev.seriesKey ? `<span class="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[10px] font-extrabold">シリーズ: ${esc(ev.seriesKey)}</span>` : ''}
         </h4>
+        ${typeof canManageEvents === 'function' && canManageEvents() ? `
+          <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+            <span>形式:</span>
+            <select data-ev-quick-type="${esc(ev.id)}"
+              class="px-2 py-1 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-800 cursor-pointer">
+              <option value="concert" ${evType === 'concert' ? 'selected' : ''}>🎤 演奏会・コンサート</option>
+              <option value="festival" ${evType === 'festival' ? 'selected' : ''}>🎶 合唱祭（講評あり）</option>
+              <option value="competition" ${evType === 'competition' ? 'selected' : ''}>🏆 コンクール</option>
+            </select>
+          </label>
+        ` : ''}
       </div>
 
       <!-- ================================================================ -->
-      <!-- セクションA：同一シリーズ過去大会リンク ＋ 大会結果・他校メモ・総括・全体添付 -->
+      <!-- セクションA：同一シリーズ過去回リンク ＋ 結果/総括・全体添付 -->
       <!-- ================================================================ -->
-      <section class="p-3.5 rounded-2xl bg-amber-50/40 border border-amber-200/90 space-y-2.5">
+      <section class="p-3.5 rounded-2xl ${showRanking ? 'bg-amber-50/40 border-amber-200/90' : 'bg-indigo-50/30 border-indigo-200/80'} border space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="text-[11px] font-extrabold text-amber-950">A. 大会結果・総括・過去回参照</p>
+          <p class="text-[11px] font-extrabold ${showRanking ? 'text-amber-950' : 'text-indigo-950'}">
+            ${showRanking ? 'A. 大会結果・総括・過去回参照' : 'A. 本番総括・添付資料・過去回参照'}
+          </p>
           ${canEditCompRecord(record) ? `
             <div class="flex items-center gap-1.5">
               <button type="button" data-comp-rec-edit="${esc(ev.id)}"
-                class="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shadow-sm transition">
-                ${record ? '✏️ 結果を編集' : '🏆 大会結果を登録'}
+                class="px-2.5 py-1 rounded-xl ${showRanking ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-600 hover:bg-indigo-700'} text-white text-[10px] font-extrabold shadow-sm transition">
+                ${record ? (showRanking ? '✏️ 結果を編集' : '✏️ 総括を編集') : (showRanking ? '🏆 大会結果を登録' : '📝 総括・添付を登録')}
               </button>
               ${record ? `<button type="button" data-comp-rec-del="${esc(record.id)}" class="px-2 py-1 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>` : ''}
             </div>
@@ -337,14 +367,14 @@ function renderEventRecordsSectionHTML(ev) {
 
         ${relatedPast.length ? `
           <div class="p-2.5 rounded-xl bg-white/90 border border-indigo-200/80 space-y-1.5">
-            <p class="text-[10px] font-extrabold text-indigo-900">📚 同一シリーズの過去大会（${relatedPast.length}件）</p>
+            <p class="text-[10px] font-extrabold text-indigo-900">📚 同一シリーズの過去回（${relatedPast.length}件）</p>
             <div class="space-y-1">
               ${relatedPast.slice(0, 5).map(pev => {
                 const pRec = getCompRecordForEvent(pev.id);
                 const pJudges = getCompJudgesForEvent(pev.id);
-                const pSum = computeJudgeScoreSummary(pJudges);
+                const pSum = showJudgeScores ? computeJudgeScoreSummary(pJudges) : null;
                 const pCnt = getEventVisibleRecordCount(pev.id);
-                const rankBadge = pRec ? (pRec.rank_label || (pRec.rank_num ? `${pRec.rank_num}位` : '') || pRec.award_label || '') : '';
+                const rankBadge = (showRanking && pRec) ? (pRec.rank_label || (pRec.rank_num ? `${pRec.rank_num}位` : '') || pRec.award_label || '') : '';
                 return `
                   <button type="button" data-ev-jump-past="${esc(pev.id)}"
                     class="w-full px-2.5 py-1.5 rounded-xl bg-indigo-50/50 hover:bg-indigo-100/70 border border-indigo-100 text-left flex items-center justify-between gap-2 transition">
@@ -364,18 +394,18 @@ function renderEventRecordsSectionHTML(ev) {
         ` : ''}
 
         ${record ? `
-          <div class="p-3 rounded-xl ${record.visibility === 'advisor_only' ? 'bg-amber-100/70 border-amber-300' : 'bg-white border-amber-200'} border space-y-2">
+          <div class="p-3 rounded-xl ${record.visibility === 'advisor_only' ? 'bg-amber-100/70 border-amber-300' : 'bg-white border-slate-200'} border space-y-2">
             <div class="flex items-center gap-1.5 flex-wrap">
-              ${(record.rank_label || record.rank_num) ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-extrabold">🏆 ${esc(record.rank_label || `${record.rank_num}位`)}</span>` : ''}
-              ${record.award_label ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🎖️ ${esc(record.award_label)}</span>` : ''}
-              ${formatScoreDisplay(record.total_score, record.max_score) ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">得点: ${esc(formatScoreDisplay(record.total_score, record.max_score))}</span>` : ''}
+              ${(showRanking && (record.rank_label || record.rank_num)) ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-extrabold">🏆 ${esc(record.rank_label || `${record.rank_num}位`)}</span>` : ''}
+              ${(showRanking && record.award_label) ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🎖️ ${esc(record.award_label)}</span>` : ''}
+              ${(showRanking && formatScoreDisplay(record.total_score, record.max_score)) ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">得点: ${esc(formatScoreDisplay(record.total_score, record.max_score))}</span>` : ''}
               ${record.visibility === 'advisor_only' ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">🏫 全体公開</span>'}
             </div>
-            ${record.other_schools_memo ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap"><span class="font-extrabold text-slate-900">📊 他校結果メモ：</span>${esc(record.other_schools_memo)}</p>` : ''}
-            ${record.summary ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(record.summary)}</p>` : ''}
+            ${(showRanking && record.other_schools_memo) ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap"><span class="font-extrabold text-slate-900">📊 他校結果メモ：</span>${esc(record.other_schools_memo)}</p>` : ''}
+            ${record.summary ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(record.summary)}</p>` : (!showRanking && !recordAtts.length ? '<p class="text-[11px] text-slate-400">総括メモは未入力です</p>' : '')}
             ${renderCompAttachmentsChipsHTML(recordAtts)}
           </div>
-        ` : '<p class="text-[11px] text-slate-500">大会結果・総括はまだ登録されていません</p>'}
+        ` : `<p class="text-[11px] text-slate-500">${showRanking ? '大会結果・総括はまだ登録されていません' : '本番の総括・プログラム添付はまだ登録されていません'}</p>`}
       </section>
 
       <!-- ================================================================ -->
@@ -383,7 +413,7 @@ function renderEventRecordsSectionHTML(ev) {
       <!-- ================================================================ -->
       <section class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="text-[11px] font-extrabold text-slate-800">B. 大会演奏曲（${compSongs.length}曲）</p>
+          <p class="text-[11px] font-extrabold text-slate-800">B. ${showRanking ? '大会演奏曲' : '演奏曲記録'}（${compSongs.length}曲）</p>
           ${canEditCompSongs() ? `
             <div class="flex items-center gap-1.5">
               <button type="button" data-comp-song-add="${esc(ev.id)}"
@@ -422,17 +452,18 @@ function renderEventRecordsSectionHTML(ev) {
               </div>
             `).join('')}
           </div>
-        ` : '<p class="text-[11px] text-slate-400">大会演奏曲はまだ登録されていません（楽曲DBから選択、または未登録曲名でも登録できます）</p>'}
+        ` : '<p class="text-[11px] text-slate-400">演奏曲の記録はまだ登録されていません（楽曲DBから選択、または未登録曲名でも登録できます）</p>'}
       </section>
 
+      ${showJudges ? `
       <!-- ================================================================ -->
-      <!-- セクションC：審査員別点数・講評（スキャンPDF/画像・文字起こし・合計/平均） -->
+      <!-- セクションC：審査員/講師講評（コンクール＝点数＋講評 / 合唱祭＝講評のみ） -->
       <!-- ================================================================ -->
       <section class="p-3.5 rounded-2xl bg-violet-50/40 border border-violet-200/90 space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2 flex-wrap">
-            <p class="text-[11px] font-extrabold text-violet-950">C. 審査員講評・点数（${judges.length}名）</p>
-            ${judgeSummary ? `
+            <p class="text-[11px] font-extrabold text-violet-950">C. ${showJudgeScores ? '審査員講評・点数' : '講評'}（${judges.length}名）</p>
+            ${(showJudgeScores && judgeSummary) ? `
               <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">
                 合計 ${esc(judgeSummary.totalText)} ／ 平均 ${esc(judgeSummary.avgText)}（${judgeSummary.count}名）
               </span>
@@ -441,7 +472,7 @@ function renderEventRecordsSectionHTML(ev) {
           ${canEditCompJudges() ? `
             <button type="button" data-comp-judge-add="${esc(ev.id)}"
               class="px-2.5 py-1 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold shadow-sm transition">
-              ＋ 審査員講評を追加
+              ＋ ${showJudgeScores ? '審査員講評を追加' : '講評を追加'}
             </button>
           ` : ''}
         </div>
@@ -451,12 +482,12 @@ function renderEventRecordsSectionHTML(ev) {
             ${judges.map(j => {
               const isAdv = j.visibility === 'advisor_only';
               const jAtts = getCompAttachments('judge', j.id);
-              const scoreTxt = formatScoreDisplay(j.score, j.max_score);
+              const scoreTxt = showJudgeScores ? formatScoreDisplay(j.score, j.max_score) : '';
               return `
                 <div class="p-3 rounded-xl ${isAdv ? 'bg-amber-50/80 border-amber-300' : 'bg-white border-slate-200'} border space-y-1.5">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-xs font-extrabold text-slate-900">👤 ${esc(j.judge_name || '審査員')}</span>
+                      <span class="text-xs font-extrabold text-slate-900">👤 ${esc(j.judge_name || (showJudgeScores ? '審査員' : '講師'))}</span>
                       ${j.judge_role ? `<span class="text-[10px] text-slate-500 font-bold">(${esc(j.judge_role)})</span>` : ''}
                       ${scoreTxt ? `<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">${esc(scoreTxt)}</span>` : ''}
                       ${j.grade_label ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[10px] font-extrabold">${esc(j.grade_label)}</span>` : ''}
@@ -475,26 +506,29 @@ function renderEventRecordsSectionHTML(ev) {
               `;
             }).join('')}
           </div>
-        ` : `<p class="text-[11px] text-slate-400">${isAdvisor() ? '審査員講評はまだ登録されていません（既定は「顧問のみ」で保護されます）' : '公開されている審査員講評はありません'}</p>`}
+        ` : `<p class="text-[11px] text-slate-400">${isAdvisor() ? '講評はまだ登録されていません（既定は「顧問のみ」で保護されます）' : '公開されている講評はありません'}</p>`}
       </section>
+      ` : (isAdvisor() && judges.length ? `
+        <p class="text-[10px] text-slate-500 px-1">※この本番には講評データ ${judges.length}名分が保存されています（形式を「コンクール」または「合唱祭」に変更すると表示されます）</p>
+      ` : '')}
 
       <!-- ================================================================ -->
-      <!-- セクションD：統合タイムライン（[大会記録] ＋ [つぶやき由来]）＆ 絞り込み -->
+      <!-- 統合タイムライン（直接メモ ＋ [つぶやき由来]）＆ 絞り込み -->
       <!-- ================================================================ -->
       <section class="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="text-[11px] font-extrabold text-slate-900">D. 記録タイムライン（全${timelineRaw.length}件：大会記録 ${notes.length} ／ つぶやき由来 ${linkedMemos.length}）</p>
+          <p class="text-[11px] font-extrabold text-slate-900">${timelineSecLabel}. 記録タイムライン（全${timelineRaw.length}件：${esc(evMeta.noteLabel)} ${notes.length} ／ つぶやき由来 ${linkedMemos.length}）</p>
           <div class="flex items-center gap-1 flex-wrap">
             ${[
               { id: 'all', label: 'すべて' },
-              { id: 'note', label: '大会記録' },
+              { id: 'note', label: evMeta.noteLabel },
               { id: 'memo', label: 'つぶやき由来' },
               { id: 'att', label: '添付あり' },
               ...(isAdvisor() ? [{ id: 'advisor', label: '🔒顧問のみ' }] : [])
             ].map(f => `
               <button type="button" data-comp-tl-filter="${esc(ev.id)}:${f.id}"
                 class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border transition ${tlFilter === f.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">
-                ${f.label}
+                ${esc(f.label)}
               </button>
             `).join('')}
           </div>
@@ -512,7 +546,7 @@ function renderEventRecordsSectionHTML(ev) {
                   <div class="p-3 rounded-2xl ${isAdv ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'} border space-y-1.5">
                     <div class="flex items-center justify-between gap-2 flex-wrap">
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-extrabold">🗒️ 大会記録</span>
+                        <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-extrabold">🗒️ ${esc(evMeta.noteLabel)}</span>
                         ${isAdv ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : ''}
                         ${n.category_tag ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[9px] font-extrabold">🏷️ ${esc(n.category_tag)}</span>` : ''}
                       </div>
@@ -563,7 +597,7 @@ function renderEventRecordsSectionHTML(ev) {
         ${profile?.is_approved ? `
           <form data-comp-note-form="${esc(ev.id)}" class="p-3 rounded-2xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[10px] font-extrabold text-indigo-950">✏️ 大会記録メモを直接追加</span>
+              <span class="text-[10px] font-extrabold text-indigo-950">✏️ ${esc(evMeta.noteLabel)}メモを直接追加</span>
               <div class="inline-flex rounded-xl bg-white border border-slate-200 p-0.5">
                 <button type="button" data-comp-note-scope="${esc(ev.id)}:all"
                   class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition ${safeDraftScope !== 'advisor_only' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">🏫 全体公開</button>
@@ -620,17 +654,20 @@ function openCompRecordModal(eventId) {
   const existingAtts = existing ? getCompAttachments('record', existing.id) : [];
   let keptAttIds = new Set(existingAtts.map(a => a.id));
   let pendingFiles = [];
+  const evMeta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(ev) : { hasRanking: true };
+  const showRanking = Boolean(evMeta.hasRanking);
 
   openModal(`
     <form id="comp-rec-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <h3 class="text-sm font-extrabold text-slate-900">🏆 大会結果・総括を${existing ? '編集' : '登録'}</h3>
+          <h3 class="text-sm font-extrabold text-slate-900">${showRanking ? '🏆 大会結果・総括' : '📝 本番総括・添付資料'}を${existing ? '編集' : '登録'}</h3>
           <p class="text-[10px] text-slate-500">${esc(ev.name)}（${esc(formatJPDate(ev.date))}）</p>
         </div>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
 
+      ${showRanking ? `
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">順位（数値）</label>
@@ -674,16 +711,25 @@ function openCompRecordModal(eventId) {
         <textarea id="cr-other" rows="2" placeholder="例：1位 〇〇高校、2位 △△高校"
           class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existing?.other_schools_memo || '')}</textarea>
       </div>
+      ` : `
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">公開範囲</label>
+        <select id="cr-vis" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <option value="all" ${(existing?.visibility || 'all') === 'all' ? 'selected' : ''}>🏫 全体公開</option>
+          ${isAdvisor() ? `<option value="advisor_only" ${existing?.visibility === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ</option>` : ''}
+        </select>
+      </div>
+      `}
 
       <div>
         <label class="block text-[10px] font-extrabold text-slate-600 mb-1">取り組み総括・次回への申し送り（任意）</label>
-        <textarea id="cr-summary" rows="3" placeholder="大会全体の手応え・反省・来年度への引き継ぎ"
+        <textarea id="cr-summary" rows="3" placeholder="${showRanking ? '大会全体の手応え・反省・来年度への引き継ぎ' : '演奏会・本番全体の手応え・反省・次回への引き継ぎ'}"
           class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existing?.summary || '')}</textarea>
       </div>
 
       <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
         <div class="flex items-center justify-between gap-2">
-          <span class="text-[10px] font-extrabold text-sky-950">📎 全体添付（結果表・プログラム等 / 最大5件・15MB）</span>
+          <span class="text-[10px] font-extrabold text-sky-950">📎 全体添付（${showRanking ? '結果表・プログラム等' : 'プログラム・チラシ・進行表等'} / 最大5件・15MB）</span>
           <label class="px-2.5 py-1 rounded-xl bg-white border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer">
             ＋ 追加
             <input id="cr-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
@@ -693,7 +739,7 @@ function openCompRecordModal(eventId) {
       </div>
 
       <button type="submit" id="cr-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
-        💾 大会結果を保存する
+        💾 ${showRanking ? '大会結果を保存する' : '総括・添付を保存する'}
       </button>
     </form>
   `, root => {
@@ -730,19 +776,19 @@ function openCompRecordModal(eventId) {
       const btn = root.querySelector('#cr-save-btn');
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
-        const rNum = root.querySelector('#cr-rank-num')?.value;
-        const tVal = root.querySelector('#cr-total')?.value;
-        const mVal = root.querySelector('#cr-max')?.value;
+        const rNumEl = root.querySelector('#cr-rank-num');
+        const tValEl = root.querySelector('#cr-total');
+        const mValEl = root.querySelector('#cr-max');
         const visVal = root.querySelector('#cr-vis')?.value === 'advisor_only' && isAdvisor() ? 'advisor_only' : 'all';
         const nowIso = new Date().toISOString();
         const payload = {
           event_id: ev.id,
-          rank_num: rNum !== '' && rNum !== null ? parseInt(rNum, 10) : null,
-          rank_label: (root.querySelector('#cr-rank-lbl')?.value || '').trim(),
-          award_label: (root.querySelector('#cr-award')?.value || '').trim(),
-          total_score: tVal !== '' && tVal !== null ? Number(tVal) : null,
-          max_score: mVal !== '' && mVal !== null ? Number(mVal) : null,
-          other_schools_memo: (root.querySelector('#cr-other')?.value || '').trim(),
+          rank_num: showRanking ? (rNumEl && rNumEl.value !== '' ? parseInt(rNumEl.value, 10) : null) : (existing?.rank_num ?? null),
+          rank_label: showRanking ? (root.querySelector('#cr-rank-lbl')?.value || '').trim() : (existing?.rank_label || ''),
+          award_label: showRanking ? (root.querySelector('#cr-award')?.value || '').trim() : (existing?.award_label || ''),
+          total_score: showRanking ? (tValEl && tValEl.value !== '' ? Number(tValEl.value) : null) : (existing?.total_score ?? null),
+          max_score: showRanking ? (mValEl && mValEl.value !== '' ? Number(mValEl.value) : null) : (existing?.max_score ?? null),
+          other_schools_memo: showRanking ? (root.querySelector('#cr-other')?.value || '').trim() : (existing?.other_schools_memo || ''),
           summary: (root.querySelector('#cr-summary')?.value || '').trim(),
           visibility: visVal,
           updated_by: currentUser?.id || null,
@@ -924,12 +970,14 @@ function openCompJudgeModal(eventId, existingId = '') {
   const existingAtts = existing ? getCompAttachments('judge', existing.id) : [];
   let keptAttIds = new Set(existingAtts.map(a => a.id));
   let pendingFiles = [];
+  const evMeta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(ev) : { hasJudgeScores: true };
+  const showScores = Boolean(evMeta.hasJudgeScores);
 
   openModal(`
     <form id="comp-judge-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <h3 class="text-sm font-extrabold text-slate-900">👤 審査員講評を${existing ? '編集' : '追加'}</h3>
+          <h3 class="text-sm font-extrabold text-slate-900">👤 ${showScores ? '審査員講評' : '講評'}を${existing ? '編集' : '追加'}</h3>
           <p class="text-[10px] text-slate-500">${esc(ev.name)}（${esc(formatJPDate(ev.date))}）</p>
         </div>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
@@ -937,7 +985,7 @@ function openCompJudgeModal(eventId, existingId = '') {
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">審査員名 *</label>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">${showScores ? '審査員名' : '講師・講評者名'} *</label>
           <input id="cj-name" type="text" required maxlength="60" value="${esc(existing?.judge_name || '')}" placeholder="例：山田 太郎 先生"
             class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
@@ -948,6 +996,7 @@ function openCompJudgeModal(eventId, existingId = '') {
         </div>
       </div>
 
+      ${showScores ? `
       <div class="grid grid-cols-3 gap-2">
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">数値点（任意）</label>
@@ -965,6 +1014,13 @@ function openCompJudgeModal(eventId, existingId = '') {
             class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
+      ` : `
+      <div>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">評価・賞表記（任意）</label>
+        <input id="cj-grade" type="text" maxlength="20" value="${esc(existing?.grade_label || '')}" placeholder="例：ハーモニー賞 / 優秀"
+          class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+      </div>
+      `}
 
       <div>
         <label class="block text-[10px] font-extrabold text-slate-600 mb-1">講評テキスト（手入力文字起こし）</label>
@@ -1031,15 +1087,15 @@ function openCompJudgeModal(eventId, existingId = '') {
       const btn = root.querySelector('#cj-save-btn');
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
-        const sRaw = root.querySelector('#cj-score')?.value;
-        const mRaw = root.querySelector('#cj-max')?.value;
+        const sRawEl = root.querySelector('#cj-score');
+        const mRawEl = root.querySelector('#cj-max');
         const curJudges = getCompJudgesForEvent(ev.id);
         const payload = {
           event_id: ev.id,
           judge_name: name,
           judge_role: (root.querySelector('#cj-role')?.value || '').trim(),
-          score: sRaw !== '' && sRaw !== null ? Number(sRaw) : null,
-          max_score: mRaw !== '' && mRaw !== null ? Number(mRaw) : null,
+          score: showScores ? (sRawEl && sRawEl.value !== '' ? Number(sRawEl.value) : null) : (existing?.score ?? null),
+          max_score: showScores ? (mRawEl && mRawEl.value !== '' ? Number(mRawEl.value) : null) : (existing?.max_score ?? null),
           grade_label: (root.querySelector('#cj-grade')?.value || '').trim(),
           critique_text: (root.querySelector('#cj-critique')?.value || '').trim(),
           visibility: root.querySelector('#cj-vis')?.value === 'all' ? 'all' : 'advisor_only',
@@ -1378,6 +1434,35 @@ function bindEventRecordDelegatedEvents() {
       renderView();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
+    }
+  });
+
+  // クイック本番形式切替（本番カード内ヘッダー）
+  document.addEventListener('change', async e => {
+    const typeSel = e.target.closest?.('[data-ev-quick-type]');
+    if (!typeSel) return;
+    const evId = typeSel.dataset.evQuickType;
+    const nextType = String(typeSel.value || '').trim();
+    if (!evId || !['competition', 'festival', 'concert'].includes(nextType)) return;
+    if (typeof canManageEvents !== 'function' || !canManageEvents()) return;
+    if (!sb) { showToast('データベース未接続です', 'error'); return; }
+    typeSel.disabled = true;
+    try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      const nowIso = new Date().toISOString();
+      const { error } = await sb
+        .from('choir_events')
+        .update({ event_type: nextType, updated_at: nowIso })
+        .eq('id', evId);
+      if (error) throw new Error(error.message);
+      db.events = (db.events || []).map(ev => ev.id === evId ? { ...ev, eventType: nextType } : ev);
+      const meta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(nextType) : { icon: '🎤', shortLabel: nextType };
+      renderView();
+      showToast(`${meta.icon} 本番形式を「${meta.shortLabel}」に切り替えました`, 'success');
+    } catch (err) {
+      typeSel.disabled = false;
+      showToast(`形式変更エラー: ${err?.message || err}`, 'error');
+      renderView();
     }
   });
 

@@ -179,4 +179,5 @@
 - 完了(2026-12-20): 運用仕上げ完了（Leaked Password ProtectionはSupabase Freeプラン対象外のためスキップ、合言葉3種は現行設定を本番用として確定）。
 - 完了(2026-12-21 v20.27): 大会・本番ごとの記録＆審査結果（`docs/migration_event_records_and_push_fix.sql`, `js/event_records.js`, `js/events.js`, `js/record_diary.js`, `js/memo_tags.js`, `js/core.js`, `index.html`）とプッシュ通知重複修正（`send-push/index.ts`, `js/notify.js`, `sw.js`）を実装・全JS構文＆ロジック検証済。
 - 完了(2026-12-21 v20.28): 大会記録本体＋つぶやき連携Phase 1（`docs/migration_competition_records_phase1.sql`, `js/core.js`, `js/record_diary.js`, `js/events.js`, `js/event_records.js`, `js/song_database.js`, `scripts/consolidate-daily.mjs`, `index.html`）を段階実装・全20JS構文検証＆RLS自己点検済。
-- 次: Supabase SQL Editor（`hcqthvfcmbhyrhqacqwx`）で `docs/migration_competition_records_phase1.sql` 適用 → `git push` → 高文連シナリオ＆`advisor_only`遮断の実機E2E確認。
+- 完了(2026-12-21 v20.29): 本番形式3種（コンクール / 合唱祭［順位なし・講評あり］ / 定期演奏会・コンサート）の選択と表示項目コントロール、および本番カード内クイック形式切替を実装（`docs/migration_event_type.sql`, `js/core.js`, `js/events.js`, `js/event_records.js`, `index.html`）。JS構文チェック済。
+- 次: Supabase SQL Editor で `docs/migration_event_type.sql` 実行 → `git commit & push` → 公開URLで3形式切替を確認後、Phase 2 要件確認。

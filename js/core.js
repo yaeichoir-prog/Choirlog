@@ -411,6 +411,65 @@ function initSupabaseClient() {
 // ----------------------------------------------------------------------------
 // 3.5 正規化テーブル <-> アプリ内オブジェクト変換ヘルパー
 // ----------------------------------------------------------------------------
+const EVENT_TYPE_META = {
+  competition: {
+    id: 'competition',
+    icon: '🏆',
+    label: 'コンクール（順位・点数・講評あり）',
+    shortLabel: 'コンクール',
+    recordTitle: '🏆 大会記録・アーカイブ',
+    noteLabel: '大会記録',
+    badgeCls: 'bg-amber-50 border-amber-300 text-amber-900',
+    hasRanking: true,
+    hasJudges: true,
+    hasJudgeScores: true
+  },
+  festival: {
+    id: 'festival',
+    icon: '🎶',
+    label: '合唱祭・講評会（順位なし・講評あり）',
+    shortLabel: '合唱祭',
+    recordTitle: '🎶 合唱祭・本番記録',
+    noteLabel: '本番記録',
+    badgeCls: 'bg-violet-50 border-violet-300 text-violet-900',
+    hasRanking: false,
+    hasJudges: true,
+    hasJudgeScores: false
+  },
+  concert: {
+    id: 'concert',
+    icon: '🎤',
+    label: '定期演奏会・コンサート（順位・講評なし）',
+    shortLabel: '演奏会',
+    recordTitle: '🎤 演奏会・本番記録',
+    noteLabel: '本番記録',
+    badgeCls: 'bg-indigo-50 border-indigo-200 text-indigo-900',
+    hasRanking: false,
+    hasJudges: false,
+    hasJudgeScores: false
+  }
+};
+
+function inferEventTypeFromName(name, seriesKey = '') {
+  const src = `${String(name || '')} ${String(seriesKey || '')}`;
+  if (/(コンクール|コンテスト|高文連|Nコン|アンサンブル|大会|予選|本選)/i.test(src)) return 'competition';
+  if (/(合唱祭|フェスティバル|フェス|講評|音楽祭|交流会)/i.test(src)) return 'festival';
+  return 'concert';
+}
+
+function resolveEventType(ev) {
+  const explicit = String(ev?.eventType || ev?.event_type || '').trim();
+  if (EVENT_TYPE_META[explicit]) return explicit;
+  return inferEventTypeFromName(ev?.name, ev?.seriesKey || ev?.series_key);
+}
+
+function getEventTypeMeta(typeOrEvent) {
+  const key = typeof typeOrEvent === 'string'
+    ? (EVENT_TYPE_META[typeOrEvent] ? typeOrEvent : 'concert')
+    : resolveEventType(typeOrEvent);
+  return EVENT_TYPE_META[key] || EVENT_TYPE_META.concert;
+}
+
 function mapEventRowToApp(r) {
   return {
     id: String(r.id),
@@ -428,11 +487,15 @@ function mapEventRowToApp(r) {
     manualSongs: Array.isArray(r.manual_songs) ? r.manual_songs : [],
     scheduleFiles: Array.isArray(r.schedule_files) ? r.schedule_files : [],
     scheduleUrl: String(r.schedule_url || ''),
-    seriesKey: String(r.series_key || '')
+    seriesKey: String(r.series_key || ''),
+    eventType: EVENT_TYPE_META[String(r.event_type || '')] ? String(r.event_type) : ''
   };
 }
 
 function mapEventAppToRow(ev, nowIso) {
+  const resolvedType = EVENT_TYPE_META[String(ev.eventType || '')]
+    ? String(ev.eventType)
+    : inferEventTypeFromName(ev.name, ev.seriesKey);
   return {
     id: String(ev.id || genId('ev')),
     name: String(ev.name || ''),
@@ -450,6 +513,7 @@ function mapEventAppToRow(ev, nowIso) {
     schedule_files: Array.isArray(ev.scheduleFiles) ? ev.scheduleFiles : [],
     schedule_url: String(ev.scheduleUrl || ''),
     series_key: String(ev.seriesKey || '').trim() || null,
+    event_type: resolvedType,
     updated_at: nowIso
   };
 }

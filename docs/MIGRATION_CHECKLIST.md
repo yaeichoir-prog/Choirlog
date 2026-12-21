@@ -60,3 +60,9 @@
 - [ ] 旧 Supabase プロジェクト（`vwjwrdavreykrfazbpsr`）の停止または削除
 - [ ] 旧 GitHub リポジトリの GitHub Pages 無効化／アーカイブ
 - [ ] 個人アカウント側の旧 Gemini APIキーの削除・無効化
+
+## 8. スキーマ変更・トリガー更新時のデプロイ順序ルール（再発防止）
+新カラム・新テーブル・新RPCを参照するフロントエンド変更やDBトリガー変更を行う際は、必ず以下の順序を守ってください。
+1. **DBマイグレーション先行適用**: フロントエンド（`git push` / GitHub Pages）や Edge Function をデプロイする**前**に、本番 Supabase（`hcqthvfcmbhyrhqacqwx`）の SQL Editor で `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` 等のマイグレーションを実行し、末尾で必ず `NOTIFY pgrst, 'reload schema';` を実行する。
+2. **スキーマ反映確認**: `information_schema.columns` / `pg_indexes` 等で追加カラム・インデックスが存在することを確認してから、フロントエンドまたは参照側トリガーを反映する。
+3. **副作用トリガーのベストエフォート原則**: 通知作成（`notify_on_memo_insert` 等）のような副次的処理を行う `AFTER INSERT/UPDATE` トリガーでは、内部を `BEGIN ... EXCEPTION WHEN OTHERS THEN RAISE WARNING ...; END;` で保護し、万が一通知側でスキーマ未反映やエラーが起きても本体の投稿・保存トランザクションをロールバックさせない。

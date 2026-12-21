@@ -234,6 +234,8 @@ CREATE TABLE IF NOT EXISTS public.notifications (
   body text NOT NULL DEFAULT ''::text,
   target_page text NOT NULL DEFAULT 'today'::text,
   sub_tab text NOT NULL DEFAULT ''::text,
+  target_id text NOT NULL DEFAULT ''::text,
+  source_memo_id text,
   read_by jsonb NOT NULL DEFAULT '[]'::jsonb,
   time_label text NOT NULL DEFAULT ''::text,
   created_at timestamp with time zone NOT NULL DEFAULT now()

@@ -540,6 +540,16 @@ GRANT EXECUTE ON FUNCTION public.part_label_matches_target(text, text) TO authen
 REVOKE ALL ON FUNCTION public.member_matches_target_part(text, jsonb, text, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.member_matches_target_part(text, jsonb, text, text) TO authenticated;
 
+-- notifications の不足カラム＆重複防止インデックスを事前保証（単体適用時の欠落防止）
+ALTER TABLE public.notifications
+  ADD COLUMN IF NOT EXISTS sub_tab text NOT NULL DEFAULT ''::text,
+  ADD COLUMN IF NOT EXISTS target_id text NOT NULL DEFAULT ''::text,
+  ADD COLUMN IF NOT EXISTS source_memo_id text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS notifications_source_memo_recipient_uniq
+  ON public.notifications (source_memo_id, COALESCE(target_user_id::text, target_role))
+  WHERE source_memo_id IS NOT NULL AND source_memo_id <> ''::text;
+
 CREATE OR REPLACE FUNCTION public.notify_on_memo_insert()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -558,70 +568,74 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  v_is_event_kind := (COALESCE(NEW.kind, '') = 'event');
-  v_page := 'voices';
-  v_tid := COALESCE(NEW.id, '');
+  BEGIN
+    v_is_event_kind := (COALESCE(NEW.kind, '') = 'event');
+    v_page := 'voices';
+    v_tid := COALESCE(NEW.id, '');
 
-  IF NEW.event_id IS NOT NULL AND btrim(NEW.event_id) <> '' THEN
-    SELECT e.name INTO v_ev_name FROM public.choir_events e WHERE e.id = NEW.event_id;
-    IF v_is_event_kind THEN
-      v_page := 'events';
-      v_tid := NEW.event_id;
+    IF NEW.event_id IS NOT NULL AND btrim(NEW.event_id) <> '' THEN
+      SELECT e.name INTO v_ev_name FROM public.choir_events e WHERE e.id = NEW.event_id;
+      IF v_is_event_kind THEN
+        v_page := 'events';
+        v_tid := NEW.event_id;
+      END IF;
     END IF;
-  END IF;
 
-  v_title := CASE
-    WHEN NEW.scope = 'advisor_only' AND v_is_event_kind THEN
-      '🔒 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんの大会記録（顧問のみ）'
-    WHEN NEW.scope = 'advisor_only' THEN
-      '🔒 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんのつぶやき（顧問のみ）'
-    WHEN v_is_event_kind THEN
-      '🎤 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんの大会記録'
-      || CASE WHEN v_ev_name IS NOT NULL THEN '（' || v_ev_name || '）' ELSE '' END
+    v_title := CASE
+      WHEN NEW.scope = 'advisor_only' AND v_is_event_kind THEN
+        '🔒 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんの大会記録（顧問のみ）'
+      WHEN NEW.scope = 'advisor_only' THEN
+        '🔒 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんのつぶやき（顧問のみ）'
+      WHEN v_is_event_kind THEN
+        '🎤 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんの大会記録'
+        || CASE WHEN v_ev_name IS NOT NULL THEN '（' || v_ev_name || '）' ELSE '' END
+      ELSE
+        '💬 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんのつぶやき'
+        || CASE NEW.scope
+             WHEN 'part' THEN '（' || COALESCE(NULLIF(NEW.target_part, ''), 'パート') || '）'
+             WHEN 'exercise' THEN '（体操・発声）'
+             ELSE CASE WHEN v_ev_name IS NOT NULL THEN '（' || v_ev_name || '）' ELSE '' END
+           END
+    END;
+
+    v_body := left(COALESCE(NULLIF(NEW.summary, ''), NEW.raw_text, ''), 80);
+
+    IF NEW.scope = 'advisor_only' THEN
+      INSERT INTO public.notifications (id, target_role, title, body, target_page, sub_tab, target_id, read_by, time_label, source_memo_id)
+      VALUES (
+        gen_random_uuid()::text,
+        'advisor',
+        v_title, v_body, v_page, '', v_tid,
+        CASE WHEN NEW.author_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(NEW.author_id::text) END,
+        COALESCE(NEW.time_label, ''),
+        NEW.id
+      )
+      ON CONFLICT DO NOTHING;
+    ELSIF NEW.scope = 'part' THEN
+      INSERT INTO public.notifications (id, target_role, target_user_id, title, body, target_page, sub_tab, target_id, time_label, source_memo_id)
+      SELECT gen_random_uuid()::text, 'user', p.id, v_title, v_body, v_page, '', v_tid, COALESCE(NEW.time_label, ''), NEW.id
+      FROM public.profiles p
+      WHERE p.is_approved = TRUE
+        AND COALESCE(p.member_status, 'active'::text) <> 'retired'::text
+        AND p.id IS DISTINCT FROM NEW.author_id
+        AND public.member_matches_target_part(p.part, p.song_parts, NEW.song_id, NEW.target_part)
+      ON CONFLICT DO NOTHING;
     ELSE
-      '💬 ' || COALESCE(NULLIF(NEW.author_name, ''), '部員') || 'さんのつぶやき'
-      || CASE NEW.scope
-           WHEN 'part' THEN '（' || COALESCE(NULLIF(NEW.target_part, ''), 'パート') || '）'
-           WHEN 'exercise' THEN '（体操・発声）'
-           ELSE CASE WHEN v_ev_name IS NOT NULL THEN '（' || v_ev_name || '）' ELSE '' END
-         END
+      -- scope = 'all' および 'exercise' は全メンバーの通知ベルに表示されるよう target_role = 'all' とする
+      INSERT INTO public.notifications (id, target_role, title, body, target_page, sub_tab, target_id, read_by, time_label, source_memo_id)
+      VALUES (
+        gen_random_uuid()::text,
+        'all',
+        v_title, v_body, v_page, '', v_tid,
+        CASE WHEN NEW.author_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(NEW.author_id::text) END,
+        COALESCE(NEW.time_label, ''),
+        NEW.id
+      )
+      ON CONFLICT DO NOTHING;
+    END IF;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING '[notify_on_memo_insert] skipped notification for memo %: % (SQLSTATE=%)', NEW.id, SQLERRM, SQLSTATE;
   END;
-
-  v_body := left(COALESCE(NULLIF(NEW.summary, ''), NEW.raw_text, ''), 80);
-
-  IF NEW.scope = 'advisor_only' THEN
-    INSERT INTO public.notifications (id, target_role, title, body, target_page, sub_tab, target_id, read_by, time_label, source_memo_id)
-    VALUES (
-      gen_random_uuid()::text,
-      'advisor',
-      v_title, v_body, v_page, '', v_tid,
-      CASE WHEN NEW.author_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(NEW.author_id::text) END,
-      COALESCE(NEW.time_label, ''),
-      NEW.id
-    )
-    ON CONFLICT DO NOTHING;
-  ELSIF NEW.scope = 'part' THEN
-    INSERT INTO public.notifications (id, target_role, target_user_id, title, body, target_page, sub_tab, target_id, time_label, source_memo_id)
-    SELECT gen_random_uuid()::text, 'user', p.id, v_title, v_body, v_page, '', v_tid, COALESCE(NEW.time_label, ''), NEW.id
-    FROM public.profiles p
-    WHERE p.is_approved = TRUE
-      AND COALESCE(p.member_status, 'active'::text) <> 'retired'::text
-      AND p.id IS DISTINCT FROM NEW.author_id
-      AND public.member_matches_target_part(p.part, p.song_parts, NEW.song_id, NEW.target_part)
-    ON CONFLICT DO NOTHING;
-  ELSE
-    -- scope = 'all' および 'exercise' は全メンバーの通知ベルに表示されるよう target_role = 'all' とする
-    INSERT INTO public.notifications (id, target_role, title, body, target_page, sub_tab, target_id, read_by, time_label, source_memo_id)
-    VALUES (
-      gen_random_uuid()::text,
-      'all',
-      v_title, v_body, v_page, '', v_tid,
-      CASE WHEN NEW.author_id IS NULL THEN '[]'::jsonb ELSE jsonb_build_array(NEW.author_id::text) END,
-      COALESCE(NEW.time_label, ''),
-      NEW.id
-    )
-    ON CONFLICT DO NOTHING;
-  END IF;
 
   RETURN NEW;
 END;

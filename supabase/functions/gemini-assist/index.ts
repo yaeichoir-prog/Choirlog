@@ -9,9 +9,21 @@ const CORS_HEADERS = {
 
 const GEMINI_CONFIG = {
   primaryModel: Deno.env.get("GEMINI_MODEL_PRIMARY") || "gemini-3.8-flash",
-  fallbackModel: Deno.env.get("GEMINI_MODEL_FALLBACK") || "gemini-flash-latest",
+  fallbackModel: Deno.env.get("GEMINI_MODEL_FALLBACK") || "gemini-flash-lite-latest",
   maxFallbackRetries: 1,
+  requestTimeoutMs: 12000,
+  ocrTimeoutMs: 28000,
 };
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function formatGeminiUserError(status: number, rawMessage = ""): string {
   if (rawMessage) console.error("[gemini-assist] upstream error:", status, rawMessage);
@@ -108,22 +120,26 @@ async function callGeminiModel(apiKey: string, model: string, prompt: string) {
   try {
     const endpoint =
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.3,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
+    const res = await fetchWithTimeout(
+      endpoint,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            responseMimeType: "application/json",
+          },
+        }),
+      },
+      GEMINI_CONFIG.requestTimeoutMs,
+    );
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data };
   } catch (err) {
-    console.error("[gemini-assist] network error:", model, err);
-    return { ok: false, status: 0, data: {} };
+    console.error("[gemini-assist] network/timeout error:", model, err);
+    return { ok: false, status: 504, data: {} };
   }
 }
 
@@ -235,6 +251,7 @@ async function callGeminiStructuredParts(
   schema: unknown,
   temperature: number,
   system?: string,
+  timeoutMs = GEMINI_CONFIG.requestTimeoutMs,
 ) {
   const models = [GEMINI_CONFIG.primaryModel];
   if (GEMINI_CONFIG.maxFallbackRetries >= 1 && GEMINI_CONFIG.fallbackModel && GEMINI_CONFIG.fallbackModel !== GEMINI_CONFIG.primaryModel) {
@@ -244,7 +261,7 @@ async function callGeminiStructuredParts(
   for (let i = 0; i < models.length; i++) {
     const model = models[i];
     try {
-      const res = await fetch(
+      const res = await fetchWithTimeout(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: "POST",
@@ -255,6 +272,7 @@ async function callGeminiStructuredParts(
             generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema },
           }),
         },
+        timeoutMs,
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -268,8 +286,8 @@ async function callGeminiStructuredParts(
         lastErr = "AIの応答形式を読み取れませんでした。時間を置いてお試しください。";
       }
     } catch (err) {
-      console.error("[gemini-assist] structured network error:", model, err);
-      lastErr = formatGeminiUserError(0);
+      console.error("[gemini-assist] structured network/timeout error:", model, err);
+      lastErr = formatGeminiUserError(504);
     }
   }
   return { ok: false, json: null, error: lastErr };
@@ -1128,6 +1146,8 @@ ${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure
         ],
         ocrSchema,
         0.1,
+        undefined,
+        GEMINI_CONFIG.ocrTimeoutMs,
       );
       if (!g.ok) return jsonResp({ ok: false, error: g.error });
 

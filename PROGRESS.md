@@ -181,4 +181,6 @@
 - 完了(2026-12-21 v20.28): 大会記録本体＋つぶやき連携Phase 1（`docs/migration_competition_records_phase1.sql`, `js/core.js`, `js/record_diary.js`, `js/events.js`, `js/event_records.js`, `js/song_database.js`, `scripts/consolidate-daily.mjs`, `index.html`）を段階実装・全20JS構文検証＆RLS自己点検済。
 - 完了(2026-12-21 v20.29): 本番形式3種（コンクール / 合唱祭［順位なし・講評あり］ / 定期演奏会・コンサート）の選択と表示項目コントロール、および本番カード内クイック形式切替を実装（`docs/migration_event_type.sql`, `js/core.js`, `js/events.js`, `js/event_records.js`, `index.html`）。JS構文チェック済。
 - 完了(2026-12-21 v20.30): 大会記録・つぶやき連携 Phase 2（講評スキャン/PDFのAI文字起こし＆要約下書き、つぶやき関連本番AI候補提示、過年度講評・スコア横断比較＆AI傾向分析：自動確定・自動公開なし・DB変更なし）を実装・全JS構文検証済（`supabase/functions/gemini-assist/index.ts`, `js/core.js`, `js/event_records.js`, `js/record_diary.js`, `index.html`）。
-- 次: `supabase functions deploy gemini-assist --no-verify-jwt`（またはダッシュボード反映）＆ `git commit & push` → 公開URLで v20.29（`migration_event_type.sql` 実行済確認・3形式切替）＋ v20.30（講評OCR下書き・関連本番AI提案・過年度比較分析）の実機動作確認。
+- 反映・確認済(2026-12-21 v20.30): `gemini-assist` デプロイ＆Pages反映後、公開URLで v20.29（`event_type` DB適用＆3形式切替）＋ v20.30（講評OCR UI・関連本番AI提案）を実機確認。
+- 修正(2026-12-21): `gemini-assist` の546対策（`AbortController` 12s/28s制限）とフォールバック先を `gemini-flash-lite-latest` へ変更・再デプロイし、接続テスト・関連本番AI提案の `200` 応答を確認済。
+- 次: 同一 `series_key` 2件以上での「📊 過年度比較・AI分析」＆講評OCR実ファイル疎通、および旧テーブル参照（`event_results`/`event_judge_scores` 404）の整理検討。

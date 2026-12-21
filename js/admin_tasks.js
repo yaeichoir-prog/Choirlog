@@ -160,8 +160,26 @@ function isUserAssignedToSubtask(task, sub, uid = currentUser?.id) {
   return false;
 }
 
-function countAdminTaskUnits(tasks, { mode = 'open', uid = '' } = {}) {
+function getAdminTaskCutoffISO(withinMonths) {
+  const m = Number(withinMonths);
+  if (!Number.isFinite(m) || m <= 0) return '';
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const parts = todayISO.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return '';
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1 + m, parts[2]));
+  return d.toISOString().slice(0, 10);
+}
+
+function isAdminTaskDueWithinCutoff(dueDate, cutoffISO) {
+  if (!cutoffISO) return true;
+  const iso = String(dueDate || '').trim().slice(0, 10);
+  if (!iso) return true; // 期限未設定は対象に含める
+  return iso <= cutoffISO;
+}
+
+function countAdminTaskUnits(tasks, { mode = 'open', uid = '', withinMonths = null } = {}) {
   let total = 0;
+  const cutoffISO = withinMonths ? getAdminTaskCutoffISO(withinMonths) : '';
   for (const raw of (tasks || [])) {
     const t = normalizeAdminTask(raw);
     if (!t) continue;
@@ -175,21 +193,30 @@ function countAdminTaskUnits(tasks, { mode = 'open', uid = '' } = {}) {
     if (mode === 'mine') {
       if (!uid) continue;
       if (subs.length > 0) {
-        const myUndone = subs.filter(s => !s.done && isUserAssignedToSubtask(t, s, uid)).length;
+        const myUndone = subs.filter(s =>
+          !s.done &&
+          isUserAssignedToSubtask(t, s, uid) &&
+          isAdminTaskDueWithinCutoff(s.due_date || t.due_date, cutoffISO)
+        ).length;
         if (myUndone > 0) {
           total += myUndone;
-        } else if ((t.assignee_ids || []).includes(uid) && subs.every(s => s.done)) {
+        } else if (
+          (t.assignee_ids || []).includes(uid) &&
+          subs.every(s => s.done) &&
+          isAdminTaskDueWithinCutoff(t.due_date, cutoffISO)
+        ) {
           total += 1;
         }
-      } else if ((t.assignee_ids || []).includes(uid)) {
+      } else if ((t.assignee_ids || []).includes(uid) && isAdminTaskDueWithinCutoff(t.due_date, cutoffISO)) {
         total += 1;
       }
     } else {
       // mode === 'open' (全体)
       if (subs.length > 0) {
-        const undone = subs.filter(s => !s.done).length;
-        total += undone > 0 ? undone : 1;
-      } else {
+        const undone = subs.filter(s => !s.done && isAdminTaskDueWithinCutoff(s.due_date || t.due_date, cutoffISO)).length;
+        if (undone > 0) total += undone;
+        else if (!cutoffISO || isAdminTaskDueWithinCutoff(t.due_date, cutoffISO)) total += 1;
+      } else if (isAdminTaskDueWithinCutoff(t.due_date, cutoffISO)) {
         total += 1;
       }
     }
@@ -197,6 +224,153 @@ function countAdminTaskUnits(tasks, { mode = 'open', uid = '' } = {}) {
   return total;
 }
 window.countAdminTaskUnits = countAdminTaskUnits;
+
+function getMyUpcomingAdminTaskItems(uid = currentUser?.id, { withinMonths = 1 } = {}) {
+  if (!uid) return [];
+  const cutoffISO = getAdminTaskCutoffISO(withinMonths);
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const items = [];
+
+  for (const raw of (db.adminTasks || [])) {
+    const t = normalizeAdminTask(raw);
+    if (!t || t.status !== 'open') continue;
+    const subs = t.subtasks || [];
+    if (subs.length > 0) {
+      let addedSub = false;
+      for (const s of subs) {
+        if (s.done || !isUserAssignedToSubtask(t, s, uid)) continue;
+        const due = String(s.due_date || t.due_date || '').slice(0, 10);
+        if (!isAdminTaskDueWithinCutoff(due, cutoffISO)) continue;
+        const dLeft = due && typeof daysUntil === 'function' ? daysUntil(due) : null;
+        items.push({
+          taskId: t.id,
+          title: s.title || t.title || '（無題）',
+          parentTitle: t.title || '',
+          dueDate: due,
+          isOverdue: Boolean(due && due < todayISO),
+          daysLeft: dLeft,
+          isSubtask: true
+        });
+        addedSub = true;
+      }
+      if (!addedSub && (t.assignee_ids || []).includes(uid) && subs.every(s => s.done)) {
+        const due = String(t.due_date || '').slice(0, 10);
+        if (isAdminTaskDueWithinCutoff(due, cutoffISO)) {
+          const dLeft = due && typeof daysUntil === 'function' ? daysUntil(due) : null;
+          items.push({
+            taskId: t.id,
+            title: t.title || '（無題）',
+            parentTitle: '',
+            dueDate: due,
+            isOverdue: Boolean(due && due < todayISO),
+            daysLeft: dLeft,
+            isSubtask: false
+          });
+        }
+      }
+    } else if ((t.assignee_ids || []).includes(uid)) {
+      const due = String(t.due_date || '').slice(0, 10);
+      if (!isAdminTaskDueWithinCutoff(due, cutoffISO)) continue;
+      const dLeft = due && typeof daysUntil === 'function' ? daysUntil(due) : null;
+      items.push({
+        taskId: t.id,
+        title: t.title || '（無題）',
+        parentTitle: '',
+        dueDate: due,
+        isOverdue: Boolean(due && due < todayISO),
+        daysLeft: dLeft,
+        isSubtask: false
+      });
+    }
+  }
+
+  items.sort((a, b) => {
+    const da = a.dueDate || '9999-12-31';
+    const dbDate = b.dueDate || '9999-12-31';
+    if (da !== dbDate) return da.localeCompare(dbDate);
+    return String(a.title || '').localeCompare(String(b.title || ''), 'ja');
+  });
+  return items;
+}
+window.getMyUpcomingAdminTaskItems = getMyUpcomingAdminTaskItems;
+
+function formatUpcomingAdminTaskDueBadge(it) {
+  if (!it.dueDate) return { text: '期限なし', cls: 'bg-slate-100 text-slate-600 border border-slate-200' };
+  if (it.isOverdue) return { text: `期限超過 (${formatJPDate(it.dueDate)})`, cls: 'bg-rose-100 text-rose-700 border border-rose-200' };
+  if (it.daysLeft === 0) return { text: '今日まで', cls: 'bg-rose-500 text-white' };
+  if (it.daysLeft !== null && it.daysLeft <= 3) return { text: `あと${it.daysLeft}日`, cls: 'bg-amber-500 text-white' };
+  if (it.daysLeft !== null) return { text: `あと${it.daysLeft}日 (${formatJPDate(it.dueDate)})`, cls: 'bg-amber-100 text-amber-900 border border-amber-200' };
+  return { text: formatJPDate(it.dueDate), cls: 'bg-amber-100 text-amber-900 border border-amber-200' };
+}
+window.formatUpcomingAdminTaskDueBadge = formatUpcomingAdminTaskDueBadge;
+
+function maybeShowDailyAdminTaskReminder() {
+  if (!currentUser?.id || typeof openModal !== 'function') return;
+  const modalOverlay = document.getElementById('modal-overlay');
+  if (modalOverlay && !modalOverlay.classList.contains('hidden')) return;
+
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const storeKey = `choirlog_daily_task_remind_${currentUser.id}`;
+  try {
+    if (localStorage.getItem(storeKey) === todayISO) return;
+  } catch (_) {}
+
+  const items = getMyUpcomingAdminTaskItems(currentUser.id, { withinMonths: 1 });
+  if (!items.length) return;
+
+  try { localStorage.setItem(storeKey, todayISO); } catch (_) {}
+
+  const preview = items.slice(0, 6);
+  const rest = items.length - preview.length;
+  openModal(`
+    <div class="p-5 space-y-3.5">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-extrabold">📋 今日のタスクリマインド</span>
+          <h3 class="text-sm sm:text-base font-extrabold text-navy-900 mt-1">残っているあなたのタスク（期限1か月以内・${items.length}件）</h3>
+        </div>
+        <button type="button" id="daily-task-rem-x" class="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 text-xs font-extrabold shrink-0">✕</button>
+      </div>
+      <p class="text-[11px] text-slate-600 leading-relaxed">
+        期限が近い順に並べています（1日1回表示）。完了・報告は「事務タスク」画面から行えます。
+      </p>
+      <div class="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+        ${preview.map(it => {
+          const b = formatUpcomingAdminTaskDueBadge(it);
+          return `
+            <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${b.cls}">${esc(b.text)}</span>
+                ${it.isSubtask && it.parentTitle ? `<span class="text-[10px] font-bold text-slate-500 truncate">${esc(it.parentTitle)}</span>` : ''}
+              </div>
+              <p class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title)}</p>
+            </div>
+          `;
+        }).join('')}
+        ${rest > 0 ? `<p class="text-[11px] font-extrabold text-amber-800 text-center pt-1">＋ 他 ${rest}件あります</p>` : ''}
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button type="button" id="daily-task-rem-close" class="flex-1 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
+          あとで確認
+        </button>
+        <button type="button" id="daily-task-rem-open" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+          📋 事務タスクを開く
+        </button>
+      </div>
+    </div>
+  `, () => {
+    document.getElementById('daily-task-rem-x')?.addEventListener('click', closeModal);
+    document.getElementById('daily-task-rem-close')?.addEventListener('click', closeModal);
+    document.getElementById('daily-task-rem-open')?.addEventListener('click', () => {
+      closeModal();
+      ui.adminTaskTab = 'mine';
+      ui.tab = 'adminTasks';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+window.maybeShowDailyAdminTaskReminder = maybeShowDailyAdminTaskReminder;
 
 function getEffectiveAdminTaskDueDate(t) {
   const candidates = [];

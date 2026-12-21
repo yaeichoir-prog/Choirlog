@@ -255,6 +255,9 @@ function renderTodayView() {
   const upcomingBirthdays = (isActualToday && typeof getUpcomingBirthdayMembers === 'function')
     ? getUpcomingBirthdayMembers(today, 7)
     : [];
+  const myUpcomingTasks = (isActualToday && typeof getMyUpcomingAdminTaskItems === 'function')
+    ? getMyUpcomingAdminTaskItems(currentUser?.id, { withinMonths: 1 })
+    : [];
 
   return `
     <div class="space-y-3.5 animate-fade">
@@ -281,6 +284,37 @@ function renderTodayView() {
             `).join('')}
           </div>
         </div>
+      ` : ''}
+
+      <!-- 📋 自分の残り事務タスク（期限1か月以内） -->
+      ${myUpcomingTasks.length ? `
+        <section class="p-3.5 rounded-3xl bg-amber-50 border border-amber-200 shadow-sm space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-extrabold text-amber-900">📋 残っているあなたのタスク（期限1か月以内・${myUpcomingTasks.length}件）</h2>
+            <button type="button" class="jump-my-admin-tasks-btn px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shrink-0">
+              すべて見る ›
+            </button>
+          </div>
+          <div class="space-y-1.5">
+            ${myUpcomingTasks.slice(0, 3).map(it => {
+              const b = typeof formatUpcomingAdminTaskDueBadge === 'function'
+                ? formatUpcomingAdminTaskDueBadge(it)
+                : { text: it.dueDate || '期限なし', cls: 'bg-amber-100 text-amber-900' };
+              return `
+                <button type="button" class="jump-my-admin-tasks-btn w-full text-left px-2.5 py-2 rounded-2xl bg-white hover:bg-amber-100/60 border border-amber-200/80 flex items-center justify-between gap-2 transition">
+                  <div class="min-w-0 flex-1">
+                    ${it.isSubtask && it.parentTitle ? `<p class="text-[9px] font-bold text-slate-500 truncate">${esc(it.parentTitle)}</p>` : ''}
+                    <p class="text-xs font-extrabold text-slate-900 truncate">${esc(it.title)}</p>
+                  </div>
+                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${b.cls}">${esc(b.text)}</span>
+                </button>
+              `;
+            }).join('')}
+            ${myUpcomingTasks.length > 3 ? `
+              <p class="text-[10px] font-extrabold text-amber-800 text-right">＋ 他 ${myUpcomingTasks.length - 3}件</p>
+            ` : ''}
+          </div>
+        </section>
       ` : ''}
 
       <!-- 次の本番カウントダウンカード -->
@@ -733,6 +767,13 @@ function bindTodayEvents() {
     }
     ui.selectedSongId = sid;
     ui.tab = 'songs';
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('.jump-my-admin-tasks-btn').forEach(b => b.addEventListener('click', () => {
+    ui.adminTaskTab = 'mine';
+    ui.tab = 'adminTasks';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));

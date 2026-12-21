@@ -212,8 +212,14 @@ function getNavMenuGroups() {
     ? getAbsencesByDate(getTodayISO()).length
     : 0;
   const myUid = currentUser?.id || '';
+  const sidebarTaskCutoffISO = (() => {
+    const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+    const p = todayISO.split('-').map(Number);
+    return p.length === 3 ? new Date(Date.UTC(p[0], p[1], p[2])).toISOString().slice(0, 10) : '';
+  })();
+  const isDueSoon = (d) => !sidebarTaskCutoffISO || !d || String(d).slice(0, 10) <= sidebarTaskCutoffISO;
   const myOpenAdminTaskCount = (typeof window.countAdminTaskUnits === 'function')
-    ? window.countAdminTaskUnits(db.adminTasks || [], { mode: 'mine', uid: myUid })
+    ? window.countAdminTaskUnits(db.adminTasks || [], { mode: 'mine', uid: myUid, withinMonths: 1 })
     : (db.adminTasks || []).reduce((acc, t) => {
         if (!t || t.status !== 'open') return acc;
         const assignees = Array.isArray(t.assignee_ids) ? t.assignee_ids : [];
@@ -221,14 +227,15 @@ function getNavMenuGroups() {
         if (subs.length > 0) {
           const myUndone = subs.filter(s => {
             if (!s || s.done) return false;
+            if (!isDueSoon(s.due_date || t.due_date)) return false;
             const sIds = Array.isArray(s.assignee_ids) ? s.assignee_ids : (s.assignee_id ? [s.assignee_id] : []);
             return sIds.includes(myUid) || (sIds.length === 0 && assignees.includes(myUid));
           }).length;
           if (myUndone > 0) return acc + myUndone;
-          if (assignees.includes(myUid) && subs.every(s => s && s.done)) return acc + 1;
+          if (assignees.includes(myUid) && subs.every(s => s && s.done) && isDueSoon(t.due_date)) return acc + 1;
           return acc;
         }
-        return assignees.includes(myUid) ? acc + 1 : acc;
+        return (assignees.includes(myUid) && isDueSoon(t.due_date)) ? acc + 1 : acc;
       }, 0);
   const pastStageCount = (typeof getEventsList === 'function')
     ? getEventsList().filter(ev => ev?.date && daysUntil(ev.date) < 0).length
@@ -1835,6 +1842,9 @@ async function enterAppShell() {
     scrollToNotificationTarget(pendingNotifTarget);
   }
   if (typeof maybeAutoOpenTutorial === 'function') maybeAutoOpenTutorial();
+  if (!pendingNotifTarget && typeof maybeShowDailyAdminTaskReminder === 'function') {
+    setTimeout(() => { maybeShowDailyAdminTaskReminder(); }, 600);
+  }
 }
 
 async function loadOrPromptProfile(user) {

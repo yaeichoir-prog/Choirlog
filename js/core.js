@@ -1758,7 +1758,7 @@ function applyRealtimePayloadToLocalDb(payload) {
         post_event_links: 'postEventLinks',
         post_attachments: 'postAttachments'
       };
-      const dbKey = keyMap[table];
+      const dbKey = keyMap[tbl];
       if (evType === 'DELETE' && oldRow?.id) {
         db[dbKey] = (db[dbKey] || []).filter(r => r.id !== oldRow.id);
         return true;

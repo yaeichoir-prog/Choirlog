@@ -189,3 +189,6 @@
 - 完了(2026-12-21 v20.34 / Phase C): AI仕分けの顧問承認制統一（`tasks.review_status='pending_review'`・RLS・顧問承認待ちタブ＆一括承認UI）と承認待ち発生時の顧問向け🔔/Web Push通知トリガー3種（`muse_suggestions`/`tasks`/`milestone_drafts`）を実装・全JS/MJS構文検証済（`docs/migration_ai_approval_notify.sql`, `scripts/consolidate-daily.mjs`, `supabase/functions/gemini-assist/index.ts`, `js/tasks.js`, `js/notify.js`, `js/app.js`, `js/songs_events.js`, `js/today_plans.js`, `index.html`）。
 - 修正(2026-12-21 v20.35 / 緊急): つぶやき投稿の `memos.event_id` 欠落エラーに対し、本番未選択時は `event_id`/`event_tag` を送信しない防御対応（`js/record_diary.js`, `index.html`）と専用マイグレーション（`docs/migration_fix_memos_event_id.sql`）を追加。
 - 次: 実機で通常つぶやき投稿・本番紐付けつぶやき投稿・Phase A〜C の動作確認を実施。
+
+- 修正(2026-12-21 v20.36): `applyRealtimePayloadToLocalDb` 内の未定義変数参照 `keyMap[table]` を `keyMap[tbl]` に修正（`js/core.js`, `index.html`）。
+- 次: 変更を `git push` して実機で本番連携（`post_event_links` 等のRealtime反映）および Phase A〜C の動作確認を実施。

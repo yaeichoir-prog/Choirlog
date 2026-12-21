@@ -6,6 +6,98 @@
 // ============================================================================
 
 // ----------------------------------------------------------------------------
+// 1. ブラウザ「戻る」ボタン制御（History API ガード：Chromeホーム画面への誤離脱防止）
+// ----------------------------------------------------------------------------
+let _historyInitialized = false;
+let _isRestoringHistory = false;
+let _lastHistoryKey = '';
+
+function getHistoryViewKey() {
+  return `${ui.tab || 'today'}::${ui.tab === 'diary' ? (ui.diarySubTab || 'diary') : ''}`;
+}
+
+function pushCurrentHistoryState(replace = false) {
+  try {
+    const state = {
+      choirlog: true,
+      tab: ui.tab || 'today',
+      diarySubTab: ui.tab === 'diary' ? (ui.diarySubTab || 'diary') : ''
+    };
+    if (replace) {
+      window.history.replaceState(state, '', window.location.href);
+    } else {
+      window.history.pushState(state, '', window.location.href);
+    }
+    _lastHistoryKey = getHistoryViewKey();
+  } catch (_) {}
+}
+
+function initAppHistoryNavigation() {
+  if (_historyInitialized) return;
+  _historyInitialized = true;
+  try {
+    window.history.replaceState({ choirlog: true, guard: true, tab: 'today' }, '', window.location.href);
+    pushCurrentHistoryState(false);
+  } catch (_) {}
+
+  window.addEventListener('popstate', e => {
+    const notifPanel = document.getElementById('notif-panel');
+    if (notifPanel) {
+      if (typeof closeNotifPanel === 'function') closeNotifPanel();
+      else notifPanel.remove();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
+    const modalOverlay = document.getElementById('modal-overlay');
+    if (modalOverlay && !modalOverlay.classList.contains('hidden')) {
+      if (typeof closeModal === 'function') closeModal();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
+    const drawerOverlay = document.getElementById('drawer-overlay');
+    if (drawerOverlay && !drawerOverlay.classList.contains('hidden')) {
+      closeDrawer();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
+    const st = e.state;
+    if (st && st.choirlog && !st.guard && st.tab) {
+      _isRestoringHistory = true;
+      try {
+        ui.tab = st.tab;
+        if (st.tab === 'diary' && st.diarySubTab) ui.diarySubTab = st.diarySubTab;
+        _lastHistoryKey = getHistoryViewKey();
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      } finally {
+        _isRestoringHistory = false;
+      }
+      return;
+    }
+
+    if ((ui.tab || 'today') !== 'today') {
+      _isRestoringHistory = true;
+      try {
+        ui.tab = 'today';
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      } finally {
+        _isRestoringHistory = false;
+      }
+      pushCurrentHistoryState(false);
+    } else {
+      pushCurrentHistoryState(false);
+      if (typeof showToast === 'function') {
+        showToast('🏠 ホーム画面です（終了する場合はタブを閉じてください）', 'info');
+      }
+    }
+  });
+}
+
+// ----------------------------------------------------------------------------
 // 1. 画面ビュー切替ルーター（エラー境界付き・各画面は js/*.js の ChoirViews に登録）
 // ----------------------------------------------------------------------------
 function renderView() {
@@ -23,6 +115,15 @@ function renderView() {
     (ui.tab === 'muse' && !isAdvisor())
   ) {
     ui.tab = 'today';
+  }
+
+  if (_historyInitialized && !_isRestoringHistory) {
+    const nextKey = getHistoryViewKey();
+    if (_lastHistoryKey && nextKey !== _lastHistoryKey) {
+      pushCurrentHistoryState(false);
+    } else if (!_lastHistoryKey) {
+      pushCurrentHistoryState(true);
+    }
   }
 
   const hdrDate = document.getElementById('hdr-date');
@@ -2111,6 +2212,7 @@ function bindShellEvents() {
   document.getElementById('modal-overlay')?.addEventListener('click', e => {
     if (e.target.id === 'modal-overlay') closeModal();
   });
+  initAppHistoryNavigation();
 }
 
 async function bootChoirLogApp() {

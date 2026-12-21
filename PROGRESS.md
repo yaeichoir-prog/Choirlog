@@ -219,3 +219,5 @@
 - 次: ローカル確認およびユーザー承認後に本番DB/Edge反映・`git commit & push`（GitHub Pages反映）→ 実機での Phase 1〜4 統合受け入れ確認。
 - 反映・確認済(2026-12-21 v20.45): 本番Supabase（Phase 1〜3 SQL＆Edge Functions）反映後、GitHub Pagesへpush（`9efcd6b`）＋曲画面の `getSongsForCurrentScope` 未定義を即時修正・再push（`5252e21`）し、公開URLで全17画面＆モバイル幅390px表示をコンソール/HTTPエラー0件で統合検証完了。
 - 次: GoogleドライブGAS（`docs/drive_upload_gas.gs` 未反映の場合は新バージョンデプロイ）の確認と、部活実機運用での新規要望・フィードバック対応（未対応バックログ0件）。
+- 完了(2026-12-22 v20.46): GAS（`choirlg 録音・動画アップローダー`）を既存ID保持のままバージョン4へ再デプロイ完了。ブラウザ「戻る」ボタンでChromeホーム画面へ抜けないよう History API ガード＆アプリ内履歴復元（通知パネル→モーダル→ドロワー→直前タブ→ホーム留まり）を実装（`js/app.js`, `index.html`, `sw.js`）。
+- 次: 実機スマホ（Chrome/PWA）で戻るボタン動作（モーダル閉じ・タブ戻り・ホーム留まり）を確認し、運用フィードバック対応。

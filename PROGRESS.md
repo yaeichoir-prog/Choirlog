@@ -187,4 +187,5 @@
 - 完了(2026-12-21 v20.32 / Phase A): つぶやき投稿の先頭曲自動割当を廃止し `song_id=''`（曲未指定）許可、編集モーダルでの曲追加/変更・一覧/検索の「曲未指定」フィルタに対応（`js/record_diary.js`, `js/memo_tags.js`, `index.html`）。JS構文チェック済。
 - 完了(2026-12-21 v20.33 / Phase B): 会場DB（`docs/migration_venues.sql`, `js/venues.js`）と本番・練習計画・つぶやき連携（`js/core.js`, `js/app.js`, `js/events.js`, `js/today_plans.js`, `js/record_diary.js`, `index.html`）を実装・全JS構文検証済（要 `docs/migration_venues.sql` 実行）。
 - 完了(2026-12-21 v20.34 / Phase C): AI仕分けの顧問承認制統一（`tasks.review_status='pending_review'`・RLS・顧問承認待ちタブ＆一括承認UI）と承認待ち発生時の顧問向け🔔/Web Push通知トリガー3種（`muse_suggestions`/`tasks`/`milestone_drafts`）を実装・全JS/MJS構文検証済（`docs/migration_ai_approval_notify.sql`, `scripts/consolidate-daily.mjs`, `supabase/functions/gemini-assist/index.ts`, `js/tasks.js`, `js/notify.js`, `js/app.js`, `js/songs_events.js`, `js/today_plans.js`, `index.html`）。
-- 次: Supabase SQL Editor で `docs/migration_venues.sql` と `docs/migration_ai_approval_notify.sql` を実行 → `supabase functions deploy gemini-assist --no-verify-jwt` → `git commit & push` 後に Phase A〜C 実機確認。
+- 修正(2026-12-21 v20.35 / 緊急): つぶやき投稿の `memos.event_id` 欠落エラーに対し、本番未選択時は `event_id`/`event_tag` を送信しない防御対応（`js/record_diary.js`, `index.html`）と専用マイグレーション（`docs/migration_fix_memos_event_id.sql`）を追加。
+- 次: 実機で通常つぶやき投稿・本番紐付けつぶやき投稿・Phase A〜C の動作確認を実施。

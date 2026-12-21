@@ -217,3 +217,5 @@
 - 完了(2026-12-21 v20.44 / 監査Phase 4): U-1〜U-7（ホーム `▶ NOW` ＆1タップ録音遷移、録音2階層化・一時停止/常駐バー、3作成画面日付バー＆前回コピー、日誌追記UI＆前後練習日ナビ、曲詳細圧縮・会場シート・書庫絞込ドロワー、親タスク完了確認・自分担当最上段・本番完了込絞込、欠席単日/複数トグル＆部員サジェスト、初回Push統合・ピンチズーム・5秒トースト、`css/tailwind.css`再ビルド）を実装（全22JS構文＆重複ID0件検証済・未コミット）。
 - 要反映（必ずユーザー承認後）: SQL Editorで `migration_phase1_security_push_rls_v20_41.sql` → `migration_phase2_save_daily_plan_v20_42.sql` → `migration_phase3_atomic_v20_43.sql` を順実行し、`send-push`/`gemini-assist`/`muse-api` 再デプロイ＆`docs/drive_upload_gas.gs` 更新。
 - 次: ローカル確認およびユーザー承認後に本番DB/Edge反映・`git commit & push`（GitHub Pages反映）→ 実機での Phase 1〜4 統合受け入れ確認。
+- 反映・確認済(2026-12-21 v20.45): 本番Supabase（Phase 1〜3 SQL＆Edge Functions）反映後、GitHub Pagesへpush（`9efcd6b`）＋曲画面の `getSongsForCurrentScope` 未定義を即時修正・再push（`5252e21`）し、公開URLで全17画面＆モバイル幅390px表示をコンソール/HTTPエラー0件で統合検証完了。
+- 次: GoogleドライブGAS（`docs/drive_upload_gas.gs` 未反映の場合は新バージョンデプロイ）の確認と、部活実機運用での新規要望・フィードバック対応（未対応バックログ0件）。

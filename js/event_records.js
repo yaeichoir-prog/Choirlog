@@ -367,7 +367,13 @@ function renderEventRecordsSectionHTML(ev) {
 
         ${relatedPast.length ? `
           <div class="p-2.5 rounded-xl bg-white/90 border border-indigo-200/80 space-y-1.5">
-            <p class="text-[10px] font-extrabold text-indigo-900">📚 同一シリーズの過去回（${relatedPast.length}件）</p>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-[10px] font-extrabold text-indigo-900">📚 同一シリーズの過去回（${relatedPast.length}件）</p>
+              <button type="button" data-ev-series-compare="${esc(ev.id)}"
+                class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm transition">
+                📊 過年度比較・AI分析
+              </button>
+            </div>
             <div class="space-y-1">
               ${relatedPast.slice(0, 5).map(pev => {
                 const pRec = getCompRecordForEvent(pev.id);
@@ -1023,13 +1029,29 @@ function openCompJudgeModal(eventId, existingId = '') {
       `}
 
       <div>
-        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">講評テキスト（手入力文字起こし）</label>
-        <textarea id="cj-critique" rows="4" placeholder="講評用紙の書き起こし・要点メモ"
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <label class="block text-[10px] font-extrabold text-slate-600">講評テキスト（手入力・AI下書き確認後に保存）</label>
+          <span class="text-[9px] font-bold text-slate-400">※自動保存・自動公開されません</span>
+        </div>
+        <textarea id="cj-critique" rows="5" placeholder="講評用紙の書き起こし・要点メモ（下のスキャン添付から🤖AI読み取り下書きを作成できます）"
           class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(existing?.critique_text || '')}</textarea>
       </div>
 
+      <div id="cj-ocr-preview" class="hidden p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[10px] font-extrabold text-violet-950">🤖 AI読み取り下書き（確認・修正してから保存してください）</span>
+          <button type="button" id="cj-ocr-close" class="text-[10px] font-bold text-slate-500 hover:text-slate-700">閉じる</button>
+        </div>
+        <div id="cj-ocr-summary-box" class="text-[11px] text-violet-950 bg-white/90 border border-violet-200 rounded-xl p-2 whitespace-pre-wrap"></div>
+        <div id="cj-ocr-text-box" class="text-[11px] text-slate-800 bg-white border border-slate-200 rounded-xl p-2 max-h-36 overflow-y-auto whitespace-pre-wrap"></div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" id="cj-ocr-apply-full" class="px-2.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">📝 文字起こしを講評欄へ反映</button>
+          <button type="button" id="cj-ocr-apply-sum" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-violet-50 border border-violet-300 text-violet-900 text-[10px] font-extrabold">✨ 要約を講評欄へ追記</button>
+        </div>
+      </div>
+
       <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="text-[10px] font-extrabold text-sky-950">📄 講評用紙スキャン（PDF / 画像・最大5件・15MB）</span>
           <label class="px-2.5 py-1 rounded-xl bg-white border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer">
             ＋ 追加
@@ -1053,15 +1075,78 @@ function openCompJudgeModal(eventId, existingId = '') {
     </form>
   `, root => {
     const listEl = root.querySelector('#cj-files-list');
+    const ocrBox = root.querySelector('#cj-ocr-preview');
+    const ocrSumBox = root.querySelector('#cj-ocr-summary-box');
+    const ocrTxtBox = root.querySelector('#cj-ocr-text-box');
+    let lastOcrDraft = { transcription: '', summary: '', keywords: [] };
+
+    const showOcrPreview = (draft) => {
+      lastOcrDraft = draft;
+      if (!ocrBox) return;
+      const kwHtml = draft.keywords?.length ? `<div class="mt-1 text-[10px] text-violet-700 font-bold">キーワード: ${esc(draft.keywords.join(' / '))}</div>` : '';
+      if (ocrSumBox) {
+        ocrSumBox.innerHTML = `<div class="text-[10px] font-extrabold text-violet-800 mb-0.5">✨ 要約案</div><div>${esc(draft.summary || '（要約なし）')}</div>${kwHtml}`;
+      }
+      if (ocrTxtBox) {
+        ocrTxtBox.textContent = draft.transcription || '（テキストを読み取れませんでした）';
+      }
+      ocrBox.classList.remove('hidden');
+    };
+
+    const runJudgeOcr = async (btn, opts) => {
+      if (typeof runAttachmentOcrDraft !== 'function') return;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '読取中…';
+      try {
+        const res = await runAttachmentOcrDraft({ ...opts, purpose: 'judge_critique' });
+        if (!res.ok) {
+          showToast(res.error || 'AI読み取りに失敗しました', 'warn');
+          return;
+        }
+        showOcrPreview(res);
+        showToast('🤖 AI読み取り下書きを作成しました。内容を確認してから反映・保存してください', 'success');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    };
+
+    root.querySelector('#cj-ocr-close')?.addEventListener('click', () => ocrBox?.classList.add('hidden'));
+    root.querySelector('#cj-ocr-apply-full')?.addEventListener('click', () => {
+      const ta = root.querySelector('#cj-critique');
+      if (!ta || !lastOcrDraft.transcription) return;
+      const cur = ta.value.trim();
+      ta.value = cur ? `${cur}\n\n${lastOcrDraft.transcription}` : lastOcrDraft.transcription;
+      ta.focus();
+      showToast('📝 文字起こし下書きを講評欄へ反映しました（確認後に保存してください）', 'info');
+    });
+    root.querySelector('#cj-ocr-apply-sum')?.addEventListener('click', () => {
+      const ta = root.querySelector('#cj-critique');
+      if (!ta || !lastOcrDraft.summary) return;
+      const cur = ta.value.trim();
+      const block = `【AI要約下書き】\n${lastOcrDraft.summary}`;
+      ta.value = cur ? `${cur}\n\n${block}` : block;
+      ta.focus();
+      showToast('✨ 要約下書きを講評欄へ追記しました（確認後に保存してください）', 'info');
+    });
+
     const drawFiles = () => {
       const kept = existingAtts.filter(a => keptAttIds.has(a.id));
       const items = [
-        ...kept.map(a => `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-sky-200 text-[11px]"><span class="truncate font-bold">📎 ${esc(a.file_name)}</span><button type="button" data-rm-kept="${esc(a.id)}" class="text-[10px] font-extrabold text-rose-600">削除</button></div>`),
-        ...pendingFiles.map((f, i) => `<div class="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px]"><span class="truncate font-bold">🆕 ${esc(f.name)}</span><button type="button" data-rm-pend="${i}" class="text-[10px] font-extrabold text-rose-600">取消</button></div>`)
+        ...kept.map(a => `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-sky-200 text-[11px]"><span class="truncate font-bold">📎 ${esc(a.file_name)}</span><div class="flex items-center gap-1.5 shrink-0"><button type="button" data-ocr-kept="${esc(a.id)}" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI読み取り</button><button type="button" data-rm-kept="${esc(a.id)}" class="text-[10px] font-extrabold text-rose-600">削除</button></div></div>`),
+        ...pendingFiles.map((f, i) => `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-emerald-200 text-[11px]"><span class="truncate font-bold">🆕 ${esc(f.name)}</span><div class="flex items-center gap-1.5 shrink-0"><button type="button" data-ocr-pend="${i}" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI読み取り</button><button type="button" data-rm-pend="${i}" class="text-[10px] font-extrabold text-rose-600">取消</button></div></div>`)
       ];
       listEl.innerHTML = items.length ? items.join('') : '<p class="text-[10px] text-slate-400">スキャン未添付</p>';
       listEl.querySelectorAll('[data-rm-kept]').forEach(b => b.addEventListener('click', () => { keptAttIds.delete(b.dataset.rmKept); drawFiles(); }));
       listEl.querySelectorAll('[data-rm-pend]').forEach(b => b.addEventListener('click', () => { pendingFiles.splice(Number(b.dataset.rmPend), 1); drawFiles(); }));
+      listEl.querySelectorAll('[data-ocr-kept]').forEach(b => b.addEventListener('click', () => {
+        runJudgeOcr(b, { attachmentSource: 'competition', attachmentId: b.dataset.ocrKept });
+      }));
+      listEl.querySelectorAll('[data-ocr-pend]').forEach(b => b.addEventListener('click', () => {
+        const f = pendingFiles[Number(b.dataset.ocrPend)];
+        if (f) runJudgeOcr(b, { file: f });
+      }));
     };
     drawFiles();
 
@@ -1207,6 +1292,197 @@ function jumpToEventCardInEventsTab(evId) {
   });
 }
 
+/**
+ * Phase 2-3: 同一シリーズの過年度講評・スコア横断比較＆AI傾向分析モーダル
+ * （閲覧可能なデータのみ表示・AI分析はサーバー側でも advisor_only を再検証し下書き返却のみ）
+ */
+function openSeriesComparisonModal(eventId) {
+  const baseEv = (db.events || []).find(x => x.id === eventId);
+  if (!baseEv) return;
+  const related = getRelatedPastEvents(baseEv);
+  const seriesEvents = [baseEv, ...related]
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))
+    .slice(-8);
+  if (seriesEvents.length < 2) {
+    showToast('比較対象の過去回が見つかりません', 'info');
+    return;
+  }
+
+  const seriesTitle = baseEv.seriesKey || baseEv.name;
+  const rows = seriesEvents.map(ev => {
+    const rec = getCompRecordForEvent(ev.id);
+    const songs = getCompSongsForEvent(ev.id);
+    const judges = getCompJudgesForEvent(ev.id);
+    const jSum = computeJudgeScoreSummary(judges);
+    const evMeta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(ev) : { hasRanking: true, hasJudgeScores: true };
+    const rankText = (evMeta.hasRanking && rec)
+      ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : '') || rec.award_label || '')
+      : '';
+    let scoreNum = null;
+    let scoreMax = 100;
+    if (rec && rec.total_score !== null && rec.total_score !== undefined && Number.isFinite(Number(rec.total_score))) {
+      scoreNum = Number(rec.total_score);
+      if (rec.max_score && Number(rec.max_score) > 0) scoreMax = Number(rec.max_score);
+    } else if (judges.length) {
+      const scored = judges.filter(j => j.score !== null && j.score !== undefined && j.score !== '' && Number.isFinite(Number(j.score)));
+      if (scored.length) {
+        scoreNum = scored.reduce((s, j) => s + Number(j.score), 0) / scored.length;
+        const m0 = Number(scored[0]?.max_score);
+        if (Number.isFinite(m0) && m0 > 0) scoreMax = m0;
+      }
+    }
+    return { ev, rec, songs, judges, jSum, rankText, scoreNum, scoreMax, isCurrent: ev.id === baseEv.id };
+  });
+
+  const hasAnyScore = rows.some(r => r.scoreNum !== null);
+  const maxObservedScore = hasAnyScore ? Math.max(...rows.map(r => (r.scoreNum !== null ? Math.max(r.scoreNum, r.scoreMax || 100) : 0)), 100) : 100;
+
+  openModal(`
+    <div class="space-y-4">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">📊 過年度比較・講評横断分析</h3>
+          <p class="text-[11px] font-bold text-indigo-700">${esc(seriesTitle)}（全${rows.length}回・古い順）</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold shrink-0">×</button>
+      </div>
+
+      ${hasAnyScore ? `
+        <section class="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2">
+          <p class="text-[11px] font-extrabold text-amber-950">📈 スコア・順位推移</p>
+          <div class="space-y-2">
+            ${rows.map(r => {
+              const pct = r.scoreNum !== null ? Math.max(4, Math.min(100, Math.round((r.scoreNum / (r.scoreMax || maxObservedScore)) * 100))) : 0;
+              const valLabel = r.scoreNum !== null ? `${Number.isInteger(r.scoreNum) ? r.scoreNum : r.scoreNum.toFixed(1)}点` : '点数なし';
+              return `
+                <div class="space-y-0.5">
+                  <div class="flex items-center justify-between gap-2 text-[11px]">
+                    <span class="font-extrabold ${r.isCurrent ? 'text-indigo-800' : 'text-slate-800'} truncate">
+                      ${esc(formatJPDate(r.ev.date))} ${esc(r.ev.name)} ${r.isCurrent ? '（今回）' : ''}
+                    </span>
+                    <span class="shrink-0 font-extrabold text-slate-700">
+                      ${r.rankText ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] mr-1">🏆 ${esc(r.rankText)}</span>` : ''}${esc(valLabel)}
+                    </span>
+                  </div>
+                  <div class="h-2.5 rounded-full bg-white border border-amber-200/80 overflow-hidden">
+                    <div class="h-full rounded-full ${r.isCurrent ? 'bg-indigo-600' : 'bg-amber-500'}" style="width:${pct}%"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      ` : ''}
+
+      <section class="p-3 rounded-2xl bg-violet-50/60 border border-violet-200 space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <p class="text-[11px] font-extrabold text-violet-950">🤖 AI過年度講評・傾向分析（下書き）</p>
+            <p class="text-[10px] text-violet-800/80">閲覧権限のある過年度データのみを横断分析します（自動保存されません）</p>
+          </div>
+          <button type="button" id="series-ai-analyze-btn"
+            class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold shadow-sm transition">
+            ✨ AIで傾向を分析
+          </button>
+        </div>
+        <div id="series-ai-result" class="hidden space-y-2 pt-1"></div>
+      </section>
+
+      <section class="space-y-2">
+        <p class="text-[11px] font-extrabold text-slate-700">📋 各回の結果・演奏曲・講評一覧</p>
+        <div class="space-y-2 max-h-[42vh] overflow-y-auto pr-0.5">
+          ${rows.slice().reverse().map(r => `
+            <div class="p-3 rounded-2xl ${r.isCurrent ? 'bg-indigo-50/50 border-indigo-300' : 'bg-white border-slate-200'} border space-y-1.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[10px] font-extrabold text-indigo-700">${esc(formatJPDate(r.ev.date))}</span>
+                  <span class="text-xs font-extrabold text-slate-900">${esc(r.ev.name)}</span>
+                  ${r.rankText ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold">🏆 ${esc(r.rankText)}</span>` : ''}
+                  ${r.jSum ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold">審査員平均 ${esc(r.jSum.avgText)}</span>` : ''}
+                </div>
+                ${!r.isCurrent ? `<button type="button" data-cmp-jump-ev="${esc(r.ev.id)}" class="text-[10px] font-extrabold text-indigo-600 hover:underline">開く ›</button>` : '<span class="text-[9px] font-extrabold text-indigo-700">表示中</span>'}
+              </div>
+              ${r.songs.length ? `<div class="text-[11px] text-slate-700"><span class="font-extrabold">🎼 演奏曲:</span> ${r.songs.map(s => esc(`${s.category_label ? `[${s.category_label}]` : ''}${s.song_title_snapshot}`)).join(' / ')}</div>` : ''}
+              ${r.rec?.summary ? `<div class="text-[11px] text-slate-700 whitespace-pre-wrap"><span class="font-extrabold">📝 総括:</span> ${esc(r.rec.summary)}</div>` : ''}
+              ${r.judges.length ? `
+                <div class="space-y-1 pt-1 border-t border-slate-100">
+                  ${r.judges.map(j => `
+                    <div class="text-[11px] text-slate-700 bg-slate-50 rounded-xl px-2.5 py-1.5">
+                      <span class="font-extrabold text-slate-900">👤 ${esc(j.judge_name || '審査員')}</span>
+                      ${formatScoreDisplay(j.score, j.max_score) ? `<span class="ml-1 text-violet-800 font-bold">${esc(formatScoreDisplay(j.score, j.max_score))}</span>` : ''}
+                      ${j.grade_label ? `<span class="ml-1 text-amber-800 font-bold">[${esc(j.grade_label)}]</span>` : ''}
+                      ${j.critique_text ? `<p class="mt-0.5 text-[11px] text-slate-700 whitespace-pre-wrap">${esc(j.critique_text)}</p>` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              ` : '<p class="text-[10px] text-slate-400">公開中の審査員講評なし</p>'}
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    </div>
+  `, root => {
+    root.querySelectorAll('[data-cmp-jump-ev]').forEach(b => b.addEventListener('click', () => {
+      closeModal();
+      jumpToEventCardInEventsTab(b.dataset.cmpJumpEv);
+    }));
+
+    const btn = root.querySelector('#series-ai-analyze-btn');
+    const resBox = root.querySelector('#series-ai-result');
+    btn?.addEventListener('click', async () => {
+      if (typeof invokeGeminiAssist !== 'function') return;
+      btn.disabled = true;
+      btn.textContent = '分析中…';
+      try {
+        const res = await invokeGeminiAssist({
+          mode: 'compare_series_events',
+          event_ids: seriesEvents.map(e => e.id)
+        }, { key: `cmp:${baseEv.id}`, cooldownMs: 5000, allowManualFallback: true });
+        if (!res.ok) {
+          showToast(res.error || 'AI分析に失敗しました', 'warn');
+          return;
+        }
+        const a = res.data?.analysis || {};
+        const plainReport = [
+          `【${seriesTitle} 過年度傾向分析（AI下書き）】`,
+          a.overview ? `■ 全体傾向\n${a.overview}` : '',
+          a.score_trend_note ? `■ 点数・順位推移\n${a.score_trend_note}` : '',
+          a.strengths?.length ? `■ 評価されている強み\n${a.strengths.map(s => `・${s}`).join('\n')}` : '',
+          a.recurring_issues?.length ? `■ 繰り返し指摘される課題\n${a.recurring_issues.map(s => `・${s}`).join('\n')}` : '',
+          a.next_actions?.length ? `■ 次回に向けたアクション案\n${a.next_actions.map(s => `・${s}`).join('\n')}` : ''
+        ].filter(Boolean).join('\n\n');
+
+        if (resBox) {
+          resBox.innerHTML = `
+            <div class="p-3 rounded-xl bg-white border border-violet-200 space-y-2 text-xs text-slate-800">
+              ${a.overview ? `<p class="leading-relaxed whitespace-pre-wrap">${esc(a.overview)}</p>` : ''}
+              ${a.score_trend_note ? `<p class="text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">📈 ${esc(a.score_trend_note)}</p>` : ''}
+              ${a.strengths?.length ? `<div><p class="text-[10px] font-extrabold text-emerald-800 mb-0.5">✅ 強み・評価ポイント</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.strengths.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+              ${a.recurring_issues?.length ? `<div><p class="text-[10px] font-extrabold text-rose-800 mb-0.5">⚠️ 繰り返しの課題</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.recurring_issues.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+              ${a.next_actions?.length ? `<div><p class="text-[10px] font-extrabold text-indigo-800 mb-0.5">🎯 次回への提案</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.next_actions.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+              <div class="pt-1 flex justify-end">
+                <button type="button" id="series-ai-copy-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📋 分析テキストをコピー</button>
+              </div>
+            </div>
+          `;
+          resBox.classList.remove('hidden');
+          resBox.querySelector('#series-ai-copy-btn')?.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(plainReport);
+              showToast('📋 分析テキストをコピーしました', 'success');
+            } catch (_) {
+              showToast('コピーに失敗しました', 'warn');
+            }
+          });
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ AIで傾向を分析';
+      }
+    });
+  }, { wide: true });
+}
+
 let evRecordsDelegatedBound = false;
 function bindEventRecordDelegatedEvents() {
   if (evRecordsDelegatedBound) return;
@@ -1256,6 +1532,13 @@ function bindEventRecordDelegatedEvents() {
     const jumpPastBtn = e.target.closest?.('[data-ev-jump-past]');
     if (jumpPastBtn) {
       jumpToEventCardInEventsTab(jumpPastBtn.dataset.evJumpPast);
+      return;
+    }
+
+    // 過年度比較・AI分析モーダル
+    const cmpBtn = e.target.closest?.('[data-ev-series-compare]');
+    if (cmpBtn) {
+      openSeriesComparisonModal(cmpBtn.dataset.evSeriesCompare);
       return;
     }
 

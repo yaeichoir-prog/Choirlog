@@ -2811,5 +2811,67 @@ function getUpcomingBirthdayMembers(baseDateIso, withinDays = 7) {
   return res;
 }
 
+/**
+ * Phase 2: ローカル File を AI送信用 Base64（data URLプレフィックス除去済）へ変換
+ */
+function fileToBase64ForAi(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) { reject(new Error('ファイルが選択されていません')); return; }
+    if (file.size > 10 * 1024 * 1024) {
+      reject(new Error('AI読み取りは10MB以下のPDF・画像に対応しています'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const str = String(reader.result || '');
+      const idx = str.indexOf(',');
+      resolve(idx >= 0 ? str.slice(idx + 1) : str);
+    };
+    reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Phase 2: 添付ファイル（保存済Storage または 未保存ローカルFile）の AI文字起こし・要約下書き生成
+ * （自動保存・自動公開は一切行わず、下書きテキストを返すのみ）
+ */
+async function runAttachmentOcrDraft({ attachmentSource = '', attachmentId = '', file = null, purpose = 'judge_critique' }) {
+  if (typeof invokeGeminiAssist !== 'function') {
+    return { ok: false, error: 'AI呼び出し機能が読み込まれていません' };
+  }
+  const body = { mode: 'ocr_attachment', purpose };
+  if (attachmentId && attachmentSource) {
+    body.attachment_source = attachmentSource;
+    body.attachment_id = attachmentId;
+  } else if (file) {
+    const mime = typeof resolveAttachmentMime === 'function' ? resolveAttachmentMime(file) : (file.type || '');
+    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
+      return { ok: false, error: 'PDF・JPEG・PNG・WebP形式のみAI読み取りに対応しています' };
+    }
+    try {
+      body.file_base64 = await fileToBase64ForAi(file);
+      body.mime_type = mime;
+      body.file_name = String(file.name || '').slice(0, 120);
+    } catch (err) {
+      return { ok: false, error: err?.message || 'ファイルの準備に失敗しました' };
+    }
+  } else {
+    return { ok: false, error: '読み取るファイルが指定されていません' };
+  }
+  const res = await invokeGeminiAssist(body, {
+    key: `ocr:${purpose}:${attachmentId || file?.name || 'local'}`,
+    cooldownMs: 3000,
+    allowManualFallback: true
+  });
+  if (!res.ok) return { ok: false, error: res.error || 'AI読み取りに失敗しました' };
+  return {
+    ok: true,
+    transcription: String(res.data?.transcription || '').trim(),
+    summary: String(res.data?.summary || '').trim(),
+    keywords: Array.isArray(res.data?.keywords) ? res.data.keywords : []
+  };
+}
+
 // ============================================================================
 // End of js/core.js

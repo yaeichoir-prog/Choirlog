@@ -218,8 +218,24 @@ const TASK_TAGS = ["発声", "音程", "リズム", "言葉", "表現", "その�
 const LOCK_KEY = "consolidate_tasks";
 const LOCK_TTL_MS = 3 * 60 * 1000;
 
-/** Structured Outputs で Gemini を呼ぶ（モデルのフォールバック付き・最大1回） */
-async function callGeminiStructured(apiKey: string, prompt: string, schema: unknown, temperature: number, system?: string) {
+/** Uint8Array を安全に Base64 文字列へ変換（チャンク処理でスタック溢れ防止） */
+function uint8ToBase64(bytes: Uint8Array): string {
+  const CHUNK = 0x8000;
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+
+/** Structured Outputs で Gemini を呼ぶ（マルチモーダル parts 対応・フォールバック最大1回） */
+async function callGeminiStructuredParts(
+  apiKey: string,
+  parts: Record<string, unknown>[],
+  schema: unknown,
+  temperature: number,
+  system?: string,
+) {
   const models = [GEMINI_CONFIG.primaryModel];
   if (GEMINI_CONFIG.maxFallbackRetries >= 1 && GEMINI_CONFIG.fallbackModel && GEMINI_CONFIG.fallbackModel !== GEMINI_CONFIG.primaryModel) {
     models.push(GEMINI_CONFIG.fallbackModel);
@@ -235,7 +251,7 @@ async function callGeminiStructured(apiKey: string, prompt: string, schema: unkn
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            contents: [{ role: "user", parts }],
             generationConfig: { temperature, responseMimeType: "application/json", responseSchema: schema },
           }),
         },
@@ -257,6 +273,11 @@ async function callGeminiStructured(apiKey: string, prompt: string, schema: unkn
     }
   }
   return { ok: false, json: null, error: lastErr };
+}
+
+/** Structured Outputs で Gemini を呼ぶ（テキスト専用ラッパー） */
+async function callGeminiStructured(apiKey: string, prompt: string, schema: unknown, temperature: number, system?: string) {
+  return callGeminiStructuredParts(apiKey, [{ text: prompt }], schema, temperature, system);
 }
 
 const CONSOLIDATE_SYSTEM = `あなたは合唱部の練習つぶやきを「練習課題」に整理するアシスタントです。
@@ -798,8 +819,16 @@ Deno.serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const allowedRoles = ["advisor", "trainer", "accompanist", "exercise", "conductor"];
-    // split_memo / process_memo_bg（つぶやき分類・裏処理）は承認済みの全メンバーが利用可
-    const roleOk = body?.mode === "split_memo" || body?.mode === "process_memo_bg" || allowedRoles.includes(prof?.role) ||
+    const memberAllowedModes = [
+      "split_memo",
+      "process_memo_bg",
+      "ocr_attachment",
+      "suggest_memo_events",
+      "compare_series_events",
+    ];
+    // 一部モードは承認済み全メンバー利用可（各モード内で advisor_only 等の個別権限・可視性を厳密検証）
+    const roleOk = memberAllowedModes.includes(String(body?.mode || "")) ||
+      allowedRoles.includes(prof?.role) ||
       (["consolidate_tasks", "suggest_milestones"].includes(body?.mode) && prof?.role === "partLeader");
     if (profErr || !prof?.is_approved || !roleOk) {
       return jsonResp({
@@ -948,6 +977,341 @@ ${JSON.stringify(list.map((t) => ({ id: t.id, title: t.title, measure: t.measure
         return jsonResp({ ok: false, error: formatGeminiUserError(pingRes.status, String(pingRes.data?.error?.message || "")) });
       }
       return jsonResp({ ok: true, message: "Gemini APIへの接続を確認しました" });
+    }
+
+    // ------------------------------------------------------------------------
+    // Phase 2-1: 講評スキャン・配布資料PDF/画像の文字起こし（OCR）＋AI要約下書き
+    // （自動確定・自動公開禁止：候補・下書きを返すのみ）
+    // ------------------------------------------------------------------------
+    if (body?.mode === "ocr_attachment") {
+      const ALLOWED_MIMES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+      const MAX_BYTES = 10 * 1024 * 1024; // 10MB
+      const purpose = String(body?.purpose || "judge_critique"); // 'judge_critique' | 'memo_doc'
+      const isAdvisorUser = prof?.role === "advisor";
+
+      if (purpose === "judge_critique" && !isAdvisorUser) {
+        return jsonResp({ ok: false, error: "審査員講評のAI文字起こしは顧問のみ利用できます" });
+      }
+
+      let base64Data = "";
+      let mimeType = "";
+      let fileName = String(body?.file_name || "").slice(0, 120);
+
+      if (body?.attachment_id && body?.attachment_source) {
+        const src = String(body.attachment_source);
+        const attId = String(body.attachment_id);
+        let bucket = "competition-attachments";
+        let storagePath = "";
+
+        if (src === "competition") {
+          const { data: att } = await supabaseAdmin
+            .from("competition_attachments")
+            .select("id, parent_type, parent_id, storage_bucket, storage_path, file_name, mime_type, file_size")
+            .eq("id", attId)
+            .maybeSingle();
+          if (!att) return jsonResp({ ok: false, error: "対象の添付ファイルが見つかりません" });
+
+          // 親レコードの可視性検証（advisor_only の情報漏洩防止）
+          if (att.parent_type === "judge") {
+            const { data: j } = await supabaseAdmin.from("competition_judges").select("visibility").eq("id", att.parent_id).maybeSingle();
+            if (!j || (j.visibility === "advisor_only" && !isAdvisorUser)) {
+              return jsonResp({ ok: false, error: "この添付ファイルへアクセスする権限がありません" });
+            }
+          } else if (att.parent_type === "record") {
+            const { data: r } = await supabaseAdmin.from("competition_records").select("visibility").eq("id", att.parent_id).maybeSingle();
+            if (!r || (r.visibility === "advisor_only" && !isAdvisorUser)) {
+              return jsonResp({ ok: false, error: "この添付ファイルへアクセスする権限がありません" });
+            }
+          } else if (att.parent_type === "note") {
+            const { data: n } = await supabaseAdmin.from("competition_notes").select("visibility").eq("id", att.parent_id).maybeSingle();
+            if (!n || (n.visibility === "advisor_only" && !isAdvisorUser)) {
+              return jsonResp({ ok: false, error: "この添付ファイルへアクセスする権限がありません" });
+            }
+          } else {
+            return jsonResp({ ok: false, error: "不明な添付種別です" });
+          }
+
+          bucket = String(att.storage_bucket || "competition-attachments");
+          storagePath = String(att.storage_path || "");
+          mimeType = String(att.mime_type || "");
+          fileName = String(att.file_name || fileName);
+          if (Number(att.file_size || 0) > MAX_BYTES) {
+            return jsonResp({ ok: false, error: "10MBを超えるファイルはAI読み取りに対応していません（手動で入力してください）" });
+          }
+        } else if (src === "post") {
+          const { data: att } = await supabaseAdmin
+            .from("post_attachments")
+            .select("id, memo_id, storage_bucket, storage_path, file_name, mime_type, file_size")
+            .eq("id", attId)
+            .maybeSingle();
+          if (!att) return jsonResp({ ok: false, error: "対象の添付ファイルが見つかりません" });
+
+          const { data: memo } = await supabaseAdmin
+            .from("memos")
+            .select("scope, author_id")
+            .eq("id", att.memo_id)
+            .maybeSingle();
+          if (!memo) return jsonResp({ ok: false, error: "元のつぶやきが見つかりません" });
+          if (memo.scope === "advisor_only" && !isAdvisorUser) {
+            return jsonResp({ ok: false, error: "この添付ファイルへアクセスする権限がありません" });
+          }
+          if (memo.scope === "personal" && memo.author_id !== userData.user.id && !isAdvisorUser) {
+            return jsonResp({ ok: false, error: "この添付ファイルへアクセスする権限がありません" });
+          }
+
+          bucket = String(att.storage_bucket || "competition-attachments");
+          storagePath = String(att.storage_path || "");
+          mimeType = String(att.mime_type || "");
+          fileName = String(att.file_name || fileName);
+          if (Number(att.file_size || 0) > MAX_BYTES) {
+            return jsonResp({ ok: false, error: "10MBを超えるファイルはAI読み取りに対応していません（手動で入力してください）" });
+          }
+        } else {
+          return jsonResp({ ok: false, error: "添付ソースの指定が不正です" });
+        }
+
+        if (!ALLOWED_MIMES.includes(mimeType)) {
+          return jsonResp({ ok: false, error: "PDF・JPEG・PNG・WebP形式のみAI読み取りに対応しています" });
+        }
+
+        const { data: blob, error: dlErr } = await supabaseAdmin.storage.from(bucket).download(storagePath);
+        if (dlErr || !blob) {
+          return jsonResp({ ok: false, error: "ストレージからファイルを取得できませんでした" });
+        }
+        const ab = await blob.arrayBuffer();
+        if (ab.byteLength > MAX_BYTES) {
+          return jsonResp({ ok: false, error: "ファイルサイズが上限（10MB）を超えています" });
+        }
+        base64Data = uint8ToBase64(new Uint8Array(ab));
+      } else if (body?.file_base64 && body?.mime_type) {
+        mimeType = String(body.mime_type).toLowerCase().trim();
+        if (!ALLOWED_MIMES.includes(mimeType)) {
+          return jsonResp({ ok: false, error: "PDF・JPEG・PNG・WebP形式のみAI読み取りに対応しています" });
+        }
+        const rawB64 = String(body.file_base64).replace(/^data:[^;]+;base64,/, "").trim();
+        // Base64 は元サイズの約4/3倍。10MB相当（約14MB文字）で制限
+        if (!rawB64 || rawB64.length > 14_000_000) {
+          return jsonResp({ ok: false, error: "ファイルサイズが大きすぎます（10MB以下のファイルでお試しください）" });
+        }
+        base64Data = rawB64;
+      } else {
+        return jsonResp({ ok: false, error: "読み取る添付ファイルが指定されていません" });
+      }
+
+      const ocrPrompt = purpose === "memo_doc"
+        ? `あなたは高校合唱部（ChoirLog）の記録アシスタントです。添付されたPDFまたは画像（生徒メッセージカード、配布資料、練習メモなど）を読み取り、以下のJSONで返してください。
+- transcription: 読み取れる文章をできるだけ正確に日本語で文字起こしする。手書きで判読困難な箇所は「[判読困難]」と明記し、推測で補完しない。
+- summary: 全体の要点を部員が振り返りやすいよう箇条書き・2〜4文（200字以内）で要約する。
+- keywords: 関連するキーワード（曲名・本番名・観点など）を最大5個。
+ファイル名参考: ${fileName || "（不明）"}`
+        : `あなたは高校合唱部（ChoirLog）の大会記録アシスタントです。添付された審査員講評用紙（PDFまたは画像）を読み取り、顧問が確認・修正するための下書きを以下のJSONで返してください。
+- transcription: 講評用紙に書かれた文章を原文に忠実に日本語で文字起こしする。手書きで判読困難な箇所は「[判読困難]」と明記し、内容を創作・誇張しない。曲名・小節・評価項目が見出しになっている場合は改行で読みやすく整える。
+- summary: 講評の要点（評価された点・今後の課題）を3行以内（180字以内）で簡潔にまとめる。
+- keywords: 講評内の重要キーワード（例：ブレス、ハーモニー、言葉、強弱など）を最大5個。
+ファイル名参考: ${fileName || "（不明）"}`;
+
+      const ocrSchema = {
+        type: "object",
+        properties: {
+          transcription: { type: "string" },
+          summary: { type: "string" },
+          keywords: { type: "array", items: { type: "string" } },
+        },
+        required: ["transcription", "summary", "keywords"],
+      };
+
+      const g = await callGeminiStructuredParts(
+        apiKey,
+        [
+          { text: ocrPrompt },
+          { inline_data: { mime_type: mimeType, data: base64Data } },
+        ],
+        ocrSchema,
+        0.1,
+      );
+      if (!g.ok) return jsonResp({ ok: false, error: g.error });
+
+      return jsonResp({
+        ok: true,
+        transcription: String(g.json?.transcription || "").trim(),
+        summary: String(g.json?.summary || "").trim(),
+        keywords: (Array.isArray(g.json?.keywords) ? g.json.keywords : [])
+          .map((k: unknown) => String(k || "").trim())
+          .filter(Boolean)
+          .slice(0, 5),
+      });
+    }
+
+    // ------------------------------------------------------------------------
+    // Phase 2-2: つぶやき内容からの関連本番AI候補提示
+    // （自動紐づけ禁止：候補のみ返却し、投稿者/権限者が手動で確定）
+    // ------------------------------------------------------------------------
+    if (body?.mode === "suggest_memo_events") {
+      const text = String(body?.text || "").trim().slice(0, 1500);
+      const songTitle = String(body?.song_title || "").trim().slice(0, 100);
+      const practiceDate = String(body?.practice_date || "").trim().slice(0, 20);
+      const rawEvents: Record<string, unknown>[] = Array.isArray(body?.events) ? body.events.slice(0, 30) : [];
+      if (!text && !songTitle) {
+        return jsonResp({ ok: false, error: "つぶやき本文または対象曲を入力してから候補提案を押してください" });
+      }
+      if (!rawEvents.length) {
+        return jsonResp({ ok: true, suggestions: [] });
+      }
+      const validIds = new Set(rawEvents.map((e) => String(e.id || "")));
+      const compactEvents = rawEvents.map((e) => ({
+        id: String(e.id || ""),
+        name: String(e.name || "").slice(0, 60),
+        date: String(e.date || "").slice(0, 20),
+        series: String(e.series_key || "").slice(0, 40),
+        songs: Array.isArray(e.songs) ? e.songs.map((s) => String(s).slice(0, 50)).slice(0, 10) : [],
+      }));
+
+      const evPrompt = `あなたは高校合唱部（ChoirLog）のアシスタントです。以下のつぶやき内容から、関連性が高そうな本番・大会の候補を最大3件選び、JSONで返してください。
+【判断基準】
+1. 本文中に大会名・シリーズ名・会場・本番を連想する語があれば最優先（confidence: "high"）。
+2. 対象曲や本文中の曲名が、その本番の演奏曲リストに含まれていれば有力候補（"high" または "medium"）。
+3. 練習日に近い今後の本番（直前〜2か月以内）または直近の過去本番（1週間以内）も参考にする。
+4. 該当しそうな本番がなければ空配列 suggestions: [] を返す。
+5. event_id は必ず候補一覧に含まれる id のみを使用し、reason は25字以内で簡潔に書く。
+
+【つぶやき】
+- 練習日: ${practiceDate || "不明"}
+- 対象曲: ${songTitle || "未指定"}
+- 本文: ${text || "（なし）"}
+
+【本番・大会一覧(JSON)】
+${JSON.stringify(compactEvents)}`;
+
+      const evSchema = {
+        type: "object",
+        properties: {
+          suggestions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                event_id: { type: "string" },
+                confidence: { type: "string", enum: ["high", "medium", "low"] },
+                reason: { type: "string" },
+              },
+              required: ["event_id", "confidence", "reason"],
+            },
+          },
+        },
+        required: ["suggestions"],
+      };
+
+      const g = await callGeminiStructured(apiKey, evPrompt, evSchema, 0.1);
+      if (!g.ok) return jsonResp({ ok: false, error: g.error });
+      const seen = new Set<string>();
+      const suggestions = (Array.isArray(g.json?.suggestions) ? g.json.suggestions : [])
+        .map((s: Record<string, unknown>) => ({
+          event_id: String(s?.event_id || ""),
+          confidence: ["high", "medium", "low"].includes(String(s?.confidence)) ? String(s.confidence) : "medium",
+          reason: String(s?.reason || "").trim().slice(0, 60),
+        }))
+        .filter((s: { event_id: string }) => validIds.has(s.event_id) && !seen.has(s.event_id) && (seen.add(s.event_id), true))
+        .slice(0, 3);
+
+      return jsonResp({ ok: true, suggestions });
+    }
+
+    // ------------------------------------------------------------------------
+    // Phase 2-3: 過年度講評・スコアの横断比較AI分析
+    // （サーバー側で visibility を再検証し advisor_only を非顧問から完全除外）
+    // ------------------------------------------------------------------------
+    if (body?.mode === "compare_series_events") {
+      const eventIds: string[] = Array.isArray(body?.event_ids)
+        ? [...new Set(body.event_ids.map(String).filter(Boolean))].slice(0, 8)
+        : [];
+      if (eventIds.length < 2) {
+        return jsonResp({ ok: false, error: "横断比較には2回分以上の本番データが必要です" });
+      }
+      const isAdvisorUser = prof?.role === "advisor";
+
+      const [{ data: evRows }, { data: recRows }, { data: songRows }, { data: judgeRows }] = await Promise.all([
+        supabaseAdmin.from("choir_events").select("id, name, date, venue, series_key, event_type").in("id", eventIds),
+        supabaseAdmin.from("competition_records").select("event_id, rank_num, rank_label, award_label, total_score, max_score, summary, visibility").in("event_id", eventIds),
+        supabaseAdmin.from("competition_songs").select("event_id, song_title_snapshot, category_label, effort_note").in("event_id", eventIds),
+        supabaseAdmin.from("competition_judges").select("event_id, judge_name, judge_role, score, max_score, grade_label, critique_text, visibility").in("event_id", eventIds),
+      ]);
+
+      const visibleRecs = (recRows || []).filter((r: Record<string, unknown>) => isAdvisorUser || r.visibility !== "advisor_only");
+      const visibleJudges = (judgeRows || []).filter((j: Record<string, unknown>) => isAdvisorUser || j.visibility !== "advisor_only");
+
+      const dataset = (evRows || [])
+        .sort((a: Record<string, unknown>, b: Record<string, unknown>) => String(a.date || "").localeCompare(String(b.date || "")))
+        .map((ev: Record<string, unknown>) => {
+          const rec = visibleRecs.find((r: Record<string, unknown>) => String(r.event_id) === String(ev.id));
+          const songs = (songRows || [])
+            .filter((s: Record<string, unknown>) => String(s.event_id) === String(ev.id))
+            .map((s: Record<string, unknown>) => `${s.category_label ? `[${s.category_label}]` : ""}${s.song_title_snapshot || ""}`.trim());
+          const judges = visibleJudges
+            .filter((j: Record<string, unknown>) => String(j.event_id) === String(ev.id))
+            .map((j: Record<string, unknown>) => ({
+              name: String(j.judge_name || "").slice(0, 30),
+              score: j.score ?? null,
+              max_score: j.max_score ?? null,
+              grade: String(j.grade_label || "").slice(0, 20),
+              critique: String(j.critique_text || "").slice(0, 500),
+            }));
+          return {
+            date: ev.date,
+            name: ev.name,
+            rank: rec ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : "") || rec.award_label || "") : "",
+            total_score: rec?.total_score ?? null,
+            max_score: rec?.max_score ?? null,
+            summary: rec ? String(rec.summary || "").slice(0, 400) : "",
+            songs,
+            judges,
+          };
+        });
+
+      const hasAnyContent = dataset.some((d) => d.rank || d.total_score !== null || d.summary || d.judges.length > 0);
+      if (!hasAnyContent) {
+        return jsonResp({ ok: false, error: "比較できる結果・講評テキスト・総括がまだ登録されていません" });
+      }
+
+      const cmpPrompt = `あなたは高校合唱部（ChoirLog）の大会分析アシスタントです。同一シリーズの過年度大会データ（古い順）を横断分析し、顧問や部員が次回・来年度の練習方針を考えるための分析レポート下書きをJSONで返してください。
+【分析ルール】
+- 与えられた事実（順位・点数・講評・総括）のみに基づき、存在しない事実を推測しない。
+- overview: 過年度を通した全体傾向・成長の変化を2〜3文（180字以内）でまとめる。
+- strengths: 繰り返し評価されている強みを1〜3項目（各50字以内）。
+- recurring_issues: 複数回または直近で指摘されている課題を1〜3項目（各50字以内）。
+- next_actions: 次回・来年度に向けた具体的な練習・準備アクションを2〜3項目（各60字以内）。
+- score_trend_note: 点数・順位・評価の推移に関する短い所感（80字以内、数値情報がなければ空文字）。
+
+【過年度データ(JSON)】
+${JSON.stringify(dataset)}`;
+
+      const cmpSchema = {
+        type: "object",
+        properties: {
+          overview: { type: "string" },
+          strengths: { type: "array", items: { type: "string" } },
+          recurring_issues: { type: "array", items: { type: "string" } },
+          next_actions: { type: "array", items: { type: "string" } },
+          score_trend_note: { type: "string" },
+        },
+        required: ["overview", "strengths", "recurring_issues", "next_actions", "score_trend_note"],
+      };
+
+      const g = await callGeminiStructured(apiKey, cmpPrompt, cmpSchema, 0.2);
+      if (!g.ok) return jsonResp({ ok: false, error: g.error });
+
+      const cleanArr = (arr: unknown) =>
+        (Array.isArray(arr) ? arr : []).map((x) => String(x || "").trim()).filter(Boolean).slice(0, 4);
+
+      return jsonResp({
+        ok: true,
+        analysis: {
+          overview: String(g.json?.overview || "").trim(),
+          strengths: cleanArr(g.json?.strengths),
+          recurring_issues: cleanArr(g.json?.recurring_issues),
+          next_actions: cleanArr(g.json?.next_actions),
+          score_trend_note: String(g.json?.score_trend_note || "").trim(),
+        },
+      });
     }
 
     const inputTitle = String(body?.title || "").trim();

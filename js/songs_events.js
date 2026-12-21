@@ -236,7 +236,7 @@ function renderSongsView() {
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   const doneMsCount = milestones.filter(m => m.done).length;
   const songSubTab = ['milestones', 'tasks', 'memos'].includes(ui.songDetailTab) ? ui.songDetailTab : 'milestones';
-  const songTasks = (db.tasks || []).filter(t => t.song_id === song.id);
+  const songTasks = (db.tasks || []).filter(t => t.song_id === song.id && t.review_status !== 'pending_review');
   const openSongTasksCount = songTasks.filter(t => t.status === 'open').length;
   const songTaskStatus = ui.songTaskStatus || 'open';
   const songTaskSort = ui.songTaskSort || 'measure';

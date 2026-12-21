@@ -285,7 +285,7 @@ async function run() {
       for (let off = 0; off < list.length; off += CHUNK) {
         if (result.calls >= MAX_CALLS) { result.remaining += list.length - off; break; }
         const chunk = list.slice(off, off + CHUNK);
-        const open = await rest('GET', `tasks?select=id,title,detail,measure,tags,source_post_ids&song_id=eq.${encodeURIComponent(songId)}&status=eq.open`);
+        const open = await rest('GET', `tasks?select=id,title,detail,measure,tags,source_post_ids,review_status&song_id=eq.${encodeURIComponent(songId)}&status=eq.open`);
         const prompt = `曲: ${songMap.get(songId).title}\n\n【既存の未完了課題】\n${JSON.stringify(open.map(t => ({ id: t.id, title: t.title, detail: String(t.detail || '').slice(0, 100), measure: t.measure })))}\n\n【未整理のつぶやき（タグ付与済）】\n${JSON.stringify(chunk.map(m => ({ id: m.id, section: m.section || null, tags: Array.isArray(m.tags) ? m.tags : [], text: memoText(m).slice(0, 350) })))}`;
         result.calls++;
         const out = await callGemini(CONSOLIDATE_SYSTEM, prompt, CONSOLIDATE_SCHEMA);
@@ -304,7 +304,7 @@ async function run() {
           if (!tags.length) tags.push('その他');
           const ex = it.action === 'merge' && it.existing_task_id ? openById.get(String(it.existing_task_id)) : null;
           try {
-            if (ex) {
+            if (ex && ex.review_status === 'pending_review') {
               const exDetail = String(ex.detail || '');
               const nextDetail = detail && !exDetail.includes(detail) ? (exDetail ? `${exDetail}\n${detail}` : detail) : exDetail;
               const nextSrc = [...new Set([...(ex.source_post_ids || []), ...src])];
@@ -312,7 +312,13 @@ async function run() {
               ex.detail = nextDetail; ex.source_post_ids = nextSrc;
               result.merged++;
             } else {
-              await rest('POST', 'tasks', { song_id: songId, title: ttl, detail, measure, measure_sort: sort, tags, source_post_ids: src, status: 'open', created_by_mode: MODE });
+              const mergedDetail = ex
+                ? (`【既存課題「${String(ex.title || '').slice(0, 30)}」への追記案】\n${detail}`).slice(0, 240)
+                : detail;
+              await rest('POST', 'tasks', {
+                song_id: songId, title: ttl, detail: mergedDetail, measure, measure_sort: sort, tags,
+                source_post_ids: src, status: 'open', created_by_mode: MODE, review_status: 'pending_review'
+              });
               result.created++;
             }
           } catch (e) { console.error(e.message); ok = false; }
@@ -326,8 +332,8 @@ async function run() {
       }
     }
 
-    // ---- Phase B: 差分見直し（重複統合 ＋ 進度要約 ＋ マイルストーン案下書き保存） ----
-    const allTasks = await rest('GET', 'tasks?select=id,song_id,milestone_id,title,detail,measure,measure_sort,tags,source_post_ids,status,updated_at');
+    // ---- Phase B: 差分見直し（承認済課題のみ対象：重複統合 ＋ 進度要約 ＋ マイルストーン案下書き保存） ----
+    const allTasks = await rest('GET', 'tasks?select=id,song_id,milestone_id,title,detail,measure,measure_sort,tags,source_post_ids,status,updated_at&review_status=eq.approved');
     const allMilestones = await rest('GET', 'milestones?select=id,song_id,title,due_date,status');
     let existingDrafts = [];
     try {

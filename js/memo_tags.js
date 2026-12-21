@@ -110,6 +110,7 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
                 </div>
                 ${withSong ? `<label class="block text-[11px] font-extrabold text-slate-600">曲目
                   <select data-f="song_id" class="ml-1 max-w-[70%] px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white">
+                    <option value="" ${!it.song_id ? 'selected' : ''}>（曲未指定）</option>
                     ${(db.songs || []).filter(s => s.active !== false || s.id === it.song_id).map(s => `<option value="${esc(s.id)}" ${it.song_id === s.id ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}
                   </select></label>` : ''}
                 ${withPart ? `<label class="block text-[11px] font-extrabold text-slate-600">対象
@@ -171,23 +172,24 @@ async function openMemoEditModal(id) {
   const res = await openMemoEditorModal({
     title: '✏️ つぶやきを編集',
     items: [{ measure: !isEx && cur !== 9999 ? cur : null, content: m.summary || m.raw_text || '', tags: memoTagsOf(m), part: m.scope === 'part' ? (m.target_part || '') : '', song_id: m.song_id || '' }],
-    allowDelete: false, mode: 'edit', noMeasure: isEx, withPart: !isEx && m.scope !== 'personal', withSong: !isEx && !!m.song_id
+    allowDelete: false, mode: 'edit', noMeasure: isEx, withPart: !isEx && m.scope !== 'personal' && m.scope !== 'advisor_only', withSong: !isEx
   });
   if (res.action !== 'save') return;
   const it = res.items[0];
   const resolvedTags = Array.isArray(it.tags) && it.tags.length ? it.tags.filter(t => MEMO_TAGS.includes(t)) : detectMemoTagsLocally(it.content);
   const patch = { raw_text: it.content, summary: it.content, tags: resolvedTags, analyzed_at: new Date().toISOString() };
-  // 本文が変わったら次の夜間AIバッチで課題へ再反映する
-  if (it.content !== (m.summary || m.raw_text || '')) {
+  const songChanged = !isEx && (it.song_id || '') !== (m.song_id || '');
+  if (songChanged) patch.song_id = it.song_id || '';
+  // 本文や対象曲が変わったら次の課題整理・AI仕分け対象に戻す
+  if ((it.content !== (m.summary || m.raw_text || '') || songChanged) && m.kind !== 'event' && m.scope !== 'advisor_only') {
     Object.assign(patch, { is_processed_to_task: false, processed_at: null });
   }
-  if (!isEx && it.song_id && it.song_id !== m.song_id) patch.song_id = it.song_id;
   if (!isEx) {
     const mNum = it.measure || parseMeasureInfo(detectSection(it.content, '')).num;
     patch.section = mNum && mNum !== 9999 ? `${mNum}小節〜` : '全体';
     patch.measure_num = mNum || 9999;
   }
-  if (!isEx && m.scope !== 'personal') {
+  if (!isEx && m.scope !== 'personal' && m.scope !== 'advisor_only') {
     patch.scope = it.part ? 'part' : 'all';
     patch.target_part = it.part || '全体';
   }

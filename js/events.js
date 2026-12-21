@@ -253,7 +253,14 @@ function renderEventsView() {
               })()}
             </div>
             <h3 class="text-base font-extrabold text-slate-900 mt-1 break-words">${evMeta.icon} ${esc(ev.name)}</h3>
-            ${ev.venue ? `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words">📍 会場：${esc(ev.venue)}</p>` : ''}
+            ${ev.venue || ev.venueId ? (() => {
+              const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+              const vName = ev.venue || vObj?.name || '';
+              if (!vName) return '';
+              return vObj
+                ? `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words"><button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 会場：${esc(vName)} ›</button></p>`
+                : `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words">📍 会場：${esc(vName)}</p>`;
+            })() : ''}
             ${ev.note ? `<p class="text-[11px] text-slate-500 mt-0.5 whitespace-pre-wrap break-words">📝 ${esc(ev.note)}</p>` : ''}
           </div>
           ${canManageEvents() ? `
@@ -564,6 +571,7 @@ function ensureEventDraft() {
       name: editingEv?.name || '',
       date: editingEv?.date || offsetDateISO(30),
       venue: editingEv?.venue || '',
+      venueId: editingEv?.venueId || '',
       note: editingEv?.note || '',
       seriesKey: editingEv?.seriesKey || '',
       eventType: editingEv
@@ -605,6 +613,7 @@ function syncEventDraftInputs() {
   const nameEl = document.getElementById('ev-name');
   const dateEl = document.getElementById('ev-date');
   const venueEl = document.getElementById('ev-venue');
+  const venueIdEl = document.getElementById('ev-venue-id');
   const noteEl = document.getElementById('ev-note');
   const seriesEl = document.getElementById('ev-series-key');
   const typeEl = document.getElementById('ev-event-type');
@@ -612,6 +621,7 @@ function syncEventDraftInputs() {
   if (nameEl) draft.name = nameEl.value;
   if (dateEl) draft.date = dateEl.value;
   if (venueEl) draft.venue = venueEl.value;
+  if (venueIdEl) draft.venueId = venueIdEl.value;
   if (noteEl) draft.note = noteEl.value;
   if (seriesEl) draft.seriesKey = seriesEl.value;
   if (typeEl) draft.eventType = typeEl.value;
@@ -734,6 +744,14 @@ function renderManageEventsView() {
               </datalist>
             </div>
           </div>
+          ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('event').length ? `
+            <div>
+              <label for="ev-venue-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">📍 会場DBから選択（選ぶと会場名を自動入力・詳細リンク連携）</label>
+              <select id="ev-venue-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                ${buildVenueSelectOptionsHTML(draft.venueId || '', '（会場DBから選択しない／手入力のみ）', 'event')}
+              </select>
+            </div>
+          ` : ''}
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input id="ev-venue" type="text" value="${esc(draft.venue)}" placeholder="会場（例：〇〇市民会館・任意）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
@@ -1065,6 +1083,19 @@ function bindManageEventsEvents() {
   // サイドバー移動時も入力中の本番情報が失われないようリアルタイム同期
   ['ev-name', 'ev-venue', 'ev-series-key', 'ev-note', 'ev-schedule-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', syncEventDraftInputs);
+  });
+  document.getElementById('ev-venue-id')?.addEventListener('change', e => {
+    const draft = syncEventDraftInputs();
+    const vid = e.target.value || '';
+    draft.venueId = vid;
+    if (vid && typeof getVenueById === 'function') {
+      const vObj = getVenueById(vid);
+      if (vObj?.name) {
+        draft.venue = vObj.name;
+        const venueIn = document.getElementById('ev-venue');
+        if (venueIn) venueIn.value = vObj.name;
+      }
+    }
   });
   document.getElementById('ev-event-type')?.addEventListener('change', syncEventDraftInputs);
   document.getElementById('ev-schedule-file-inp')?.addEventListener('change', async e => {
@@ -1428,6 +1459,7 @@ function bindManageEventsEvents() {
       name,
       date,
       venue,
+      venueId: String(draft.venueId || '').trim(),
       note,
       seriesKey: String(draft.seriesKey || '').trim(),
       eventType: String(draft.eventType || '').trim() || (typeof inferEventTypeFromName === 'function' ? inferEventTypeFromName(name, draft.seriesKey) : 'concert'),

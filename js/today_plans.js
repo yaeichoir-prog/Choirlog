@@ -496,6 +496,21 @@ function renderTodayView() {
               </button>
             ` : ''}
 
+            ${(() => {
+              const planVenue = dp.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null;
+              if (!planVenue) return '';
+              return `
+                <button type="button" data-jump-venue="${esc(planVenue.id)}"
+                  class="w-full text-left p-2.5 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 flex items-center justify-between gap-2 transition">
+                  <div class="min-w-0">
+                    <p class="text-[11px] font-extrabold text-emerald-950 truncate">📍 練習会場：${esc(planVenue.name)}</p>
+                    ${planVenue.access_info || planVenue.address ? `<p class="text-[10px] text-emerald-800 truncate">${esc(planVenue.access_info || planVenue.address)}</p>` : ''}
+                  </div>
+                  <span class="text-[10px] font-extrabold text-emerald-800 shrink-0">設備・地図 ›</span>
+                </button>
+              `;
+            })()}
+
             ${isOffToday ? `
               <div class="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/90 space-y-1.5">
                 <p class="text-xs md:text-sm font-extrabold text-emerald-950">
@@ -815,6 +830,7 @@ function ensurePlanDraft() {
       goal: dp.goal || '',
       source_note: dp.source_note || '',
       event_id: defaultEventId,
+      venue_id: String(dp.venue_id || ''),
       selectedMilestoneId: '',
       timetable: rawTt
     };
@@ -829,11 +845,13 @@ function syncPlanDraftFromDOM() {
   const goalEl = document.getElementById('cp-goal');
   const noteEl = document.getElementById('cp-source');
   const evEl = document.getElementById('cp-event-id');
+  const venEl = document.getElementById('cp-venue-id');
   if (stEl) draft.practice_start = stEl.value;
   if (edEl) draft.practice_end = edEl.value;
   if (goalEl) draft.goal = goalEl.value;
   if (noteEl) draft.source_note = noteEl.value;
   if (evEl) draft.event_id = evEl.value;
+  if (venEl) draft.venue_id = venEl.value;
 
   const cards = document.querySelectorAll('.cp-slot-card');
   if (cards.length) {
@@ -871,7 +889,7 @@ function renderCreatePlanView() {
   const activeMilestones = (db.milestones || [])
     .filter(ms => ms.status === 'active' && activeSongIdSet.has(ms.song_id))
     .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
-  const openTasks = (db.tasks || []).filter(t => t.status === 'open');
+  const openTasks = (db.tasks || []).filter(t => t.status === 'open' && t.review_status !== 'pending_review');
   const openTasksByMs = new Map();
   openTasks.forEach(t => {
     if (!t.milestone_id) return;
@@ -988,6 +1006,14 @@ function renderCreatePlanView() {
                   <label for="cp-event-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">🎤 紐付ける本番日程（任意・練習日誌と自動連動）</label>
                   <select id="cp-event-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                     ${buildEventSelectOptionsHTML(draft.event_id || '', '紐付けなし（通常の練習）')}
+                  </select>
+                </div>
+              ` : ''}
+              ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('practice').length ? `
+                <div>
+                  <label for="cp-venue-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">📍 練習会場（任意・会場DBの地図/設備へ連動）</label>
+                  <select id="cp-venue-id" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                    ${buildVenueSelectOptionsHTML(draft.venue_id || '', '通常の活動場所（未指定）', 'practice')}
                   </select>
                 </div>
               ` : ''}
@@ -1277,6 +1303,7 @@ function bindCreatePlanEvents() {
   // サイドバーや下部タブで他画面へ移動しても入力中のゴール・曲選択・詳細メモが消えないようリアルタイム同期
   document.getElementById('cp-goal')?.addEventListener('input', syncPlanDraftFromDOM);
   document.getElementById('cp-source')?.addEventListener('input', syncPlanDraftFromDOM);
+  document.getElementById('cp-venue-id')?.addEventListener('change', syncPlanDraftFromDOM);
   document.querySelectorAll('.cp-slot-song').forEach(el => el.addEventListener('change', syncPlanDraftFromDOM));
   document.querySelectorAll('.cp-slot-detail').forEach(el => el.addEventListener('input', syncPlanDraftFromDOM));
 
@@ -1458,6 +1485,7 @@ function bindCreatePlanEvents() {
         goal: savedGoal,
         source_note: draft.source_note.trim(),
         event_id: String(draft.event_id || ''),
+        venue_id: String(draft.venue_id || '').trim() || null,
         timetable,
         has_exercise_slot: exSlots.length > 0,
         exercise_time_range: exSlots.map(s => `${s.startTime}〜${s.endTime}`).join(' / '),

@@ -61,8 +61,18 @@ function navigateFromNotification(n) {
     if (sub) ui.songDetailTab = sub;
     ui.tab = 'songs';
   } else if (page === 'tasks') {
-    if (tid && typeof TK === 'object' && TK) TK.songId = tid;
+    if (typeof TK === 'object' && TK) {
+      if (sub === 'review' && isAdvisor()) {
+        TK.view = 'review';
+      } else {
+        TK.view = 'tasks';
+        if (tid) TK.songId = tid;
+      }
+    }
     ui.tab = 'tasks';
+  } else if (page === 'muse') {
+    if (sub && typeof MUSE === 'object' && MUSE) MUSE.subTab = sub;
+    ui.tab = 'muse';
   } else if (page === 'advisorBox') {
     if (ui.advisorFilter === 'replied') ui.advisorFilter = 'all';
     ui.tab = 'advisorBox';

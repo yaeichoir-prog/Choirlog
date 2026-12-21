@@ -380,7 +380,7 @@ async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cr
         if (calls >= maxCalls) { result.remaining += list.length - off; break; }
         const chunk = list.slice(off, off + CHUNK);
         const { data: openRows } = await admin.from("tasks")
-          .select("id, title, detail, measure, tags, source_post_ids").eq("song_id", songId).eq("status", "open");
+          .select("id, title, detail, measure, tags, source_post_ids, review_status").eq("song_id", songId).eq("status", "open");
         const open: Record<string, unknown>[] = openRows || [];
         const prompt = `曲: ${songTitle.get(songId)}\n\n【既存の未完了課題】\n${JSON.stringify(open.map((t) => ({ id: t.id, title: t.title, detail: String(t.detail || "").slice(0, 100), measure: t.measure })))}\n\n【未整理のつぶやき】\n${JSON.stringify(chunk.map((m) => ({ id: m.id, section: m.section || null, text: text(m).slice(0, 350) })))}`;
         calls++;
@@ -405,16 +405,19 @@ async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cr
           if (!tags.length) tags.push("その他");
 
           const ex = it.action === "merge" && it.existing_task_id ? openById.get(String(it.existing_task_id)) : null;
-          if (ex) {
+          if (ex && ex.review_status === "pending_review") {
             const exDetail = String(ex.detail || "");
             const nextDetail = detail && !exDetail.includes(detail) ? (exDetail ? `${exDetail}\n${detail}` : detail) : exDetail;
             const nextSrc = [...new Set([...(ex.source_post_ids as string[] || []), ...src])];
             const { error } = await admin.from("tasks").update({ detail: nextDetail, source_post_ids: nextSrc, updated_at: stamp }).eq("id", ex.id);
             if (error) saveOk = false; else { result.merged++; ex.detail = nextDetail; ex.source_post_ids = nextSrc; }
           } else {
+            const mergedDetail = ex
+              ? (`【既存課題「${String(ex.title || "").slice(0, 30)}」への追記案】\n${detail}`).slice(0, 240)
+              : detail;
             const { error } = await admin.from("tasks").insert({
-              song_id: songId, title, detail, measure, measure_sort: measureSort, tags,
-              source_post_ids: src, status: "open", created_by_mode: mode,
+              song_id: songId, title, detail: mergedDetail, measure, measure_sort: measureSort, tags,
+              source_post_ids: src, status: "open", created_by_mode: mode, review_status: "pending_review",
             });
             if (error) saveOk = false; else result.created++;
           }

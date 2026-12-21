@@ -23,17 +23,19 @@ const TK = {
 };
 
 function tkCanEdit() { return typeof canEditPartPlan === 'function' && canEditPartPlan(); }
+function tkApprovedTasks() { return (db.tasks || []).filter(t => t && t.review_status !== 'pending_review'); }
+function tkPendingReviewTasks() { return (db.tasks || []).filter(t => t && t.review_status === 'pending_review'); }
 function tkRerender() { const y = window.scrollY; renderView(); window.scrollTo(0, y); }
 
 function tkSongs() {
-  const withTasks = new Set((db.tasks || []).map(t => t.song_id));
+  const withTasks = new Set(tkApprovedTasks().map(t => t.song_id));
   return (db.songs || []).filter(s => s.active !== false || withTasks.has(s.id));
 }
 function tkCurrentSong() {
   const list = tkSongs();
   if (!list.find(s => s.id === TK.songId)) {
     const counts = new Map();
-    (db.tasks || []).filter(t => t.status === 'open').forEach(t => counts.set(t.song_id, (counts.get(t.song_id) || 0) + 1));
+    tkApprovedTasks().filter(t => t.status === 'open').forEach(t => counts.set(t.song_id, (counts.get(t.song_id) || 0) + 1));
     const best = [...list].sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0))[0];
     TK.songId = best ? best.id : '';
   }
@@ -159,10 +161,12 @@ function tkSongSelectHtml() {
 }
 
 function tkHeaderHtml() {
+  const pendCnt = isAdvisor() ? tkPendingReviewTasks().length : 0;
   return `
     <div class="flex items-center gap-2 flex-wrap">
       ${tkSegBtn('view', 'tasks', TK.view, '✅ 課題')}
       ${tkSegBtn('view', 'milestones', TK.view, '🚩 マイルストーン')}
+      ${isAdvisor() ? tkSegBtn('view', 'review', TK.view, `🤖 顧問承認待ち${pendCnt ? ` (${pendCnt})` : ''}`) : ''}
     </div>`;
 }
 
@@ -208,14 +212,24 @@ function tkNightlyStatusHtml() {
 // ---- 課題一覧 ----
 function renderTasksList() {
   const song = tkCurrentSong();
-  const all = song ? (db.tasks || []).filter(t => t.song_id === song.id) : [];
+  const all = song ? tkApprovedTasks().filter(t => t.song_id === song.id) : [];
   const shown = all.filter(t => t.status === TK.status && (TK.assign === 'all' || !t.milestone_id));
   const openTasks = all.filter(t => t.status === 'open');
   const edit = tkCanEdit();
+  const pendingCnt = isAdvisor() ? tkPendingReviewTasks().length : 0;
   const sel = [...TK.selected].filter(id => all.some(t => t.id === id));
   return `
     <div class="space-y-3 ${sel.length ? 'pb-24' : ''}">
       ${tkHeaderHtml()}
+      ${pendingCnt > 0 ? `
+        <div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap shadow-sm">
+          <div class="min-w-0">
+            <p class="text-xs font-extrabold text-amber-950">🤖 AI仕分けの顧問承認待ちが ${pendingCnt}件 あります</p>
+            <p class="text-[10px] text-amber-900">承認するまで部員側の課題一覧には表示されません</p>
+          </div>
+          <button type="button" data-tk="view" data-val="review" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shrink-0">確認して承認 ›</button>
+        </div>
+      ` : ''}
       <div class="bg-white rounded-3xl border border-slate-200 p-3 space-y-2.5 shadow-sm">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <span id="tk-badge" class="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 text-[11px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
@@ -244,7 +258,7 @@ function renderTasksList() {
 
 // ---- マイルストーン一覧・詳細 ----
 function tkMsProgress(msId) {
-  const list = (db.tasks || []).filter(t => t.milestone_id === msId);
+  const list = tkApprovedTasks().filter(t => t.milestone_id === msId);
   const done = list.filter(t => t.status === 'done').length;
   return { total: list.length, done, pct: list.length ? Math.round(done / list.length * 100) : 0 };
 }
@@ -276,7 +290,7 @@ function tkIsMsExpanded(key, defaultOpen) {
 function renderMilestonesList() {
   const song = tkCurrentSong();
   const edit = tkCanEdit();
-  const songTasks = song ? (db.tasks || []).filter(t => t.song_id === song.id) : [];
+  const songTasks = song ? tkApprovedTasks().filter(t => t.song_id === song.id) : [];
   const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
   const list = song ? (db.milestones || []).filter(m => m.song_id === song.id && m.status !== 'archived')
     .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))) : [];
@@ -356,9 +370,60 @@ function renderMilestoneDetail(ms) {
   </div>`;
 }
 
+function renderPendingReviewList() {
+  if (!isAdvisor()) return renderTasksList();
+  const pending = tkPendingReviewTasks().slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  const songMap = new Map((db.songs || []).map(s => [s.id, s.title || '']));
+  return `
+    <div class="space-y-3">
+      ${tkHeaderHtml()}
+      <section class="bg-white rounded-3xl border border-amber-300 p-4 space-y-2.5 shadow-sm">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">🤖 AI課題仕分け・顧問承認待ち（${pending.length}件）</h3>
+            <p class="text-[10px] text-slate-500 mt-0.5">夜間AI・手動整理で生成された課題候補です。承認すると部員全員の課題一覧へ公開されます。</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" data-jump-tab="muse" class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🤖 Muse候補も見る ›</button>
+            ${pending.length ? `<button type="button" data-tk="approveall" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm">✅ すべて承認 (${pending.length}件)</button>` : ''}
+          </div>
+        </div>
+      </section>
+      ${pending.length ? `
+        <div class="space-y-2">
+          ${pending.map(t => {
+            const st = songMap.get(t.song_id) || '（曲未設定）';
+            return `
+              <article class="p-3.5 rounded-3xl bg-white border border-amber-200 shadow-sm space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold">⏳ 承認待ち</span>
+                    <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">🎼 ${esc(st)}</span>
+                    ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+                    ${(t.tags || []).map(tkTagChip).join('')}
+                  </div>
+                  <span class="text-[10px] text-slate-400">${t.created_by_mode === 'cron' ? '🌙 夜間AI' : '🧹 手動整理'}</span>
+                </div>
+                <p class="text-xs font-extrabold text-slate-900 break-words">${esc(t.title)}</p>
+                ${t.detail ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words">${esc(t.detail)}</p>` : ''}
+                ${tkSourceHtml(t)}
+                <div class="flex items-center gap-2 pt-1.5 border-t border-slate-100">
+                  <button type="button" data-tk="approve" data-id="${esc(t.id)}" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">✅ 承認して公開</button>
+                  <button type="button" data-tk="reject" data-id="${esc(t.id)}" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      ` : '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">顧問承認待ちのAI課題候補はありません</div>'}
+    </div>`;
+}
+
 function renderTasksView() {
   let html;
-  if (TK.view === 'milestones') {
+  if (TK.view === 'review' && isAdvisor()) {
+    html = renderPendingReviewList();
+  } else if (TK.view === 'milestones') {
     const ms = TK.msId ? (db.milestones || []).find(m => m.id === TK.msId) : null;
     html = ms ? renderMilestoneDetail(ms) : renderMilestonesList();
   } else {
@@ -465,11 +530,12 @@ async function tkConsolidate() {
     if (res.skipped) { showToast(res.error || '現在整理処理を実行中です', 'warn'); return; }
     if (!res.ok) { showToast(res.error || 'AI整理を一時的に利用できませんでした。', res.code === 'COOLDOWN' ? 'warn' : 'error'); return; }
     const data = res.data;
-    const parts = [`新規${data.created || 0}件`, `統合${data.merged || 0}件`];
+    const parts = [`承認待ち追加${data.created || 0}件`, `統合${data.merged || 0}件`];
     if (data.failed) parts.push(`失敗${data.failed}件（次回再試行）`);
     if (data.remaining) parts.push(`残り${data.remaining}件`);
-    showToast(`🧹 整理完了：${parts.join('・')}`, data.failed ? 'warn' : 'success');
+    showToast(`🧹 整理完了（顧問承認待ちへ登録）：${parts.join('・')}`, data.failed ? 'warn' : 'success');
     await refreshMilestonesAndTasks();
+    if (isAdvisor() && (data.created || 0) > 0) TK.view = 'review';
   } catch (err) {
     showToast(formatGeminiClientError(err, true), 'error');
   } finally {
@@ -481,7 +547,7 @@ async function tkConsolidate() {
 
 async function tkSuggestMilestones() {
   const song = tkCurrentSong();
-  const pool = (db.tasks || []).filter(t => t.song_id === song?.id && t.status === 'open');
+  const pool = tkApprovedTasks().filter(t => t.song_id === song?.id && t.status === 'open');
   if (!song || pool.length < 1) return;
   const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
   const btn = document.getElementById('tk-ai-btn');
@@ -620,6 +686,40 @@ function bindTasksView() {
       el.disabled = true;
       const t = (db.tasks || []).find(x => x.id === id);
       if (t && (await tkUpdateTask(id, { status: t.status === 'done' ? 'open' : 'done' }))) tkRerender(); else el.disabled = false;
+    }
+    else if (act === 'approve') {
+      if (!isAdvisor()) return;
+      el.disabled = true;
+      const nowIso = new Date().toISOString();
+      if (await tkUpdateTask(id, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso })) {
+        showToast('✅ AI仕分け課題を承認して公開しました', 'success');
+        tkRerender();
+      } else { el.disabled = false; }
+    }
+    else if (act === 'approveall') {
+      if (!isAdvisor() || !sb) return;
+      const pendIds = tkPendingReviewTasks().map(t => t.id);
+      if (!pendIds.length) return;
+      el.disabled = true;
+      const nowIso = new Date().toISOString();
+      const { error } = await sb.from('tasks').update({
+        review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso
+      }).in('id', pendIds);
+      if (error) { showToast(error.message, 'error'); el.disabled = false; return; }
+      (db.tasks || []).forEach(t => {
+        if (pendIds.includes(t.id)) Object.assign(t, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso });
+      });
+      showToast(`✅ ${pendIds.length}件のAI課題をまとめて承認しました`, 'success');
+      tkRerender();
+    }
+    else if (act === 'reject') {
+      if (!isAdvisor() || !sb) return;
+      el.disabled = true;
+      const { error } = await sb.from('tasks').delete().eq('id', id);
+      if (error) { showToast(error.message, 'error'); el.disabled = false; return; }
+      db.tasks = (db.tasks || []).filter(x => x.id !== id);
+      showToast('✕ AI課題候補を却下しました', 'info');
+      tkRerender();
     }
     else if (act === 'unlink') {
       if (await tkAssign([id], null)) { tkRerender(); showToast('紐づけを解除しました', 'info'); }

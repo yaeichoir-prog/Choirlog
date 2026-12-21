@@ -83,6 +83,7 @@ const db = {
   milestonesLoaded: false,
   songAttrs: {},
   events: [],
+  venues: [],
   eventsInitialized: false,
   voiceLibrary: [],
   songDatabase: [],
@@ -152,7 +153,11 @@ const ui = {
   recEventTag: '',
   recEventScope: 'all',
   recLinkedEventId: '',
+  recVenueId: '',
   recPendingFiles: [],
+  venueSearch: '',
+  venueTypeFilter: '',
+  selectedVenueId: '',
   diarySubTab: 'diary',
   diaryDate: '',
   searchQuery: '',
@@ -476,6 +481,7 @@ function mapEventRowToApp(r) {
     name: String(r.name || ''),
     date: String(r.date || '').slice(0, 10),
     venue: String(r.venue || ''),
+    venueId: String(r.venue_id || ''),
     note: String(r.note || ''),
     stages: Array.isArray(r.stages) ? r.stages : [],
     songIds: Array.isArray(r.song_ids) ? r.song_ids : [],
@@ -501,6 +507,7 @@ function mapEventAppToRow(ev, nowIso) {
     name: String(ev.name || ''),
     date: String(ev.date || getTodayISO()).slice(0, 10),
     venue: String(ev.venue || ''),
+    venue_id: String(ev.venueId || '').trim() || null,
     note: String(ev.note || ''),
     stages: Array.isArray(ev.stages) ? ev.stages : [],
     song_ids: Array.isArray(ev.songIds) ? ev.songIds : [],
@@ -1034,7 +1041,8 @@ async function loadAllData(options = {}) {
       compNotesRes,
       compAttsRes,
       postEvLinksRes,
-      postAttsRes
+      postAttsRes,
+      venuesRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(35),
@@ -1059,7 +1067,8 @@ async function loadAllData(options = {}) {
       sb.from('competition_notes').select('*').order('created_at', { ascending: false }).limit(600),
       sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
       sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
-      sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000)
+      sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
+      sb.from('venues').select('*').order('name', { ascending: true }).limit(300)
     ]);
 
     const coreResults = [songsRes, plansRes, exRes, catRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
@@ -1179,6 +1188,12 @@ async function loadAllData(options = {}) {
 
     if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
     else if (!preserveHistory) db.postAttachments = [];
+
+    if (!venuesRes?.error && Array.isArray(venuesRes?.data)) {
+      db.venues = venuesRes.data.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+    } else if (!preserveHistory) {
+      db.venues = [];
+    }
 
     if (!voiceLibTableRes?.error && Array.isArray(voiceLibTableRes?.data)) {
       db.voiceLibrary = voiceLibTableRes.data.map(mapVoiceLibRowToApp);
@@ -1754,6 +1769,18 @@ function applyRealtimePayloadToLocalDb(payload) {
           return true;
         }
         db[dbKey] = upsertByIdInArray(db[dbKey] || [], newRow, 'id', true);
+        return true;
+      }
+      return false;
+    }
+    case 'venues': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.venues = (db.venues || []).filter(v => v.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        db.venues = upsertByIdInArray(db.venues || [], newRow, 'id', false)
+          .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
         return true;
       }
       return false;
@@ -2871,6 +2898,52 @@ async function runAttachmentOcrDraft({ attachmentSource = '', attachmentId = '',
     summary: String(res.data?.summary || '').trim(),
     keywords: Array.isArray(res.data?.keywords) ? res.data.keywords : []
   };
+}
+
+// ----------------------------------------------------------------------------
+// 会場データベース（venues）共通ヘルパー
+// ----------------------------------------------------------------------------
+const VENUE_TYPE_META = {
+  event: { label: '本番会場', icon: '🎤', cls: 'bg-amber-100 text-amber-900 border-amber-200' },
+  practice: { label: '練習会場', icon: '🏫', cls: 'bg-emerald-100 text-emerald-900 border-emerald-200' },
+  both: { label: '本番・練習 両方', icon: '🏛️', cls: 'bg-indigo-100 text-indigo-900 border-indigo-200' }
+};
+
+function getVenuesList(filterType = '') {
+  const list = Array.isArray(db.venues) ? db.venues : [];
+  if (filterType === 'event') return list.filter(v => v && (v.venue_type === 'event' || v.venue_type === 'both'));
+  if (filterType === 'practice') return list.filter(v => v && (v.venue_type === 'practice' || v.venue_type === 'both'));
+  return list;
+}
+
+function getVenueById(venueId) {
+  if (!venueId) return null;
+  return (db.venues || []).find(v => v && String(v.id) === String(venueId)) || null;
+}
+
+function canManageVenues() {
+  return Boolean(profile?.is_approved && (isAdvisor() || canEditPartPlan() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks())));
+}
+
+function buildVenueSelectOptionsHTML(selectedId = '', emptyLabel = '（会場未選択）', filterType = '') {
+  const list = getVenuesList(filterType);
+  const sel = String(selectedId || '');
+  const hasSel = sel && list.some(v => String(v.id) === sel);
+  const extra = (!hasSel && sel) ? getVenueById(sel) : null;
+  const rows = extra ? [extra, ...list] : list;
+  const iconOf = t => (VENUE_TYPE_META[t]?.icon || '📍');
+  return [
+    `<option value="">${esc(emptyLabel)}</option>`,
+    ...rows.map(v => `<option value="${esc(v.id)}" ${String(v.id) === sel ? 'selected' : ''}>${iconOf(v.venue_type)} ${esc(v.name)}</option>`)
+  ].join('');
+}
+
+function openVenueDetailTab(venueId) {
+  if (!venueId) return;
+  ui.selectedVenueId = String(venueId);
+  ui.tab = 'venues';
+  if (typeof renderView === 'function') renderView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 // ============================================================================

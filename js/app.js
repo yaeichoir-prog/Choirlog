@@ -124,6 +124,9 @@ function getNavMenuGroups() {
   const pastStageCount = (typeof getEventsList === 'function')
     ? getEventsList().filter(ev => ev?.date && daysUntil(ev.date) < 0).length
     : 0;
+  const pendingAiTaskCount = isAdvisor()
+    ? (db.tasks || []).filter(t => t && t.review_status === 'pending_review').length
+    : 0;
 
   return [
     {
@@ -133,7 +136,7 @@ function getNavMenuGroups() {
         { tab: 'today', label: '🏠 今日の練習計画' },
         { tab: 'events', label: '🎤 本番・ステージ予定' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
-        { tab: 'tasks', label: '✅ 課題・マイルストーン整理' },
+        { tab: 'tasks', label: '✅ 課題・マイルストーン整理', badge: pendingAiTaskCount ? `承認待${pendingAiTaskCount}` : '', badgeTone: 'amber' },
         { tab: 'adminTasks', label: '📋 事務タスク', badge: myOpenAdminTaskCount ? `自分${myOpenAdminTaskCount}` : '', badgeTone: 'amber' },
         { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' }
       ]
@@ -145,6 +148,7 @@ function getNavMenuGroups() {
         { tab: 'voices', label: '💭 みんなのつぶやき' },
         { tab: 'stageHistory', label: '🏛️ 過去ステージ履歴', badge: pastStageCount ? `${pastStageCount}` : '', badgeTone: 'indigo' },
         { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）' },
+        { tab: 'venues', label: '📍 会場データベース' },
         { tab: 'library', label: '📚 発声・参考資料ライブラリ' },
         { tab: 'diary', subTab: 'search', label: '🔎 過去の日誌・課題検索' }
       ]

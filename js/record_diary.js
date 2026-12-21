@@ -561,11 +561,13 @@ function syncRecordDraftFromDOM() {
   const urlEl = document.getElementById('rec-drive-url');
   const partEl = document.getElementById('rec-target-part');
   const evSelEl = document.getElementById('rec-linked-event');
+  const venSelEl = document.getElementById('rec-venue-id');
   if (rawEl) ui.recDraftRaw = rawEl.value;
   if (secEl) ui.recDraftSection = secEl.value;
   if (urlEl) ui.recDraftDriveUrl = urlEl.value;
   if (partEl) ui.recDraftPart = partEl.value;
   if (evSelEl) ui.recLinkedEventId = evSelEl.value;
+  if (venSelEl) ui.recVenueId = venSelEl.value;
 }
 
 function revokeRecPreviewUrl() {
@@ -616,7 +618,7 @@ function renderRecordView() {
         <div class="flex items-start justify-between gap-2">
           <div>
             <h2 class="text-sm font-extrabold text-slate-900">✏️ つぶやく・録音する</h2>
-            <p class="text-[10px] text-slate-500 mt-0.5">タグ・小節・パートを選んで即保存（未選択でも本文から自動で仕分けます）</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">タグ・小節・パートを選んで即保存（曲未選択でも投稿OK・後から編集可）</p>
           </div>
           <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '⚡ 自動仕分け' : `${ui.recordTargets.length}件選択中`}</span>
         </div>
@@ -637,7 +639,7 @@ function renderRecordView() {
 
         <!-- 対象曲・体操タグ -->
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-          <p class="text-[10px] font-extrabold text-slate-600">対象タグ（複数選択OK・未選択で自動判定）</p>
+          <p class="text-[10px] font-extrabold text-slate-600">対象タグ（複数選択OK・未選択で本文から自動判定／曲なしも可）</p>
           <div class="flex flex-wrap gap-1.5">
             <button type="button" data-rec-chip="auto" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${isAuto ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">⚡ 自動判定</button>
             <button type="button" data-rec-chip="__exercise__" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${ui.recordTargets.includes('__exercise__') ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">🤸 体操・発声</button>
@@ -689,6 +691,14 @@ function renderRecordView() {
               <select id="rec-linked-event" class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs font-bold text-slate-800">
                 <option value="">（関連する本番なし）</option>
                 ${eventsForRec.map(ev => `<option value="${esc(ev.id)}" ${draftLinkedEventId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
+              </select>
+            </div>
+          ` : ''}
+          ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList().length ? `
+            <div class="p-2.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-1">
+              <label for="rec-venue-id" class="block text-[10px] font-extrabold text-emerald-950">📍 関連する会場（任意・会場DBの記録にも表示されます）</label>
+              <select id="rec-venue-id" class="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-slate-800">
+                ${buildVenueSelectOptionsHTML(ui.recVenueId || '', '（関連する会場なし）')}
               </select>
             </div>
           ` : ''}
@@ -854,18 +864,22 @@ function renderRecordView() {
               <p class="text-xs font-extrabold text-emerald-900">✅ 記録しました！（${ui.lastSavedMemos.length}件）</p>
               <button type="button" id="close-last-saved" class="text-[10px] font-bold text-emerald-700">閉じる</button>
             </div>
-            ${ui.lastSavedMemos.map(m => `
+            ${ui.lastSavedMemos.map(m => {
+              const savedSongTitle = m.song_id ? ((db.songs || []).find(s => s.id === m.song_id)?.title || '') : '';
+              return `
               <div class="p-2.5 rounded-2xl bg-white border border-emerald-200 text-xs text-slate-800 space-y-1">
                 <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold">
                   <span class="px-1.5 py-0.5 rounded ${m.kind === 'exercise' ? 'bg-emerald-100 text-emerald-800' : (m.scope === 'personal' ? 'bg-slate-200 text-slate-700' : 'bg-indigo-50 text-indigo-800')}">
                     ${m.kind === 'exercise' ? '🤸 体操・発声' : (m.scope === 'personal' ? '🔒 個人メモ' : esc(m.target_part || '全体'))}
                   </span>
+                  ${m.kind === 'song' ? `<span class="px-1.5 py-0.5 rounded ${savedSongTitle ? 'bg-indigo-100 text-indigo-800' : 'bg-slate-100 text-slate-600'}">${savedSongTitle ? `🎼 ${esc(savedSongTitle)}` : '💬 曲未指定'}</span>` : ''}
                   ${m.section ? `<span class="text-slate-500">${esc(m.section)}</span>` : ''}
                   ${Array.isArray(m.tags) && m.tags.length ? m.tags.map(t => `<span class="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-extrabold">#${esc(t)}</span>`).join('') : ''}
                 </div>
                 <p class="whitespace-pre-wrap break-words">${esc(m.summary)}</p>
               </div>
-            `).join('')}
+            `;
+            }).join('')}
           </section>
         ` : ''}
 
@@ -954,6 +968,7 @@ function bindRecordEvents() {
     document.getElementById(id)?.addEventListener('input', syncRecordDraftFromDOM);
   });
   document.getElementById('rec-target-part')?.addEventListener('change', syncRecordDraftFromDOM);
+  document.getElementById('rec-venue-id')?.addEventListener('change', syncRecordDraftFromDOM);
   document.getElementById('rec-linked-event')?.addEventListener('change', () => {
     syncRecordDraftFromDOM();
     renderView();
@@ -1320,6 +1335,7 @@ function bindRecordEvents() {
       const hasExTag = ui.recordTargets.includes('__exercise__');
       const chipEventIds = ui.recordTargets.filter(id => String(id).startsWith('__event__:')).map(id => String(id).slice('__event__:'.length));
       const selectEventId = document.getElementById('rec-linked-event')?.value || ui.recLinkedEventId || '';
+      const selectedVenueId = document.getElementById('rec-venue-id')?.value || ui.recVenueId || '';
       const targetEventIds = [...new Set([...chipEventIds, ...(selectEventId ? [selectEventId] : [])])];
       const targetSongIds = ui.recordTargets.filter(id => id !== '__exercise__' && !String(id).startsWith('__event__:'));
       const isExAuto = ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw);
@@ -1396,7 +1412,7 @@ function bindRecordEvents() {
       // ② 曲タグが選択されている、または体操/本番専用でない通常のつぶやきの場合
       if (targetSongIds.length > 0 || (!hasExTag && !isExAuto && targetEventIds.length === 0)) {
         const songsByTitleLen = [...activeSongs].sort((a, b) => String(b.title || '').length - String(a.title || '').length);
-        const resolvedSongId = targetSongIds[0] || (songsByTitleLen.find(s => s.title && raw.toLowerCase().includes(s.title.toLowerCase()))?.id || activeSongs[0]?.id || '');
+        const resolvedSongId = targetSongIds[0] || (songsByTitleLen.find(s => s.title && raw.toLowerCase().includes(s.title.toLowerCase()))?.id || '');
         const sec = detectSection(raw, secIn);
         const mInfo = parseMeasureInfo(sec);
 
@@ -1464,6 +1480,10 @@ function bindRecordEvents() {
             time_label: nowTimeStr()
           });
         });
+      }
+
+      if (selectedVenueId) {
+        rows = rows.map(r => ({ ...r, venue_id: selectedVenueId }));
       }
 
       if (typeof markLocalWrite === 'function') markLocalWrite();
@@ -1539,6 +1559,7 @@ function bindRecordEvents() {
       ui.recDraftRaw = '';
       ui.recDraftSection = '';
       ui.recDraftDriveUrl = '';
+      ui.recVenueId = '';
       ui.recDraftScope = 'auto';
       ui.recDraftTags = [];
       ui.recDraftPart = '';
@@ -1614,7 +1635,9 @@ function renderVoicesView() {
   const shown = baseShown.filter(m => {
     if (p !== 'event' && !memoMatchesTagFilter(m)) return false;
     if (vEvFilter && !memoHasEvent(m, vEvFilter)) return false;
-    if (vSongFilter && String(m.song_id || '') !== String(vSongFilter)) return false;
+    if (vSongFilter === '__none__') {
+      if (m.song_id) return false;
+    } else if (vSongFilter && String(m.song_id || '') !== String(vSongFilter)) return false;
     return true;
   });
   const songTitleMap = new Map(songs.map(s => [s.id, s.title || '']));
@@ -1650,6 +1673,7 @@ function renderVoicesView() {
       <div class="grid grid-cols-2 gap-2">
         <select id="voices-song-filter" class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
           <option value="">🎼 すべての曲</option>
+          <option value="__none__" ${vSongFilter === '__none__' ? 'selected' : ''}>💬 曲未指定</option>
           ${songs.map(s => `<option value="${esc(s.id)}" ${vSongFilter === s.id ? 'selected' : ''}>${s.active === false ? '🗂️ ' : ''}${esc(s.title)}</option>`).join('')}
         </select>
         <select id="voices-event-filter" class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
@@ -1672,6 +1696,7 @@ function renderVoicesView() {
                 <div class="flex items-center gap-1.5 flex-wrap">
                   ${m.kind === 'event' ? '<span class="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[10px] font-extrabold">🎤 大会記録</span>' : (m.kind !== 'exercise' ? `<span class="px-2 py-0.5 rounded-lg bg-navy-900 text-amber-300 text-[10px] font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>` : '<span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold">🤸 体操・発声</span>')}
                   ${renderMemoEventBadgesHTML(m, eventTitleMap)}
+                  ${m.venue_id && typeof getVenueById === 'function' && getVenueById(m.venue_id) ? `<button type="button" data-jump-venue="${esc(m.venue_id)}" class="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">📍 ${esc(getVenueById(m.venue_id).name)}</button>` : ''}
                   ${m.event_tag ? `<span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🏷️ ${esc(m.event_tag)}</span>` : ''}
                   ${m.scope === 'advisor_only' ? '<span class="px-2 py-0.5 rounded-lg bg-amber-700 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>' : ''}
                   ${songTitle ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">${esc(songTitle)}</span>` : ''}
@@ -1867,7 +1892,9 @@ function renderArchiveSearchResultsHTML() {
     if (!memoMatchesTagFilter(m)) return false;
     const hasAtts = typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0;
     if (ui.searchOnlyMedia && !m.audio_url && !hasAtts) return false;
-    if (ui.searchSongId && m.song_id !== ui.searchSongId) return false;
+    if (ui.searchSongId === '__none__') {
+      if (m.song_id) return false;
+    } else if (ui.searchSongId && m.song_id !== ui.searchSongId) return false;
     if (ui.searchEventId) {
       const linkedEvs = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m.event_id ? [m.event_id] : []);
       if (!linkedEvs.includes(String(ui.searchEventId))) return false;
@@ -1881,9 +1908,10 @@ function renderArchiveSearchResultsHTML() {
     }
     if (q) {
       const st = songs.find(s => s.id === m.song_id)?.title || '';
+      const venName = m.venue_id && typeof getVenueById === 'function' ? (getVenueById(m.venue_id)?.name || '') : '';
       const evNames = (typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : []).map(id => eventTitleMap.get(id) || '').join(' ');
       const resolvedAuthor = displayMemoAuthor(m);
-      const hay = `${m.summary || ''} ${m.raw_text || ''} ${m.section || ''} ${m.author_name || ''} ${resolvedAuthor} ${m.target_part || ''} ${st} ${evNames}`.toLowerCase();
+      const hay = `${m.summary || ''} ${m.raw_text || ''} ${m.section || ''} ${m.author_name || ''} ${resolvedAuthor} ${m.target_part || ''} ${st} ${evNames} ${venName}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -1921,6 +1949,7 @@ function renderArchiveSearchResultsHTML() {
                   : `${st ? `<button type="button" data-arch-jump-song="${esc(m.song_id)}" class="arch-jump-song-btn px-2 py-0.5 rounded ${isArchivedSong ? 'bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950' : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800'} font-extrabold transition">${isArchivedSong ? '🗂️ ' : '🎼 '}${esc(st)} ›</button>` : ''}
                      <span class="px-2 py-0.5 rounded bg-amber-100 text-amber-950 font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>`}
                 ${renderMemoEventBadgesHTML(m, eventTitleMap)}
+                ${m.venue_id && typeof getVenueById === 'function' && getVenueById(m.venue_id) ? `<button type="button" data-jump-venue="${esc(m.venue_id)}" class="px-1.5 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 font-extrabold transition">📍 ${esc(getVenueById(m.venue_id).name)}</button>` : ''}
                 ${m.scope === 'advisor_only' ? '<span class="px-1.5 py-0.5 rounded bg-amber-700 text-white font-extrabold">🔒 顧問のみ</span>' : ''}
                 ${m.scope === 'part' && m.target_part ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 font-extrabold">${esc(m.target_part)}</span>` : ''}
                 ${m.scope === 'personal' ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 font-extrabold">🔒 個人メモ</span>' : ''}
@@ -1995,6 +2024,7 @@ function renderDiaryAndSearchView() {
             </div>
             <select id="arch-song" class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
               <option value="">🎼 すべての曲（過去の曲を含む）</option>
+              <option value="__none__" ${ui.searchSongId === '__none__' ? 'selected' : ''}>💬 曲未指定のつぶやき</option>
               ${archivedSearchSongs.length ? `
                 <optgroup label="🔥 現在取り組み中の曲">
                   ${activeSearchSongs.map(s => `<option value="${esc(s.id)}" ${ui.searchSongId === s.id ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}

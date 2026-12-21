@@ -324,7 +324,7 @@ function renderEventRecordsSectionHTML(ev) {
   const showRanking = Boolean(evMeta.hasRanking);
   const showJudges = Boolean(evMeta.hasJudges);
   const showJudgeScores = Boolean(evMeta.hasJudgeScores);
-  const timelineSecLabel = showJudges ? 'D' : 'C';
+  const timelineSecLabel = showJudges ? 'C' : 'B';
 
   return `
     <div class="pt-3 border-t border-slate-200 space-y-4" data-ev-records-root="${esc(ev.id)}">
@@ -414,61 +414,14 @@ function renderEventRecordsSectionHTML(ev) {
         ` : `<p class="text-[11px] text-slate-500">${showRanking ? '大会結果・総括はまだ登録されていません' : '本番の総括・プログラム添付はまだ登録されていません'}</p>`}
       </section>
 
-      <!-- ================================================================ -->
-      <!-- セクションB：演奏曲リスト（楽曲DB選択＋未登録曲名保持・区分・指揮/伴奏） -->
-      <!-- ================================================================ -->
-      <section class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <p class="text-[11px] font-extrabold text-slate-800">B. ${showRanking ? '大会演奏曲' : '演奏曲記録'}（${compSongs.length}曲）</p>
-          ${canEditCompSongs() ? `
-            <div class="flex items-center gap-1.5">
-              <button type="button" data-comp-song-add="${esc(ev.id)}"
-                class="px-2.5 py-1 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[10px] font-extrabold transition">
-                ＋ 演奏曲を追加
-              </button>
-            </div>
-          ` : ''}
-        </div>
-
-        ${compSongs.length ? `
-          <div class="space-y-1.5">
-            ${compSongs.map((cs, idx) => `
-              <div class="p-2.5 rounded-xl bg-white border border-slate-200 flex items-start justify-between gap-2">
-                <div class="min-w-0 space-y-1">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="w-5 h-5 rounded-md bg-slate-800 text-white text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">${idx + 1}</span>
-                    ${cs.category_label ? `<span class="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${esc(cs.category_label)}</span>` : ''}
-                    <span class="text-xs font-extrabold text-slate-900 break-words">${esc(cs.song_title_snapshot || '（曲名未入力）')}</span>
-                    ${cs.composer_snapshot ? `<span class="text-[10px] text-slate-500">/ ${esc(cs.composer_snapshot)}</span>` : ''}
-                    ${cs.repertoire_id ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-bold">楽曲DB連携</span>' : ''}
-                  </div>
-                  ${(cs.conductor_note || cs.accompanist_note) ? `
-                    <p class="text-[10px] text-slate-600 pl-6">
-                      ${cs.conductor_note ? `🪄 指揮：${esc(cs.conductor_note)}` : ''}${(cs.conductor_note && cs.accompanist_note) ? '　' : ''}${cs.accompanist_note ? `🎹 伴奏：${esc(cs.accompanist_note)}` : ''}
-                    </p>
-                  ` : ''}
-                  ${cs.effort_note ? `<p class="text-[11px] text-slate-700 pl-6 whitespace-pre-wrap">${esc(cs.effort_note)}</p>` : ''}
-                </div>
-                ${canEditCompSongs() ? `
-                  <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" data-comp-song-edit="${esc(cs.id)}" class="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-[10px] font-extrabold">編集</button>
-                    <button type="button" data-comp-song-del="${esc(cs.id)}" class="px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-extrabold">削除</button>
-                  </div>
-                ` : ''}
-              </div>
-            `).join('')}
-          </div>
-        ` : '<p class="text-[11px] text-slate-400">演奏曲の記録はまだ登録されていません（楽曲DBから選択、または未登録曲名でも登録できます）</p>'}
-      </section>
-
       ${showJudges ? `
       <!-- ================================================================ -->
-      <!-- セクションC：審査員/講師講評（コンクール＝点数＋講評 / 合唱祭＝講評のみ） -->
+      <!-- セクションB：審査員/講師講評（コンクール＝点数＋講評 / 合唱祭＝講評のみ） -->
       <!-- ================================================================ -->
       <section class="p-3.5 rounded-2xl bg-violet-50/40 border border-violet-200/90 space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2 flex-wrap">
-            <p class="text-[11px] font-extrabold text-violet-950">C. ${showJudgeScores ? '審査員講評・点数' : '講評'}（${judges.length}名）</p>
+            <p class="text-[11px] font-extrabold text-violet-950">B. ${showJudgeScores ? '審査員講評・点数' : '講評'}（${judges.length}名）</p>
             ${(showJudgeScores && judgeSummary) ? `
               <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">
                 合計 ${esc(judgeSummary.totalText)} ／ 平均 ${esc(judgeSummary.avgText)}（${judgeSummary.count}名）

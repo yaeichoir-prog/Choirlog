@@ -129,18 +129,49 @@ function renderAbsenceView() {
   const defaultAbsDate = typeof getNextPracticeDateISO === 'function' ? getNextPracticeDateISO(today) : today;
   const todayWd = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
   const absDraft = (ui.absDraft && ui.absDraft.baseToday === today) ? ui.absDraft : null;
-  const curAbsName = absDraft ? absDraft.name : defaultMemberName;
+  const isStaffUser = typeof isNonSingingStaffProfile === 'function' ? isNonSingingStaffProfile() : isAdvisor();
+  const isProxyMode = absDraft ? Boolean(absDraft.isProxy) : Boolean(isStaffUser);
+  const proxyQuery = absDraft ? String(absDraft.proxyQuery || '') : '';
+  const activeMembers = (db.members || [])
+    .filter(m => m && m.is_approved !== false && !(typeof isRetiredMember === 'function' && isRetiredMember(m)) && !(typeof isNonSingingStaffProfile === 'function' && isNonSingingStaffProfile(m)))
+    .sort((a, b) => {
+      const ca = Number(a.cohort) || 999;
+      const cb = Number(b.cohort) || 999;
+      if (ca !== cb) return ca - cb;
+      return String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ja');
+    });
+  const selectedProxyMember = isProxyMode && absDraft?.memberId
+    ? (db.members || []).find(m => m && m.id === absDraft.memberId) || null
+    : null;
+  const curAbsName = isProxyMode
+    ? (selectedProxyMember ? (selectedProxyMember.nickname || '') : (absDraft?.name || ''))
+    : defaultMemberName;
+  const curAbsMemberId = isProxyMode
+    ? (selectedProxyMember?.id || '')
+    : (currentUser?.id || '');
+  const isMultiMode = Boolean(absDraft?.multiMode);
   const curAbsDate = absDraft ? absDraft.date : defaultAbsDate;
-  const curAbsDates = Array.from(new Set(
+  const rawDates = Array.from(new Set(
     (absDraft && Array.isArray(absDraft.dates) ? absDraft.dates : [curAbsDate])
       .map(d => String(d || '').slice(0, 10))
       .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
   )).sort();
+  const curAbsDates = isMultiMode
+    ? rawDates
+    : (rawDates.includes(curAbsDate) ? [curAbsDate] : (rawDates[0] ? [rawDates[0]] : (/^\d{4}-\d{2}-\d{2}$/.test(curAbsDate) ? [curAbsDate] : [])));
   const curAbsRangeEnd = absDraft?.rangeEnd || '';
   const curAbsSkipOff = absDraft ? absDraft.skipOff !== false : true;
   const curAbsType = absDraft ? absDraft.type : '欠席';
   const curAbsNote = absDraft ? absDraft.note : '';
   const absTypes = ['欠席', '遅刻', '早退', '途中抜け', '見学'];
+  const proxyCandidates = isProxyMode
+    ? activeMembers.filter(m => {
+        if (!proxyQuery.trim()) return true;
+        const q = proxyQuery.trim().toLowerCase();
+        const hay = `${m.nickname || ''} ${m.part || ''} ${m.cohort ? `${m.cohort}期` : ''}`.toLowerCase();
+        return hay.includes(q);
+      }).slice(0, 14)
+    : [];
 
   // クイック日付チップ候補（今日・明日・次回練習日・その次の練習日：重複除外）
   const quickDates = [];
@@ -170,25 +201,77 @@ function renderAbsenceView() {
       <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-rose-200 p-4 md:p-5 space-y-3 shadow-sm">
         <div>
           <h2 class="text-sm font-extrabold text-slate-900">🗓️ 欠席・遅刻・早退を連絡する</h2>
-          <p class="text-[10px] text-slate-500 mt-0.5">複数日をまとめて選択・登録できます。当日の練習計画にも自動反映されます</p>
+          <p class="text-[10px] text-slate-500 mt-0.5">1日だけの連絡は日付タップで即切替。複数日まとめ登録や代理連絡にも対応</p>
         </div>
         <form id="absence-form" class="space-y-2.5">
-          <div>
-            <label for="abs-name" class="block text-[10px] font-extrabold text-slate-600 mb-1">名前</label>
-            <input id="abs-name" type="text" required maxlength="24" value="${esc(curAbsName)}" placeholder="例：佐藤"
-              class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <!-- 対象部員（本人 / 代理入力の部員サジェスト選択） -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-extrabold text-slate-600">対象メンバー</span>
+              ${!isStaffUser ? `
+                <button type="button" id="abs-toggle-proxy-btn"
+                  class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold transition ${isProxyMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'}">
+                  ${isProxyMode ? '↩️ 自分の連絡に戻す' : '👥 他の部員を代理入力'}
+                </button>
+              ` : '<span class="text-[10px] font-bold text-indigo-700">部員リストから選択</span>'}
+            </div>
+            <input id="abs-name" type="hidden" value="${esc(curAbsName)}">
+            <input id="abs-member-id" type="hidden" value="${esc(curAbsMemberId)}">
+            ${!isProxyMode ? `
+              <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-slate-900">👤 ${esc(defaultMemberName || '部員')}</span>
+                <span class="text-[10px] font-bold text-emerald-700">本人として登録</span>
+              </div>
+            ` : `
+              <div class="p-2.5 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-2">
+                ${selectedProxyMember ? `
+                  <div class="px-2.5 py-1.5 rounded-xl bg-white border border-indigo-300 flex items-center justify-between gap-2">
+                    <span class="text-xs font-extrabold text-indigo-950">
+                      ✅ ${esc(selectedProxyMember.nickname || '部員')}${selectedProxyMember.cohort ? `（${esc(selectedProxyMember.cohort)}期${selectedProxyMember.part ? `・${esc(selectedProxyMember.part)}` : ''}）` : ''}
+                    </span>
+                    <button type="button" id="abs-clear-proxy-member" class="text-[10px] font-extrabold text-indigo-600 hover:underline shrink-0">変更</button>
+                  </div>
+                ` : `
+                  <input id="abs-proxy-search" type="search" value="${esc(proxyQuery)}" placeholder="🔍 部員名・パート・期で検索して選択..."
+                    class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
+                  <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                    ${proxyCandidates.length ? proxyCandidates.map(m => `
+                      <button type="button" data-abs-pick-member="${esc(m.id)}"
+                        class="abs-pick-member-btn px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-[10px] font-extrabold text-slate-800">
+                        ${esc(m.nickname || '部員')}${m.cohort ? `<span class="text-slate-400 font-normal ml-0.5">(${esc(m.cohort)}期${m.part ? `・${esc(m.part.slice(0, 1))}` : ''})</span>` : ''}
+                      </button>
+                    `).join('') : '<span class="text-[10px] text-slate-400 px-1">該当する現役部員が見つかりません</span>'}
+                  </div>
+                `}
+              </div>
+            `}
           </div>
+
+          <!-- 日にち：単日連絡（標準・即切替） ⇔ 複数日まとめて選択 トグル -->
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <label for="abs-date" class="text-[10px] font-extrabold text-slate-600">日にち（複数日まとめて選択可）</label>
+              <label for="abs-date" class="text-[10px] font-extrabold text-slate-600">日にち</label>
               <span id="abs-date-badge" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${singleSelectedOff ? 'bg-amber-100 text-amber-900 border border-amber-200' : (curAbsDates.length > 1 ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-indigo-50 text-indigo-800 border border-indigo-200')}">
                 ${esc(selectedBadgeText)}
               </span>
             </div>
+            <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+              <button type="button" data-abs-mode="single"
+                class="abs-mode-btn py-1.5 rounded-lg text-[10px] font-extrabold transition ${!isMultiMode ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">
+                📅 単日連絡（日付即切替）
+              </button>
+              <button type="button" data-abs-mode="multi"
+                class="abs-mode-btn py-1.5 rounded-lg text-[10px] font-extrabold transition ${isMultiMode ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-500'}">
+                🗓️ 複数日まとめて選択
+              </button>
+            </div>
+
             <div class="flex gap-1.5 items-center">
               <input id="abs-date" type="date" value="${esc(curAbsDate)}"
                 class="flex-1 min-w-0 max-w-full box-border px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm sm:text-xs font-bold text-slate-900">
-              <button type="button" id="abs-add-date-btn" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0 whitespace-nowrap">＋ 日を追加</button>
+              ${isMultiMode ? `
+                <button type="button" id="abs-add-date-btn" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0 whitespace-nowrap">＋ 日を追加</button>
+              ` : ''}
             </div>
             <div class="flex flex-wrap gap-1.5 pt-0.5">
               ${quickDates.map(q => {
@@ -201,32 +284,35 @@ function renderAbsenceView() {
                 `;
               }).join('')}
             </div>
-            <div id="abs-selected-dates" class="flex flex-wrap gap-1.5 p-2 rounded-2xl bg-slate-50 border border-slate-200/80 min-h-[38px] items-center">
-              ${curAbsDates.length ? curAbsDates.map(d => {
-                const isOff = typeof isRegularOffDay === 'function' && isRegularOffDay(d);
-                return `
-                  <span class="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg border text-[10px] font-extrabold ${isOff ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-rose-200 text-slate-800'}">
-                    <span>${esc(formatShortDateWithDay(d))}${isOff ? '(定休)' : ''}</span>
-                    <button type="button" data-abs-rm="${esc(d)}" aria-label="${esc(d)}を削除" class="abs-rm-date-btn w-4 h-4 rounded-full hover:bg-rose-100 text-slate-400 hover:text-rose-700 flex items-center justify-center leading-none">×</button>
-                  </span>
-                `;
-              }).join('') : '<span class="text-[10px] text-slate-400 px-1">上のカレンダーやボタンから日付を選んでください</span>'}
-            </div>
-            <details class="rounded-xl bg-slate-50/80 border border-slate-200/80 px-2.5 py-1.5">
-              <summary class="text-[10px] font-extrabold text-slate-600 cursor-pointer select-none">📅 連続期間でまとめて追加（例：〇日〜〇日）</summary>
-              <div class="mt-2 space-y-2">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[10px] font-bold text-slate-500">終了日：</span>
-                  <input id="abs-range-end" type="date" value="${esc(curAbsRangeEnd)}"
-                    class="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900">
-                  <button type="button" id="abs-add-range-btn" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold shrink-0">期間を追加</button>
-                </div>
-                <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-600 cursor-pointer">
-                  <input id="abs-skip-off" type="checkbox" ${curAbsSkipOff ? 'checked' : ''} class="rounded border-slate-300 text-rose-600">
-                  <span>定休日（木・日）を自動で除く</span>
-                </label>
+
+            ${isMultiMode ? `
+              <div id="abs-selected-dates" class="flex flex-wrap gap-1.5 p-2 rounded-2xl bg-slate-50 border border-slate-200/80 min-h-[38px] items-center">
+                ${curAbsDates.length ? curAbsDates.map(d => {
+                  const isOff = typeof isRegularOffDay === 'function' && isRegularOffDay(d);
+                  return `
+                    <span class="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg border text-[10px] font-extrabold ${isOff ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-rose-200 text-slate-800'}">
+                      <span>${esc(formatShortDateWithDay(d))}${isOff ? '(定休)' : ''}</span>
+                      <button type="button" data-abs-rm="${esc(d)}" aria-label="${esc(d)}を削除" class="abs-rm-date-btn w-4 h-4 rounded-full hover:bg-rose-100 text-slate-400 hover:text-rose-700 flex items-center justify-center leading-none">×</button>
+                    </span>
+                  `;
+                }).join('') : '<span class="text-[10px] text-slate-400 px-1">上のカレンダーやボタンから日付を追加してください</span>'}
               </div>
-            </details>
+              <details class="rounded-xl bg-slate-50/80 border border-slate-200/80 px-2.5 py-1.5">
+                <summary class="text-[10px] font-extrabold text-slate-600 cursor-pointer select-none">📅 連続期間でまとめて追加（例：〇日〜〇日）</summary>
+                <div class="mt-2 space-y-2">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-[10px] font-bold text-slate-500">終了日：</span>
+                    <input id="abs-range-end" type="date" value="${esc(curAbsRangeEnd)}"
+                      class="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900">
+                    <button type="button" id="abs-add-range-btn" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold shrink-0">期間を追加</button>
+                  </div>
+                  <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-600 cursor-pointer">
+                    <input id="abs-skip-off" type="checkbox" ${curAbsSkipOff ? 'checked' : ''} class="rounded border-slate-300 text-rose-600">
+                    <span>定休日（木・日）を自動で除く</span>
+                  </label>
+                </div>
+              </details>
+            ` : ''}
           </div>
           ${defaultAbsDate !== today ? `
             <p class="text-[10px] font-bold text-amber-800 bg-amber-50/80 border border-amber-200 px-2.5 py-1.5 rounded-xl leading-relaxed">
@@ -264,7 +350,7 @@ function renderAbsenceView() {
         </div>
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
           ${shown.length ? shown.map(a => {
-            const canDel = Boolean(a.member_id && currentUser?.id && a.member_id === currentUser.id) || canEditPlan() || canEditPartPlan();
+            const canDel = isActiveMemberProfile() && (Boolean(a.member_id && currentUser?.id && a.member_id === currentUser.id) || canEditPlan() || canEditPartPlan());
             return `
               <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
                 <div class="min-w-0 space-y-0.5">
@@ -298,43 +384,107 @@ function bindAbsenceEvents() {
     )).sort();
   };
 
-  const syncAbsDraftFromDOM = (overrideDates, multiTouchedOverride) => {
+  const syncAbsDraftFromDOM = (overrideDates, extraPatch = {}) => {
     const nameEl = document.getElementById('abs-name');
+    const memIdEl = document.getElementById('abs-member-id');
+    const proxyQEl = document.getElementById('abs-proxy-search');
     const dateEl = document.getElementById('abs-date');
     const rangeEndEl = document.getElementById('abs-range-end');
     const skipOffEl = document.getElementById('abs-skip-off');
     const typeEl = document.getElementById('abs-type');
     const noteEl = document.getElementById('abs-note');
     if (!nameEl && !dateEl && !typeEl && !noteEl) return;
-    const prevTouched = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiTouched);
+    const prev = (ui.absDraft && ui.absDraft.baseToday === today) ? ui.absDraft : {};
+    const isStaffUser = typeof isNonSingingStaffProfile === 'function' ? isNonSingingStaffProfile() : isAdvisor();
+    const nextMultiMode = typeof extraPatch.multiMode === 'boolean' ? extraPatch.multiMode : Boolean(prev.multiMode);
     const dates = Array.isArray(overrideDates)
       ? Array.from(new Set(overrideDates.map(d => String(d || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort()
       : getDraftDates();
     ui.absDraft = {
       baseToday: today,
-      name: nameEl ? nameEl.value : '',
-      date: dateEl ? dateEl.value : defaultAbsDate,
+      isProxy: typeof extraPatch.isProxy === 'boolean' ? extraPatch.isProxy : (typeof prev.isProxy === 'boolean' ? prev.isProxy : Boolean(isStaffUser)),
+      memberId: extraPatch.memberId !== undefined ? extraPatch.memberId : (memIdEl ? memIdEl.value : (prev.memberId || '')),
+      name: extraPatch.name !== undefined ? extraPatch.name : (nameEl ? nameEl.value : (prev.name || '')),
+      proxyQuery: extraPatch.proxyQuery !== undefined ? extraPatch.proxyQuery : (proxyQEl ? proxyQEl.value : (prev.proxyQuery || '')),
+      date: extraPatch.date !== undefined ? extraPatch.date : (dateEl ? dateEl.value : defaultAbsDate),
       dates,
-      rangeEnd: rangeEndEl ? rangeEndEl.value : (ui.absDraft?.rangeEnd || ''),
-      skipOff: skipOffEl ? skipOffEl.checked : (ui.absDraft ? ui.absDraft.skipOff !== false : true),
-      multiTouched: typeof multiTouchedOverride === 'boolean' ? multiTouchedOverride : (prevTouched || dates.length > 1),
+      multiMode: nextMultiMode,
+      rangeEnd: rangeEndEl ? rangeEndEl.value : (prev.rangeEnd || ''),
+      skipOff: skipOffEl ? skipOffEl.checked : (prev.skipOff !== undefined ? prev.skipOff !== false : true),
       type: typeEl ? typeEl.value : '欠席',
       note: noteEl ? noteEl.value : ''
     };
   };
 
-  document.getElementById('abs-name')?.addEventListener('input', () => syncAbsDraftFromDOM());
+  document.getElementById('abs-toggle-proxy-btn')?.addEventListener('click', () => {
+    const prev = (ui.absDraft && ui.absDraft.baseToday === today) ? ui.absDraft : {};
+    const nextProxy = !prev.isProxy;
+    syncAbsDraftFromDOM(undefined, {
+      isProxy: nextProxy,
+      memberId: nextProxy ? '' : (currentUser?.id || ''),
+      name: nextProxy ? '' : (profile?.nickname || ''),
+      proxyQuery: ''
+    });
+    renderView();
+  });
+
+  document.getElementById('abs-clear-proxy-member')?.addEventListener('click', () => {
+    syncAbsDraftFromDOM(undefined, { memberId: '', name: '', proxyQuery: '' });
+    renderView();
+  });
+
+  const proxySearchIn = document.getElementById('abs-proxy-search');
+  if (proxySearchIn) {
+    let composing = false;
+    proxySearchIn.addEventListener('compositionstart', () => { composing = true; });
+    proxySearchIn.addEventListener('compositionend', e => {
+      composing = false;
+      syncAbsDraftFromDOM(undefined, { proxyQuery: e.target.value });
+      renderView();
+      const refocused = document.getElementById('abs-proxy-search');
+      if (refocused) { refocused.focus(); refocused.setSelectionRange(refocused.value.length, refocused.value.length); }
+    });
+    proxySearchIn.addEventListener('input', e => {
+      if (composing || e.isComposing) return;
+      syncAbsDraftFromDOM(undefined, { proxyQuery: e.target.value });
+      renderView();
+      const refocused = document.getElementById('abs-proxy-search');
+      if (refocused) { refocused.focus(); refocused.setSelectionRange(refocused.value.length, refocused.value.length); }
+    });
+  }
+
+  document.querySelectorAll('.abs-pick-member-btn').forEach(b => b.addEventListener('click', () => {
+    const mid = b.dataset.absPickMember || '';
+    const mem = (db.members || []).find(m => m && m.id === mid);
+    if (!mem) return;
+    syncAbsDraftFromDOM(undefined, { isProxy: true, memberId: mem.id, name: mem.nickname || '', proxyQuery: '' });
+    renderView();
+  }));
+
+  document.querySelectorAll('.abs-mode-btn').forEach(b => b.addEventListener('click', () => {
+    const toMulti = b.dataset.absMode === 'multi';
+    const curDateVal = String(document.getElementById('abs-date')?.value || defaultAbsDate).slice(0, 10);
+    const curDates = getDraftDates();
+    const nextDates = toMulti
+      ? (curDates.length ? curDates : [curDateVal])
+      : [curDates.includes(curDateVal) ? curDateVal : (curDates[0] || curDateVal)];
+    syncAbsDraftFromDOM(nextDates, { multiMode: toMulti, date: nextDates[0] || curDateVal });
+    renderView();
+  }));
+
   document.getElementById('abs-date')?.addEventListener('change', e => {
     const clean = String(e.target.value || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) { syncAbsDraftFromDOM(); return; }
-    const curDates = getDraftDates();
-    const isMulti = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiTouched);
-    if (!isMulti && curDates.length <= 1) {
-      syncAbsDraftFromDOM([clean], false);
+    const isMulti = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiMode);
+    if (!isMulti) {
+      syncAbsDraftFromDOM([clean], { multiMode: false, date: clean });
+      renderView();
     } else {
-      syncAbsDraftFromDOM([...curDates, clean], true);
+      // 複数日モード時はカレンダー変更だけで勝手に入らず「＋日を追加」またはクイックボタンで明示追加（0件時のみ初期セット）
+      const curDates = getDraftDates();
+      syncAbsDraftFromDOM(curDates.length ? curDates : [clean], { multiMode: true, date: clean });
+      renderView();
     }
-    renderView();
   });
   document.getElementById('abs-add-date-btn')?.addEventListener('click', () => {
     const clean = String(document.getElementById('abs-date')?.value || '').slice(0, 10);
@@ -347,28 +497,31 @@ function bindAbsenceEvents() {
       showToast(`${formatShortDateWithDay(clean)} はすでに選択中です`, 'info');
       return;
     }
-    syncAbsDraftFromDOM([...curDates, clean], true);
+    syncAbsDraftFromDOM([...curDates, clean], { multiMode: true });
     renderView();
   });
   document.querySelectorAll('.abs-qdate-btn').forEach(btn => btn.addEventListener('click', () => {
     const target = String(btn.dataset.absQdate || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return;
-    const curDates = getDraftDates();
-    let nextDates;
-    if (curDates.includes(target)) {
-      nextDates = curDates.filter(d => d !== target);
-    } else {
-      nextDates = [...curDates, target];
-    }
+    const isMulti = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiMode);
     const dateEl = document.getElementById('abs-date');
     if (dateEl) dateEl.value = target;
-    syncAbsDraftFromDOM(nextDates, true);
+    if (!isMulti) {
+      syncAbsDraftFromDOM([target], { multiMode: false, date: target });
+      renderView();
+      return;
+    }
+    const curDates = getDraftDates();
+    const nextDates = curDates.includes(target)
+      ? curDates.filter(d => d !== target)
+      : [...curDates, target];
+    syncAbsDraftFromDOM(nextDates, { multiMode: true, date: target });
     renderView();
   }));
   document.querySelectorAll('.abs-rm-date-btn').forEach(btn => btn.addEventListener('click', () => {
     const rm = String(btn.dataset.absRm || '').slice(0, 10);
     const nextDates = getDraftDates().filter(d => d !== rm);
-    syncAbsDraftFromDOM(nextDates, true);
+    syncAbsDraftFromDOM(nextDates, { multiMode: true });
     renderView();
   }));
   document.getElementById('abs-range-end')?.addEventListener('change', () => syncAbsDraftFromDOM());
@@ -404,7 +557,7 @@ function bindAbsenceEvents() {
       return;
     }
     const curDates = getDraftDates();
-    syncAbsDraftFromDOM([...curDates, ...added], true);
+    syncAbsDraftFromDOM([...curDates, ...added], { multiMode: true });
     renderView();
     showToast(`📅 ${added.length}日分を選択に追加しました`, 'info');
   });
@@ -421,20 +574,43 @@ function bindAbsenceEvents() {
     e.preventDefault();
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const btn = document.getElementById('abs-submit-btn');
-    const member_name = document.getElementById('abs-name')?.value.trim() || '';
+    const isStaffUser = typeof isNonSingingStaffProfile === 'function' ? isNonSingingStaffProfile() : isAdvisor();
+    const isProxy = (ui.absDraft && ui.absDraft.baseToday === today && typeof ui.absDraft.isProxy === 'boolean')
+      ? ui.absDraft.isProxy
+      : Boolean(isStaffUser);
+    const pickedMemberId = document.getElementById('abs-member-id')?.value.trim() || '';
+    let member_name = document.getElementById('abs-name')?.value.trim() || '';
+    let member_id = null;
+
+    if (isProxy) {
+      const mem = pickedMemberId ? (db.members || []).find(m => m && m.id === pickedMemberId) : null;
+      if (!mem) {
+        showToast('代理入力する部員をサジェスト一覧から選択してください', 'warn');
+        return;
+      }
+      member_id = mem.id;
+      member_name = String(mem.nickname || '部員').trim();
+    } else {
+      member_id = currentUser?.id || null;
+      member_name = String(profile?.nickname || member_name || '').trim();
+    }
+
+    const isMulti = Boolean(ui.absDraft && ui.absDraft.baseToday === today && ui.absDraft.multiMode);
+    const hasExplicitDraftDates = Boolean(ui.absDraft && ui.absDraft.baseToday === today && Array.isArray(ui.absDraft.dates));
     const dates = getDraftDates();
     const fallbackDate = String(document.getElementById('abs-date')?.value || '').slice(0, 10);
-    const targetDates = dates.length ? dates : (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDate) ? [fallbackDate] : []);
+    const targetDates = !isMulti
+      ? (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDate) ? [fallbackDate] : dates.slice(0, 1))
+      : (hasExplicitDraftDates ? dates : (dates.length ? dates : (/^\d{4}-\d{2}-\d{2}$/.test(fallbackDate) ? [fallbackDate] : [])));
     const absence_type = document.getElementById('abs-type')?.value || '欠席';
     const note = document.getElementById('abs-note')?.value.trim() || '';
     if (!member_name || !targetDates.length) {
-      showToast('名前と1日以上の日にちを選択してください', 'warn');
+      showToast('対象メンバーと1日以上の日にちを選択してください', 'warn');
       return;
     }
 
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
     try {
-      const member_id = (!isAdvisor() && currentUser?.id) ? currentUser.id : null;
       const rows = targetDates.map(target_date => ({
         id: genId('abs'),
         target_date,

@@ -211,45 +211,76 @@ function getEffectiveAdminTaskDueDate(t) {
 
 function getLastYearSeasonalSuggestions(allTasks) {
   const curFY = getCurrentFiscalYear();
-  const prevFY = curFY - 1;
   const now = new Date();
-  const curMonthDay = (now.getMonth() + 1) * 100 + now.getDate();
+  const todayLocal = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // 3月↔4月の年度境界でも「約1年前の同時期（前後45日）」を実カレンダー日数差で正確に抽出する
+  const oneYearAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
 
-  const existingCurTitles = new Set(
+  const parseRefDateObj = isoDate => {
+    if (!isoDate || isoDate.length < 10) return null;
+    const y = Number(isoDate.slice(0, 4));
+    const m = Number(isoDate.slice(5, 7));
+    const d = Number(isoDate.slice(8, 10));
+    if (!y || !m || !d) return null;
+    const dt = new Date(y, m - 1, d);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  };
+
+  const resolveTaskRefIso = t => {
+    const subDates = (t.subtasks || []).map(s => s.due_date).filter(Boolean).sort();
+    return t.due_date || subDates[0] || (t.created_at ? String(t.created_at).slice(0, 10) : '');
+  };
+
+  // 既に直近半年以内に作成済みの同名タスクまたは進行中タスクがあれば重複提案しない
+  const existingRecentTitles = new Set(
     allTasks
-      .filter(t => t.fiscal_year === curFY)
+      .filter(t => {
+        if (!t || !t.title) return false;
+        if (t.status === 'open') return true;
+        if (Number(t.fiscal_year) > curFY) return true;
+        const refDt = parseRefDateObj(resolveTaskRefIso(t));
+        if (refDt) {
+          const daysAgo = (todayLocal - refDt) / 86400000;
+          if (daysAgo <= 180) return true;
+        }
+        return false;
+      })
       .map(t => t.title.trim().toLowerCase())
   );
 
-  // 月日差を日数近似で計算（年またぎ12月↔1月対応、前後45日以内）
-  const isNearSeason = (isoDate) => {
-    if (!isoDate || isoDate.length < 10) return false;
-    const m = Number(isoDate.slice(5, 7));
-    const d = Number(isoDate.slice(8, 10));
-    if (!m || !d) return false;
-    const refThisYear = new Date(now.getFullYear(), m - 1, d);
-    const diffDays = Math.abs((refThisYear - now) / 86400000);
-    const wrapDiff = Math.min(diffDays, Math.abs(365 - diffDays));
-    return wrapDiff <= 45;
-  };
-
   return allTasks
     .filter(t => {
-      if (t.fiscal_year !== prevFY) return false;
-      if (existingCurTitles.has(t.title.trim().toLowerCase())) return false;
-      const subDates = (t.subtasks || []).map(s => s.due_date).filter(Boolean).sort();
-      const refDate = t.due_date || subDates[0] || (t.created_at ? String(t.created_at).slice(0, 10) : '');
-      return isNearSeason(refDate);
+      if (!t || !t.title) return false;
+      if (existingRecentTitles.has(t.title.trim().toLowerCase())) return false;
+      const refIso = resolveTaskRefIso(t);
+      const refDt = parseRefDateObj(refIso);
+      if (!refDt) return false;
+      // 直近180日以内のタスク（今年3月に終わったばかりの定演等）は除外し、1年前の同時期（±45日）のみ提案
+      if ((todayLocal - refDt) / 86400000 < 200) return false;
+      const diffFromYearAgo = Math.abs((refDt - oneYearAgo) / 86400000);
+      return diffFromYearAgo <= 45;
     })
     .sort((a, b) => {
-      const da = a.due_date || (a.created_at ? String(a.created_at).slice(0, 10) : '9999-12-31');
-      const db_ = b.due_date || (b.created_at ? String(b.created_at).slice(0, 10) : '9999-12-31');
+      const da = resolveTaskRefIso(a) || '9999-12-31';
+      const db_ = resolveTaskRefIso(b) || '9999-12-31';
       return da.localeCompare(db_);
     });
 }
 
 function canToggleAdminTask(task) {
-  return canManageAdminTasks() || isUserAssignedToAdminTask(task);
+  if (canManageAdminTasks()) return true;
+  if (typeof isActiveMemberProfile === 'function' && !isActiveMemberProfile()) return false;
+  const uid = currentUser?.id || '';
+  if (!uid || !task) return false;
+  const subs = Array.isArray(task.subtasks) ? task.subtasks : [];
+  if (subs.length > 0 && task.status === 'open' && subs.some(s => !s.done)) return false;
+  return Array.isArray(task.assignee_ids) && task.assignee_ids.includes(uid);
+}
+
+function canToggleAdminSubtask(task, sub, uid = currentUser?.id) {
+  if (canManageAdminTasks()) return true;
+  if (typeof isActiveMemberProfile === 'function' && !isActiveMemberProfile()) return false;
+  return isUserAssignedToSubtask(task, sub, uid);
 }
 
 function getAdminTaskPriorityBadge(p) {
@@ -313,6 +344,29 @@ async function deleteAdminTaskRow(taskId) {
   db.adminTasks = (db.adminTasks || []).filter(t => t.id !== taskId);
 }
 
+async function updateAdminSubtaskAtomic(taskId, subtaskId, patch) {
+  if (!sb) throw new Error('データベース未接続です');
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const { data, error } = await sb.rpc('update_admin_subtask_atomic', {
+    p_task_id: taskId,
+    p_subtask_id: subtaskId,
+    p_patch: patch
+  });
+  if (!error && data && data.id) {
+    db.adminTasks = upsertByIdInArray(db.adminTasks, data, 'id', true);
+    return data;
+  }
+  if (error && !/update_admin_subtask_atomic|PGRST202|42883/i.test(String(error.message || error.code || ''))) {
+    throw error;
+  }
+  // マイグレーション適用前のフォールバック：最新行を再取得してから対象サブタスク1件のみマージ更新
+  const { data: freshRow, error: selErr } = await sb.from('admin_tasks').select('*').eq('id', taskId).single();
+  if (selErr || !freshRow) throw (selErr || error || new Error('対象タスクが見つかりません'));
+  const freshTask = normalizeAdminTask(freshRow);
+  const nextSubs = freshTask.subtasks.map(s => (s.id === subtaskId ? { ...s, ...patch } : s));
+  return saveAdminTaskRow({ ...freshTask, subtasks: nextSubs }, false);
+}
+
 async function addAdminTaskComment(taskId, body) {
   if (!sb) throw new Error('データベース未接続です');
   const trimmed = String(body || '').trim();
@@ -358,7 +412,7 @@ function renderAdminTaskCommentsHTML(t, { isPastMode = false } = {}) {
               </div>
             `;
           }).join('') : '<p class="text-[10px] text-slate-400">まだコメントはありません</p>'}
-          ${!isPastMode ? `
+          ${(typeof isActiveMemberProfile !== 'function' || isActiveMemberProfile()) ? `
             <form data-atask-comment-form="${esc(t.id)}" class="atask-comment-form flex items-center gap-1.5 pt-0.5">
               <input type="text" maxlength="1000" placeholder="コメントを入力（担当者・作成者・顧問へ通知）..."
                 class="atask-comment-input flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
@@ -451,16 +505,11 @@ async function verifyAdminTaskTarget(task, sub = null, comment = null) {
   const nowIso = new Date().toISOString();
   const uid = currentUser?.id || null;
   if (sub) {
-    const nextSubs = task.subtasks.map(s => {
-      if (s.id !== sub.id) return s;
-      return {
-        ...s,
-        verified_by: uid || '',
-        verified_at: s.verified_at || nowIso,
-        advisor_comment: comment !== null ? String(comment).trim() : (s.advisor_comment || '')
-      };
+    await updateAdminSubtaskAtomic(task.id, sub.id, {
+      verified_by: uid || '',
+      verified_at: sub.verified_at || nowIso,
+      advisor_comment: comment !== null ? String(comment).trim() : (sub.advisor_comment || '')
     });
-    await saveAdminTaskRow({ ...task, subtasks: nextSubs }, false);
   } else {
     await saveAdminTaskRow({
       ...task,
@@ -474,13 +523,11 @@ async function verifyAdminTaskTarget(task, sub = null, comment = null) {
 async function unverifyAdminTaskTarget(task, sub = null) {
   if (!canVerifyAdminTask()) return;
   if (sub) {
-    const nextSubs = task.subtasks.map(s => (s.id !== sub.id ? s : {
-      ...s,
+    await updateAdminSubtaskAtomic(task.id, sub.id, {
       verified_by: '',
       verified_at: null,
       advisor_comment: ''
-    }));
-    await saveAdminTaskRow({ ...task, subtasks: nextSubs }, false);
+    });
   } else {
     await saveAdminTaskRow({
       ...task,
@@ -533,6 +580,10 @@ function openAdminTaskVerifyModal(task, sub = null) {
 
 function openAdminTaskSubmitModal(task, sub = null) {
   const isSub = Boolean(sub);
+  if (isSub ? !canToggleAdminSubtask(task, sub) : !canToggleAdminTask(task)) {
+    showToast('担当外のタスク・サブタスクは完了操作できません', 'warn');
+    return;
+  }
   const target = isSub ? sub : task;
   const isAlreadyDone = isSub ? Boolean(sub.done) : (task.status === 'done' || task.status === 'archived');
   const reqSub = Boolean(target.require_submission);
@@ -589,18 +640,14 @@ function openAdminTaskSubmitModal(task, sub = null) {
         const nowIso = new Date().toISOString();
         const uid = currentUser?.id || null;
         if (isSub) {
-          const nextSubs = task.subtasks.map(s => {
-            if (s.id !== sub.id) return s;
-            return {
-              ...s,
-              done: true,
-              done_by: s.done_by || (uid || ''),
-              done_at: s.done_at || nowIso,
-              submission_note: note,
-              submission_url: url
-            };
+          await updateAdminSubtaskAtomic(task.id, sub.id, {
+            done: true,
+            done_by: sub.done_by || (uid || ''),
+            done_at: sub.done_at || nowIso,
+            submission_note: note,
+            submission_url: url
           });
-          await saveAdminTaskRow({ ...task, subtasks: nextSubs }, false);
+          if (ui.dismissedParentDonePrompt) delete ui.dismissedParentDonePrompt[task.id];
         } else {
           await saveAdminTaskRow({
             ...task,
@@ -642,9 +689,105 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
   const subPct = subTotal ? Math.round((subDone / subTotal) * 100) : 0;
   const myUid = currentUser?.id || '';
   const isMine = isUserAssignedToAdminTask(t, myUid);
+  const isMineMode = Boolean(arguments[1] && arguments[1].isMineMode);
+  const allSubsDoneNeedsParent = !isDone && !isPastMode && subTotal > 0 && subDone === subTotal && !(ui.dismissedParentDonePrompt && ui.dismissedParentDonePrompt[t.id]);
+  const sortedSubs = sortSubtasksByDueDate(t.subtasks);
+  const myUndoneSubs = isMineMode
+    ? sortedSubs.filter(st => !st.done && isUserAssignedToSubtask(t, st, myUid))
+    : [];
+  const myUndoneIdSet = new Set(myUndoneSubs.map(st => st.id));
+  const regularSubs = isMineMode
+    ? sortedSubs.filter(st => !myUndoneIdSet.has(st.id))
+    : sortedSubs;
+
+  const renderSubtaskItemHTML = (st, highlightMine = false) => {
+    const stAsgIds = getSubtaskAssigneeIds(st);
+    const stCanToggle = canToggleAdminSubtask(t, st, myUid);
+    const stDueDays = st.due_date ? daysUntil(st.due_date) : null;
+    const stDueCls = !st.due_date
+      ? ''
+      : (st.done
+          ? 'bg-slate-100 text-slate-400'
+          : (stDueDays < 0 ? 'bg-rose-600 text-white' : (stDueDays <= 3 ? 'bg-amber-400 text-navy-950' : 'bg-slate-100 text-slate-600')));
+    const stDueText = !st.due_date
+      ? ''
+      : (st.done ? formatShortDate(st.due_date) : (stDueDays < 0 ? `超過 ${formatShortDate(st.due_date)}` : (stDueDays === 0 ? '本日期限' : formatShortDate(st.due_date))));
+    return `
+      <div class="p-2 rounded-xl border ${highlightMine ? 'bg-white border-indigo-300 shadow-sm' : ((!st.done && stAsgIds.includes(myUid)) ? 'bg-indigo-50/30 border-indigo-200' : 'bg-slate-50 border-slate-100')} space-y-1">
+        <div class="flex items-start gap-2">
+          <button type="button" data-atask-sub-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" ${stCanToggle ? '' : 'disabled'}
+            class="atask-sub-toggle-btn mt-0.5 w-4 h-4 rounded-md border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${st.done ? 'bg-emerald-500 border-emerald-500 text-white' : (stCanToggle ? 'bg-white border-slate-300 hover:border-indigo-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent')}">
+            ✓
+          </button>
+          <div class="flex-1 min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[11px] font-bold break-words ${st.done ? 'line-through text-slate-400' : 'text-slate-800'}">${esc(st.title)}</span>
+              ${st.require_submission ? `<span class="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-extrabold shrink-0">📝 提出あり</span>` : ''}
+              ${stDueText ? `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold shrink-0 ${stDueCls}">📅 ${esc(stDueText)}</span>` : ''}
+            </div>
+            ${st.description ? `<p class="text-[10px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(st.description)}</p>` : ''}
+            ${(!st.done && st.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(st.submission_prompt)}</p>` : ''}
+            ${stAsgIds.length ? `
+              <div class="flex items-center gap-1 flex-wrap">
+                ${stAsgIds.map(uid => {
+                  const nm = resolveMemberDisplayName(uid, '部員');
+                  const me = uid === myUid;
+                  return `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold ${me ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${me ? '🙋 ' : ''}${esc(nm)}</span>`;
+                }).join('')}
+              </div>
+            ` : ''}
+            ${renderSubmissionBoxHTML(st, true)}
+            ${st.done && st.done_at ? `
+              <p class="text-[9px] font-bold text-emerald-700">
+                ✅ ${esc(st.done_by ? resolveMemberDisplayName(st.done_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(st.done_at))}）
+              </p>
+            ` : ''}
+            ${stCanToggle && !isPastMode ? `
+              <div>
+                <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
+                  class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold">
+                  ${st.done ? ((st.submission_note || st.submission_url) ? '📝 提出を編集' : '📝 報告を追記') : (st.require_submission ? '📨 提出して完了' : '📝 報告を添えて完了')}
+                </button>
+              </div>
+            ` : ''}
+            ${renderVerificationBarHTML(t, st)}
+          </div>
+        </div>
+      </div>
+    `;
+  };
 
   return `
     <article data-atask-card="${esc(t.id)}" class="p-3.5 sm:p-4 rounded-3xl bg-white border ${isDone ? 'border-slate-200 opacity-85' : (isMine ? 'border-indigo-300 shadow-sm' : 'border-slate-200 shadow-sm')} space-y-2.5">
+      ${myUndoneSubs.length ? `
+        <div class="p-2.5 rounded-2xl bg-indigo-50/90 border-2 border-indigo-300 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold text-indigo-950">🙋 あなたの未完了サブタスク（${myUndoneSubs.length}件）</span>
+            <span class="text-[10px] font-bold text-indigo-700">最優先で表示中</span>
+          </div>
+          <div class="space-y-1.5">
+            ${myUndoneSubs.map(st => renderSubtaskItemHTML(st, true)).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${allSubsDoneNeedsParent ? `
+        <div class="p-3 rounded-2xl bg-emerald-50 border-2 border-emerald-400 flex items-center justify-between gap-2 flex-wrap shadow-sm">
+          <p class="text-xs font-extrabold text-emerald-950">🎉 すべてのサブタスク（${subTotal}件）が完了しました。親タスクも完了にしますか？</p>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${canToggle ? `
+              <button type="button" data-atask-toggle="${esc(t.id)}"
+                class="atask-toggle-btn px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm">
+                ✅ 親タスクも完了にする
+              </button>
+            ` : '<span class="text-[10px] font-bold text-emerald-800">親担当・幹部が完了にできます</span>'}
+            <button type="button" data-dismiss-parent-done="${esc(t.id)}"
+              class="atask-dismiss-parent-btn px-2 py-1.5 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
+              あとで
+            </button>
+          </div>
+        </div>
+      ` : ''}
       <div class="flex items-start gap-2.5">
         <button type="button" data-atask-toggle="${esc(t.id)}" ${canToggle ? '' : 'disabled'}
           class="atask-toggle-btn mt-0.5 w-6 h-6 rounded-xl border-2 flex items-center justify-center shrink-0 text-xs font-extrabold transition ${isDone ? 'bg-emerald-500 border-emerald-500 text-white' : (canToggle ? 'bg-white border-indigo-400 hover:bg-indigo-50 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}"
@@ -709,64 +852,12 @@ function renderAdminTaskCardHTML(t, { isPastMode = false } = {}) {
               </div>
               <span class="text-[10px] font-extrabold text-slate-500 shrink-0">サブタスク ${subDone}/${subTotal}</span>
             </div>
-            <div class="space-y-1.5">
-              ${sortSubtasksByDueDate(t.subtasks).map(st => {
-                const stAsgIds = getSubtaskAssigneeIds(st);
-                const stCanToggle = canManage || isUserAssignedToAdminTask(t) || stAsgIds.includes(myUid);
-                const stDueDays = st.due_date ? daysUntil(st.due_date) : null;
-                const stDueCls = !st.due_date
-                  ? ''
-                  : (st.done
-                      ? 'bg-slate-100 text-slate-400'
-                      : (stDueDays < 0 ? 'bg-rose-600 text-white' : (stDueDays <= 3 ? 'bg-amber-400 text-navy-950' : 'bg-slate-100 text-slate-600')));
-                const stDueText = !st.due_date
-                  ? ''
-                  : (st.done ? formatShortDate(st.due_date) : (stDueDays < 0 ? `超過 ${formatShortDate(st.due_date)}` : (stDueDays === 0 ? '本日期限' : formatShortDate(st.due_date))));
-                return `
-                  <div class="p-2 rounded-xl bg-slate-50 border ${(!st.done && stAsgIds.includes(myUid)) ? 'border-indigo-200 bg-indigo-50/30' : 'border-slate-100'} space-y-1">
-                    <div class="flex items-start gap-2">
-                      <button type="button" data-atask-sub-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" ${stCanToggle ? '' : 'disabled'}
-                        class="atask-sub-toggle-btn mt-0.5 w-4 h-4 rounded-md border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${st.done ? 'bg-emerald-500 border-emerald-500 text-white' : (stCanToggle ? 'bg-white border-slate-300 hover:border-indigo-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent')}">
-                        ✓
-                      </button>
-                      <div class="flex-1 min-w-0 space-y-1">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="text-[11px] font-bold break-words ${st.done ? 'line-through text-slate-400' : 'text-slate-800'}">${esc(st.title)}</span>
-                          ${st.require_submission ? `<span class="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-extrabold shrink-0">📝 提出あり</span>` : ''}
-                          ${stDueText ? `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold shrink-0 ${stDueCls}">📅 ${esc(stDueText)}</span>` : ''}
-                        </div>
-                        ${st.description ? `<p class="text-[10px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(st.description)}</p>` : ''}
-                        ${(!st.done && st.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(st.submission_prompt)}</p>` : ''}
-                        ${stAsgIds.length ? `
-                          <div class="flex items-center gap-1 flex-wrap">
-                            ${stAsgIds.map(uid => {
-                              const nm = resolveMemberDisplayName(uid, '部員');
-                              const me = uid === myUid;
-                              return `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold ${me ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${me ? '🙋 ' : ''}${esc(nm)}</span>`;
-                            }).join('')}
-                          </div>
-                        ` : ''}
-                        ${renderSubmissionBoxHTML(st, true)}
-                        ${st.done && st.done_at ? `
-                          <p class="text-[9px] font-bold text-emerald-700">
-                            ✅ ${esc(st.done_by ? resolveMemberDisplayName(st.done_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(st.done_at))}）
-                          </p>
-                        ` : ''}
-                        ${stCanToggle && !isPastMode ? `
-                          <div>
-                            <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
-                              class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold">
-                              ${st.done ? ((st.submission_note || st.submission_url) ? '📝 提出を編集' : '📝 報告を追記') : (st.require_submission ? '📨 提出して完了' : '📝 報告を添えて完了')}
-                            </button>
-                          </div>
-                        ` : ''}
-                        ${renderVerificationBarHTML(t, st)}
-                      </div>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
+            ${regularSubs.length ? `
+              <div class="space-y-1.5">
+                ${isMineMode && myUndoneSubs.length ? `<p class="text-[10px] font-bold text-slate-500 pt-0.5">その他のサブタスク（${regularSubs.length}件）</p>` : ''}
+                ${regularSubs.map(st => renderSubtaskItemHTML(st, false)).join('')}
+              </div>
+            ` : ''}
           ` : ''}
         </div>
       ` : ''}
@@ -1806,6 +1897,7 @@ function renderAdminTasksView() {
   const myUid = currentUser?.id || '';
   const tab = ui.adminTaskTab || 'all'; // 'all' | 'mine' | 'past'
   const catFilter = ui.adminTaskCatFilter || 'all';
+  const eventFilter = ui.adminTaskEventFilter || 'all';
   const assigneeFilter = ui.adminTaskAssigneeFilter || 'all';
   const fyFilter = ui.adminTaskFyFilter || 'all';
   const kw = String(ui.adminTaskKw || '').trim().toLowerCase();
@@ -1830,12 +1922,16 @@ function renderAdminTasksView() {
   const fiscalYears = [...new Set(all.map(t => t.fiscal_year).filter(Boolean))].sort((a, b) => b - a);
   const activeMembers = getActiveAssignableMembers();
 
-  let pool = tab === 'mine' ? myOpenTasks : (tab === 'past' ? all : openTasks);
-  if (tab === 'past' && ui.adminTaskPastOnlyDone !== false) {
+  const includeEventDone = eventFilter !== 'all' && ui.adminTaskEventShowDone !== false;
+  let pool = tab === 'mine'
+    ? (includeEventDone ? all.filter(t => isUserAssignedToAdminTask(t, myUid)) : myOpenTasks)
+    : (tab === 'past' ? all : (includeEventDone ? all : openTasks));
+  if (tab === 'past' && ui.adminTaskPastOnlyDone !== false && !includeEventDone) {
     pool = doneOrArchived;
   }
 
   const filtered = pool.filter(t => {
+    if (eventFilter !== 'all' && String(t.event_id || '') !== String(eventFilter)) return false;
     if (catFilter !== 'all' && t.category !== catFilter) return false;
     if (tab === 'all' && assigneeFilter !== 'all') {
       if (assigneeFilter === '__unassigned__') {
@@ -1852,7 +1948,10 @@ function renderAdminTasksView() {
     }
     return true;
   }).sort((a, b) => {
-    if (tab === 'past') {
+    if (tab !== 'past' && (a.status === 'open') !== (b.status === 'open')) {
+      return a.status === 'open' ? -1 : 1;
+    }
+    if (tab === 'past' || a.status !== 'open') {
       return String(b.completed_at || b.updated_at || b.created_at || '').localeCompare(String(a.completed_at || a.updated_at || a.created_at || ''));
     }
     const da = getEffectiveAdminTaskDueDate(a);
@@ -1996,6 +2095,18 @@ function renderAdminTasksView() {
 
       <!-- 絞り込みバー -->
       <section class="p-3 rounded-2xl bg-white border border-slate-200 space-y-2">
+        ${eventFilter !== 'all' ? `
+          <div class="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-extrabold text-amber-950">
+            <span class="truncate">🎤 本番で絞り込み中：${esc(getEventNameById(eventFilter) || '指定本番')}</span>
+            <div class="flex items-center gap-2 shrink-0">
+              <label class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 cursor-pointer">
+                <input type="checkbox" id="atask-ev-show-done" ${ui.adminTaskEventShowDone !== false ? 'checked' : ''} class="rounded text-indigo-600">
+                <span>完了済も含む</span>
+              </label>
+              <button type="button" id="atask-clear-ev-f" class="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[10px]">× 解除</button>
+            </div>
+          </div>
+        ` : ''}
         <div class="flex flex-wrap gap-1.5">
           <input id="atask-kw" type="search" value="${esc(ui.adminTaskKw || '')}" placeholder="🔍 タスク名・メモ・サブタスクを検索..."
             class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
@@ -2028,7 +2139,7 @@ function renderAdminTasksView() {
       <!-- タスク一覧 -->
       <section class="space-y-2.5">
         ${filtered.length
-          ? filtered.map(t => renderAdminTaskCardHTML(t, { isPastMode: tab === 'past' })).join('')
+          ? filtered.map(t => renderAdminTaskCardHTML(t, { isPastMode: tab === 'past', isMineMode: tab === 'mine' })).join('')
           : `
             <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
               <p class="text-sm font-extrabold text-slate-600">
@@ -2122,6 +2233,21 @@ function bindAdminTasksView() {
     clearTimeout(kwTimer);
     kwTimer = setTimeout(() => renderView(), 180);
   });
+  document.getElementById('atask-clear-ev-f')?.addEventListener('click', () => {
+    ui.adminTaskEventFilter = 'all';
+    renderView();
+  });
+  document.getElementById('atask-ev-show-done')?.addEventListener('change', e => {
+    ui.adminTaskEventShowDone = e.target.checked;
+    renderView();
+  });
+  document.querySelectorAll('.atask-dismiss-parent-btn').forEach(b => b.addEventListener('click', () => {
+    const tid = b.dataset.dismissParentDone || '';
+    if (!tid) return;
+    ui.dismissedParentDonePrompt = ui.dismissedParentDonePrompt || {};
+    ui.dismissedParentDonePrompt[tid] = true;
+    renderView();
+  }));
   document.getElementById('atask-cat-f')?.addEventListener('change', e => {
     ui.adminTaskCatFilter = e.target.value;
     renderView();
@@ -2177,26 +2303,25 @@ function bindAdminTasksView() {
     const t = normalizeAdminTask(raw);
     if (!t) return;
     const targetSub = t.subtasks.find(s => s.id === subId);
-    if (targetSub && !targetSub.done && targetSub.require_submission) {
+    if (!targetSub || !canToggleAdminSubtask(t, targetSub)) return;
+    if (!targetSub.done && targetSub.require_submission) {
       openAdminTaskSubmitModal(t, targetSub);
       return;
     }
-    const nextSubs = t.subtasks.map(s => {
-      if (s.id !== subId) return s;
-      const nextDone = !s.done;
-      return {
-        ...s,
+    const nextDone = !targetSub.done;
+    btn.disabled = true;
+    try {
+      await updateAdminSubtaskAtomic(t.id, subId, {
         done: nextDone,
         done_by: nextDone ? (currentUser?.id || '') : '',
         done_at: nextDone ? new Date().toISOString() : null,
-        verified_by: nextDone ? s.verified_by : '',
-        verified_at: nextDone ? s.verified_at : null,
-        advisor_comment: nextDone ? s.advisor_comment : ''
-      };
-    });
-    btn.disabled = true;
-    try {
-      await saveAdminTaskRow({ ...t, subtasks: nextSubs }, false);
+        verified_by: nextDone ? targetSub.verified_by : '',
+        verified_at: nextDone ? targetSub.verified_at : null,
+        advisor_comment: nextDone ? targetSub.advisor_comment : ''
+      });
+      if (nextDone && ui.dismissedParentDonePrompt) {
+        delete ui.dismissedParentDonePrompt[t.id];
+      }
       renderView();
     } catch (err) {
       btn.disabled = false;

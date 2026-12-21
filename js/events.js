@@ -148,8 +148,8 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
           </label>
         ` : ''}
       </div>
-      ${url ? `
-        <a href="${esc(url)}" target="_blank" rel="noopener noreferrer"
+      ${safeHttpUrl(url) ? `
+        <a href="${esc(safeHttpUrl(url))}" target="_blank" rel="noopener noreferrer"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-extrabold">
           🔗 外部の予定表リンクを開く ↗
         </a>
@@ -169,17 +169,18 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
                 🗑️ 削除
               </button>
             ` : '';
+            const safeFileUrl = safeHttpUrl(f.url);
             if (isImg) {
-              const thumbSrc = typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 800) : f.url;
-              const fullSrc = typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 2000) : f.url;
+              const thumbSrc = safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 800) : f.url);
+              const fullSrc = safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 2000) : f.url);
               return `
                 <div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-indigo-300 transition flex flex-col">
-                  <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(f.url)}" data-preview-name="${esc(f.name || '予定表')}"
+                  <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(safeFileUrl)}" data-preview-name="${esc(f.name || '予定表')}"
                     class="ev-img-preview-btn group text-left w-full">
                     <img src="${esc(thumbSrc)}" alt="${esc(f.name || '予定表')}" loading="lazy" class="w-full h-36 object-cover bg-slate-100 group-hover:opacity-95">
                   </button>
                   <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5">
-                    <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(f.url)}" data-preview-name="${esc(f.name || '予定表')}"
+                    <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(safeFileUrl)}" data-preview-name="${esc(f.name || '予定表')}"
                       class="ev-img-preview-btn min-w-0 flex-1 text-left flex items-center gap-1.5">
                       <span class="text-[11px] font-extrabold text-slate-800 truncate">🖼️ ${esc(f.name || '予定表画像')}</span>
                       <span class="text-[10px] font-bold text-indigo-600 shrink-0">拡大 ›</span>
@@ -191,7 +192,7 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
             }
             return `
               <div class="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/40 hover:border-indigo-300 flex items-center justify-between gap-2 transition">
-                <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 flex items-center justify-between gap-2">
+                <a href="${esc(safeFileUrl || '#')}" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 flex items-center justify-between gap-2">
                   <div class="min-w-0">
                     <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
                     ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
@@ -442,8 +443,8 @@ function bindEventsEvents() {
   }));
 
   document.querySelectorAll('.ev-img-preview-btn').forEach(b => b.addEventListener('click', () => {
-    const src = b.dataset.previewImg;
-    const link = b.dataset.previewLink || src;
+    const src = safeHttpUrl(b.dataset.previewImg);
+    const link = safeHttpUrl(b.dataset.previewLink) || src;
     const name = b.dataset.previewName || '予定表';
     if (!src) return;
     openModal(`
@@ -522,8 +523,15 @@ function bindEventsEvents() {
   }));
 
   document.querySelectorAll('.ev-open-atasks-btn').forEach(b => b.addEventListener('click', () => {
-    ui.tab = 'adminTasks';
+    const evId = b.dataset.evOpenAtasks || '';
+    ui.adminTaskEventFilter = evId || 'all';
+    ui.adminTaskEventShowDone = true;
     ui.adminTaskTab = 'all';
+    ui.adminTaskCatFilter = 'all';
+    ui.adminTaskAssigneeFilter = 'all';
+    ui.adminTaskFyFilter = 'all';
+    ui.adminTaskKw = '';
+    ui.tab = 'adminTasks';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
@@ -811,9 +819,9 @@ function renderManageEventsView() {
                 ${draft.scheduleFiles.map((f, idx) => `
                   <div class="p-2 rounded-xl bg-white border border-sky-200 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0 flex-1">
-                      ${isScheduleImageFile(f) ? `<img src="${esc(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 300) : f.url)}" alt="" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0">` : '<span class="w-9 h-9 rounded-lg bg-sky-100 text-sky-800 flex items-center justify-center text-sm shrink-0">📄</span>'}
+                      ${isScheduleImageFile(f) ? `<img src="${esc(safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 300) : f.url))}" alt="" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0">` : '<span class="w-9 h-9 rounded-lg bg-sky-100 text-sky-800 flex items-center justify-center text-sm shrink-0">📄</span>'}
                       <div class="min-w-0">
-                        <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="text-xs font-extrabold text-slate-900 hover:text-indigo-700 truncate block">${esc(f.name || '予定表ファイル')}</a>
+                        <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="text-xs font-extrabold text-slate-900 hover:text-indigo-700 truncate block">${esc(f.name || '予定表ファイル')}</a>
                         ${f.uploadedBy ? `<p class="text-[10px] text-slate-500">提出: ${esc(f.uploadedBy)}</p>` : ''}
                       </div>
                     </div>
@@ -1577,11 +1585,11 @@ function bindManageEventsEvents() {
       stages: cleanedStages,
       songIds,
       scheduleFiles: Array.isArray(draft.scheduleFiles) ? draft.scheduleFiles : [],
-      scheduleUrl: String(draft.scheduleUrl || '').trim(),
+      scheduleUrl: safeHttpUrl(draft.scheduleUrl),
       result: draft.result || '',
       conductor: draft.conductor || '',
       accompanist: draft.accompanist || '',
-      recordingUrl: draft.recordingUrl || '',
+      recordingUrl: safeHttpUrl(draft.recordingUrl),
       reflection: draft.reflection || '',
       manualSongs: Array.isArray(draft.manualSongs) ? draft.manualSongs : []
     };

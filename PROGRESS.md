@@ -205,3 +205,15 @@
 - 反映済(2026-12-21): 本番会場データベース全15件（既存14件＋海老名市文化会館小ホール）のGoogleマップURL（`map_url`）を調査・記入・リロード永続化確認済（他項目無変更）。
 - 完了(2026-12-21 v20.40): 会場DB連携を仕上げ（本番/過去ステージ履歴の検索付き会場DBセレクタ・新規会場登録導線・テキスト候補サジェスト・Googleマップリンク、会場詳細の本番結果表示＆「会場・音響」大会記録集約［顧問のみ除外］、会場削除時の紐づけ解除案内＆ローカル整合：`js/venues.js`, `js/events.js`, `js/stage_history.js`, `index.html`）。構文＆ロジック検証済（DB追加マイグレーション不要）。
 - 次: ユーザー確認後に `git commit & push` → 公開URLで実機受け入れ確認。
+- 完了(2026-12-21 v20.41 / 監査Phase 1): Web Push 2通目欠落修正(`send-push`)、`advisor_only`/`personal`メモ漏洩遮断(`gemini-assist`/`muse-api`/JS各画面)、RLS重複解消・役職/退部者/サブタスク権限整合(`docs/migration_phase1_security_push_rls_v20_41.sql`,`core.js`,`app.js`,`admin_tasks.js`)、`safeHttpUrl` XSS対策を実装（ローカル未コミット）。
+- 要反映: SQL Editorで `docs/migration_phase1_security_push_rls_v20_41.sql` 実行、`send-push`/`gemini-assist`/`muse-api` 再デプロイ（`git push` 等は実行前に必ずユーザー確認を取ること）。
+- 次: `C:\Users\souht\.gemini\antigravity\brain\14978fae-20cb-4d1d-b819-2fa0692b5e35\audit_and_improvement_plan.md` の **Phase 2（A-1〜A-10 機能バグ一掃＋JST日付ズレ修正）** を実装する。
+- 完了(2026-12-21 v20.42 / 監査Phase 2): A-1〜A-10（発声追加null防止・会場結果バッジ・完了事務タスク通知遷移・パート練日付連動＆`save_daily_plan_atomic`修正・Muse却下滞留防止・未承認課題除外・日誌過去メモ取得・曲メモ編集/箇所保持・分野別課題欠落重複修正・過去曲遷移・伴奏保存・AI経年比較の曲統合）＋3-4 JST日付ズレを修正（全JS構文検証済・未コミット）。
+- 要反映: SQL Editorで `docs/migration_phase1_security_push_rls_v20_41.sql` → `docs/migration_phase2_save_daily_plan_v20_42.sql` の順に実行し、`send-push`/`gemini-assist`/`muse-api` 再デプロイ＆ユーザー確認後に `git push`。
+- 次: `C:\Users\souht\.gemini\antigravity\brain\14978fae-20cb-4d1d-b819-2fa0692b5e35\audit_and_improvement_plan.md` の **Phase 3（基盤強化：アトミックRPC・同期/状態リセット・録音保護・SWオフライン強化）** へ進む。
+- 完了(2026-12-21 v20.43 / 監査Phase 3): P-1〜P-4＆3章（アトミックRPC 4種・パート通知トリガー改善 `docs/migration_phase3_atomic_v20_43.sql`、`deltaOnly`/Realtime整合・共有端末ログアウト完全初期化＆Push解除、録音連打/timeslice/タイムアウト・複数添付・日誌追記/楽観ロック、曲/書庫CSV/会場IME部分更新/Map高速化/代理欠席/得点バー、事前ビルド `css/tailwind.css`＆固定SDKオフラインSW・`#activate-form`期生保持・GAS/SSRF防御）を実装（全構文検証済・未コミット）。
+- 要反映: SQL Editorで `migration_phase1_security_push_rls_v20_41.sql` → `migration_phase2_save_daily_plan_v20_42.sql` → `migration_phase3_atomic_v20_43.sql` を順実行し、`send-push`/`gemini-assist`/`muse-api` 再デプロイ（`git push`・外部デプロイは必ずユーザー確認後に実行）。
+- 次: `C:\Users\souht\.gemini\antigravity\brain\14978fae-20cb-4d1d-b819-2fa0692b5e35\audit_and_improvement_plan.md` の **Phase 4（UI/UX改善：U-1〜U-7 ホーム連動・録音UI2階層化・前回コピー・曲/会場UI・オンボーディング統合）** へ進む。
+- 完了(2026-12-21 v20.44 / 監査Phase 4): U-1〜U-7（ホーム `▶ NOW` ＆1タップ録音遷移、録音2階層化・一時停止/常駐バー、3作成画面日付バー＆前回コピー、日誌追記UI＆前後練習日ナビ、曲詳細圧縮・会場シート・書庫絞込ドロワー、親タスク完了確認・自分担当最上段・本番完了込絞込、欠席単日/複数トグル＆部員サジェスト、初回Push統合・ピンチズーム・5秒トースト、`css/tailwind.css`再ビルド）を実装（全22JS構文＆重複ID0件検証済・未コミット）。
+- 要反映（必ずユーザー承認後）: SQL Editorで `migration_phase1_security_push_rls_v20_41.sql` → `migration_phase2_save_daily_plan_v20_42.sql` → `migration_phase3_atomic_v20_43.sql` を順実行し、`send-push`/`gemini-assist`/`muse-api` 再デプロイ＆`docs/drive_upload_gas.gs` 更新。
+- 次: ローカル確認およびユーザー承認後に本番DB/Edge反映・`git commit & push`（GitHub Pages反映）→ 実機での Phase 1〜4 統合受け入れ確認。

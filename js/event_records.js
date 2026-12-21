@@ -38,10 +38,17 @@ function canViewVisibilityRow(row) {
   return true;
 }
 
-function canEditCompRecord(rec = null) {
+function isEventCompRecordLockedByAdvisor(eventId) {
+  if (!eventId || isAdvisor()) return false;
+  return Array.isArray(db.advisorLockedCompEventIds)
+    && db.advisorLockedCompEventIds.some(id => String(id) === String(eventId));
+}
+
+function canEditCompRecord(rec = null, eventId = '') {
   if (!profile?.is_approved) return false;
   if (isAdvisor()) return true;
   if (rec && rec.visibility === 'advisor_only') return false;
+  if (!rec && eventId && isEventCompRecordLockedByAdvisor(eventId)) return false;
   return typeof canManageAdminTasks === 'function' && canManageAdminTasks();
 }
 
@@ -405,7 +412,7 @@ function renderEventRecordsSectionHTML(ev) {
           <p class="text-[11px] font-extrabold ${showRanking ? 'text-amber-950' : 'text-indigo-950'}">
             ${showRanking ? 'A. 大会結果・総括・過去回参照' : 'A. 本番総括・添付資料・過去回参照'}
           </p>
-          ${canEditCompRecord(record) ? `
+          ${canEditCompRecord(record, ev.id) ? `
             <div class="flex items-center gap-1.5">
               <button type="button" data-comp-rec-edit="${esc(ev.id)}"
                 class="px-2.5 py-1 rounded-xl ${showRanking ? 'bg-amber-500 hover:bg-amber-600' : 'bg-indigo-600 hover:bg-indigo-700'} text-white text-[10px] font-extrabold shadow-sm transition">
@@ -413,7 +420,7 @@ function renderEventRecordsSectionHTML(ev) {
               </button>
               ${record ? `<button type="button" data-comp-rec-del="${esc(record.id)}" class="px-2 py-1 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>` : ''}
             </div>
-          ` : ''}
+          ` : (!record && isEventCompRecordLockedByAdvisor(ev.id) ? '<span class="px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-slate-500 text-[10px] font-extrabold">🔒 顧問が記録管理中</span>' : '')}
         </div>
 
         ${relatedPast.length ? `
@@ -693,7 +700,11 @@ function openCompRecordModal(eventId) {
   const ev = (db.events || []).find(x => x.id === eventId);
   if (!ev) return;
   const existing = getCompRecordForEvent(eventId);
-  if (!canEditCompRecord(existing)) {
+  if (!existing && isEventCompRecordLockedByAdvisor(eventId)) {
+    showToast('この本番の結果記録は顧問が非公開で管理しています', 'info');
+    return;
+  }
+  if (!canEditCompRecord(existing, eventId)) {
     showToast('大会結果の編集権限がありません', 'warn');
     return;
   }
@@ -844,7 +855,18 @@ function openCompRecordModal(eventId) {
         const { data, error } = existing
           ? await sb.from('competition_records').update(payload).eq('id', existing.id).select('*').single()
           : await sb.from('competition_records').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
-        if (error) throw new Error(error.message);
+        if (error) {
+          if (error.code === '23505' || /duplicate key|unique constraint/i.test(String(error.message || ''))) {
+            const cur = new Set(db.advisorLockedCompEventIds || []);
+            cur.add(String(ev.id));
+            db.advisorLockedCompEventIds = [...cur];
+            closeModal();
+            renderView();
+            showToast('顧問がすでに非公開の大会記録を登録しているため新規作成できません', 'warn');
+            return;
+          }
+          throw new Error(error.message);
+        }
 
         // 削除マークされた既存添付を削除
         for (const a of existingAtts) {
@@ -1359,23 +1381,30 @@ function openSeriesComparisonModal(eventId) {
       ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : '') || rec.award_label || '')
       : '';
     let scoreNum = null;
-    let scoreMax = 100;
+    let scoreMax = null;
     if (rec && rec.total_score !== null && rec.total_score !== undefined && Number.isFinite(Number(rec.total_score))) {
       scoreNum = Number(rec.total_score);
-      if (rec.max_score && Number(rec.max_score) > 0) scoreMax = Number(rec.max_score);
+      if (rec.max_score && Number(rec.max_score) > 0) {
+        scoreMax = Number(rec.max_score);
+      } else if (scoreNum > 100 && judges.length > 0) {
+        const sumJudgeMax = judges.reduce((s, j) => s + (Number(j.max_score) > 0 ? Number(j.max_score) : 100), 0);
+        if (sumJudgeMax >= scoreNum) scoreMax = sumJudgeMax;
+      } else if (scoreNum <= 100) {
+        scoreMax = 100;
+      }
     } else if (judges.length) {
       const scored = judges.filter(j => j.score !== null && j.score !== undefined && j.score !== '' && Number.isFinite(Number(j.score)));
       if (scored.length) {
         scoreNum = scored.reduce((s, j) => s + Number(j.score), 0) / scored.length;
         const m0 = Number(scored[0]?.max_score);
-        if (Number.isFinite(m0) && m0 > 0) scoreMax = m0;
+        scoreMax = (Number.isFinite(m0) && m0 > 0) ? m0 : (scoreNum <= 100 ? 100 : null);
       }
     }
     return { ev, rec, songs, judges, jSum, rankText, scoreNum, scoreMax, isCurrent: ev.id === baseEv.id };
   });
 
   const hasAnyScore = rows.some(r => r.scoreNum !== null);
-  const maxObservedScore = hasAnyScore ? Math.max(...rows.map(r => (r.scoreNum !== null ? Math.max(r.scoreNum, r.scoreMax || 100) : 0)), 100) : 100;
+  const maxObservedScore = hasAnyScore ? Math.max(...rows.map(r => (r.scoreNum !== null ? Math.max(r.scoreNum, r.scoreMax || 0) : 0)), 100) : 100;
 
   openModal(`
     <div class="space-y-4">
@@ -1392,7 +1421,8 @@ function openSeriesComparisonModal(eventId) {
           <p class="text-[11px] font-extrabold text-amber-950">📈 スコア・順位推移</p>
           <div class="space-y-2">
             ${rows.map(r => {
-              const pct = r.scoreNum !== null ? Math.max(4, Math.min(100, Math.round((r.scoreNum / (r.scoreMax || maxObservedScore)) * 100))) : 0;
+              const denom = (r.scoreMax && r.scoreNum !== null && r.scoreMax >= r.scoreNum) ? r.scoreMax : maxObservedScore;
+              const pct = r.scoreNum !== null ? Math.max(4, Math.min(100, Math.round((r.scoreNum / (denom || 100)) * 100))) : 0;
               const valLabel = r.scoreNum !== null ? `${Number.isInteger(r.scoreNum) ? r.scoreNum : r.scoreNum.toFixed(1)}点` : '点数なし';
               return `
                 <div class="space-y-0.5">

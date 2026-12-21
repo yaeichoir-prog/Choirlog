@@ -316,7 +316,8 @@ Deno.serve(async (req: Request) => {
           "id, song_id, kind, section, measure_num, scope, target_part, author_id, raw_text, tags, practice_date, created_at",
         )
         .in("id", ids)
-        .neq("scope", "personal");
+        .neq("scope", "personal")
+        .neq("scope", "advisor_only");
 
       if (memoErr) {
         return await respondErr(500, "internal_error", "Failed to fetch posts.");
@@ -383,6 +384,7 @@ Deno.serve(async (req: Request) => {
           .from("tasks")
           .select("id, song_id, title, detail, measure, part, tags")
           .eq("status", "open")
+          .eq("review_status", "approved")
           .order("created_at", { ascending: false })
           .limit(100),
       ]);

@@ -129,6 +129,21 @@ function openTutorialModal(opts = {}) {
           </div>
         ` : ''}
 
+        ${isLast ? `
+          <div id="tut-push-inline-box" class="p-3 rounded-2xl bg-indigo-50/90 border border-indigo-200 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="min-w-0">
+                <p class="text-xs font-extrabold text-indigo-950">🔔 練習予定や連絡のPush通知設定</p>
+                <p class="text-[10px] text-indigo-800/90 mt-0.5">予定の更新・つぶやき・本番連絡を見逃さないようONにしておきましょう</p>
+              </div>
+            </div>
+            <button type="button" id="tut-inline-push-btn"
+              class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+              🔔 練習予定や連絡のPush通知を受け取る
+            </button>
+          </div>
+        ` : ''}
+
         <!-- ステップインジケータ -->
         <div class="flex items-center justify-center gap-1.5">
           ${steps.map((_, idx) => `
@@ -167,6 +182,47 @@ function openTutorialModal(opts = {}) {
       }
     };
 
+    if (isLast && typeof getPushState === 'function') {
+      const pushBox = root.querySelector('#tut-push-inline-box');
+      getPushState().then(state => {
+        if (!pushBox || !pushBox.isConnected) return;
+        if (state === 'enabled') {
+          pushBox.innerHTML = '<p class="text-xs font-extrabold text-emerald-700 text-center py-0.5">✅ プッシュ通知はONになっています</p>';
+        } else if (state === 'unsupported') {
+          pushBox.classList.add('hidden');
+        } else if (state === 'unsupported_ios') {
+          pushBox.innerHTML = `
+            <p class="text-[11px] font-extrabold text-amber-950">📱 iPhone / iPad のPush通知について</p>
+            <p class="text-[10px] text-amber-900 leading-relaxed">Safari下部の共有ボタン（□↑）→「<b>ホーム画面に追加</b>」から開くとPush通知をONにできます。</p>
+          `;
+        } else if (state === 'denied') {
+          pushBox.innerHTML = `
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-[11px] font-bold text-rose-800">⚠️ 通知がブロックされています（設定から許可できます）</p>
+              <button type="button" id="tut-inline-push-denied" class="px-2.5 py-1 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold shrink-0">設定手順を見る</button>
+            </div>
+          `;
+          pushBox.querySelector('#tut-inline-push-denied')?.addEventListener('click', () => {
+            if (typeof openPushGuideModal === 'function') openPushGuideModal('denied');
+          });
+        } else {
+          const pushBtn = pushBox.querySelector('#tut-inline-push-btn');
+          pushBtn?.addEventListener('click', async () => {
+            if (typeof enablePush !== 'function') return;
+            pushBtn.disabled = true;
+            pushBtn.textContent = '設定中…';
+            const ok = await enablePush();
+            if (ok && pushBox.isConnected) {
+              pushBox.innerHTML = '<p class="text-xs font-extrabold text-emerald-700 text-center py-0.5">✅ プッシュ通知をONにしました！</p>';
+            } else if (pushBtn.isConnected) {
+              pushBtn.disabled = false;
+              pushBtn.textContent = '🔔 練習予定や連絡のPush通知を受け取る';
+            }
+          });
+        }
+      }).catch(() => {});
+    }
+
     root.querySelector('#tut-dont-show')?.addEventListener('change', e => {
       dontShowAgain = Boolean(e.target.checked);
     });
@@ -174,7 +230,11 @@ function openTutorialModal(opts = {}) {
       if (opts.autoOpen) {
         try { localStorage.setItem(TUTORIAL_SEEN_KEY, '1'); } catch (_) {}
       }
+      if (typeof markPushPromptSeenInSession === 'function') markPushPromptSeenInSession();
       closeModal();
+      if (typeof syncPushUi === 'function') {
+        syncPushUi({ allowAutoPopup: false });
+      }
     });
     root.querySelectorAll('.tut-dot').forEach(dot => dot.addEventListener('click', () => {
       cur = Number(dot.dataset.tutJump) || 0;
@@ -189,7 +249,11 @@ function openTutorialModal(opts = {}) {
     root.querySelector('#tut-next-btn')?.addEventListener('click', () => {
       if (isLast) {
         persistSeenIfNeeded();
+        if (typeof markPushPromptSeenInSession === 'function') markPushPromptSeenInSession();
         closeModal();
+        if (typeof syncPushUi === 'function') {
+          syncPushUi({ allowAutoPopup: false });
+        }
       } else {
         cur += 1;
         renderStep(root);
@@ -202,13 +266,17 @@ function openTutorialModal(opts = {}) {
   });
 }
 
-function maybeAutoOpenTutorial() {
-  if (!profile?.is_approved) return;
+function shouldAutoOpenWelcomeTutorial() {
+  if (!profile?.is_approved) return false;
   try {
-    if (localStorage.getItem(TUTORIAL_SEEN_KEY) === '1') return;
+    return localStorage.getItem(TUTORIAL_SEEN_KEY) !== '1';
   } catch (_) {
-    return;
+    return false;
   }
+}
+
+function maybeAutoOpenTutorial() {
+  if (!shouldAutoOpenWelcomeTutorial()) return;
   if (ui._tutorialAutoChecked) return;
   ui._tutorialAutoChecked = true;
   // 初回表示時に他モーダルと被らないよう少し待って開く

@@ -98,6 +98,7 @@ const db = {
   allMemosLoaded: false,
   memos: [],
   competitionRecords: [],
+  advisorLockedCompEventIds: [],
   competitionSongs: [],
   competitionJudges: [],
   competitionNotes: [],
@@ -110,6 +111,7 @@ const db = {
   members: [],
   cohorts: [7, 8, 9, 10],
   driveGasUrl: '',
+  driveGasToken: '',
   geminiConfigured: false
 };
 
@@ -230,15 +232,18 @@ function resetSessionState() {
     ui.recStream = null;
   }
   ui.isRecording = false;
+  ui.isStartingRec = false;
   ui.recSeconds = 0;
 
   db.songs = [];
   db.milestones = [];
   db.tasks = [];
   db.milestoneDrafts = [];
+  db.adminTasks = [];
   db.milestonesLoaded = false;
   db.songAttrs = {};
   db.events = [];
+  db.venues = [];
   db.eventsInitialized = false;
   db.voiceLibrary = [];
   db.songDatabase = [];
@@ -253,6 +258,7 @@ function resetSessionState() {
   db.allMemosLoaded = false;
   db.memos = [];
   db.competitionRecords = [];
+  db.advisorLockedCompEventIds = [];
   db.competitionSongs = [];
   db.competitionJudges = [];
   db.competitionNotes = [];
@@ -263,8 +269,12 @@ function resetSessionState() {
   db.internalMemos = {};
   db.absences = [];
   db.members = [];
+  db._memberNameMap = null;
   db.driveGasUrl = '';
+  db.driveGasToken = '';
+  db.instagramUrl = '';
   db.geminiConfigured = false;
+  db.nightlyBatchStatus = null;
 
   ui.tab = 'today';
   ui.syncStatusIcon = '⚡';
@@ -274,6 +284,8 @@ function resetSessionState() {
   ui.exDraft = null;
   ui.partPlanDrafts = {};
   ui.diaryActualDrafts = {};
+  ui.diaryEventDrafts = {};
+  ui.diaryLoadedBase = {};
   ui.advReplyDrafts = {};
   ui.advIntDrafts = {};
   ui.absDraft = null;
@@ -292,9 +304,20 @@ function resetSessionState() {
   ui.recBlob = null;
   ui.recUrl = '';
   ui.recMime = '';
+  ui.isRecPaused = false;
+  ui.recLiveBytes = 0;
+  ui.recAdvOpen = false;
   ui.pendingRecBackupMeta = null;
   ui.recBackupChecked = false;
   ui.playingMemoId = '';
+  ui.diaryFullEditOpen = false;
+  ui.songPartEditOpen = false;
+  ui.repFilterDrawerOpen = false;
+  ui.adminTaskEventShowDone = true;
+  ui.dismissedParentDonePrompt = {};
+  if (typeof window.updateFloatingRecBar === 'function') {
+    window.updateFloatingRecBar();
+  }
   ui.voicesPerspective = 'all';
   ui.voicesEventId = '';
   ui.voicesEventFilter = '';
@@ -302,7 +325,21 @@ function resetSessionState() {
   ui.recEventTag = '';
   ui.recEventScope = 'all';
   ui.recLinkedEventId = '';
+  ui.recIsDedicatedEventMemo = false;
+  ui.recVenueId = '';
   ui.recPendingFiles = [];
+  ui.venueSearch = '';
+  ui.venueTypeFilter = '';
+  ui.selectedVenueId = '';
+  ui.adminTaskTab = 'all';
+  ui.adminTaskCatFilter = 'all';
+  ui.adminTaskEventFilter = 'all';
+  ui.adminTaskAssigneeFilter = 'all';
+  ui.adminTaskFyFilter = 'all';
+  ui.adminTaskKw = '';
+  ui.adminTaskPastOnlyDone = true;
+  ui.adminTaskHideSeasonal = false;
+  ui.openAdminTaskCommentIds = new Set();
   ui.diarySubTab = 'diary';
   ui.diaryDate = '';
   ui.searchQuery = '';
@@ -350,6 +387,10 @@ function resetSessionState() {
   ui.repSort = 'default';
   ui.playingRepId = '';
   ui.drawerOpenGroup = '';
+
+  if (typeof teardownNotificationsState === 'function') teardownNotificationsState();
+  if (typeof resetMuseSessionState === 'function') resetMuseSessionState();
+  if (typeof resetTasksSessionState === 'function') resetTasksSessionState();
 }
 
 // ----------------------------------------------------------------------------
@@ -672,21 +713,35 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
       r.readAsDataURL(file);
     });
     const cleanEv = String(eventName || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30);
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const stamp = getTodayISO().replace(/-/g, '');
     const uploadName = cleanEv ? `${stamp}_${cleanEv}_${origName}` : `${stamp}_${origName}`;
-    const res = await fetch(gasUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'uploadMedia',
-        category: 'schedule',
-        eventId: String(eventId || ''),
-        eventName: String(eventName || ''),
-        fileName: uploadName,
-        mimeType: mime || 'application/octet-stream',
-        base64Data
-      })
-    });
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+    let res;
+    try {
+      res = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'uploadMedia',
+          category: 'schedule',
+          token: db.driveGasToken || '',
+          eventId: String(eventId || ''),
+          eventName: String(eventName || ''),
+          fileName: uploadName,
+          mimeType: mime || 'application/octet-stream',
+          base64Data
+        }),
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw new Error('Googleドライブ送信がタイムアウトしました（電波の良い場所で再送してください）');
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     if (!res.ok) throw new Error(`Googleドライブ送信失敗 (HTTP ${res.status})`);
     const text = await res.text();
     let json = {};
@@ -789,6 +844,7 @@ function mapRepertoireRowToApp(r) {
   const sp = splitRepVoicingAccomp(r.voicing, r.accompaniment);
   return {
     id: String(r.id),
+    sortIndex: Number(r.sort_index) || 0,
     usage: String(r.usage || ''),
     voicing: sp.voicing,
     accompaniment: sp.accompaniment,
@@ -943,6 +999,8 @@ async function loadAllData(options = {}) {
 
     // 画面復帰時（visibilitychange）の軽量差分同期モード：日常変動するテーブルの直近分のみ取得（数KB）
     if (deltaOnly) {
+      const DELTA_MEMO_LIMIT = 60;
+      const DELTA_ABS_LIMIT = 80;
       const [
         songsRes,
         plansRes,
@@ -951,20 +1009,56 @@ async function loadAllData(options = {}) {
         advRes,
         absRes,
         profRes,
-        adminTasksRes
+        adminTasksRes,
+        eventsRes,
+        venuesRes,
+        compRecordsRes,
+        compSongsRes,
+        compJudgesRes,
+        compNotesRes,
+        compAttsRes,
+        postEvLinksRes,
+        postAttsRes,
+        lockedCompRes
       ] = await Promise.all([
         sb.from('songs').select('*').order('target_date', { ascending: true }),
         sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(14),
         sb.from('exercises').select('*').order('date', { ascending: false }).limit(14),
-        sb.from('memos').select('*').order('created_at', { ascending: false }).limit(60),
+        sb.from('memos').select('*').order('created_at', { ascending: false }).limit(DELTA_MEMO_LIMIT),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
-        sb.from('absences').select('*').order('target_date', { ascending: false }).limit(80),
+        sb.from('absences').select('*').order('target_date', { ascending: false }).limit(DELTA_ABS_LIMIT),
         sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
-        sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300)
+        sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
+        sb.from('choir_events').select('*').order('date', { ascending: true }),
+        sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
+        sb.from('competition_records').select('*').order('updated_at', { ascending: false }).limit(300),
+        sb.from('competition_songs').select('*').order('sort_order', { ascending: true }).limit(1000),
+        sb.from('competition_judges').select('*').order('sort_order', { ascending: true }).limit(600),
+        sb.from('competition_notes').select('*').order('created_at', { ascending: false }).limit(600),
+        sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
+        sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
+        sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
+        !isAdvisor() ? sb.rpc('get_advisor_locked_comp_event_ids').then(r => r, () => ({ data: null })) : Promise.resolve({ data: [] })
       ]);
 
       if (Array.isArray(songsRes?.data)) db.songs = songsRes.data;
       if (!adminTasksRes?.error && Array.isArray(adminTasksRes?.data)) db.adminTasks = adminTasksRes.data;
+      if (!eventsRes?.error && Array.isArray(eventsRes?.data)) {
+        db.events = eventsRes.data.map(mapEventRowToApp);
+        db.eventsInitialized = true;
+      }
+      if (!venuesRes?.error && Array.isArray(venuesRes?.data)) {
+        db.venues = venuesRes.data.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+      }
+      if (!compRecordsRes?.error && Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
+      if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
+      if (!compJudgesRes?.error && Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
+      if (!compNotesRes?.error && Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
+      if (!compAttsRes?.error && Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
+      if (!postEvLinksRes?.error && Array.isArray(postEvLinksRes?.data)) db.postEventLinks = postEvLinksRes.data;
+      if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
+      if (Array.isArray(lockedCompRes?.data)) db.advisorLockedCompEventIds = lockedCompRes.data;
+
       await refreshMilestonesAndTasks();
       (plansRes?.data || []).forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
       (exRes?.data || []).forEach(e => { db.exercises[String(e.date).slice(0, 10)] = e; });
@@ -972,8 +1066,21 @@ async function loadAllData(options = {}) {
       if (Array.isArray(memosRes?.data)) {
         const freshMemos = memosRes.data;
         const freshById = new Map(freshMemos.map(m => [m.id, m]));
+        const allReturned = freshMemos.length < DELTA_MEMO_LIMIT;
+        const oldestFreshTs = !allReturned && freshMemos.length
+          ? String(freshMemos[freshMemos.length - 1]?.created_at || '')
+          : '';
         const merged = [...freshMemos];
-        prevMemos.forEach(oldM => { if (oldM && !freshById.has(oldM.id)) merged.push(oldM); });
+        if (!allReturned) {
+          prevMemos.forEach(oldM => {
+            if (!oldM || freshById.has(oldM.id)) return;
+            const oldTs = String(oldM.created_at || '');
+            // 取得ウィンドウより古い履歴のみ保持（ウィンドウ内で消えた行＝他端末削除/秘匿化は復活させない）
+            if (oldestFreshTs && oldTs && oldTs < oldestFreshTs) {
+              merged.push(oldM);
+            }
+          });
+        }
         db.memos = merged.sort((a, b) =>
           String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
         );
@@ -982,9 +1089,16 @@ async function loadAllData(options = {}) {
       if (Array.isArray(advRes?.data)) db.advisorMessages = advRes.data;
       if (Array.isArray(absRes?.data)) {
         const freshAbs = absRes.data;
-        const freshAbsIds = new Set(freshAbs.map(a => a.id));
-        const keptOld = (db.absences || []).filter(a => a && !freshAbsIds.has(a.id));
-        db.absences = [...freshAbs, ...keptOld];
+        if (freshAbs.length < DELTA_ABS_LIMIT) {
+          db.absences = freshAbs;
+        } else {
+          const freshAbsIds = new Set(freshAbs.map(a => a.id));
+          const oldestAbsDate = String(freshAbs[freshAbs.length - 1]?.target_date || '');
+          const keptOld = (db.absences || []).filter(a =>
+            a && !freshAbsIds.has(a.id) && oldestAbsDate && String(a.target_date || '') < oldestAbsDate
+          );
+          db.absences = [...freshAbs, ...keptOld];
+        }
       }
       if (Array.isArray(profRes?.data)) {
         db.members = profRes.data.filter(m => m.is_approved);
@@ -1002,7 +1116,7 @@ async function loadAllData(options = {}) {
     // app_meta は肥大化しない設定キーのみピンポイント取得
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'gemini_ai_configured', 'instagram_url', 'nightly_batch_status']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'drive_gas_token', 'gemini_ai_configured', 'instagram_url', 'nightly_batch_status']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -1036,7 +1150,8 @@ async function loadAllData(options = {}) {
       compAttsRes,
       postEvLinksRes,
       postAttsRes,
-      venuesRes
+      venuesRes,
+      lockedCompRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(35),
@@ -1060,7 +1175,8 @@ async function loadAllData(options = {}) {
       sb.from('competition_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
       sb.from('post_event_links').select('*').order('created_at', { ascending: false }).limit(1000),
       sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000),
-      sb.from('venues').select('*').order('name', { ascending: true }).limit(300)
+      sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
+      !isAdvisor() ? sb.rpc('get_advisor_locked_comp_event_ids').then(r => r, () => ({ data: null })) : Promise.resolve({ data: [] })
     ]);
 
     const coreResults = [songsRes, plansRes, exRes, catRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
@@ -1086,14 +1202,24 @@ async function loadAllData(options = {}) {
     const freshMemos = memosRes.data || [];
     if (preserveHistory && prevMemos.length) {
       const freshById = new Map(freshMemos.map(m => [m.id, m]));
+      const allReturned = freshMemos.length < 180;
+      const oldestFreshTs = !allReturned && freshMemos.length
+        ? String(freshMemos[freshMemos.length - 1]?.created_at || '')
+        : '';
       const merged = [...freshMemos];
-      prevMemos.forEach(oldM => {
-        if (oldM && !freshById.has(oldM.id)) merged.push(oldM);
-      });
+      if (!allReturned) {
+        prevMemos.forEach(oldM => {
+          if (!oldM || freshById.has(oldM.id)) return;
+          const oldTs = String(oldM.created_at || '');
+          if (oldestFreshTs && oldTs && oldTs < oldestFreshTs) {
+            merged.push(oldM);
+          }
+        });
+      }
       db.memos = merged.sort((a, b) =>
         String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
       );
-      db.allMemosLoaded = prevAllLoaded || freshMemos.length < 180;
+      db.allMemosLoaded = prevAllLoaded || allReturned;
       db.fetchedSongMemoIds = prevSongMemoIds;
       db.fetchedDiaryDates = prevDiaryDates;
     } else {
@@ -1126,6 +1252,7 @@ async function loadAllData(options = {}) {
     db.songDatabaseInitialized = false;
     db.songAttrs = {};
     db.driveGasUrl = '';
+    db.driveGasToken = '';
     db.instagramUrl = '';
     db.geminiConfigured = false;
 
@@ -1133,6 +1260,7 @@ async function loadAllData(options = {}) {
     (metaRes.data || []).forEach(r => { metaMap[r.key] = r.value; });
     if (Array.isArray(metaMap.cohorts) && metaMap.cohorts.length) db.cohorts = metaMap.cohorts;
     if (typeof metaMap.drive_gas_url === 'string') db.driveGasUrl = metaMap.drive_gas_url;
+    if (typeof metaMap.drive_gas_token === 'string') db.driveGasToken = metaMap.drive_gas_token;
     if (typeof metaMap.instagram_url === 'string') db.instagramUrl = metaMap.instagram_url;
     if (typeof metaMap.gemini_ai_configured === 'boolean') db.geminiConfigured = metaMap.gemini_ai_configured;
     if (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object') db.nightlyBatchStatus = metaMap.nightly_batch_status;
@@ -1150,6 +1278,8 @@ async function loadAllData(options = {}) {
 
     if (!compRecordsRes?.error && Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
     else if (!preserveHistory) db.competitionRecords = [];
+    if (Array.isArray(lockedCompRes?.data)) db.advisorLockedCompEventIds = lockedCompRes.data;
+    else if (!preserveHistory) db.advisorLockedCompEventIds = [];
 
     if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
     else if (!preserveHistory) db.competitionSongs = [];
@@ -1527,13 +1657,17 @@ function applyRealtimePayloadToLocalDb(payload) {
       return false;
     }
     case 'memos': {
+      if (typeof invalidateTasksUnprocessedCount === 'function') invalidateTasksUnprocessedCount();
       if (evType === 'DELETE' && oldRow?.id) {
         db.memos = (db.memos || []).filter(m => m.id !== oldRow.id);
         return true;
       }
       if (newRow?.id) {
-        if (newRow.scope === 'advisor_only' && !isAdvisor()) return false;
-        if (newRow.scope === 'personal' && newRow.author_id !== currentUser?.id && !isAdvisor()) return false;
+        if (!isMemoVisibleToCurrentUser(newRow)) {
+          const prevLen = (db.memos || []).length;
+          db.memos = (db.memos || []).filter(m => m.id !== newRow.id);
+          return db.memos.length !== prevLen;
+        }
         db.memos = upsertByIdInArray(db.memos, newRow, 'id', true);
         return true;
       }
@@ -1668,13 +1802,15 @@ function applyRealtimePayloadToLocalDb(payload) {
       if (evType === 'DELETE' && oldRow?.id) {
         db.songDatabase = base.filter(r => r.id !== oldRow.id);
         db.songDatabaseInitialized = true;
-        writeRepertoireLocalCache(db.songDatabase, new Date().toISOString());
+        try { localStorage.removeItem(REP_CACHE_STORAGE_KEY); } catch (_) {}
         return true;
       }
       if (newRow?.id) {
-        db.songDatabase = upsertByIdInArray(base, mapRepertoireRowToApp(newRow), 'id', true);
+        db.songDatabase = upsertByIdInArray(base, mapRepertoireRowToApp(newRow), 'id', false)
+          .sort((a, b) => (Number(a.sortIndex) || 999999) - (Number(b.sortIndex) || 999999));
         db.songDatabaseInitialized = true;
-        writeRepertoireLocalCache(db.songDatabase, newRow.updated_at || new Date().toISOString());
+        // 1件のRealtime受信でmaxUpdatedAtを進めると同時追加曲の次回取得がスキップされるためキャッシュを無効化する
+        try { localStorage.removeItem(REP_CACHE_STORAGE_KEY); } catch (_) {}
         return true;
       }
       return false;
@@ -1722,9 +1858,26 @@ function applyRealtimePayloadToLocalDb(payload) {
       if (newRow?.id) {
         if (newRow.visibility === 'advisor_only' && !isAdvisor()) {
           db[dbKey] = (db[dbKey] || []).filter(r => r.id !== newRow.id);
+          if (tbl === 'competition_records' && newRow.event_id) {
+            const cur = new Set(db.advisorLockedCompEventIds || []);
+            cur.add(String(newRow.event_id));
+            db.advisorLockedCompEventIds = [...cur];
+          }
           return true;
         }
-        db[dbKey] = upsertByIdInArray(db[dbKey] || [], newRow, 'id', true);
+        if (tbl === 'competition_records' && newRow.event_id && newRow.visibility !== 'advisor_only') {
+          db.advisorLockedCompEventIds = (db.advisorLockedCompEventIds || []).filter(id => String(id) !== String(newRow.event_id));
+        }
+        const isOrderedAsc = (tbl === 'competition_songs' || tbl === 'competition_judges');
+        const isChronologicalAsc = (tbl === 'competition_attachments' || tbl === 'post_attachments');
+        const nextArr = upsertByIdInArray(db[dbKey] || [], newRow, 'id', !(isOrderedAsc || isChronologicalAsc));
+        if (isOrderedAsc) {
+          nextArr.sort((a, b) =>
+            (Number(a.sort_order ?? a.sort_index) || 0) - (Number(b.sort_order ?? b.sort_index) || 0)
+            || String(a.created_at || '').localeCompare(String(b.created_at || ''))
+          );
+        }
+        db[dbKey] = nextArr;
         return true;
       }
       return false;
@@ -1732,6 +1885,7 @@ function applyRealtimePayloadToLocalDb(payload) {
     case 'venues': {
       if (evType === 'DELETE' && oldRow?.id) {
         db.venues = (db.venues || []).filter(v => v.id !== oldRow.id);
+        if (typeof purgeDeletedVenueReferences === 'function') purgeDeletedVenueReferences(oldRow.id);
         return true;
       }
       if (newRow?.id) {
@@ -1759,17 +1913,22 @@ async function runBackgroundSyncSafely() {
 
 function scheduleSafeRenderFromRealtime() {
   if (ui.realtimeDebounceTimer) clearTimeout(ui.realtimeDebounceTimer);
-  ui.realtimeDebounceTimer = setTimeout(() => {
+  const runDeferredRender = () => {
     ui.realtimeDebounceTimer = null;
-    // 自分自身の保存直後（1.2秒以内）のエコー通知では二重描画をスキップ
-    if (Date.now() - (ui.lastLocalWriteAt || 0) < 1200) return;
+    const elapsed = Date.now() - (ui.lastLocalWriteAt || 0);
+    // 自分自身の保存直後（1.2秒以内）は破棄せず残り時間後に再スケジュールして他ユーザーの同時更新ロストを防ぐ
+    if (elapsed < 1200) {
+      ui.realtimeDebounceTimer = setTimeout(runDeferredRender, Math.max(150, 1220 - elapsed));
+      return;
+    }
     if (isSafeForAutoRender()) {
       ui.pendingBackgroundRender = false;
       if (typeof renderView === 'function') renderView();
     } else {
       ui.pendingBackgroundRender = true;
     }
-  }, 450);
+  };
+  ui.realtimeDebounceTimer = setTimeout(runDeferredRender, 450);
 }
 
 function teardownRealtimeSync() {
@@ -1829,11 +1988,54 @@ function hasSubRole(code, p = profile) {
 function isPresidentOrVice(p = profile) {
   return hasSubRole('president', p) || hasSubRole('vicePresident', p);
 }
+function isRetiredMember(m) {
+  return m?.member_status === 'retired';
+}
+function isActiveMemberProfile(p = profile) {
+  return Boolean(p && !isRetiredMember(p));
+}
+function isAdvisor(p = profile) {
+  return Boolean(p?.role === 'advisor' && !isRetiredMember(p));
+}
+function isNonSingingStaffProfile(p = profile) {
+  if (!p) return false;
+  return ['advisor', 'trainer'].includes(p.role) || (p.role === 'accompanist' && !p.cohort);
+}
+function isAdvisorOrExternalStaff(p = profile) {
+  return isActiveMemberProfile(p) && isNonSingingStaffProfile(p);
+}
+function isInstructorOrStaff(p = profile) {
+  return isAdvisorOrExternalStaff(p);
+}
+function canPublishDirectly(p = profile) {
+  return isAdvisorOrExternalStaff(p);
+}
 function canManageAdminTasks(p = profile) {
-  return ['advisor', 'trainer', 'accompanist'].includes(p?.role) || isPresidentOrVice(p);
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || p?.role === 'conductor' || isPresidentOrVice(p));
 }
 function canManageStageHistory(p = profile) {
   return canManageAdminTasks(p);
+}
+function canManageEvents(p = profile) {
+  return canManageAdminTasks(p);
+}
+function canEditSongDatabase(p = profile) {
+  return isAdvisorOrExternalStaff(p);
+}
+function canEditPlan(p = profile) {
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || p?.role === 'conductor' || isPresidentOrVice(p));
+}
+function canEditPartPlan(p = profile) {
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['conductor', 'partLeader'].includes(p?.role) || isPresidentOrVice(p));
+}
+function canEditExercise(p = profile) {
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['exercise', 'conductor'].includes(p?.role));
+}
+function canManageMemberRoles(p = profile) {
+  return isActiveMemberProfile(p) && (['advisor', 'conductor'].includes(p?.role) || isPresidentOrVice(p));
+}
+function canEditInstagramLink(p = profile) {
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || p?.role === 'conductor' || isPresidentOrVice(p));
 }
 function getSubRoleLabels(p = profile) {
   const subs = getSubRoles(p);
@@ -1844,21 +2046,6 @@ function getFullRoleLabel(p = profile) {
   const subs = getSubRoleLabels(p);
   return subs.length ? `${subs.join('・')} / ${base}` : base;
 }
-
-function isAdvisor() { return profile?.role === 'advisor'; }
-function isInstructorOrStaff() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
-function isNonSingingStaffProfile(p = profile) {
-  if (!p) return false;
-  return ['advisor', 'trainer'].includes(p.role) || (p.role === 'accompanist' && !p.cohort);
-}
-function canPublishDirectly() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
-function canManageEvents() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role) || isPresidentOrVice(); }
-function canEditSongDatabase() { return ['advisor', 'trainer', 'accompanist'].includes(profile?.role); }
-function canEditPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
-function canEditPartPlan() { return ['advisor', 'trainer', 'accompanist', 'conductor', 'partLeader'].includes(profile?.role); }
-function canEditExercise() { return ['advisor', 'trainer', 'accompanist', 'exercise', 'conductor'].includes(profile?.role); }
-function canManageMemberRoles() { return ['advisor', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
-function canEditInstagramLink() { return ['advisor', 'trainer', 'accompanist', 'conductor'].includes(profile?.role) || isPresidentOrVice(); }
 
 /**
  * 役割コード（role）を表示用の日本語ラベルに変換する
@@ -1883,8 +2070,22 @@ function getRoleIcon(role = profile?.role) {
   return '👤';
 }
 
-function isRetiredMember(m) {
-  return m?.member_status === 'retired';
+/**
+ * メモが現在ログイン中のユーザーに閲覧可能かどうかを判定する（秘匿範囲一元ガード）
+ */
+function isMemoVisibleToCurrentUser(m) {
+  if (!m || m.status === 'deleted') return false;
+  if (m.scope === 'advisor_only') return isAdvisor();
+  if (m.scope === 'personal') return Boolean(currentUser?.id && m.author_id === currentUser.id);
+  return true;
+}
+
+/**
+ * メモを全体公開の練習予定・パート練メニュー・共有グループ表示へ引用可能か判定する（personal / advisor_only を完全除外）
+ */
+function isMemoQuotableToSharedPlan(m) {
+  if (!m || m.status === 'deleted') return false;
+  return m.scope !== 'personal' && m.scope !== 'advisor_only';
 }
 
 /**
@@ -1950,15 +2151,26 @@ function formatTodayHeader() {
   return `${d.getMonth() + 1}/${d.getDate()}(${w})`;
 }
 
+function toLocalDateISO(iso) {
+  if (!iso) return '';
+  const s = String(iso).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  return s.slice(0, 10);
+}
+
 function formatShortDate(iso) {
   if (!iso) return '未定';
-  const p = String(iso).slice(0, 10).split('-');
+  const p = toLocalDateISO(iso).split('-');
   return p.length === 3 ? `${Number(p[1])}/${Number(p[2])}` : String(iso);
 }
 
 function formatJPDate(iso) {
   if (!iso) return '日付未定';
-  const d = new Date(String(iso).slice(0, 10) + 'T00:00:00');
+  const d = new Date(toLocalDateISO(iso) + 'T00:00:00');
   if (Number.isNaN(d.getTime())) return String(iso);
   const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日(${w})`;
@@ -2582,6 +2794,20 @@ function esc(str) {
     .replace(/'/g, '&#039;');
 }
 
+/**
+ * 外部リンク・メディアURLを検証し http/https のみ許可する（javascript: 等によるXSSを遮断）
+ */
+function safeHttpUrl(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? s : '';
+  } catch (_) {
+    return /^https?:\/\/[^\s"'<>]+$/i.test(s) ? s : '';
+  }
+}
+
 function genId(prefix = 'id') {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -2606,15 +2832,23 @@ function showToast(msg, type = 'info') {
     error: 'bg-rose-600 text-white',
     info: 'bg-navy-900 text-white'
   }[type] || 'bg-navy-900 text-white';
+  const durationMs = (type === 'error' || type === 'warn') ? 5000 : 2600;
   const el = document.createElement('div');
-  el.className = `pointer-events-auto px-4 py-2.5 rounded-2xl shadow-lg text-xs font-extrabold text-center animate-fade ${cls}`;
+  el.className = `pointer-events-auto cursor-pointer px-4 py-2.5 rounded-2xl shadow-lg text-xs font-extrabold text-center animate-fade ${cls}`;
+  el.title = 'タップして閉じる';
   el.textContent = msg;
   wrap.appendChild(el);
-  setTimeout(() => {
+  let closed = false;
+  const dismiss = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
     el.style.opacity = '0';
-    el.style.transition = 'opacity 0.25s';
-    setTimeout(() => el.remove(), 260);
-  }, 2400);
+    el.style.transition = 'opacity 0.2s';
+    setTimeout(() => el.remove(), 210);
+  };
+  const timer = setTimeout(dismiss, durationMs);
+  el.addEventListener('click', dismiss);
 }
 
 function openModal(html, onReady, options = {}) {
@@ -2678,6 +2912,19 @@ async function copyTextToClipboard(text) {
   }
 }
 
+// 画面内の複数 <audio> / <video> 要素が同時に再生されないよう排他制御する
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('play', e => {
+    const target = e.target;
+    if (!target || (target.tagName !== 'AUDIO' && target.tagName !== 'VIDEO')) return;
+    document.querySelectorAll('audio, video').forEach(el => {
+      if (el !== target && !el.paused) {
+        try { el.pause(); } catch (_) {}
+      }
+    });
+  }, true);
+}
+
 // ----------------------------------------------------------------------------
 // Gemini API 共通クライアントガード（二重送信防止・クールダウン・短文ガード・日本語エラー変換）
 // ----------------------------------------------------------------------------
@@ -2706,7 +2953,7 @@ function formatGeminiClientError(rawErr, allowManualFallback = true) {
 }
 
 async function invokeGeminiAssist(body, opts = {}) {
-  const key = String(body?.mode || 'library_assist');
+  const key = String(opts?.key || body?.mode || 'library_assist');
   const cooldownMs = Number.isFinite(opts.cooldownMs) ? opts.cooldownMs : 4000;
   const minInputLength = Number.isFinite(opts.minInputLength) ? opts.minInputLength : 0;
   const allowManualFallback = opts.allowManualFallback !== false;

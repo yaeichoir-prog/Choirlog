@@ -14,7 +14,7 @@ function memoPartOptions() {
     ? Object.values(ALL_GROUP_PARTS).flat()
     : [];
   const baseParts = Array.isArray(typeof PARTS !== 'undefined' ? PARTS : null) ? PARTS : [];
-  return [...new Set([...baseParts, ...grpParts])];
+  return [...new Set([...baseParts, ...grpParts, '女声', '男声'])];
 }
 
 /** つぶやき本文から6分類タグをローカル辞書で即時自動判定（最大2件、該当なしは「その他」） */
@@ -56,9 +56,9 @@ function memoTagBadgesHTML(m) {
     <button type="button" data-memo-tag="${esc(t)}" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${f.includes(t) ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-800 border-indigo-200'}">#${esc(t)}</button>`).join('')}</div>`;
 }
 
-// ---- 過去の課題グループ表示（既存の milestone_group 付きデータのみ表示） ----
+// ---- 過去の課題グループ表示（既存の milestone_group 付き公開データのみ表示） ----
 function memoGoalGroupsHTML(songId) {
-  const list = (db.memos || []).filter(m => m.song_id === songId && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted');
+  const list = (db.memos || []).filter(m => isMemoQuotableToSharedPlan(m) && m.song_id === songId && m.milestone_group);
   if (!list.length) return '';
   const map = new Map();
   list.forEach(m => { const g = m.milestone_group; if (!map.has(g)) map.set(g, []); map.get(g).push(m); });
@@ -72,8 +72,14 @@ function memoGoalGroupsHTML(songId) {
   </section>`;
 }
 
+function canEditMemoItem(m) {
+  if (!m) return false;
+  if (m.scope === 'personal' || m.scope === 'advisor_only') return canDeleteMemo(m);
+  return canDeleteMemo(m) || (typeof canManageMemo === 'function' && canManageMemo(m));
+}
+
 function memoEditBtnHTML(m) {
-  if (!canDeleteMemo(m)) return '';
+  if (!canEditMemoItem(m)) return '';
   return `<button type="button" data-edit-memo="${esc(m.id)}" class="px-2 py-1 rounded-xl text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>`;
 }
 
@@ -87,9 +93,23 @@ function memoTagFilterBarHTML() {
 const MEMO_EMPTY_FILTER_HTML = '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">該当するつぶやきがありません</div>';
 
 // ---- 共通エディタモーダル（編集） ----
+function normalizeEditedMemoSection(secInput, content) {
+  const raw = String(secInput || '').trim();
+  if (!raw || raw === '全体') return detectSection(content, '');
+  if (/^\d+$/.test(raw)) return `${parseInt(raw, 10)}小節〜`;
+  if (/^\d+\s*[〜~\-ー]\s*\d+$/.test(raw)) return `${raw.replace(/\s+/g, '')}小節`;
+  return raw;
+}
+
 function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withPart, withSong }) {
   return new Promise(resolve => {
-    const state = items.map(it => ({ measure: it.measure ?? null, content: it.content || '', tags: [...(it.tags || [])], part: it.part || '', song_id: it.song_id || '' }));
+    const state = items.map(it => ({
+      section: it.section !== undefined ? String(it.section || '') : (it.measure != null ? `${it.measure}小節〜` : ''),
+      content: it.content || '',
+      tags: [...(it.tags || [])],
+      part: it.part || '',
+      song_id: it.song_id || ''
+    }));
     const wrap = document.createElement('div');
     wrap.className = 'fixed inset-0 z-[58] bg-black/50 flex items-end sm:items-center justify-center';
     document.body.appendChild(wrap);
@@ -103,10 +123,10 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
             ${state.map((it, i) => `
               <div class="p-3 rounded-2xl border border-slate-200 bg-slate-50 space-y-2" data-idx="${i}">
                 <div class="flex items-center gap-2">
-                  ${noMeasure ? '' : `<label class="text-[11px] font-extrabold text-slate-600 shrink-0">小節
-                    <input type="number" min="1" inputmode="numeric" data-f="measure" value="${it.measure ?? ''}" placeholder="全体" class="ml-1 w-20 px-2 py-1 rounded-lg border border-slate-300 text-xs"></label>`}
-                  <div class="flex-1"></div>
-                  ${allowDelete ? `<button type="button" data-del="${i}" class="text-[11px] font-extrabold text-rose-500">🗑️ 削除</button>` : ''}
+                  ${noMeasure ? '' : `<label class="text-[11px] font-extrabold text-slate-600 flex-1 min-w-0 flex items-center gap-1.5"><span class="shrink-0">箇所</span>
+                    <input type="text" data-f="section" value="${esc(it.section)}" placeholder="全体（例: 24〜32小節 / 練習番号B）" class="w-full max-w-[14rem] px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white"></label>`}
+                  ${noMeasure ? '<div class="flex-1"></div>' : ''}
+                  ${allowDelete ? `<button type="button" data-del="${i}" class="text-[11px] font-extrabold text-rose-500 shrink-0">🗑️ 削除</button>` : ''}
                 </div>
                 ${withSong ? `<label class="block text-[11px] font-extrabold text-slate-600">曲目
                   <select data-f="song_id" class="ml-1 max-w-[70%] px-2 py-1 rounded-lg border border-slate-300 text-xs bg-white">
@@ -132,9 +152,8 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
         </div>`;
       wrap.querySelectorAll('[data-idx]').forEach(card => {
         const i = Number(card.dataset.idx);
-        card.querySelector('[data-f="measure"]')?.addEventListener('input', e => {
-          const n = parseInt(e.target.value, 10);
-          state[i].measure = Number.isFinite(n) && n >= 1 ? n : null;
+        card.querySelector('[data-f="section"]')?.addEventListener('input', e => {
+          state[i].section = e.target.value;
         });
         card.querySelector('[data-f="content"]').addEventListener('input', e => { state[i].content = e.target.value; });
         card.querySelector('[data-f="part"]')?.addEventListener('change', e => { state[i].part = e.target.value; });
@@ -162,16 +181,16 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
 
 async function openMemoEditModal(id) {
   const m = (db.memos || []).find(x => x.id === id);
-  if (!m || !sb || !canDeleteMemo(m)) return;
-  if ((m.kind === 'event' || m.event_id) && typeof openEventRecordEditModal === 'function') {
+  if (!m || !sb || !canEditMemoItem(m)) return;
+  if (m.kind === 'event' && typeof openEventRecordEditModal === 'function') {
     openEventRecordEditModal(id);
     return;
   }
   const isEx = m.kind === 'exercise' || m.scope === 'exercise';
-  const cur = parseMeasureInfo(m.section).num;
+  const initSection = (!isEx && m.section && m.section !== '全体') ? String(m.section) : '';
   const res = await openMemoEditorModal({
     title: '✏️ つぶやきを編集',
-    items: [{ measure: !isEx && cur !== 9999 ? cur : null, content: m.summary || m.raw_text || '', tags: memoTagsOf(m), part: m.scope === 'part' ? (m.target_part || '') : '', song_id: m.song_id || '' }],
+    items: [{ section: initSection, content: m.summary || m.raw_text || '', tags: memoTagsOf(m), part: m.scope === 'part' ? (m.target_part || '') : '', song_id: m.song_id || '' }],
     allowDelete: false, mode: 'edit', noMeasure: isEx, withPart: !isEx && m.scope !== 'personal' && m.scope !== 'advisor_only', withSong: !isEx
   });
   if (res.action !== 'save') return;
@@ -185,9 +204,9 @@ async function openMemoEditModal(id) {
     Object.assign(patch, { is_processed_to_task: false, processed_at: null });
   }
   if (!isEx) {
-    const mNum = it.measure || parseMeasureInfo(detectSection(it.content, '')).num;
-    patch.section = mNum && mNum !== 9999 ? `${mNum}小節〜` : '全体';
-    patch.measure_num = mNum || 9999;
+    const nextSec = normalizeEditedMemoSection(it.section, it.content);
+    patch.section = nextSec || '全体';
+    patch.measure_num = parseMeasureInfo(patch.section).num || 9999;
   }
   if (!isEx && m.scope !== 'personal' && m.scope !== 'advisor_only') {
     patch.scope = it.part ? 'part' : 'all';
@@ -197,7 +216,9 @@ async function openMemoEditModal(id) {
   const { error } = await sb.from('memos').update(patch).eq('id', id);
   if (error) { showToast(error.message, 'error'); return; }
   Object.assign(m, patch);
-  renderView();
+  if (typeof invalidateTasksUnprocessedCount === 'function') invalidateTasksUnprocessedCount();
+  if (typeof rerenderSongSubtabOrFull === 'function' && ui.tab === 'songs') rerenderSongSubtabOrFull();
+  else renderView();
   showToast('✏️ つぶやきを更新しました', 'success');
 }
 
@@ -210,7 +231,8 @@ document.addEventListener('click', e => {
     const cur = ui.memoTagFilter || [];
     ui.memoTagFilter = t === '__all__' ? [] : (cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]);
     ui.voicesVisibleLimit = 40;
-    renderView();
+    if (typeof rerenderSongSubtabOrFull === 'function' && ui.tab === 'songs') rerenderSongSubtabOrFull();
+    else renderView();
     return;
   }
   const editBtn = e.target.closest?.('[data-edit-memo]');

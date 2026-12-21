@@ -31,6 +31,46 @@ const RECORDING_FOLDER_ID = '';
 // 予定表専用の既存フォルダIDを直接指定したい場合のみ指定（空なら ROOT_FOLDER_ID 配下の SCHEDULE_FOLDER_NAME を使用）
 const SCHEDULE_FOLDER_ID = '';
 
+// 任意：不正アップロード防止用の共有シークレットトークン（ChoirLog側「📁 Drive保存先設定」と同じ文字列を設定すると検証有効化。空文字なら後方互換で検証スキップ）
+const UPLOAD_SECRET_TOKEN = '';
+// 安全上限（26MB）
+const MAX_UPLOAD_BYTES = 26 * 1024 * 1024;
+
+const ALLOWED_RECORDING_MIMES = [
+  'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/mpeg', 'audio/mp3',
+  'audio/webm', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/flac',
+  'video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'
+];
+const ALLOWED_SCHEDULE_MIMES = [
+  'application/pdf', 'image/jpeg', 'image/png', 'image/webp'
+];
+const BLOCKED_EXT_REGEX = /\.(html?|xhtml|svg|js|mjs|cjs|ts|exe|dll|bat|cmd|ps1|sh|php|py|rb|jar|apk|msi)$/i;
+
+function normalizeAllowedMime_(rawMime, fileName, category) {
+  const cleanMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
+  const lowerName = String(fileName || '').toLowerCase();
+  if (BLOCKED_EXT_REGEX.test(lowerName)) return '';
+
+  if (category === 'schedule') {
+    if (ALLOWED_SCHEDULE_MIMES.indexOf(cleanMime) !== -1) return cleanMime;
+    if (/\.pdf$/.test(lowerName)) return 'application/pdf';
+    if (/\.jpe?g$/.test(lowerName)) return 'image/jpeg';
+    if (/\.png$/.test(lowerName)) return 'image/png';
+    if (/\.webp$/.test(lowerName)) return 'image/webp';
+    return '';
+  }
+
+  if (ALLOWED_RECORDING_MIMES.indexOf(cleanMime) !== -1) return cleanMime;
+  if (cleanMime.indexOf('audio/') === 0) return cleanMime;
+  if (/\.(m4a|mp4)$/.test(lowerName)) return cleanMime.indexOf('video/') === 0 ? 'video/mp4' : 'audio/mp4';
+  if (/\.mp3$/.test(lowerName)) return 'audio/mpeg';
+  if (/\.webm$/.test(lowerName)) return cleanMime.indexOf('video/') === 0 ? 'video/webm' : 'audio/webm';
+  if (/\.ogg$/.test(lowerName)) return 'audio/ogg';
+  if (/\.wav$/.test(lowerName)) return 'audio/wav';
+  if (/\.mov$/.test(lowerName)) return 'video/quicktime';
+  return '';
+}
+
 function getOrCreateChildFolder_(parent, folderName) {
   const it = parent.getFoldersByName(folderName);
   if (it.hasNext()) return it.next();
@@ -58,6 +98,11 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    if (UPLOAD_SECRET_TOKEN && String(data.token || '') !== UPLOAD_SECRET_TOKEN) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized upload token' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
     const base64Data = String(data.base64Data || '');
     if (!base64Data) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'base64Data is empty' }))
@@ -65,11 +110,19 @@ function doPost(e) {
     }
 
     const category = data.category === 'schedule' ? 'schedule' : 'recording';
-    const mimeType = String(data.mimeType || 'application/octet-stream');
     const fileName = String(data.fileName || ('choir_' + Date.now())).replace(/[\\/:*?"<>|]/g, '_');
+    const mimeType = normalizeAllowedMime_(data.mimeType, fileName, category);
+    if (!mimeType) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: '許可されていないファイル形式です' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
 
-    const folder = resolveTargetFolder_(category);
     const bytes = Utilities.base64Decode(base64Data);
+    if (bytes.length > MAX_UPLOAD_BYTES) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'ファイルサイズが上限（26MB）を超えています' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const folder = resolveTargetFolder_(category);
     const blob = Utilities.newBlob(bytes, mimeType, fileName);
     const file = folder.createFile(blob);
 

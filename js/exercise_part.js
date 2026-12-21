@@ -16,7 +16,7 @@ function ensureExDraft() {
   if (!ui.exDraft || ui.exDraft.date !== today) {
     const ex = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
     const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
-    const baseItems = (Array.isArray(ex.items) && ex.items.length)
+    const baseItems = (ex && Array.isArray(ex.items) && ex.items.length)
       ? ex.items.map(it => ({ ...it }))
       : [{ id: genId('exi'), menuId: catalog[0]?.id || 'ex_stretch', name: catalog[0]?.label || '', point: '' }];
     ui.exDraft = { date: today, items: baseItems };
@@ -58,7 +58,7 @@ function renderCreateExerciseView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
-      ${typeof renderPracticeDateSelectorHTML === 'function' ? renderPracticeDateSelectorHTML(today, { accent: 'emerald', showExerciseDot: true }) : ''}
+      ${typeof renderPracticeDateSelectorHTML === 'function' ? renderPracticeDateSelectorHTML(today, { accent: 'emerald', showExerciseDot: true, modeLabel: '発声作成の対象日' }) : ''}
       <!-- 時間枠＆種目数サマリー -->
       <section class="p-4 rounded-3xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
         <div>
@@ -100,6 +100,7 @@ function renderCreateExerciseView() {
               ${statusBadge(ex.status)}
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="cex-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📋 前回コピー</button>
               <button type="button" id="ai-ex-btn" class="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">✨ AI提案</button>
               <button type="button" id="open-cat-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-[10px] font-extrabold">⚙️ 種目編集</button>
               <button type="button" id="cex-reset-btn" class="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">保存済に戻す</button>
@@ -273,6 +274,49 @@ function bindCreateExerciseEvents() {
     showToast('保存済みの発声メニューを読み込みました', 'info');
   });
 
+  document.getElementById('cex-copy-prev-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+    const isValidEx = ex => Boolean(ex && Array.isArray(ex.items) && ex.items.length > 0);
+    let prev = Object.keys(db.exercises || {})
+      .filter(d => d < today)
+      .sort((a, b) => b.localeCompare(a))
+      .map(d => db.exercises[d])
+      .find(isValidEx) || null;
+
+    if (!prev && sb) {
+      btn.disabled = true;
+      try {
+        const { data } = await sb
+          .from('exercises')
+          .select('*')
+          .lt('date', today)
+          .order('date', { ascending: false })
+          .limit(10);
+        if (Array.isArray(data)) {
+          data.forEach(r => { if (r?.date) db.exercises[r.date] = r; });
+          prev = data.find(isValidEx) || null;
+        }
+      } catch (_) {} finally {
+        btn.disabled = false;
+      }
+    }
+    if (!prev) {
+      showToast('コピーできる過去の発声メニューが見つかりませんでした', 'warn');
+      return;
+    }
+    const copied = prev.items.map(it => ({
+      id: genId('exi'),
+      menuId: it.menuId || '',
+      name: it.name || '発声・体操',
+      point: it.point || ''
+    }));
+    ui.exDraft = { date: today, items: copied };
+    ui.createExerciseSubTab = 'edit';
+    renderView();
+    showToast(`📋 ${formatShortDate(prev.date)} の発声メニュー（${copied.length}種目）をコピーしました`, 'success');
+  });
+
   document.getElementById('open-cat-btn')?.addEventListener('click', () => {
     syncExerciseFormToState();
     openExerciseCatalogModal();
@@ -411,8 +455,10 @@ function getPartDraftKey(dateIso, partName) {
 }
 
 function renderCreatePartView() {
-  const today = getTodayISO();
-  const dp = getTodayPlan();
+  const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+  const isActualToday = today === getTodayISO();
+  const dateWord = isActualToday ? '本日' : formatJPDate(today);
+  const dp = typeof getPlanByDate === 'function' ? getPlanByDate(today) : getTodayPlan();
   const targetPt = ui.createPartTarget || (PARTS.includes(profile?.part) ? profile.part : 'ソプラノ');
   ui.createPartTarget = targetPt;
   ui.partPlanDrafts = ui.partPlanDrafts || {};
@@ -422,13 +468,13 @@ function renderCreatePartView() {
     ? ui.partPlanDrafts[draftKey]
     : savedTargetText;
   const partIssues = (db.memos || [])
-    .filter(m => m.kind !== 'exercise' && m.status !== 'cleared' && m.target_part === targetPt)
+    .filter(m => isMemoQuotableToSharedPlan(m) && m.kind !== 'exercise' && m.status !== 'cleared' && m.target_part === targetPt)
     .slice(0, 5);
   const msMin = ui.partMsMin || 15;
   const msCands = [];
   (db.songs || []).forEach(s => {
     (Array.isArray(s.milestones) ? s.milestones : []).filter(x => !x.done && x.label).forEach(x => msCands.push({ song: s.title, label: x.label }));
-    const gs = new Set((db.memos || []).filter(m => m.song_id === s.id && m.milestone_group && m.scope !== 'personal' && m.status !== 'deleted' && m.status !== 'cleared').map(m => m.milestone_group));
+    const gs = new Set((db.memos || []).filter(m => isMemoQuotableToSharedPlan(m) && m.song_id === s.id && m.milestone_group && m.status !== 'cleared').map(m => m.milestone_group));
     gs.forEach(g => msCands.push({ song: s.title, label: g }));
   });
   const msPicker = `<div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
@@ -442,9 +488,10 @@ function renderCreatePartView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
+      ${typeof renderPracticeDateSelectorHTML === 'function' ? renderPracticeDateSelectorHTML(today, { accent: 'violet', showPartDot: true, modeLabel: 'パート練の対象日' }) : ''}
       <section class="p-4 rounded-3xl bg-gradient-to-br from-violet-600 to-indigo-700 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <p class="text-[10px] font-bold text-violet-100">本日のパート練習時間枠</p>
+          <p class="text-[10px] font-bold text-violet-100">${esc(dateWord)}のパート練習時間枠</p>
           <p class="text-xl font-extrabold mt-0.5">${isOffToday && !dp.part_practice_time_range ? '🌿 定休日／練習お休み中' : `🕒 ${esc(dp.part_practice_time_range || '時間枠未指定')}`}</p>
           ${dp.part_practice_note ? `<p class="text-[11px] text-violet-100 mt-1">${esc(dp.part_practice_note)}</p>` : ''}
         </div>
@@ -456,14 +503,17 @@ function renderCreatePartView() {
       ${isOffToday ? `
         <div class="p-3 rounded-2xl ${isExplicitOff ? 'bg-amber-50 border-amber-300 text-amber-950' : 'bg-emerald-50 border-emerald-200 text-emerald-950'} border text-[11px] font-bold leading-relaxed">
           ${isExplicitOff
-            ? '⚠️ 本日の全体予定は「🌿 練習休み（OFF）」に設定されています。練習ありに変更する場合は学指揮・顧問が「📝 今日の練習予定を作る」から切り替えます。'
-            : `🌿 本日（${esc(todayWd)}曜）は通常の定休日です。<strong>例外・臨時練習がある日</strong>はこのままパート練習メニューを保存すると当日の練習計画に反映されます。`}
+            ? `⚠️ ${esc(dateWord)}の全体予定は「🌿 練習休み（OFF）」に設定されています。練習ありに変更する場合は学指揮・顧問が「📝 今日の練習予定を作る」から切り替えます。`
+            : `🌿 ${esc(dateWord)}（${esc(todayWd)}曜）は通常の定休日です。<strong>例外・臨時練習がある日</strong>はこのままパート練習メニューを保存すると当日の練習計画に反映されます。`}
         </div>
       ` : ''}
 
       <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
         <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
-          <h2 class="text-sm font-extrabold text-slate-900">🎵 パート練習メニューを作る</h2>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h2 class="text-sm font-extrabold text-slate-900">🎵 パート練習メニューを作る</h2>
+            <button type="button" id="cpart-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">📋 前回の${esc(targetPt)}をコピー</button>
+          </div>
           <div class="grid grid-cols-4 gap-1.5">
             ${PARTS.map(pt => {
               const hasSaved = Boolean((dp.part_plans && dp.part_plans[pt] || '').trim());
@@ -491,7 +541,7 @@ function renderCreatePartView() {
 
           ${msPicker}
           <form id="cpart-form" class="space-y-3">
-            <textarea id="cpart-text" rows="6" placeholder="${esc(targetPt)}の今日のパート練習メニューを入力..."
+            <textarea id="cpart-text" rows="6" placeholder="${esc(targetPt)}の${esc(isActualToday ? '今日' : dateWord)}のパート練習メニューを入力..."
               class="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curText)}</textarea>
             <button type="submit" class="w-full py-3 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold shadow-md transition">✅ ${esc(targetPt)}のパート練習を保存する</button>
           </form>
@@ -533,16 +583,62 @@ function renderCreatePartView() {
 }
 
 function bindCreatePartEvents() {
+  if (typeof bindPracticeDateSelectorEvents === 'function') bindPracticeDateSelectorEvents();
+
   const syncPartTextDraft = () => {
     const area = document.getElementById('cpart-text');
     if (!area) return;
-    const today = getTodayISO();
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const targetPt = ui.createPartTarget || 'ソプラノ';
     ui.partPlanDrafts = ui.partPlanDrafts || {};
     ui.partPlanDrafts[getPartDraftKey(today, targetPt)] = area.value;
   };
 
   document.getElementById('cpart-text')?.addEventListener('input', syncPartTextDraft);
+
+  document.getElementById('cpart-copy-prev-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    syncPartTextDraft();
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+    const targetPt = ui.createPartTarget || 'ソプラノ';
+    const hasPartText = p => Boolean(p && p.part_plans && String(p.part_plans[targetPt] || '').trim());
+    let prev = Object.keys(db.dailyPlans || {})
+      .filter(d => d < today)
+      .sort((a, b) => b.localeCompare(a))
+      .map(d => db.dailyPlans[d])
+      .find(hasPartText) || null;
+
+    if (!prev && sb) {
+      btn.disabled = true;
+      try {
+        const { data } = await sb
+          .from('daily_plans')
+          .select('*')
+          .lt('date', today)
+          .order('date', { ascending: false })
+          .limit(15);
+        if (Array.isArray(data)) {
+          data.forEach(r => { if (r?.date) db.dailyPlans[r.date] = r; });
+          prev = data.find(hasPartText) || null;
+        }
+      } catch (_) {} finally {
+        btn.disabled = false;
+      }
+    }
+    if (!prev) {
+      showToast(`コピーできる過去の${targetPt}メニューが見つかりませんでした`, 'warn');
+      return;
+    }
+    const prevText = String(prev.part_plans[targetPt] || '').trim();
+    const curVal = String(document.getElementById('cpart-text')?.value || '').trim();
+    if (curVal && curVal !== prevText && !window.confirm(`現在入力中の内容を ${formatShortDate(prev.date)} の${targetPt}メニューで置き換えますか？`)) {
+      return;
+    }
+    ui.partPlanDrafts = ui.partPlanDrafts || {};
+    ui.partPlanDrafts[getPartDraftKey(today, targetPt)] = prevText;
+    renderView();
+    showToast(`📋 ${formatShortDate(prev.date)} の${targetPt}メニューをコピーしました`, 'success');
+  });
 
   document.querySelectorAll('.cpart-pt-btn').forEach(b => b.addEventListener('click', () => {
     syncPartTextDraft();
@@ -576,7 +672,7 @@ function bindCreatePartEvents() {
     e.preventDefault();
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
-    const today = getTodayISO();
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const targetPt = ui.createPartTarget || 'ソプラノ';
     const txt = document.getElementById('cpart-text')?.value.trim() || '';
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '保存中...'; }
@@ -592,7 +688,7 @@ function bindCreatePartEvents() {
       if (savedPlan && typeof savedPlan === 'object') {
         db.dailyPlans[today] = savedPlan;
       } else {
-        const fallback = db.dailyPlans[today] || getTodayPlan();
+        const fallback = db.dailyPlans[today] || (typeof getPlanByDate === 'function' ? getPlanByDate(today) : getTodayPlan());
         db.dailyPlans[today] = {
           ...fallback,
           date: today,
@@ -602,7 +698,8 @@ function bindCreatePartEvents() {
       }
       if (ui.partPlanDrafts) delete ui.partPlanDrafts[getPartDraftKey(today, targetPt)];
       renderView();
-      showToast(`✅ ${targetPt}のパート練習を保存しました！`, 'success');
+      const dateLabel = today === getTodayISO() ? '' : `${formatJPDate(today)}・`;
+      showToast(`✅ ${dateLabel}${targetPt}のパート練習を保存しました！`, 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');
     } finally {

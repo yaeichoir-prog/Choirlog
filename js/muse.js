@@ -46,6 +46,21 @@ const MUSE = {
   loadError: ''
 };
 
+function resetMuseSessionState() {
+  MUSE.subTab = 'review';
+  MUSE.loading = false;
+  MUSE.creatingReq = false;
+  MUSE.unclassifiedCount = null;
+  MUSE.suggestions = [];
+  MUSE.requests = [];
+  MUSE.tokens = [];
+  MUSE.memoMap = new Map();
+  MUSE.profileMap = new Map();
+  MUSE.newTokenPlain = null;
+  MUSE.loadedOnce = false;
+  MUSE.loadError = '';
+}
+
 function museCatLabel(key) {
   return MUSE_CATEGORY_MAP[key] || key || 'その他';
 }
@@ -99,7 +114,8 @@ async function museLoadAll() {
       sb.from('memos')
         .select('id', { count: 'exact', head: true })
         .is('muse_classified_at', null)
-        .neq('scope', 'personal'),
+        .neq('scope', 'personal')
+        .neq('scope', 'advisor_only'),
       sb.from('muse_suggestions')
         .select('*')
         .eq('status', 'pending_review')
@@ -169,6 +185,7 @@ async function museCreateClassifyRequest() {
       .select('id')
       .is('muse_classified_at', null)
       .neq('scope', 'personal')
+      .neq('scope', 'advisor_only')
       .order('created_at', { ascending: true })
       .limit(MUSE_BATCH_LIMIT);
 
@@ -336,15 +353,31 @@ async function museApproveSuggestion(suggestion, opts) {
 async function museRejectSuggestion(suggestion) {
   if (!sb || !isAdvisor() || !suggestion) return;
   try {
+    const nowIso = new Date().toISOString();
     const { error } = await sb
       .from('muse_suggestions')
       .update({
         status: 'rejected',
         reviewed_by: currentUser?.id || null,
-        reviewed_at: new Date().toISOString()
+        reviewed_at: nowIso
       })
       .eq('id', suggestion.id);
     if (error) throw error;
+
+    // 同一メモに他の未審査候補が残っていなければ分類済みにして次回バッチの再送・詰まりを防ぐ
+    if (suggestion.post_id) {
+      const hasOtherPending = (MUSE.suggestions || []).some(
+        s => s && s.id !== suggestion.id && s.post_id === suggestion.post_id && s.status === 'pending_review'
+      );
+      if (!hasOtherPending) {
+        const { error: mErr } = await sb
+          .from('memos')
+          .update({ muse_classified_at: nowIso })
+          .eq('id', suggestion.post_id);
+        if (mErr) console.warn('[Muse reject memo update warn]', mErr);
+      }
+    }
+
     showToast('候補を却下しました', 'info');
     await museLoadAll();
   } catch (err) {

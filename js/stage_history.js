@@ -479,10 +479,10 @@ function renderStageHistoryView() {
                 ` : ''}
 
                 <!-- フッターリンク（録音URL・関連事務タスク・当日日誌） -->
-                ${(ev.recordingUrl || linkedTasks.length || evDate) ? `
+                ${(safeHttpUrl(ev.recordingUrl) || linkedTasks.length || evDate) ? `
                   <div class="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
-                    ${ev.recordingUrl ? `
-                      <a href="${esc(ev.recordingUrl)}" target="_blank" rel="noopener noreferrer"
+                    ${safeHttpUrl(ev.recordingUrl) ? `
+                      <a href="${esc(safeHttpUrl(ev.recordingUrl))}" target="_blank" rel="noopener noreferrer"
                         class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
                         🎧 録音・動画を開く ↗
                       </a>
@@ -538,6 +538,10 @@ function bindStageHistoryView() {
   document.querySelectorAll('.sh-open-song-btn').forEach(btn => btn.addEventListener('click', () => {
     const sid = btn.dataset.shOpenSong;
     if (!sid) return;
+    if (typeof openSongDetailTab === 'function') {
+      openSongDetailTab(sid);
+      return;
+    }
     ui.selectedSongId = sid;
     ui.tab = 'songs';
     renderView();

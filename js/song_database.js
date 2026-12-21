@@ -334,8 +334,8 @@ function parseRepertoireDurationSec(durStr) {
  * YouTube秒数指定（?t=436 / &t=2m15s / &start=169）やGoogleドライブに対応した参考音源パーサー
  */
 function parseRepertoireRefMedia(rawUrl) {
-  const u = String(rawUrl || '').trim();
-  if (!u || !/^https?:\/\//i.test(u)) {
+  const u = safeHttpUrl(rawUrl);
+  if (!u) {
     return { kind: 'none', label: '', embedUrl: '', openUrl: '', startSec: 0 };
   }
 
@@ -433,9 +433,9 @@ function inferSongPrefillFromRepertoire(rep) {
     }
   }
 
-  // 末尾の組曲表記（例：「（「そのあと」より）」「「こいうた」より」「（なみだうた）」「「二つの理由」」）を抽出
+  // 末尾の組曲表記（例：「（「そのあと」より）」「「こいうた」より」「（なみだうた）」「「二つの理由」」）を抽出（空白なし「曲名「組曲」」にも対応）
   const parenQuote = cleanTitle.match(/^(.+?)\s*[（(]\s*[「『]([^」』]+)[」』](?:より)?\s*[）)]$/);
-  const quoteMore = cleanTitle.match(/^(.+?)\s+[「『]([^」』]+)[」』]\s*(?:より)?$/);
+  const quoteMore = cleanTitle.match(/^([^「『]+?)\s*[「『]([^」』]+)[」』]\s*(?:より)?$/);
   const parenPlain = cleanTitle.match(/^(.+?)\s*[（(]([^）)]+)[）)]$/);
 
   if (parenQuote) {
@@ -559,6 +559,7 @@ async function upsertOrLinkSongToRepertoire(payload = {}) {
       id: genId('rep'),
       usage: '',
       voicing,
+      accompaniment: repAcc,
       title: repTitle,
       composer: cleanComposer,
       duration: '',
@@ -626,19 +627,38 @@ function buildSongTitleLookupMap(pool) {
   return mp;
 }
 
+function normalizeComposerCompareKey(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[\s　・,，.．/／()（）「」『』\-ー〜~]+/g, '')
+    .trim();
+}
+
+function areComposersCompatible(compA, compB) {
+  const a = normalizeComposerCompareKey(compA);
+  const b = normalizeComposerCompareKey(compB);
+  if (!a || !b) return true;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
 function findPracticeSongFromLookup(rep, lookupMap) {
   if (!rep || !lookupMap) return null;
   if (rep.id && lookupMap._byRepId && lookupMap._byRepId.has(rep.id)) {
     return lookupMap._byRepId.get(rep.id);
   }
   if (!rep.title || lookupMap.size === 0) return null;
+  const allRepIds = new Set((typeof getSongDatabaseList === 'function' ? getSongDatabaseList() : []).map(r => r && r.id).filter(Boolean));
   const { fullKey, shortKey } = getCachedRepertoireComputed(rep);
   const c1 = fullKey ? (lookupMap.get(fullKey) || []) : [];
   const c2 = (shortKey && shortKey !== fullKey) ? (lookupMap.get(shortKey) || []) : [];
   const rawCandidates = c1.length && c2.length ? [...new Set([...c1, ...c2])] : (c1.length ? c1 : c2);
   const candidates = rawCandidates.filter(s => {
     const sRepId = typeof getSongAttrs === 'function' ? String(getSongAttrs(s.id).repertoireId || '').trim() : '';
-    return !sRepId || sRepId === rep.id;
+    // 既存の repertoireId が書庫から消えて孤児化している場合はタイトル＋作曲者フォールバックを許可
+    if (sRepId && allRepIds.has(sRepId) && sRepId !== rep.id) return false;
+    // 同名異曲（虹、Ave Maria等）の誤紐づけを防ぐため双方に作曲者がある場合は一致性を確認
+    if (!areComposersCompatible(rep.composer, s.composer)) return false;
+    return true;
   });
   if (!candidates.length) return null;
   if (candidates.length === 1) return candidates[0];
@@ -704,6 +724,7 @@ function findRepertoireEntriesForSong(song) {
     const { inferred: inf, fullKey: fullK, shortKey: shortK } = getCachedRepertoireComputed(rep);
     if (fullK === sk || (shortK && shortK === sk)) {
       if (suiteKey && inf.suiteName && normalizeTitleKey(inf.suiteName) !== suiteKey) return false;
+      if (!areComposersCompatible(song.composer, rep.composer || inf.composer)) return false;
       return true;
     }
     return false;
@@ -1013,10 +1034,10 @@ function renderRepertoireResultsSectionHTML() {
               </div>
 
               <!-- 楽譜・音取り音源ステータス＆Driveフォルダボタン -->
-              ${(it.folderUrl || it.sheetStatus === 'available' || it.sheetStatus === 'none' || pracAudio) ? `
+              ${(safeHttpUrl(it.folderUrl) || it.sheetStatus === 'available' || it.sheetStatus === 'none' || pracAudio) ? `
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  ${it.folderUrl ? `
-                    <a href="${esc(it.folderUrl)}" target="_blank" rel="noopener noreferrer"
+                  ${safeHttpUrl(it.folderUrl) ? `
+                    <a href="${esc(safeHttpUrl(it.folderUrl))}" target="_blank" rel="noopener noreferrer"
                       class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold transition">
                       📁 楽譜・音源フォルダを開く ↗
                     </a>
@@ -1186,93 +1207,130 @@ function renderRepertoireView() {
         ` : ''}
       </section>
 
-      <!-- 検索・多軸フィルターパネル -->
-      <section class="bg-white rounded-3xl border border-slate-200 p-3.5 md:p-4 space-y-3 shadow-sm">
-        <!-- キーワード検索 ＋ 並び替え -->
-        <div class="grid grid-cols-1 md:grid-cols-[1fr_210px] gap-2">
+      <!-- 検索・主要チップ ＋ 詳細フィルタードロワー -->
+      ${(() => {
+        const advChips = [];
+        if (voicingF !== 'all') {
+          const vl = REPERTOIRE_VOICING_FILTERS.find(x => x.id === voicingF)?.label || voicingF;
+          advChips.push(vl);
+        }
+        if (accompF !== 'all') {
+          const al = REPERTOIRE_ACCOMP_FILTERS.find(x => x.id === accompF)?.label || accompF;
+          advChips.push(al);
+        }
+        if (ui.repComposer) advChips.push(`作曲:${ui.repComposer}`);
+        if (ui.repOnlySheet) advChips.push('📁楽譜');
+        if (ui.repOnlyPracticeAudio) advChips.push('🎧音取り');
+        if (ui.repOnlyRefAudio) advChips.push('▶️参考音源');
+        const advCount = advChips.length;
+        const isDrawerOpen = Boolean(ui.repFilterDrawerOpen);
+
+        return `
+      <section class="bg-white rounded-3xl border border-slate-200 p-3.5 md:p-4 space-y-2.5 shadow-sm">
+        <!-- キーワード検索 ＋ 並び替え ＋ 詳細条件開閉ボタン -->
+        <div class="grid grid-cols-1 md:grid-cols-[1fr_190px_auto] gap-2">
           <div class="relative">
             <input id="rep-search-in" type="text" value="${esc(ui.repQuery || '')}"
-              placeholder="🔍 曲名・作曲者・組曲名・備考（学校名・大会名・声部数など）で検索…"
+              placeholder="🔍 曲名・作曲者・組曲名・備考（学校名・大会名など）で検索…"
               class="w-full pl-3.5 pr-9 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <button type="button" id="rep-clear-q"
               class="${ui.repQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">×</button>
           </div>
-          <select id="rep-sort-sel" class="px-3 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-700">
-            <option value="default" ${sortMode === 'default' ? 'selected' : ''}>📋 書庫の登録順</option>
-            <option value="title" ${sortMode === 'title' ? 'selected' : ''}>🔤 曲名順（五十音・ABC）</option>
-            <option value="composer" ${sortMode === 'composer' ? 'selected' : ''}>🎼 作曲者順</option>
-            <option value="dur_asc" ${sortMode === 'dur_asc' ? 'selected' : ''}>⏱ 演奏時間が短い順</option>
-            <option value="dur_desc" ${sortMode === 'dur_desc' ? 'selected' : ''}>⏱ 演奏時間が長い順</option>
-          </select>
-        </div>
-
-        <!-- 用途フィルター -->
-        <div class="space-y-1">
-          <p class="text-[10px] font-extrabold text-slate-500">用途・区分で絞り込み</p>
-          <div class="flex flex-wrap gap-1.5">
-            ${REPERTOIRE_USAGE_FILTERS.map(uf => {
-              const cnt = usageCounts[uf.id] || 0;
-              const active = usageF === uf.id;
-              return `
-                <button type="button" data-rep-usage="${uf.id}"
-                  class="rep-usage-btn px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${active ? 'bg-navy-900 text-white border-navy-900 shadow-sm' : `bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200 ${cnt === 0 ? 'opacity-50' : ''}`}">
-                  ${esc(uf.label)} (${cnt})
-                </button>
-              `;
-            }).join('')}
+          <div class="flex items-center gap-1.5 md:contents">
+            <select id="rep-sort-sel" class="flex-1 px-3 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-700">
+              <option value="default" ${sortMode === 'default' ? 'selected' : ''}>📋 書庫の登録順</option>
+              <option value="title" ${sortMode === 'title' ? 'selected' : ''}>🔤 曲名順（五十音・ABC）</option>
+              <option value="composer" ${sortMode === 'composer' ? 'selected' : ''}>🎼 作曲者順</option>
+              <option value="dur_asc" ${sortMode === 'dur_asc' ? 'selected' : ''}>⏱ 演奏時間が短い順</option>
+              <option value="dur_desc" ${sortMode === 'dur_desc' ? 'selected' : ''}>⏱ 演奏時間が長い順</option>
+            </select>
+            <button type="button" id="rep-toggle-adv-drawer" aria-expanded="${isDrawerOpen ? 'true' : 'false'}"
+              class="px-3 py-2 rounded-2xl border text-[11px] font-extrabold shrink-0 transition ${advCount > 0 ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : (isDrawerOpen ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200')}">
+              🔍 絞り込み条件${advCount > 0 ? ` (${advCount}件適用中)` : ''} ${isDrawerOpen ? '▲' : '▼'}
+            </button>
           </div>
         </div>
 
-        <!-- 編成 ＆ 伴奏 ＆ 素材有無トグル -->
-        <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100">
-          <div class="flex items-center gap-1 flex-wrap">
-            ${REPERTOIRE_VOICING_FILTERS.map(vf => `
-              <button type="button" data-rep-voicing="${esc(vf.id)}"
-                class="rep-voicing-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${voicingF === vf.id ? 'bg-violet-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-violet-50 text-slate-600'}">
-                ${esc(vf.label)}
+        <!-- 常時表示：主要用途チップ（横スクロール対応で縦幅を圧迫しない） -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          ${REPERTOIRE_USAGE_FILTERS.map(uf => {
+            const cnt = usageCounts[uf.id] || 0;
+            const active = usageF === uf.id;
+            return `
+              <button type="button" data-rep-usage="${uf.id}"
+                class="rep-usage-btn shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${active ? 'bg-navy-900 text-white border-navy-900 shadow-sm' : `bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200 ${cnt === 0 ? 'opacity-50' : ''}`}">
+                ${esc(uf.label)} (${cnt})
               </button>
-            `).join('')}
-            <span class="text-slate-300 px-0.5">|</span>
-            ${REPERTOIRE_ACCOMP_FILTERS.map(af => `
-              <button type="button" data-rep-accomp="${esc(af.id)}"
-                class="rep-accomp-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${accompF === af.id ? 'bg-sky-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-sky-50 text-slate-600'}">
-                ${esc(af.label)}
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="rep-tog-sheet"
-              class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlySheet ? 'bg-amber-400 text-navy-950 border-amber-500 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
-              📁 楽譜ありのみ
-            </button>
-            <button type="button" id="rep-tog-prac"
-              class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyPracticeAudio ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
-              🎧 音取りあり
-            </button>
-            <button type="button" id="rep-tog-ref"
-              class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyRefAudio ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
-              ▶️ 参考音源あり
-            </button>
-          </div>
+            `;
+          }).join('')}
         </div>
 
-        <!-- 作曲者クイックタグ -->
-        ${topComposers.length ? `
-          <div id="rep-top-composers" class="flex items-center gap-1 flex-wrap pt-2 border-t border-slate-100">
-            <span class="text-[10px] font-bold text-slate-400">🎼 作曲者：</span>
-            ${topComposers.map(([comp, cnt]) => {
-              const active = ui.repComposer === comp;
-              return `
-                <button type="button" data-rep-comp="${esc(comp)}"
-                  class="rep-comp-chip px-2 py-0.5 rounded-lg text-[10px] font-extrabold border transition ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}">
-                  ${esc(comp)} (${cnt})
-                </button>
-              `;
-            }).join('')}
+        ${(!isDrawerOpen && advCount > 0) ? `
+          <div class="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
+            <div class="flex items-center gap-1 flex-wrap text-[10px] font-extrabold text-indigo-900">
+              <span>適用中:</span>
+              ${advChips.map(c => `<span class="px-2 py-0.5 rounded-full bg-white border border-indigo-200">${esc(c)}</span>`).join('')}
+            </div>
+            <button type="button" class="rep-clear-adv-filters-btn text-[10px] font-extrabold text-rose-600 hover:underline shrink-0">条件を解除</button>
           </div>
         ` : ''}
+
+        <!-- 詳細条件ドロワー（編成・伴奏・素材有無・作曲者） -->
+        <div id="rep-adv-filter-drawer" class="${isDrawerOpen ? 'pt-2.5 border-t border-slate-100 space-y-2.5' : 'hidden'}">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1 flex-wrap">
+              <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">編成:</span>
+              ${REPERTOIRE_VOICING_FILTERS.map(vf => `
+                <button type="button" data-rep-voicing="${esc(vf.id)}"
+                  class="rep-voicing-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${voicingF === vf.id ? 'bg-violet-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-violet-50 text-slate-600'}">
+                  ${esc(vf.label)}
+                </button>
+              `).join('')}
+              <span class="text-slate-300 px-0.5">|</span>
+              <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">伴奏:</span>
+              ${REPERTOIRE_ACCOMP_FILTERS.map(af => `
+                <button type="button" data-rep-accomp="${esc(af.id)}"
+                  class="rep-accomp-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${accompF === af.id ? 'bg-sky-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-sky-50 text-slate-600'}">
+                  ${esc(af.label)}
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="rep-tog-sheet"
+                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlySheet ? 'bg-amber-400 text-navy-950 border-amber-500 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
+                📁 楽譜ありのみ
+              </button>
+              <button type="button" id="rep-tog-prac"
+                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyPracticeAudio ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
+                🎧 音取りあり
+              </button>
+              <button type="button" id="rep-tog-ref"
+                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyRefAudio ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
+                ▶️ 参考音源あり
+              </button>
+              ${advCount > 0 ? `<button type="button" class="rep-clear-adv-filters-btn px-2 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold">リセット</button>` : ''}
+            </div>
+          </div>
+
+          ${topComposers.length ? `
+            <div id="rep-top-composers" class="flex items-center gap-1 flex-wrap pt-2 border-t border-slate-100">
+              <span class="text-[10px] font-bold text-slate-400">🎼 作曲者：</span>
+              ${topComposers.map(([comp, cnt]) => {
+                const active = ui.repComposer === comp;
+                return `
+                  <button type="button" data-rep-comp="${esc(comp)}"
+                    class="rep-comp-chip px-2 py-0.5 rounded-lg text-[10px] font-extrabold border transition ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}">
+                    ${esc(comp)} (${cnt})
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
       </section>
+        `;
+      })()}
 
       <!-- 検索結果一覧 -->
       <div id="rep-results-wrap" class="space-y-3">
@@ -1794,7 +1852,34 @@ function openRepertoireImportModal() {
         let stats = { added: incoming.length, updated: 0 };
         await mutateSongDatabaseInSupabase(cur => {
           if (mode === 'replace') {
-            return incoming;
+            // 全件入れ替え時も既存曲の ID（repertoireId 参照先）と extraReferences を可能な限り引き継いで孤児化を防止
+            const strictPool = new Map();
+            const loosePool = new Map();
+            (cur || []).forEach(oldIt => {
+              if (!oldIt || !oldIt.id) return;
+              const sk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}__${normalizeComposerCompareKey(oldIt.composer)}`;
+              const lk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}`;
+              if (!strictPool.has(sk)) strictPool.set(sk, []);
+              strictPool.get(sk).push(oldIt);
+              if (!loosePool.has(lk)) loosePool.set(lk, []);
+              loosePool.get(lk).push(oldIt);
+            });
+            const usedIds = new Set();
+            return incoming.map(inc => {
+              const sk = `${normalizeTitleKey(inc.title)}__${String(inc.voicing || '').trim()}__${normalizeComposerCompareKey(inc.composer)}`;
+              const lk = `${normalizeTitleKey(inc.title)}__${String(inc.voicing || '').trim()}`;
+              const match = (strictPool.get(sk) || []).find(o => !usedIds.has(o.id))
+                || (loosePool.get(lk) || []).find(o => !usedIds.has(o.id));
+              if (!match) return inc;
+              usedIds.add(match.id);
+              return {
+                ...inc,
+                id: match.id,
+                extraReferences: (Array.isArray(inc.extraReferences) && inc.extraReferences.length)
+                  ? inc.extraReferences
+                  : (Array.isArray(match.extraReferences) ? match.extraReferences : [])
+              };
+            });
           }
           const res = mergeRepertoireLists(cur, incoming);
           stats = { added: res.added, updated: res.updated };
@@ -2026,6 +2111,22 @@ function bindRepertoireEvents() {
       resultsWrap.innerHTML = renderRepertoireResultsSectionHTML();
     }
   });
+
+  document.getElementById('rep-toggle-adv-drawer')?.addEventListener('click', () => {
+    ui.repFilterDrawerOpen = !ui.repFilterDrawerOpen;
+    renderView();
+  });
+
+  document.querySelectorAll('.rep-clear-adv-filters-btn').forEach(btn => btn.addEventListener('click', () => {
+    ui.repVoicing = 'all';
+    ui.repAccomp = 'all';
+    ui.repComposer = '';
+    ui.repOnlySheet = false;
+    ui.repOnlyPracticeAudio = false;
+    ui.repOnlyRefAudio = false;
+    ui.repVisibleLimit = 48;
+    renderView();
+  }));
 
   document.getElementById('rep-sort-sel')?.addEventListener('change', e => {
     ui.repSort = e.target.value || 'default';

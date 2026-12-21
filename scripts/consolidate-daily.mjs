@@ -8,8 +8,8 @@ const SERVICE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 let GEMINI_KEY = (process.env.GEMINI_API_KEY || '').trim();
 const FORCE_ALL = String(process.env.FORCE_ALL || '').toLowerCase() === 'true';
 const GEMINI_MODELS = [
-  process.env.GEMINI_MODEL_PRIMARY || 'gemini-3.8-flash',
-  process.env.GEMINI_MODEL_FALLBACK || 'gemini-flash-latest',
+  process.env.GEMINI_MODEL_PRIMARY || 'gemini-flash-latest',
+  process.env.GEMINI_MODEL_FALLBACK || 'gemini-flash-lite-latest',
 ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
 if (!SUPABASE_URL || !SERVICE_KEY) {

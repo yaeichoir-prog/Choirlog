@@ -9,6 +9,11 @@
 // 1. 画面ビュー切替ルーター（エラー境界付き・各画面は js/*.js の ChoirViews に登録）
 // ----------------------------------------------------------------------------
 function renderView() {
+  // Muse画面から離れたら発行直後の平文トークンをメモリから即破棄
+  if (ui.tab !== 'muse' && typeof MUSE === 'object' && MUSE && MUSE.newTokenPlain) {
+    MUSE.newTokenPlain = null;
+  }
+
   // 権限のない運営専用タブが残っていた場合は安全にトップ画面へ戻す
   if (
     (ui.tab === 'manageEvents' && !canManageEvents()) ||
@@ -42,6 +47,9 @@ function renderView() {
   });
 
   renderDesktopSidebar();
+  if (typeof window.updateFloatingRecBar === 'function') {
+    window.updateFloatingRecBar();
+  }
 
   const root = document.getElementById('main-root');
   if (!root) return;
@@ -271,6 +279,9 @@ function renderDesktopSidebar() {
     ui.deskCollapsedGroups[gid] = !ui.deskCollapsedGroups[gid];
     ui._lastSidebarSig = '';
     renderDesktopSidebar();
+  if (typeof window.updateFloatingRecBar === 'function') {
+    window.updateFloatingRecBar();
+  }
   }));
   aside.querySelectorAll('.sitem-btn').forEach(b => b.addEventListener('click', () => {
     if (b.dataset.stab) {
@@ -302,6 +313,7 @@ function renderDesktopSidebar() {
   }));
   aside.querySelector('#desk-profile-btn')?.addEventListener('click', openProfileModal);
   aside.querySelector('#desk-logout-btn')?.addEventListener('click', async () => {
+    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
     try { if (sb) await sb.auth.signOut(); } catch (_) {}
     currentUser = null;
     profile = null;
@@ -453,21 +465,29 @@ function openProfileModal() {
             <div>
               <label for="pe-cohort" class="block text-[10px] font-extrabold text-slate-600 mb-1">期生</label>
               <select id="pe-cohort" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-                <option value="" ${!profile?.cohort ? 'selected' : ''}>外部・期生なし</option>
+                ${(isAdvisor() || !profile?.cohort) ? `<option value="" ${!profile?.cohort ? 'selected' : ''}>外部・期生なし</option>` : ''}
                 ${cohortList.map(c => `<option value="${c}" ${Number(profile?.cohort) === Number(c) ? 'selected' : ''}>${c}期生</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="p-2.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1">
-            <label for="pe-role" class="block text-[10px] font-extrabold text-indigo-950">🔄 役職・係（代交代・担当変更時はここから切り替え）</label>
-            <select id="pe-role" class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold text-slate-900">
-              <option value="member" ${profile?.role === 'member' ? 'selected' : ''}>🎤 一般部員</option>
-              <option value="conductor" ${profile?.role === 'conductor' ? 'selected' : ''}>🎼 学生指揮者</option>
-              <option value="partLeader" ${profile?.role === 'partLeader' ? 'selected' : ''}>🎵 パーリー</option>
-              <option value="exercise" ${profile?.role === 'exercise' ? 'selected' : ''}>🤸 発声・体操担当</option>
-              ${profile?.role === 'accompanist' ? `<option value="accompanist" selected>🎹 伴奏者</option>` : ''}
-            </select>
-            <p class="text-[10px] text-indigo-800/80">※引退・代交代で役職を引き継ぐ際も、旧担当→「一般部員」、新担当→「学生指揮者」等へ変更できます（部員の伴奏者設定は名簿管理から行えます）。</p>
+            <label for="pe-role" class="block text-[10px] font-extrabold text-indigo-950">🔄 役職・係</label>
+            ${canManageMemberRoles() ? `
+              <select id="pe-role" class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold text-slate-900">
+                <option value="member" ${profile?.role === 'member' ? 'selected' : ''}>🎤 一般部員</option>
+                <option value="conductor" ${profile?.role === 'conductor' ? 'selected' : ''}>🎼 学生指揮者</option>
+                <option value="partLeader" ${profile?.role === 'partLeader' ? 'selected' : ''}>🎵 パーリー</option>
+                <option value="exercise" ${profile?.role === 'exercise' ? 'selected' : ''}>🤸 発声・体操担当</option>
+                ${profile?.role === 'accompanist' ? `<option value="accompanist" selected>🎹 伴奏者</option>` : ''}
+              </select>
+              <p class="text-[10px] text-indigo-800/80">※他メンバーへの役職・部長/副部長・伴奏者の割当は下の「名簿管理」から行えます。</p>
+            ` : `
+              <select id="pe-role" class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold text-slate-900">
+                ${profile?.role && profile?.role !== 'member' ? `<option value="${esc(profile.role)}" selected>${esc(getRoleLabel(profile.role))}（現在の担当）</option>` : ''}
+                <option value="member" ${(!profile?.role || profile?.role === 'member') ? 'selected' : ''}>🎤 一般部員${profile?.role && profile?.role !== 'member' ? '（役職を退任する）' : ''}</option>
+              </select>
+              <p class="text-[10px] text-indigo-800/80">※幹部・係の新規任命は、顧問・部長・副部長・学生指揮者が「名簿管理」から設定します。</p>
+            `}
           </div>
         ` : ''}
         <div>
@@ -612,15 +632,18 @@ function openProfileModal() {
       if (!isFixedStaffRole) {
         patch.part = root.querySelector('#pe-part')?.value || '';
         const rawCohort = root.querySelector('#pe-cohort')?.value || '';
-        patch.cohort = rawCohort ? (Number(rawCohort) || null) : null;
-        patch.role = root.querySelector('#pe-role')?.value || profile?.role || 'member';
+        patch.cohort = rawCohort ? (Number(rawCohort) || null) : (isAdvisor() ? null : (profile?.cohort ?? null));
+        const requestedRole = root.querySelector('#pe-role')?.value || profile?.role || 'member';
+        patch.role = canManageMemberRoles()
+          ? requestedRole
+          : ((requestedRole === 'member' || requestedRole === profile?.role) ? requestedRole : (profile?.role || 'member'));
       }
       const saveBtn = root.querySelector('#pe-save-btn');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
       try {
-        const { error } = await sb.from('profiles').update(patch).eq('id', currentUser.id);
-        if (error) {
-          showToast(`保存エラー：${error.message}`, 'error');
+        const { data: updatedRows, error } = await sb.from('profiles').update(patch).eq('id', currentUser.id).select('id');
+        if (error || !updatedRows?.length) {
+          showToast(`保存エラー：${error?.message || '権限がないため変更を反映できませんでした'}`, 'error');
           return;
         }
         profile = { ...(profile || {}), ...patch };
@@ -818,7 +841,14 @@ function openDriveSettingModal() {
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       <p class="text-[11px] text-slate-500">マイク録音・本番予定表（画像/PDF）をGoogleドライブへ自動保存するGASのウェブアプリURLを設定します。</p>
-      <input id="drv-url-in" type="url" value="${esc(db.driveGasUrl || '')}" placeholder="https://script.google.com/macros/s/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      <div>
+        <label for="drv-url-in" class="block text-[10px] font-extrabold text-slate-700 mb-1">GAS ウェブアプリURL</label>
+        <input id="drv-url-in" type="url" value="${esc(db.driveGasUrl || '')}" placeholder="https://script.google.com/macros/s/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      </div>
+      <div>
+        <label for="drv-token-in" class="block text-[10px] font-extrabold text-slate-700 mb-1">共有シークレットトークン（任意：GAS側の UPLOAD_SECRET_TOKEN と一致させる場合のみ入力）</label>
+        <input id="drv-token-in" type="password" autocomplete="off" value="${esc(db.driveGasToken || '')}" placeholder="未設定（空欄）でも既存GASはそのまま動作します" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      </div>
       <button type="button" id="drv-save-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 text-white text-xs font-extrabold">保存する</button>
     </div>
   `, root => {
@@ -826,6 +856,7 @@ function openDriveSettingModal() {
       if (!sb) { showToast('データベース未接続です', 'error'); return; }
       const btn = e.currentTarget;
       const val = root.querySelector('#drv-url-in')?.value.trim() || '';
+      const tok = root.querySelector('#drv-token-in')?.value.trim() || '';
       if (val && !/^https?:\/\//i.test(val)) {
         showToast('https:// から始まるGASウェブアプリURLを入力してください', 'warn');
         return;
@@ -833,11 +864,16 @@ function openDriveSettingModal() {
       btn.disabled = true;
       btn.textContent = '保存中...';
       try {
-        const { error } = await sb.from('app_meta').upsert({ key: 'drive_gas_url', value: val, updated_at: new Date().toISOString() });
+        const nowIso = new Date().toISOString();
+        const { error } = await sb.from('app_meta').upsert([
+          { key: 'drive_gas_url', value: val, updated_at: nowIso },
+          { key: 'drive_gas_token', value: tok, updated_at: nowIso }
+        ]);
         if (error) { showToast(error.message, 'error'); return; }
         db.driveGasUrl = val;
+        db.driveGasToken = tok;
         closeModal();
-        showToast('録音保存先URLを保存しました', 'success');
+        showToast('録音保存先の設定を保存しました', 'success');
       } catch (err) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
       } finally {
@@ -1485,7 +1521,7 @@ function openMemberRosterModal() {
           const isFixedStaff = isNonSingingStaffProfile(m);
           const canEditThisRow = advisorMode
             ? true
-            : (m.role !== 'advisor' && m.role !== 'trainer');
+            : !isFixedStaff;
           const roleOpts = advisorMode ? advisorRoleOptions : studentRoleOptions;
 
           return `
@@ -1578,6 +1614,11 @@ function openMemberRosterModal() {
             : (subChecks.length ? subChecks.filter(c => c.checked).map(c => c.value) : getSubRoles(targetMem));
           const nextNick = (advisorMode && nickIn) ? (nickIn.value.trim() || targetMem.nickname) : targetMem.nickname;
 
+          if (!advisorMode && nextRole === 'accompanist' && !targetMem.cohort) {
+            showToast('期生未設定メンバーへの伴奏者（外部スタッフ枠）設定は顧問のみ行えます', 'warn');
+            return;
+          }
+
           const patch = {
             role: nextRole,
             sub_roles: nextSubRoles,
@@ -1592,9 +1633,9 @@ function openMemberRosterModal() {
           btn.textContent = '保存中...';
           try {
             if (typeof markLocalWrite === 'function') markLocalWrite();
-            const { error } = await sb.from('profiles').update(patch).eq('id', targetId);
-            if (error) {
-              showToast(`更新エラー：${error.message}`, 'error');
+            const { data: updatedRows, error } = await sb.from('profiles').update(patch).eq('id', targetId).select('id');
+            if (error || !updatedRows?.length) {
+              showToast(`更新エラー：${error?.message || '権限不足またはDBポリシー未適用により更新されませんでした'}`, 'error');
               btn.disabled = false;
               btn.textContent = '保存';
               return;
@@ -1630,13 +1671,16 @@ function hideBootStatus() {
 let cohortsFetchedOnAuthGate = false;
 
 function syncSignupCohortOptions(cohorts) {
-  const sel = document.getElementById('su-cohort');
-  if (!sel || !Array.isArray(cohorts) || !cohorts.length) return;
-  const currentVal = Number(sel.value);
+  if (!Array.isArray(cohorts) || !cohorts.length) return;
   const sorted = [...new Set(cohorts.map(Number).filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
   if (!sorted.length) return;
-  const defaultVal = sorted.includes(currentVal) ? currentVal : sorted[Math.max(0, sorted.length - 1)];
-  sel.innerHTML = sorted.map(c => `<option value="${c}" ${c === defaultVal ? 'selected' : ''}>${c}期生</option>`).join('');
+  ['su-cohort', 'act-cohort'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    const currentVal = Number(sel.value);
+    const defaultVal = sorted.includes(currentVal) ? currentVal : sorted[Math.max(0, sorted.length - 1)];
+    sel.innerHTML = sorted.map(c => `<option value="${c}" ${c === defaultVal ? 'selected' : ''}>${c}期生</option>`).join('');
+  });
 }
 
 async function tryRefreshPublicCohorts() {
@@ -1668,7 +1712,7 @@ function showAuthGate(mode = 'login') {
   if (Array.isArray(db.cohorts) && db.cohorts.length) {
     syncSignupCohortOptions(db.cohorts);
   }
-  if (mode === 'signup') {
+  if (mode === 'signup' || mode === 'activate') {
     tryRefreshPublicCohorts();
   }
 }
@@ -1678,11 +1722,17 @@ async function enterAppShell() {
   document.getElementById('auth-gate')?.classList.add('hidden');
   document.getElementById('app-shell')?.classList.remove('hidden');
   await loadAllData();
+  let pendingNotifTarget = null;
   if (typeof setupRealtimeAndVisibilitySync === 'function') {
     setupRealtimeAndVisibilitySync();
-    if (typeof initNotifications === 'function') initNotifications();
+    if (typeof initNotifications === 'function') {
+      pendingNotifTarget = initNotifications({ skipDeepLinkRender: true });
+    }
   }
   renderView();
+  if (pendingNotifTarget && typeof scrollToNotificationTarget === 'function') {
+    scrollToNotificationTarget(pendingNotifTarget);
+  }
   if (typeof maybeAutoOpenTutorial === 'function') maybeAutoOpenTutorial();
 }
 
@@ -1696,7 +1746,27 @@ async function loadOrPromptProfile(user) {
     profile = data;
     await enterAppShell();
   } else {
+    profile = data || null;
     showAuthGate('activate');
+    if (data) {
+      const nickEl = document.getElementById('act-nick');
+      if (nickEl && data.nickname && !['部員', '顧問', 'ボイストレーナー', '伴奏者'].includes(data.nickname)) {
+        nickEl.value = data.nickname;
+      }
+      if (['advisor', 'trainer'].includes(data.role) || (data.role === 'accompanist' && data.cohort == null)) {
+        document.getElementById('act-type-staff')?.click();
+        const staffSel = document.getElementById('act-staff-role');
+        if (staffSel) staffSel.value = data.role;
+      } else {
+        document.getElementById('act-type-member')?.click();
+        const cohSel = document.getElementById('act-cohort');
+        if (cohSel && data.cohort) cohSel.value = String(data.cohort);
+        const roleSel = document.getElementById('act-role');
+        if (roleSel && ['member', 'conductor', 'partLeader', 'exercise'].includes(data.role)) {
+          roleSel.value = data.role;
+        }
+      }
+    }
   }
 }
 
@@ -1913,6 +1983,33 @@ function bindAuthEvents() {
     }
   });
 
+  let activateRoleMode = 'member';
+  const syncActivateStaffLabels = () => {
+    const staffRole = document.getElementById('act-staff-role')?.value || 'advisor';
+    const pcIn = document.getElementById('act-passcode');
+    if (pcIn) {
+      pcIn.placeholder = staffRole === 'advisor' ? '顧問専用パスワードを入力' : '指導・伴奏スタッフ用合言葉を入力';
+    }
+  };
+  document.getElementById('act-staff-role')?.addEventListener('change', syncActivateStaffLabels);
+  document.getElementById('act-type-member')?.addEventListener('click', () => {
+    activateRoleMode = 'member';
+    document.getElementById('act-type-member').className = 'py-2 rounded-xl text-xs font-extrabold border bg-indigo-600 text-white border-indigo-600 shadow-sm';
+    document.getElementById('act-type-staff').className = 'py-2 rounded-xl text-xs font-extrabold border bg-slate-50 text-slate-600 border-slate-200';
+    document.getElementById('act-staff-box')?.classList.add('hidden');
+    document.getElementById('act-member-fields')?.classList.remove('hidden');
+    const pcIn = document.getElementById('act-passcode');
+    if (pcIn) pcIn.placeholder = '部員合言葉を入力';
+  });
+  document.getElementById('act-type-staff')?.addEventListener('click', () => {
+    activateRoleMode = 'staff';
+    document.getElementById('act-type-staff').className = 'py-2 rounded-xl text-xs font-extrabold border bg-amber-500 text-navy-950 border-amber-500 shadow-sm';
+    document.getElementById('act-type-member').className = 'py-2 rounded-xl text-xs font-extrabold border bg-slate-50 text-slate-600 border-slate-200';
+    document.getElementById('act-staff-box')?.classList.remove('hidden');
+    document.getElementById('act-member-fields')?.classList.add('hidden');
+    syncActivateStaffLabels();
+  });
+
   document.getElementById('activate-form')?.addEventListener('submit', async e => {
     e.preventDefault();
     const errEl = document.getElementById('activate-err');
@@ -1925,11 +2022,24 @@ function bindAuthEvents() {
     }
     const passcode = document.getElementById('act-passcode').value.trim();
     const nickname = document.getElementById('act-nick').value.trim();
+    if (!nickname) {
+      errEl.textContent = '本名のフルネームを入力してください';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    const isStaffMode = activateRoleMode === 'staff';
+    const actCohort = isStaffMode ? null : (Number(document.getElementById('act-cohort')?.value) || null);
+    const actRole = isStaffMode
+      ? (document.getElementById('act-staff-role')?.value || 'advisor')
+      : (document.getElementById('act-role')?.value || 'member');
     if (btn) { btn.disabled = true; btn.textContent = '有効化中...'; }
     try {
       const { data: rpcData, error: rpcErr } = await sb.rpc('activate_member_profile', {
         p_passcode: passcode,
-        p_nickname: nickname || null
+        p_nickname: nickname,
+        p_part: isStaffMode ? '' : (profile?.part || ''),
+        p_cohort: actCohort,
+        p_role: actRole
       });
       if (rpcErr || !rpcData?.ok) {
         errEl.textContent = rpcErr?.message || rpcData?.error || '合言葉が一致しません';
@@ -1947,6 +2057,7 @@ function bindAuthEvents() {
   });
 
   document.getElementById('act-logout-btn')?.addEventListener('click', async () => {
+    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
     try { if (sb) await sb.auth.signOut(); } catch (_) {}
     currentUser = null;
     profile = null;
@@ -1990,6 +2101,7 @@ function bindShellEvents() {
   });
   document.getElementById('drawer-logout-btn')?.addEventListener('click', async () => {
     closeDrawer();
+    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
     try { if (sb) await sb.auth.signOut(); } catch (_) {}
     currentUser = null;
     profile = null;

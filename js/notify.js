@@ -39,12 +39,12 @@ async function savePushSubscriptionDedup(sub) {
   return { error: fb.error || null };
 }
 
-function navigateFromNotification(n) {
-  if (!n) return;
+function navigateFromNotification(n, { skipRender = false } = {}) {
+  if (!n) return null;
   const page = String(n.target_page || n.page || '').trim();
   const sub = String(n.sub_tab || n.subTab || '').trim();
   const tid = String(n.target_id || n.targetId || '').trim();
-  if (!page) return;
+  if (!page) return null;
 
   if (page === 'events') {
     if (tid) ui.selectedEventId = tid;
@@ -80,8 +80,23 @@ function navigateFromNotification(n) {
     ui.adminTaskTab = 'all';
     if (tid) {
       const targetTask = (db.adminTasks || []).find(t => t && t.id === tid);
-      if (targetTask && (targetTask.status === 'done' || targetTask.status === 'archived')) {
-        ui.adminTaskShowDone = true;
+      if (targetTask) {
+        if (targetTask.status !== 'open') {
+          ui.adminTaskTab = 'past';
+          ui.adminTaskPastOnlyDone = true;
+          if (ui.adminTaskFyFilter && ui.adminTaskFyFilter !== 'all' && String(targetTask.fiscal_year) !== String(ui.adminTaskFyFilter)) {
+            ui.adminTaskFyFilter = 'all';
+          }
+        } else if (ui.adminTaskAssigneeFilter && ui.adminTaskAssigneeFilter !== 'all') {
+          ui.adminTaskAssigneeFilter = 'all';
+        }
+        if (ui.adminTaskCatFilter && ui.adminTaskCatFilter !== 'all' && targetTask.category !== ui.adminTaskCatFilter) {
+          ui.adminTaskCatFilter = 'all';
+        }
+        if (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all' && String(targetTask.event_id || '') !== String(ui.adminTaskEventFilter)) {
+          ui.adminTaskEventFilter = 'all';
+        }
+        if (ui.adminTaskKw) ui.adminTaskKw = '';
       }
       if (sub === 'comments') {
         if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
@@ -93,8 +108,17 @@ function navigateFromNotification(n) {
     ui.tab = page;
   }
 
-  if (typeof renderView === 'function') renderView();
+  const targetMeta = { page, sub, tid };
+  if (!skipRender) {
+    if (typeof renderView === 'function') renderView();
+    scrollToNotificationTarget(targetMeta);
+  }
+  return targetMeta;
+}
 
+function scrollToNotificationTarget(targetMeta) {
+  if (!targetMeta) return;
+  const { page, sub, tid } = targetMeta;
   requestAnimationFrame(() => {
     if (page === 'events' && tid) {
       const card = document.querySelector(`[data-event-card="${CSS.escape(tid)}"]`);
@@ -122,19 +146,21 @@ function navigateFromNotification(n) {
   });
 }
 
-function consumeNotifUrlParams() {
+function consumeNotifUrlParams({ skipRender = false } = {}) {
   try {
     const u = new URL(window.location.href);
     const page = u.searchParams.get('notif_page');
-    if (!page) return;
+    if (!page) return null;
     const sub = u.searchParams.get('notif_sub') || '';
     const tid = u.searchParams.get('notif_id') || '';
     u.searchParams.delete('notif_page');
     u.searchParams.delete('notif_sub');
     u.searchParams.delete('notif_id');
     window.history.replaceState({}, '', u.pathname + u.search + u.hash);
-    navigateFromNotification({ target_page: page, sub_tab: sub, target_id: tid });
-  } catch (_) {}
+    return navigateFromNotification({ target_page: page, sub_tab: sub, target_id: tid }, { skipRender });
+  } catch (_) {
+    return null;
+  }
 }
 
 function notifVisible(n) {
@@ -213,24 +239,41 @@ function openNotifPanel() {
   document.getElementById('notif-close').addEventListener('click', closeNotifPanel);
   renderPushRow();
   document.getElementById('notif-readall').addEventListener('click', async () => {
-    for (const n of notifItems.filter(x => notifVisible(x) && !notifIsRead(x))) await markNotifRead(n);
+    const unreadList = notifItems.filter(x => notifVisible(x) && !notifIsRead(x));
+    await markNotificationsReadBatch(unreadList);
     openNotifPanel();
   });
   wrap.querySelectorAll('[data-nid]').forEach(b => b.addEventListener('click', async () => {
     const n = notifItems.find(x => x.id === b.dataset.nid);
     if (!n) return;
-    await markNotifRead(n);
+    await markNotificationsReadBatch([n]);
     closeNotifPanel();
     navigateFromNotification(n);
   }));
 }
 
-async function markNotifRead(n) {
-  if (!sb || !currentUser || notifIsRead(n)) return;
-  const next = [...(n.read_by || []), currentUser.id];
-  n.read_by = next;
+async function markNotificationsReadBatch(targets) {
+  if (!sb || !currentUser) return;
+  const uid = currentUser.id;
+  const list = (Array.isArray(targets) ? targets : [targets]).filter(n => n && n.id && !notifIsRead(n));
+  if (!list.length) return;
+
+  list.forEach(n => {
+    const cur = Array.isArray(n.read_by) ? n.read_by : [];
+    if (!cur.includes(uid)) n.read_by = [...cur, uid];
+  });
   renderNotifBadge();
-  await sb.from('notifications').update({ read_by: next }).eq('id', n.id);
+
+  const ids = list.map(n => String(n.id));
+  const rpcRes = await sb.rpc('mark_notifications_read', { p_notif_ids: ids });
+  if (rpcRes?.error) {
+    // マイグレーション適用前のフォールバック
+    await Promise.all(list.map(n => sb.from('notifications').update({ read_by: n.read_by }).eq('id', n.id)));
+  }
+}
+
+async function markNotifRead(n) {
+  await markNotificationsReadBatch([n]);
 }
 
 async function loadNotifications() {
@@ -241,12 +284,12 @@ async function loadNotifications() {
   renderNotifBadge();
 }
 
-function initNotifications() {
-  if (!sb || !currentUser || !profile?.is_approved) return;
+function initNotifications({ skipDeepLinkRender = false } = {}) {
+  if (!sb || !currentUser || !profile?.is_approved) return null;
   ensureNotifBell();
   loadNotifications();
   syncPushUi({ allowAutoPopup: true });
-  consumeNotifUrlParams();
+  const pendingTarget = consumeNotifUrlParams({ skipRender: skipDeepLinkRender });
   if (!notifSwMsgBound && 'serviceWorker' in navigator) {
     notifSwMsgBound = true;
     navigator.serviceWorker.addEventListener('message', e => {
@@ -283,6 +326,7 @@ function initNotifications() {
       })
       .subscribe();
   } catch (_) {}
+  return pendingTarget;
 }
 
 // ---- Web Push（アプリを閉じていても通知・全員ON推奨） ----
@@ -487,6 +531,10 @@ function renderPushStatusBanner(state) {
   });
 }
 
+function markPushPromptSeenInSession() {
+  pushPromptShownInSession = true;
+}
+
 async function syncPushUi({ allowAutoPopup = false } = {}) {
   const state = await getPushState();
   renderPushStatusBanner(state);
@@ -501,15 +549,20 @@ async function syncPushUi({ allowAutoPopup = false } = {}) {
   }
 
   if (allowAutoPopup && !pushPromptShownInSession && state !== 'enabled' && state !== 'unsupported') {
+    // 初回チュートリアル未読時はチュートリアル側を優先し、二重モーダル衝突を防ぐ
+    if (typeof shouldAutoOpenWelcomeTutorial === 'function' && shouldAutoOpenWelcomeTutorial()) {
+      return;
+    }
     pushPromptShownInSession = true;
     setTimeout(() => {
       const otherModal = document.getElementById('modal-overlay');
       if (otherModal && !otherModal.classList.contains('hidden')) return;
+      if (document.getElementById('tutorial-overlay')) return;
       if (document.getElementById('push-guide-modal')) return;
       if (state === 'denied') openPushGuideModal('denied');
       else if (state === 'unsupported_ios') openPushGuideModal('ios_pwa');
       else openPushGuideModal('request');
-    }, 450);
+    }, 650);
   }
 }
 
@@ -578,10 +631,60 @@ async function enablePush() {
 async function disablePush() {
   try {
     const { sub } = await getPushSub();
+    const devKey = getOrCreatePushDeviceKey();
     if (sub) {
-      await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+      const rpcRes = await sb.rpc('unregister_push_subscription', {
+        p_endpoint: sub.endpoint,
+        p_device_key: devKey || null
+      });
+      if (rpcRes?.error) {
+        await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+      }
       await sub.unsubscribe();
     }
   } catch (_) { /* 無視 */ }
   await syncPushUi({ allowAutoPopup: false });
+}
+
+/**
+ * ログアウト直前に共有端末のPush購読紐付け（user_id）をDBから解除し、別ユーザーへの通知混線を防ぐ
+ */
+async function detachPushSubscriptionOnLogout() {
+  if (!sb || !currentUser) return;
+  try {
+    const { sub } = await getPushSubSafe();
+    let devKey = '';
+    try { devKey = (localStorage.getItem(PUSH_DEVICE_KEY_STORAGE) || '').trim(); } catch (_) {}
+    const endpoint = sub?.endpoint || null;
+    if (!endpoint && !devKey) return;
+    const rpcRes = await sb.rpc('unregister_push_subscription', {
+      p_endpoint: endpoint,
+      p_device_key: devKey || null
+    });
+    if (rpcRes?.error && endpoint) {
+      await sb.from('push_subscriptions').delete().eq('endpoint', endpoint).eq('user_id', currentUser.id);
+    }
+  } catch (_) { /* ログアウト処理を妨げない */ }
+}
+
+/**
+ * セッションリセット時に通知メモリ・Realtimeチャンネル・バッジ・バナーを完全初期化する
+ */
+function teardownNotificationsState() {
+  if (notifChannel && sb && typeof sb.removeChannel === 'function') {
+    try { sb.removeChannel(notifChannel); } catch (_) {}
+  }
+  notifChannel = null;
+  notifItems = [];
+  pushPromptShownInSession = false;
+  pushSubSyncedInSession = false;
+  closeNotifPanel();
+  closePushGuideModal();
+  document.getElementById('push-optin-banner')?.remove();
+  const badge = document.getElementById('hdr-notif-badge');
+  if (badge) {
+    badge.textContent = '0';
+    badge.classList.add('hidden');
+  }
+  syncAppIconBadge(0);
 }

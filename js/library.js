@@ -107,7 +107,7 @@ function getItemCategories(it) {
  */
 function parseLibraryMediaUrl(rawUrl) {
   const u = String(rawUrl || '').trim();
-  if (!u) {
+  if (!u || !safeHttpUrl(u)) {
     return { kind: 'note', provider: 'none', label: '📝 ノウハウメモ', embedUrl: '', openUrl: '' };
   }
 
@@ -894,7 +894,12 @@ function openLibraryFormModal(existingItem) {
       e.preventDefault();
       const title = root.querySelector('#lf-title').value.trim();
       if (!title) return;
-      const url = root.querySelector('#lf-url').value.trim();
+      const rawUrl = root.querySelector('#lf-url').value.trim();
+      if (rawUrl && !safeHttpUrl(rawUrl)) {
+        showToast('URLは https:// または http:// で始まる形式で入力してください', 'warn');
+        return;
+      }
+      const url = safeHttpUrl(rawUrl);
       const mediaInfo = parseLibraryMediaUrl(url);
       const tags = getCombinedFormTags();
       const minVal = parseInt(root.querySelector('#lf-min').value || '', 10);
@@ -1007,7 +1012,7 @@ function bindLibraryResultsEvents(scopeRoot) {
       ui.exDraft.items = [...ui.exDraft.items, nextItem];
     } else {
       const savedEx = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
-      const savedItems = Array.isArray(savedEx.items) ? savedEx.items.map(x => ({ ...x })) : [];
+      const savedItems = (savedEx && Array.isArray(savedEx.items)) ? savedEx.items.map(x => ({ ...x })) : [];
       ui.exDraft = { date: today, items: [...savedItems, nextItem] };
     }
 

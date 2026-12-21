@@ -22,6 +22,117 @@ function formatBytesShort(bytes) {
   return `${(n / (1024 * 1024)).toFixed(1)}MB`;
 }
 
+function formatRecDurationMMSS(totalSec) {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function formatLiveRecEstimateText(sec, liveBytes = 0) {
+  const est = Math.max(Number(liveBytes) || 0, Math.round((Number(sec) || 0) * (TARGET_AUDIO_BITS_PER_SEC / 8)));
+  return est > 0 ? `約${formatBytesShort(est)}` : '0KB';
+}
+
+function updateLiveRecordingDomIndicators() {
+  const sec = Number(ui.recSeconds) || 0;
+  const mmss = formatRecDurationMMSS(sec);
+  const sizeTxt = formatLiveRecEstimateText(sec, ui.recLiveBytes);
+  const paused = Boolean(ui.isRecPaused);
+
+  const statusEl = document.getElementById('rec-live-status-text');
+  if (statusEl) {
+    statusEl.textContent = paused
+      ? `⏸ 一時停止中 ${mmss}（${sizeTxt}）`
+      : `🔴 録音中 ${mmss}（${sizeTxt}）`;
+  }
+  const pauseBtn = document.getElementById('mic-pause-btn');
+  if (pauseBtn) {
+    pauseBtn.textContent = paused ? '▶ 再開' : '⏸ 一時停止';
+  }
+  const stopBtn = document.getElementById('mic-rec-btn');
+  if (stopBtn && ui.isRecording) {
+    stopBtn.textContent = `⏹️ 停止 (${mmss})`;
+  }
+
+  const bar = document.getElementById('floating-rec-bar');
+  if (!bar) return;
+  if (!ui.isRecording || ui.tab === 'record') {
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  const fText = document.getElementById('floating-rec-status');
+  const fPause = document.getElementById('floating-rec-pause-btn');
+  if (fText) {
+    fText.textContent = paused
+      ? `⏸ 録音一時停止中 ${mmss} (${sizeTxt})`
+      : `🔴 録音中 ${mmss} (${sizeTxt})`;
+  }
+  if (fPause) {
+    fPause.textContent = paused ? '▶ 再開' : '⏸ 一時停止';
+  }
+}
+
+function togglePauseActiveRecording() {
+  const mr = ui.mediaRecorder;
+  if (!ui.isRecording || !mr) return;
+  try {
+    if (mr.state === 'recording' && typeof mr.pause === 'function') {
+      mr.pause();
+      ui.isRecPaused = true;
+    } else if (mr.state === 'paused' && typeof mr.resume === 'function') {
+      mr.resume();
+      ui.isRecPaused = false;
+    }
+  } catch (_) {}
+  updateLiveRecordingDomIndicators();
+  if (ui.tab === 'record') {
+    syncRecordDraftFromDOM();
+    renderView();
+  }
+}
+
+function stopActiveRecording() {
+  if (!ui.isRecording) return;
+  if (ui.tab === 'record') syncRecordDraftFromDOM();
+  clearInterval(ui.recTimer);
+  ui.recTimer = null;
+  ui.isRecording = false;
+  ui.isRecPaused = false;
+  updateLiveRecordingDomIndicators();
+  try {
+    if (ui.mediaRecorder && ui.mediaRecorder.state !== 'inactive') {
+      ui.mediaRecorder.stop();
+    } else if (ui.tab === 'record') {
+      renderView();
+    }
+  } catch (_) {
+    if (ui.tab === 'record') renderView();
+  }
+}
+
+window.updateFloatingRecBar = updateLiveRecordingDomIndicators;
+
+if (!window._choirFloatingRecBound) {
+  window._choirFloatingRecBound = true;
+  document.addEventListener('click', e => {
+    if (e.target.closest?.('#floating-rec-jump-btn')) {
+      ui.tab = 'record';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (e.target.closest?.('#floating-rec-pause-btn')) {
+      togglePauseActiveRecording();
+      return;
+    }
+    if (e.target.closest?.('#floating-rec-stop-btn')) {
+      stopActiveRecording();
+    }
+  });
+}
+
 function createOptimizedMediaRecorder(stream, preferred) {
   const tryOpts = [];
   if (preferred?.mimeType) {
@@ -71,6 +182,10 @@ async function savePendingRecordingBackup(blob, meta = {}) {
       size: blob.size || 0,
       draftRaw: meta.draftRaw ?? ui.recDraftRaw ?? '',
       draftSection: meta.draftSection ?? ui.recDraftSection ?? '',
+      draftScope: meta.draftScope ?? ui.recDraftScope ?? 'auto',
+      eventScope: meta.eventScope ?? ui.recEventScope ?? 'all',
+      linkedEventId: meta.linkedEventId ?? ui.recLinkedEventId ?? '',
+      venueId: meta.venueId ?? ui.recVenueId ?? '',
       recordTargets: Array.isArray(meta.recordTargets) ? [...meta.recordTargets] : [...(ui.recordTargets || [])],
       savedAt: new Date().toISOString()
     };
@@ -130,7 +245,9 @@ function triggerBlobLocalDownload(blob, ext = 'm4a') {
   if (!blob) return;
   const dlUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
   a.href = dlUrl;
   a.download = `choirlog_recording_${stamp}.${ext || 'm4a'}`;
   document.body.appendChild(a);
@@ -515,7 +632,7 @@ function pickSupportedAudioMime() {
 }
 
 /**
- * 録音・選択ファイルを Googleドライブ GAS 経由でアップロードする
+ * 録音・選択ファイルを Googleドライブ GAS 経由でアップロードする（45秒タイムアウト保護付き）
  */
 async function uploadMediaFileToDrive(blob, fileName, mimeType) {
   const base64Data = await new Promise((resolve, reject) => {
@@ -524,11 +641,24 @@ async function uploadMediaFileToDrive(blob, fileName, mimeType) {
     r.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
     r.readAsDataURL(blob);
   });
-  const res = await fetch(db.driveGasUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action: 'uploadMedia', fileName, mimeType, base64Data })
-  });
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+  let res;
+  try {
+    res = await fetch(db.driveGasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'uploadMedia', token: db.driveGasToken || '', fileName, mimeType, base64Data }),
+      ...(ctrl ? { signal: ctrl.signal } : {})
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('ドライブ保存がタイムアウトしました（電波の良い場所で再送してください）');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
@@ -584,8 +714,9 @@ function renderRecordView() {
   const selectedEventIds = [...new Set([...chipEventIdsRaw, ...(ui.recLinkedEventId ? [ui.recLinkedEventId] : [])])];
   const selectedNonEventTargets = (ui.recordTargets || []).filter(t => !String(t).startsWith('__event__:'));
   const hasEventTarget = selectedEventIds.length > 0;
-  const isOnlyEvent = hasEventTarget && selectedNonEventTargets.length === 0;
-  const isAuto = selectedNonEventTargets.length === 0;
+  const isDedicatedEvent = Boolean(ui.recIsDedicatedEventMemo);
+  const isOnlyEvent = hasEventTarget && selectedNonEventTargets.length === 0 && isDedicatedEvent;
+  const isAuto = selectedNonEventTargets.length === 0 && !isOnlyEvent;
   const isOnlyEx = selectedNonEventTargets.length === 1 && selectedNonEventTargets[0] === '__exercise__';
   const draftScope = ui.recDraftScope || 'auto';
   const draftEventScope = (isAdvisor() && ui.recEventScope === 'advisor_only') ? 'advisor_only' : 'all';
@@ -607,6 +738,32 @@ function renderRecordView() {
   ];
 
   const todayIso = getTodayISO();
+  const todayPlan = typeof getPlanByDate === 'function' ? getPlanByDate(todayIso) : (db.dailyPlans?.[todayIso] || {});
+  const todayTimetableSongIds = [...new Set(
+    (Array.isArray(todayPlan?.timetable) ? todayPlan.timetable : [])
+      .map(s => String(s?.songId || '').trim())
+      .filter(Boolean)
+  )];
+  const todayTimetableIdSet = new Set(todayTimetableSongIds);
+  const todayPrioritySongs = todayTimetableSongIds
+    .map(id => songs.find(s => s.id === id))
+    .filter(Boolean);
+  const otherActiveSongs = songs.filter(s => !todayTimetableIdSet.has(s.id));
+
+  const selectedVenueObj = (ui.recVenueId && typeof getVenueById === 'function') ? getVenueById(ui.recVenueId) : null;
+  const selectedEventNames = selectedEventIds
+    .map(id => eventsForRec.find(e => e.id === id)?.name || '')
+    .filter(Boolean);
+  const advBadges = [];
+  if (selectedVenueObj) advBadges.push(`📍 ${selectedVenueObj.name}`);
+  if (selectedEventNames.length) advBadges.push(`🎤 ${selectedEventNames[0]}${selectedEventNames.length > 1 ? ` 他${selectedEventNames.length - 1}` : ''}`);
+  if (isDedicatedEvent && hasEventTarget) advBadges.push('🏆 大会記録専用');
+  if (pendingDocs.length) advBadges.push(`📎 添付${pendingDocs.length}件`);
+  if ((ui.recDraftDriveUrl || '').trim()) advBadges.push('🔗 URL設定済');
+  const isAdvOpen = Boolean(ui.recAdvOpen);
+  const recMmSs = formatRecDurationMMSS(ui.recSeconds || 0);
+  const recEstSize = formatLiveRecEstimateText(ui.recSeconds || 0, ui.recLiveBytes || 0);
+
   const todayRecentMemos = (db.memos || [])
     .filter(m => String(m.practice_date || '').slice(0, 10) === todayIso
       && (m.scope !== 'advisor_only' || isAdvisor())
@@ -619,9 +776,9 @@ function renderRecordView() {
         <div class="flex items-start justify-between gap-2">
           <div>
             <h2 class="text-sm font-extrabold text-slate-900">✏️ つぶやく・録音する</h2>
-            <p class="text-[10px] text-slate-500 mt-0.5">タグ・小節・パートを選んで即保存（曲未選択でも投稿OK・後から編集可）</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">片手でサッと録音・メモ（会場・本番・PDF添付は詳細オプション）</p>
           </div>
-          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '⚡ 自動仕分け' : `${ui.recordTargets.length}件選択中`}</span>
+          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '⚡ 自動仕分け' : (isOnlyEvent ? '🏆 大会記録専用' : `${selectedNonEventTargets.length || ui.recordTargets.length}件選択中`)}</span>
         </div>
 
         ${(!ui.recUrl && ui.pendingRecBackupMeta) ? `
@@ -638,159 +795,42 @@ function renderRecordView() {
           </div>
         ` : ''}
 
-        <!-- 対象曲・体操タグ -->
-        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-          <p class="text-[10px] font-extrabold text-slate-600">対象タグ（複数選択OK・未選択で本文から自動判定／曲なしも可）</p>
-          <div class="flex flex-wrap gap-1.5">
-            <button type="button" data-rec-chip="auto" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${isAuto ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">⚡ 自動判定</button>
-            <button type="button" data-rec-chip="__exercise__" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${ui.recordTargets.includes('__exercise__') ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">🤸 体操・発声</button>
-            ${songs.map(s => {
-              const picked = ui.recordTargets.includes(s.id);
-              return `<button type="button" data-rec-chip="${esc(s.id)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${picked ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-700 border-slate-200'}">${picked ? '✓ ' : ''}🎼 ${esc(s.title)}</button>`;
-            }).join('')}
-          </div>
-        </div>
-
-        <form id="record-form" class="space-y-3">
-          ${eventsForRec.length ? `
-            <div class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <label for="rec-linked-event" class="text-[10px] font-extrabold text-amber-950">🎤 関連する本番・大会（任意・選ぶと大会記録にも表示されます）</label>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" id="rec-ai-suggest-ev-btn" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">🤖 AI候補を提案</button>
-                  ${hasEventTarget ? `<span class="text-[10px] font-bold text-amber-800">大会記録へ連携（${selectedEventIds.length}件）</span>` : ''}
-                </div>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                ${eventsForRec.slice(0, 12).map(ev => {
-                  const token = `__event__:${ev.id}`;
-                  const picked = selectedEventIds.includes(ev.id);
-                  return `<button type="button" data-rec-chip="${esc(token)}" class="rec-chip px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-white hover:bg-violet-50 text-violet-900 border-violet-200'}">${picked ? '✓ ' : ''}🎤 ${esc(ev.name)}<span class="opacity-75 text-[9px] ml-1">${esc(formatShortDate(ev.date))}</span></button>`;
-                }).join('')}
-              </div>
-              ${Array.isArray(ui.recAiEventSuggestions) && ui.recAiEventSuggestions.length ? `
-                <div class="p-2 rounded-xl bg-violet-50/70 border border-violet-200 space-y-1">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[10px] font-extrabold text-violet-900">🤖 AI提案候補（タップで選択）</span>
-                    <button type="button" id="rec-ai-ev-clear" class="text-[10px] font-bold text-slate-500">閉じる</button>
-                  </div>
-                  <div class="flex flex-wrap gap-1.5">
-                    ${ui.recAiEventSuggestions.map(sg => {
-                      const ev = eventsForRec.find(e => String(e.id) === String(sg.event_id));
-                      if (!ev) return '';
-                      const picked = selectedEventIds.includes(ev.id);
-                      return `<button type="button" data-rec-pick-ai-ev="${esc(ev.id)}" class="rec-pick-ai-ev-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-white hover:bg-violet-100 text-violet-950 border-violet-300'}">${picked ? '✓ ' : '🎤 '}${esc(ev.name)} <span class="${picked ? 'opacity-85' : 'text-slate-500'} font-normal">(${esc(sg.reason || '候補')})</span></button>`;
-                    }).join('')}
-                  </div>
-                </div>
-              ` : ''}
-              <select id="rec-linked-event" class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs font-bold text-slate-800">
-                <option value="">（一覧から本番・大会を選ぶ／解除する）</option>
-                ${eventsForRec.map(ev => `<option value="${esc(ev.id)}" ${draftLinkedEventId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
-              </select>
-            </div>
-          ` : ''}
-          ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList().length ? `
-            <div class="p-2.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-1">
-              <label for="rec-venue-id" class="block text-[10px] font-extrabold text-emerald-950">📍 関連する会場（任意・会場DBの記録にも表示されます）</label>
-              <select id="rec-venue-id" class="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-slate-800">
-                ${buildVenueSelectOptionsHTML(ui.recVenueId || '', '（関連する会場なし）')}
-              </select>
-            </div>
-          ` : ''}
-          ${(hasEventTarget || draftLinkedEventId) ? `
-            <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <span class="text-[10px] font-extrabold text-violet-950">🎤 大会記録の公開範囲</span>
-                <div class="inline-flex rounded-xl bg-white border border-violet-200 p-0.5">
-                  <button type="button" data-rec-ev-scope="all" class="rec-ev-scope-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draftEventScope !== 'advisor_only' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">🏫 全体</button>
-                  ${isAdvisor() ? `<button type="button" data-rec-ev-scope="advisor_only" class="rec-ev-scope-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draftEventScope === 'advisor_only' ? 'bg-amber-600 text-white' : 'text-slate-600'}">🔒 顧問のみ</button>` : ''}
-                </div>
-              </div>
-              <div class="space-y-1">
-                <span class="text-[10px] font-extrabold text-violet-950">🏷️ 大会記録の観点タグ（任意・1つまで）</span>
-                <div class="flex flex-wrap gap-1">
-                  ${evTagChoices.map(t => {
-                    const on = draftEventTag === t;
-                    return `<button type="button" data-rec-ev-tag="${esc(t)}" class="rec-ev-tag-chip px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-600 border-slate-200'}">${on ? '✓ ' : ''}${esc(t)}</button>`;
-                  }).join('')}
-                </div>
-              </div>
-            </div>
-          ` : ''}
-          ${(!isOnlyEx && !isOnlyEvent) ? `
-            <!-- 公開範囲（全体 / パート / 自分だけの個人メモ） -->
-            <div class="space-y-1">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] font-extrabold text-slate-600">公開範囲</span>
-                ${draftScope === 'personal' ? '<span class="text-[10px] font-bold text-indigo-700">🔒 他の部員には表示されません</span>' : ''}
-              </div>
-              <div class="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl">
-                ${scopeOptions.map(opt => `
-                  <button type="button" data-rec-scope="${opt.id}"
-                    class="rec-scope-btn py-1.5 rounded-xl text-[10px] font-extrabold transition ${draftScope === opt.id ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">
-                    ${opt.label}
-                  </button>
-                `).join('')}
-              </div>
-            </div>
-
-            ${draftScope === 'part' ? `
-              <div>
-                <label for="rec-target-part" class="block text-[10px] font-extrabold text-slate-600 mb-1">対象パート（未選択時は本文または自分のパートを自動設定）</label>
-                <select id="rec-target-part" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-                  <option value="">自動判定（本文 / 自分のパート）</option>
-                  ${allParts.map(pt => `<option value="${esc(pt)}" ${draftPart === pt ? 'selected' : ''}>${esc(pt)}</option>`).join('')}
-                </select>
-              </div>
-            ` : ''}
-
-            <div class="space-y-1">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-[10px] font-extrabold text-slate-600">🏷️ 観点タグ（複数選択OK・未選択で本文から自動判定）</span>
-                ${draftTags.length ? `<button type="button" id="rec-clear-tags" class="text-[10px] font-bold text-indigo-600 underline">自動に戻す</button>` : '<span class="text-[10px] font-bold text-slate-400">未選択＝自動判定</span>'}
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                ${tagChoices.map(t => {
-                  const on = draftTags.includes(t);
-                  return `<button type="button" data-rec-tag="${esc(t)}" class="rec-tag-chip px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white hover:bg-indigo-50 text-slate-600 border-slate-200'}">${on ? '✓ ' : '#'}${esc(t)}</button>`;
-                }).join('')}
-              </div>
-            </div>
-
-            <div>
-              <label for="rec-section" class="block text-[10px] font-extrabold text-slate-600 mb-1">小節・練習番号（任意：文中に書けば自動認識）</label>
-              <input id="rec-section" type="text" value="${esc(ui.recDraftSection || '')}" placeholder="例：24小節〜 / 練習番号B" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-            </div>
-          ` : ''}
-
-          <textarea id="rec-raw" rows="4" placeholder="${isOnlyEx ? '例：今日のユニコーンのあと、ブレスが深くなって高音が出しやすかった！' : '例：24小節、ソプラノの入りが遅れがち。浅く速いブレスを揃えると良くなりそう！'}"
-            class="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm leading-relaxed">${esc(ui.recDraftRaw || '')}</textarea>
-
-          <!-- 録音・ファイル添付 -->
-          <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+        <form id="record-form" class="space-y-2.5">
+          <!-- ① ファーストビュー最優先：ワンタップ録音バー（mm:ss・推定サイズ・一時停止対応） -->
+          <div class="p-3 rounded-2xl ${ui.isRecording ? (ui.isRecPaused ? 'bg-amber-50 border-2 border-amber-400' : 'bg-rose-50 border-2 border-rose-400') : 'bg-indigo-50/70 border border-indigo-200'} space-y-2 transition">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[11px] font-extrabold text-indigo-950">🎙️ 録音・音源リンクを添付（任意）</span>
-              <div class="flex items-center gap-1.5">
-                <button type="button" id="mic-rec-btn" class="px-2.5 py-1 rounded-xl ${ui.isRecording ? 'bg-rose-600 text-white animate-rec' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-[10px] font-extrabold">
-                  ${ui.isRecording ? `⏹️ 停止 (${ui.recSeconds}秒)` : '🎙️ ここで録音'}
+              <span id="rec-live-status-text" class="text-[11px] font-extrabold ${ui.isRecording ? (ui.isRecPaused ? 'text-amber-900' : 'text-rose-700') : 'text-indigo-950'}">
+                ${ui.isRecording
+                  ? (ui.isRecPaused ? `⏸ 一時停止中 ${recMmSs}（${recEstSize}）` : `🔴 録音中 ${recMmSs}（${recEstSize}）`)
+                  : '🎙️ 録音・音声ファイルを添付（任意）'}
+              </span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${ui.isRecording ? `
+                  <button type="button" id="mic-pause-btn" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold shadow-sm">
+                    ${ui.isRecPaused ? '▶ 再開' : '⏸ 一時停止'}
+                  </button>
+                ` : ''}
+                <button type="button" id="mic-rec-btn" ${ui.isStartingRec ? 'disabled' : ''} class="px-3 py-1.5 rounded-xl ${ui.isRecording ? 'bg-rose-600 hover:bg-rose-700 text-white animate-rec shadow-sm' : (ui.isStartingRec ? 'bg-slate-400 text-white cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm')} text-[11px] font-extrabold">
+                  ${ui.isRecording ? `⏹️ 停止 (${recMmSs})` : (ui.isStartingRec ? '🎙️ マイク準備中...' : '🎙️ ここで録音')}
                 </button>
-                <label class="px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
-                  📎 ファイル選択
-                  <input id="rec-file-input" type="file" accept="audio/*,video/*" class="hidden">
-                </label>
+                ${!ui.isRecording ? `
+                  <label class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+                    📎 音声選択
+                    <input id="rec-file-input" type="file" accept="audio/*,video/*" class="hidden">
+                  </label>
+                ` : ''}
               </div>
             </div>
             ${ui.isRecording ? `
-              <p class="text-[11px] font-extrabold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-xl">
-                🔴 録音中です… 話し終えたら「⏹️ 停止」を押してから記録してください
+              <p class="text-[10px] font-bold ${ui.isRecPaused ? 'text-amber-800' : 'text-rose-700'}">
+                💡 録音したまま「🎼 曲」や「🏠 今日」を開いても、画面上部の録音バーから停止・再開できます
               </p>
             ` : ''}
             ${ui.recUrl ? `
               <div class="p-2.5 rounded-xl bg-white border border-indigo-200 space-y-1.5">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                   <span class="text-[10px] font-extrabold text-emerald-700 truncate">
-                    ✅ 録音・添付準備完了（${esc(ui.recExt)}${ui.recBlob?.size ? `・${esc(formatBytesShort(ui.recBlob.size))}` : ''} ／ 自動バックアップ済）
+                    ✅ 録音準備完了（${esc(ui.recExt)}${ui.recBlob?.size ? `・${esc(formatBytesShort(ui.recBlob.size))}` : ''} ／ 自動バックアップ済）
                   </span>
                   <div class="flex items-center gap-2 shrink-0">
                     <button type="button" id="rec-download-local" class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[10px] font-extrabold text-indigo-700">📥 端末に保存</button>
@@ -802,53 +842,227 @@ function renderRecordView() {
                   : `<audio controls src="${esc(ui.recUrl)}" class="w-full h-9"></audio>`}
               </div>
             ` : ''}
-            <input id="rec-drive-url" type="url" value="${esc(ui.recDraftDriveUrl || '')}" placeholder="または Googleドライブ・YouTube等の共有リンクを貼り付け" class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs">
           </div>
 
-          <!-- PDF・画像ファイル添付（非公開Storage保存・最大5件/15MB） -->
-          <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <span class="text-[11px] font-extrabold text-sky-950">📎 PDF・画像を添付（任意・最大5件）</span>
-                <p class="text-[10px] text-sky-800/80">メッセージカードや配布資料など（PDF / JPEG / PNG / WebP・1件15MBまで）</p>
+          <!-- ② 本文＋小節入力 -->
+          <div class="space-y-2">
+            <textarea id="rec-raw" rows="3" placeholder="${isOnlyEx ? '例：今日のユニコーンのあと、ブレスが深くなって高音が出しやすかった！' : (isOnlyEvent ? '例：ステージ上の反響が良く、ピアニッシモの子音も客席まで届きやすかった' : '例：24小節、ソプラノの入りが遅れがち。浅く速いブレスを揃えると良くなりそう！')}"
+              class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-sm leading-relaxed">${esc(ui.recDraftRaw || '')}</textarea>
+            ${(!isOnlyEx && !isOnlyEvent) ? `
+              <div class="flex items-center gap-2">
+                <input id="rec-section" type="text" value="${esc(ui.recDraftSection || '')}" placeholder="📍 小節・練習番号（任意 例：24小節〜 / B）" class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
               </div>
-              <label class="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer shrink-0">
-                ＋ ファイルを選ぶ
-                <input id="rec-doc-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
-              </label>
-            </div>
-            ${pendingDocs.length ? `
+            ` : ''}
+          </div>
+
+          <!-- ③ 今日の練習曲チップ（タイムテーブル連動で最優先表示） -->
+          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+            ${todayPrioritySongs.length ? `
               <div class="space-y-1">
-                ${pendingDocs.map((f, idx) => `
-                  <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-[11px]">
-                    <span class="font-bold text-slate-800 truncate">${String(f.type || '').includes('pdf') || /\.pdf$/i.test(f.name || '') ? '📄' : '🖼️'} ${esc(f.name || 'ファイル')} <span class="text-slate-400 font-normal">(${esc(formatBytesShort(f.size))})</span></span>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <button type="button" data-rec-doc-ocr="${idx}" class="rec-doc-ocr-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI要約</button>
-                      <button type="button" data-rec-doc-del="${idx}" class="rec-doc-del-btn text-[10px] font-extrabold text-rose-600">削除</button>
+                <span class="text-[10px] font-extrabold text-indigo-800">🕒 今日の練習曲（タイムテーブル連動）</span>
+                <div class="flex flex-wrap gap-1.5">
+                  ${todayPrioritySongs.map(s => {
+                    const picked = ui.recordTargets.includes(s.id);
+                    return `<button type="button" data-rec-chip="${esc(s.id)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${picked ? 'bg-navy-900 text-white border-navy-900 shadow-sm' : 'bg-indigo-50/80 hover:bg-indigo-100 text-indigo-950 border-indigo-300'}">${picked ? '✓ ' : '🕒 '}${esc(s.title)}</button>`;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
+            <div class="space-y-1">
+              <span class="text-[10px] font-extrabold text-slate-600">${todayPrioritySongs.length ? 'その他の曲・対象（未選択で自動判定）' : '対象曲・タグ（未選択で自動判定／曲なしも可）'}</span>
+              <div class="flex flex-wrap gap-1.5">
+                <button type="button" data-rec-chip="auto" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${isAuto ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">⚡ 自動判定</button>
+                <button type="button" data-rec-chip="__exercise__" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${ui.recordTargets.includes('__exercise__') ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">🤸 体操・発声</button>
+                ${otherActiveSongs.map(s => {
+                  const picked = ui.recordTargets.includes(s.id);
+                  return `<button type="button" data-rec-chip="${esc(s.id)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border ${picked ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-700 border-slate-200'}">${picked ? '✓ ' : ''}🎼 ${esc(s.title)}</button>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- ④ 公開範囲 ＆ 観点タグ（通常曲メモ時） -->
+          ${(!isOnlyEx && !isOnlyEvent) ? `
+            <div class="space-y-2">
+              <div class="space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] font-extrabold text-slate-600">公開範囲</span>
+                  ${draftScope === 'personal' ? '<span class="text-[10px] font-bold text-indigo-700">🔒 他の部員には表示されません</span>' : ''}
+                </div>
+                <div class="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl">
+                  ${scopeOptions.map(opt => `
+                    <button type="button" data-rec-scope="${opt.id}"
+                      class="rec-scope-btn py-1.5 rounded-xl text-[10px] font-extrabold transition ${draftScope === opt.id ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">
+                      ${opt.label}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              ${draftScope === 'part' ? `
+                <div>
+                  <label for="rec-target-part" class="block text-[10px] font-extrabold text-slate-600 mb-1">対象パート（未選択時は自動判定）</label>
+                  <select id="rec-target-part" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                    <option value="">自動判定（本文 / 自分のパート）</option>
+                    ${allParts.map(pt => `<option value="${esc(pt)}" ${draftPart === pt ? 'selected' : ''}>${esc(pt)}</option>`).join('')}
+                  </select>
+                </div>
+              ` : ''}
+
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <span class="text-[10px] font-extrabold text-slate-500 shrink-0">🏷️</span>
+                ${tagChoices.map(t => {
+                  const on = draftTags.includes(t);
+                  return `<button type="button" data-rec-tag="${esc(t)}" class="rec-tag-chip shrink-0 px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition ${on ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white hover:bg-indigo-50 text-slate-600 border-slate-200'}">${on ? '✓ ' : '#'}${esc(t)}</button>`;
+                }).join('')}
+                ${draftTags.length ? `<button type="button" id="rec-clear-tags" class="shrink-0 text-[10px] font-bold text-indigo-600 underline ml-1">解除</button>` : ''}
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- 2階層目：詳細オプションアコーディオン（会場・本番紐付け・大会記録専用トグル・PDF/画像添付・共有URL） -->
+          <div class="rounded-2xl border ${advBadges.length ? 'border-indigo-300 bg-indigo-50/30' : 'border-slate-200 bg-slate-50/70'} overflow-hidden">
+            <button type="button" id="rec-toggle-adv-btn" aria-expanded="${isAdvOpen ? 'true' : 'false'}"
+              class="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition">
+              <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
+                <span class="text-[11px] font-extrabold text-slate-700">${isAdvOpen ? '▲' : '＋'} 詳細オプション（会場・本番・添付）</span>
+                ${advBadges.map(b => `<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-extrabold">${esc(b)}</span>`).join('')}
+              </div>
+              <span class="text-[10px] font-bold text-slate-500 shrink-0">${isAdvOpen ? '閉じる' : '開く'}</span>
+            </button>
+
+            <div class="${isAdvOpen ? 'p-3 pt-2 border-t border-slate-200/80 space-y-2.5 bg-white' : 'hidden'}">
+              ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList().length ? `
+                <div class="p-2.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-1">
+                  <label for="rec-venue-id" class="block text-[10px] font-extrabold text-emerald-950">📍 関連する会場（会場DBの音響・設備ログにも表示）</label>
+                  <select id="rec-venue-id" class="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-slate-800">
+                    ${buildVenueSelectOptionsHTML(ui.recVenueId || '', '（関連する会場なし）')}
+                  </select>
+                </div>
+              ` : ''}
+
+              ${eventsForRec.length ? `
+                <div class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <label for="rec-linked-event" class="text-[10px] font-extrabold text-amber-950">🎤 関連する本番・大会（大会記録にも連動）</label>
+                    <button type="button" id="rec-ai-suggest-ev-btn" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">🤖 AI候補を提案</button>
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${eventsForRec.slice(0, 8).map(ev => {
+                      const token = `__event__:${ev.id}`;
+                      const picked = selectedEventIds.includes(ev.id);
+                      return `<button type="button" data-rec-chip="${esc(token)}" class="rec-chip px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-white hover:bg-violet-50 text-violet-900 border-violet-200'}">${picked ? '✓ ' : ''}🎤 ${esc(ev.name)}<span class="opacity-75 text-[9px] ml-1">${esc(formatShortDate(ev.date))}</span></button>`;
+                    }).join('')}
+                  </div>
+                  ${Array.isArray(ui.recAiEventSuggestions) && ui.recAiEventSuggestions.length ? `
+                    <div class="p-2 rounded-xl bg-violet-50/70 border border-violet-200 space-y-1">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-[10px] font-extrabold text-violet-900">🤖 AI提案候補（タップで選択）</span>
+                        <button type="button" id="rec-ai-ev-clear" class="text-[10px] font-bold text-slate-500">閉じる</button>
+                      </div>
+                      <div class="flex flex-wrap gap-1.5">
+                        ${ui.recAiEventSuggestions.map(sg => {
+                          const ev = eventsForRec.find(e => String(e.id) === String(sg.event_id));
+                          if (!ev) return '';
+                          const picked = selectedEventIds.includes(ev.id);
+                          return `<button type="button" data-rec-pick-ai-ev="${esc(ev.id)}" class="rec-pick-ai-ev-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${picked ? 'bg-violet-600 text-white border-violet-600' : 'bg-white hover:bg-violet-100 text-violet-950 border-violet-300'}">${picked ? '✓ ' : '🎤 '}${esc(ev.name)} <span class="${picked ? 'opacity-85' : 'text-slate-500'} font-normal">(${esc(sg.reason || '候補')})</span></button>`;
+                        }).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+                  <select id="rec-linked-event" class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs font-bold text-slate-800">
+                    <option value="">（一覧から本番・大会を選ぶ／解除する）</option>
+                    ${eventsForRec.map(ev => `<option value="${esc(ev.id)}" ${draftLinkedEventId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
+                  </select>
+
+                  ${(hasEventTarget || draftLinkedEventId) ? `
+                    <div class="p-2.5 rounded-xl bg-violet-50/80 border border-violet-200 space-y-2">
+                      <div class="space-y-1">
+                        <span class="text-[10px] font-extrabold text-violet-950">📌 投稿モード（曲メモ機能を残すか、大会記録専用にするか）</span>
+                        <div class="grid grid-cols-2 gap-1 bg-white border border-violet-200 p-0.5 rounded-xl">
+                          <button type="button" data-rec-ev-mode="linked"
+                            class="rec-ev-mode-btn py-1.5 px-2 rounded-lg text-[10px] font-extrabold transition ${!isOnlyEvent ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+                            💬 通常曲メモ＋本番リンク
+                          </button>
+                          <button type="button" data-rec-ev-mode="event_only"
+                            class="rec-ev-mode-btn py-1.5 px-2 rounded-lg text-[10px] font-extrabold transition ${isOnlyEvent ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+                            🏆 大会記録専用メモ
+                          </button>
+                        </div>
+                      </div>
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span class="text-[10px] font-extrabold text-violet-950">🎤 ${isOnlyEvent ? '大会記録の公開範囲' : '本番連携時の顧問限定'}</span>
+                        <div class="inline-flex rounded-xl bg-white border border-violet-200 p-0.5">
+                          <button type="button" data-rec-ev-scope="all" class="rec-ev-scope-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draftEventScope !== 'advisor_only' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">🏫 通常公開</button>
+                          ${isAdvisor() ? `<button type="button" data-rec-ev-scope="advisor_only" class="rec-ev-scope-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draftEventScope === 'advisor_only' ? 'bg-amber-600 text-white' : 'text-slate-600'}">🔒 顧問のみ</button>` : ''}
+                        </div>
+                      </div>
+                      <div class="space-y-1">
+                        <span class="text-[10px] font-extrabold text-violet-950">🏷️ 大会記録の観点タグ（任意）</span>
+                        <div class="flex flex-wrap gap-1">
+                          ${evTagChoices.map(t => {
+                            const on = draftEventTag === t;
+                            return `<button type="button" data-rec-ev-tag="${esc(t)}" class="rec-ev-tag-chip px-2.5 py-1 rounded-full text-[10px] font-extrabold border ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-600 border-slate-200'}">${on ? '✓ ' : ''}${esc(t)}</button>`;
+                          }).join('')}
+                        </div>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : ''}
+
+              <!-- PDF・画像ファイル添付 -->
+              <div class="p-2.5 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <span class="text-[11px] font-extrabold text-sky-950">📎 PDF・画像を添付（最大5件）</span>
+                    <p class="text-[10px] text-sky-800/80">講評・配布資料など（1件15MBまで）</p>
+                  </div>
+                  <label class="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer shrink-0">
+                    ＋ ファイルを選ぶ
+                    <input id="rec-doc-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
+                  </label>
+                </div>
+                ${pendingDocs.length ? `
+                  <div class="space-y-1">
+                    ${pendingDocs.map((f, idx) => `
+                      <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-[11px]">
+                        <span class="font-bold text-slate-800 truncate">${String(f.type || '').includes('pdf') || /\.pdf$/i.test(f.name || '') ? '📄' : '🖼️'} ${esc(f.name || 'ファイル')} <span class="text-slate-400 font-normal">(${esc(formatBytesShort(f.size))})</span></span>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button type="button" data-rec-doc-ocr="${idx}" class="rec-doc-ocr-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI要約</button>
+                          <button type="button" data-rec-doc-del="${idx}" class="rec-doc-del-btn text-[10px] font-extrabold text-rose-600">削除</button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+                ${ui.recDocOcrDraft ? `
+                  <div class="p-2.5 rounded-xl bg-violet-50/80 border border-violet-200 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[10px] font-extrabold text-violet-950">🤖 添付ファイルのAI下書き（${esc(ui.recDocOcrDraft.fileName || '')}）</span>
+                      <button type="button" id="rec-doc-ocr-close" class="text-[10px] font-bold text-slate-500">閉じる</button>
+                    </div>
+                    ${ui.recDocOcrDraft.summary ? `<div class="text-[11px] text-violet-950 bg-white border border-violet-200 rounded-lg p-2 whitespace-pre-wrap"><span class="font-extrabold text-[10px] block text-violet-800">✨ 要約案</span>${esc(ui.recDocOcrDraft.summary)}</div>` : ''}
+                    ${ui.recDocOcrDraft.transcription ? `<div class="text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-2 max-h-28 overflow-y-auto whitespace-pre-wrap"><span class="font-extrabold text-[10px] block text-slate-500">📝 文字起こし下書き</span>${esc(ui.recDocOcrDraft.transcription)}</div>` : ''}
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      ${ui.recDocOcrDraft.summary ? `<button type="button" id="rec-doc-ocr-use-sum" class="px-2.5 py-1 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">✨ 要約を本文へ追記</button>` : ''}
+                      ${ui.recDocOcrDraft.transcription ? `<button type="button" id="rec-doc-ocr-use-full" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-50 border border-violet-300 text-violet-900 text-[10px] font-extrabold">📝 文字起こしを本文へ追記</button>` : ''}
                     </div>
                   </div>
-                `).join('')}
+                ` : ''}
               </div>
-            ` : ''}
-            ${ui.recDocOcrDraft ? `
-              <div class="p-2.5 rounded-xl bg-violet-50/80 border border-violet-200 space-y-1.5">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[10px] font-extrabold text-violet-950">🤖 添付ファイルのAI下書き（${esc(ui.recDocOcrDraft.fileName || '')}）</span>
-                  <button type="button" id="rec-doc-ocr-close" class="text-[10px] font-bold text-slate-500">閉じる</button>
-                </div>
-                ${ui.recDocOcrDraft.summary ? `<div class="text-[11px] text-violet-950 bg-white border border-violet-200 rounded-lg p-2 whitespace-pre-wrap"><span class="font-extrabold text-[10px] block text-violet-800">✨ 要約案</span>${esc(ui.recDocOcrDraft.summary)}</div>` : ''}
-                ${ui.recDocOcrDraft.transcription ? `<div class="text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-2 max-h-28 overflow-y-auto whitespace-pre-wrap"><span class="font-extrabold text-[10px] block text-slate-500">📝 文字起こし下書き</span>${esc(ui.recDocOcrDraft.transcription)}</div>` : ''}
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  ${ui.recDocOcrDraft.summary ? `<button type="button" id="rec-doc-ocr-use-sum" class="px-2.5 py-1 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">✨ 要約を本文へ追記</button>` : ''}
-                  ${ui.recDocOcrDraft.transcription ? `<button type="button" id="rec-doc-ocr-use-full" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-50 border border-violet-300 text-violet-900 text-[10px] font-extrabold">📝 文字起こしを本文へ追記</button>` : ''}
-                </div>
+
+              <!-- 外部共有リンク直接貼り付け -->
+              <div>
+                <label for="rec-drive-url" class="block text-[10px] font-extrabold text-slate-600 mb-1">🔗 Googleドライブ・YouTube等の共有リンク（任意）</label>
+                <input id="rec-drive-url" type="url" value="${esc(ui.recDraftDriveUrl || '')}" placeholder="https://drive.google.com/... または YouTube URL" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
               </div>
-            ` : ''}
+            </div>
           </div>
 
           <button type="submit" id="rec-submit-btn" ${ui.isRecording ? 'disabled' : ''}
-            class="w-full py-3.5 rounded-2xl ${ui.isRecording ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : (isOnlyEx ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white')} text-sm font-extrabold shadow-md transition">
-            ${ui.isRecording ? '🎙️ 録音中（先に停止を押してください）' : '✨ つぶやきを記録する'}
+            class="w-full py-3.5 rounded-2xl ${ui.isRecording ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : (isOnlyEx ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : (isOnlyEvent ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'))} text-sm font-extrabold shadow-md transition">
+            ${ui.isRecording ? '🎙️ 録音中（先に停止を押してください）' : (isOnlyEvent ? '🏆 大会記録メモを保存する' : '✨ つぶやきを記録する')}
           </button>
         </form>
       </section>
@@ -938,6 +1152,10 @@ function bindRecordEvents() {
     ui.recUrl = URL.createObjectURL(rec.blob);
     if (!ui.recDraftRaw && rec.draftRaw) ui.recDraftRaw = rec.draftRaw;
     if (!ui.recDraftSection && rec.draftSection) ui.recDraftSection = rec.draftSection;
+    if ((!ui.recDraftScope || ui.recDraftScope === 'auto') && rec.draftScope) ui.recDraftScope = rec.draftScope;
+    if ((!ui.recEventScope || ui.recEventScope === 'all') && rec.eventScope) ui.recEventScope = rec.eventScope;
+    if (!ui.recLinkedEventId && rec.linkedEventId) ui.recLinkedEventId = rec.linkedEventId;
+    if (!ui.recVenueId && rec.venueId) ui.recVenueId = rec.venueId;
     if (!ui.recordTargets.length && Array.isArray(rec.recordTargets) && rec.recordTargets.length) {
       ui.recordTargets = [...rec.recordTargets];
     }
@@ -1173,6 +1391,27 @@ function bindRecordEvents() {
     renderView();
   }));
 
+  document.getElementById('rec-toggle-adv-btn')?.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    ui.recAdvOpen = !ui.recAdvOpen;
+    renderView();
+  });
+
+  document.getElementById('mic-pause-btn')?.addEventListener('click', () => {
+    togglePauseActiveRecording();
+  });
+
+  document.querySelectorAll('.rec-ev-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+    syncRecordDraftFromDOM();
+    const toDedicated = btn.dataset.recEvMode === 'event_only';
+    ui.recIsDedicatedEventMemo = toDedicated;
+    if (toDedicated) {
+      // 大会記録専用メモへ切り替えた際は曲・発声チップを解除して意図通りの専用メモにする
+      ui.recordTargets = (ui.recordTargets || []).filter(t => String(t).startsWith('__event__:'));
+    }
+    renderView();
+  }));
+
   document.querySelectorAll('.rec-ev-scope-btn').forEach(btn => btn.addEventListener('click', () => {
     syncRecordDraftFromDOM();
     ui.recEventScope = btn.dataset.recEvScope === 'advisor_only' ? 'advisor_only' : 'all';
@@ -1186,56 +1425,66 @@ function bindRecordEvents() {
     renderView();
   }));
 
-  document.getElementById('mic-rec-btn')?.addEventListener('click', async () => {
+  document.getElementById('mic-rec-btn')?.addEventListener('click', async e => {
+    if (ui.isStartingRec) return;
     syncRecordDraftFromDOM();
     if (ui.isRecording) {
-      clearInterval(ui.recTimer);
-      ui.recTimer = null;
-      ui.isRecording = false;
-      try {
-        if (ui.mediaRecorder && ui.mediaRecorder.state !== 'inactive') {
-          ui.mediaRecorder.stop();
-        } else {
-          renderView();
-        }
-      } catch (_) {
-        renderView();
-      }
+      stopActiveRecording();
       return;
     }
 
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function' || typeof MediaRecorder === 'undefined') {
-      showToast('お使いのブラウザはアプリ内マイク録音に対応していません（「📎 ファイル選択」をご利用ください）', 'error');
+      showToast('お使いのブラウザはアプリ内マイク録音に対応していません（「📎 音声選択」をご利用ください）', 'error');
       return;
     }
 
+    ui.isStartingRec = true;
+    const micBtn = e.currentTarget;
+    if (micBtn) {
+      micBtn.disabled = true;
+      micBtn.textContent = '🎙️ マイク準備中...';
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // 権限ダイアログ待機中にログアウトや別ストリーム起動が起きた場合は即解放してリークを防ぐ
+      if (!currentUser || ui.isRecording || ui.recStream) {
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        return;
+      }
       const preferred = pickSupportedAudioMime();
       const mr = createOptimizedMediaRecorder(stream, preferred);
       const chunks = [];
+      ui.recLiveBytes = 0;
 
       mr.ondataavailable = ev => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        if (ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+          ui.recLiveBytes = (ui.recLiveBytes || 0) + ev.data.size;
+          updateLiveRecordingDomIndicators();
+        }
       };
       mr.onerror = () => {
         clearInterval(ui.recTimer);
         ui.recTimer = null;
         ui.isRecording = false;
+        ui.isRecPaused = false;
         ui.mediaRecorder = null;
         ui.recStream = null;
-        stream.getTracks().forEach(t => t.stop());
-        renderView();
+        updateLiveRecordingDomIndicators();
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        if (ui.tab === 'record') renderView();
         showToast('録音中にエラーが発生しました', 'error');
       };
       mr.onstop = () => {
-        syncRecordDraftFromDOM();
+        if (ui.tab === 'record') syncRecordDraftFromDOM();
         clearInterval(ui.recTimer);
         ui.recTimer = null;
         ui.isRecording = false;
+        ui.isRecPaused = false;
         ui.mediaRecorder = null;
         ui.recStream = null;
-        stream.getTracks().forEach(t => t.stop());
+        updateLiveRecordingDomIndicators();
+        try { stream.getTracks().forEach(t => t.stop()); } catch (_) {}
         revokeRecPreviewUrl();
 
         const actualType = mr.mimeType || preferred.mimeType || 'audio/webm';
@@ -1245,24 +1494,38 @@ function bindRecordEvents() {
         ui.recMime = actualType;
         ui.recExt = actualType.includes('mp4') ? 'm4a' : (actualType.includes('ogg') ? 'ogg' : preferred.ext);
         savePendingRecordingBackup(blob, { mimeType: ui.recMime, ext: ui.recExt });
-        renderView();
-        showToast(`🎙️ 録音完了（${formatBytesShort(blob.size)}・自動バックアップ済）`, 'success');
+        if (ui.tab === 'record') {
+          renderView();
+          showToast(`🎙️ 録音完了（${formatBytesShort(blob.size)}・自動バックアップ済）`, 'success');
+        } else {
+          showToast(`🎙️ 録音完了（${formatBytesShort(blob.size)}）—「✏️ つぶやく」タブから投稿できます`, 'success');
+        }
       };
 
       ui.recStream = stream;
       ui.mediaRecorder = mr;
       ui.recSeconds = 0;
+      ui.isRecPaused = false;
       ui.isRecording = true;
-      mr.start();
+      // iOS Safari 等での長時間録音メモリ膨張を防ぐため 1000ms ごとにチャンク送出
+      mr.start(1000);
       clearInterval(ui.recTimer);
       ui.recTimer = setInterval(() => {
-        ui.recSeconds++;
-        const btn = document.getElementById('mic-rec-btn');
-        if (btn) btn.textContent = `⏹️ 停止 (${ui.recSeconds}秒)`;
+        if (!ui.isRecPaused) {
+          ui.recSeconds = (Number(ui.recSeconds) || 0) + 1;
+        }
+        updateLiveRecordingDomIndicators();
       }, 1000);
-      renderView();
+      updateLiveRecordingDomIndicators();
+      if (ui.tab === 'record') renderView();
     } catch (_) {
+      if (micBtn) {
+        micBtn.disabled = false;
+        micBtn.textContent = '🎙️ ここで録音';
+      }
       showToast('マイク権限が許可されていないか利用できません', 'error');
+    } finally {
+      ui.isStartingRec = false;
     }
   });
 
@@ -1369,7 +1632,8 @@ function bindRecordEvents() {
       const selectedVenueId = document.getElementById('rec-venue-id')?.value || ui.recVenueId || '';
       const targetEventIds = [...new Set([...chipEventIds, ...(selectEventId ? [selectEventId] : [])])];
       const targetSongIds = ui.recordTargets.filter(id => id !== '__exercise__' && !String(id).startsWith('__event__:'));
-      const isExAuto = ui.recordTargets.length === 0 && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw);
+      const isDedicatedEvent = Boolean(ui.recIsDedicatedEventMemo) && targetEventIds.length > 0 && targetSongIds.length === 0 && !hasExTag;
+      const isExAuto = targetSongIds.length === 0 && !hasExTag && !isDedicatedEvent && EXERCISE_CUE_REGEX.test(raw) && !/(\d+\s*小節|m\.\s*\d+)/i.test(raw);
       const nick = profile?.nickname || '部員';
       const fallbackText = pendingDocs.length
         ? `📎 ${pendingDocs.map(f => f.name || '添付ファイル').join(' / ').slice(0, 120)}`
@@ -1379,8 +1643,8 @@ function bindRecordEvents() {
       const safeEvScope = (isAdvisor() && ui.recEventScope === 'advisor_only') ? 'advisor_only' : 'all';
       let rows = [];
 
-      // 0) 本番タグのみ選択されている場合（二重投稿せず1件の大会記録として保存）
-      if (targetEventIds.length > 0 && targetSongIds.length === 0 && !hasExTag) {
+      // 0) 「🎤 大会記録専用メモ」が明示選択されている場合のみ kind='event' として保存（通常自動判定時は曲名自動判定・課題化を維持）
+      if (isDedicatedEvent) {
         const evScope = safeEvScope;
         const nowStamp = new Date().toISOString();
         targetEventIds.forEach(evId => {
@@ -1415,6 +1679,7 @@ function bindRecordEvents() {
 
       // ① 体操・発声タグが選択されている（またはAI自動判定で体操感想と判定された）場合
       if (hasExTag || isExAuto) {
+        const exFinalScope = (targetEventIds.length && safeEvScope === 'advisor_only') ? 'advisor_only' : 'exercise';
         rows.push({
           id: genId('fb'),
           practice_date: getTodayISO(),
@@ -1423,13 +1688,14 @@ function bindRecordEvents() {
           ...(targetEventIds.length ? { event_id: targetEventIds[0], event_tag: ui.recEventTag || '' } : {}),
           section: '',
           measure_num: 9999,
-          scope: 'exercise',
-          target_part: '',
+          scope: exFinalScope,
+          target_part: exFinalScope === 'advisor_only' ? '顧問' : '',
           author_id: currentUser?.id || null,
           author_name: profile?.part ? `${nick}（${profile.part}）` : nick,
           author_role: profile?.role || 'member',
           raw_text: effectiveText,
           summary: effectiveText,
+          is_processed_to_task: true,
           status: 'active',
           adopted_to_plan: false,
           pinned: false,
@@ -1439,8 +1705,8 @@ function bindRecordEvents() {
         });
       }
 
-      // ② 曲タグが選択されている、または体操/本番専用でない通常のつぶやきの場合
-      if (targetSongIds.length > 0 || (!hasExTag && !isExAuto && targetEventIds.length === 0)) {
+      // ② 曲タグが選択されている、または体操/大会記録専用でない通常のつぶやきの場合（関連本番選択時も曲名自動判定・AI課題化を維持）
+      if (targetSongIds.length > 0 || (!hasExTag && !isExAuto && !isDedicatedEvent)) {
         const songsByTitleLen = [...activeSongs].sort((a, b) => String(b.title || '').length - String(a.title || '').length);
         const resolvedSongId = targetSongIds[0] || (songsByTitleLen.find(s => s.title && raw.toLowerCase().includes(s.title.toLowerCase()))?.id || '');
         const sec = detectSection(raw, secIn);
@@ -1500,7 +1766,7 @@ function bindRecordEvents() {
             summary: effectiveText,
             tags: selectedTags,
             analyzed_at: nowStamp,
-            is_processed_to_task: isAttachmentOnly || finalScope === 'advisor_only',
+            is_processed_to_task: isAttachmentOnly || finalScope === 'advisor_only' || finalScope === 'personal',
             status: 'active',
             adopted_to_plan: false,
             pinned: false,
@@ -1546,7 +1812,7 @@ function bindRecordEvents() {
         }
       }
 
-      // 添付PDF・画像を非公開Storageへアップロードし post_attachments へ保存（先頭行へ紐づけ）
+      // 添付PDF・画像を非公開Storageへ1回ずつアップロードし、同時投稿された全行（rows）へ post_attachments を紐づけ
       let attachWarn = '';
       if (pendingDocs.length && rows.length) {
         const hostMemoId = rows[0].id;
@@ -1558,21 +1824,21 @@ function bindRecordEvents() {
             const ext = typeof resolveAttachmentExt === 'function' ? resolveAttachmentExt(f, mime) : 'bin';
             const path = `post/${safeMemo}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
             const meta = await uploadPrivateAttachmentToStorage(path, f);
-            const { data: attRow, error: attErr } = await sb
+            const attPayloads = rows.map(r => ({
+              memo_id: r.id,
+              storage_bucket: meta.storage_bucket,
+              storage_path: meta.storage_path,
+              file_name: meta.file_name,
+              mime_type: meta.mime_type,
+              file_size: meta.file_size,
+              uploaded_by: currentUser?.id || null
+            }));
+            const { data: attRows, error: attErr } = await sb
               .from('post_attachments')
-              .insert({
-                memo_id: hostMemoId,
-                storage_bucket: meta.storage_bucket,
-                storage_path: meta.storage_path,
-                file_name: meta.file_name,
-                mime_type: meta.mime_type,
-                file_size: meta.file_size,
-                uploaded_by: currentUser?.id || null
-              })
-              .select('*')
-              .single();
+              .insert(attPayloads)
+              .select('*');
             if (attErr) throw new Error(attErr.message);
-            if (attRow) uploadedAtts.push(attRow);
+            if (Array.isArray(attRows) && attRows.length) uploadedAtts.push(...attRows);
           } catch (attFail) {
             attachWarn = attFail?.message || '一部ファイルの添付に失敗しました';
           }
@@ -1584,6 +1850,7 @@ function bindRecordEvents() {
 
       const visibleInserted = rows.filter(r => r.scope !== 'advisor_only' || isAdvisor());
       db.memos = [...visibleInserted, ...(db.memos || [])];
+      if (typeof invalidateTasksUnprocessedCount === 'function') invalidateTasksUnprocessedCount();
       ui.lastSavedMemos = visibleInserted;
       ui.recDraftRaw = '';
       ui.recDraftSection = '';
@@ -1595,6 +1862,7 @@ function bindRecordEvents() {
       ui.recEventTag = '';
       ui.recEventScope = 'all';
       ui.recLinkedEventId = '';
+      ui.recIsDedicatedEventMemo = false;
       ui.recPendingFiles = [];
       ui.recAiEventSuggestions = [];
       ui.recDocOcrDraft = null;
@@ -1624,42 +1892,86 @@ function bindRecordEvents() {
 // 3. 画面②：💭 みんなのつぶやきを見る
 // ----------------------------------------------------------------------------
 
+function doesPartLabelMatchTarget(memberPart, targetPart) {
+  const mp = String(memberPart || '').trim();
+  const tp = String(targetPart || '').trim();
+  if (!mp || mp === '__none__') return false;
+  if (!tp || tp === '全体') return true;
+  if (mp === tp || mp.startsWith(tp) || tp.startsWith(mp)) return true;
+  if (tp.startsWith('メゾ') && (mp.startsWith('メゾ') || mp.startsWith('ソプラノ') || mp.startsWith('アルト'))) return true;
+  if (mp.startsWith('メゾ') && ['ソプラノ', 'アルト', '女声'].includes(tp)) return true;
+  if (tp.startsWith('バリトン') && (mp.startsWith('バリトン') || mp.startsWith('テノール') || mp.startsWith('バス'))) return true;
+  if (mp.startsWith('バリトン') && ['テノール', 'バス', '男声'].includes(tp)) return true;
+  if (tp === '女声' && (mp.startsWith('ソプラノ') || mp.startsWith('メゾ') || mp.startsWith('アルト'))) return true;
+  if (tp === '男声' && (mp.startsWith('テノール') || mp.startsWith('バリトン') || mp.startsWith('バス'))) return true;
+  return false;
+}
+
 function renderVoicesView() {
-  const memos = (db.memos || []).filter(m => m && (m.scope !== 'advisor_only' || isAdvisor()));
+  const memos = (db.memos || []).filter(m => isMemoVisibleToCurrentUser(m));
   const songs = db.songs || [];
   const eventsList = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   const eventTitleMap = new Map(eventsList.map(ev => [ev.id, ev.name || '']));
-  const activeSearchSongs = songs.filter(s => s.active !== false);
-  const archivedSearchSongs = songs.filter(s => s.active === false);
-  const selectedSearchSong = ui.searchSongId ? songs.find(s => s.id === ui.searchSongId) : null;
+  const venueByIdMap = new Map((typeof getVenuesList === 'function' ? getVenuesList() : (db.venues || [])).map(v => [v.id, v]));
   const hasBasicPart = Boolean(profile?.part && PARTS.includes(profile.part));
   const myMainPart = hasBasicPart ? profile.part : '';
   const partTabLabel = (!isNonSingingStaffProfile() && hasBasicPart) ? myMainPart.slice(0, 3) : 'パート';
-  const mySongParts = profile?.song_parts || {};
+  const mySongParts = (profile?.song_parts && typeof profile.song_parts === 'object') ? profile.song_parts : {};
+  const mySongPartValues = Object.values(mySongParts).filter(v => v && v !== '__none__');
+
+  // 1パス Map インデックス構築（O(M+L) でメモ×本番逆引きと件数集計を完了）
+  const memoEventIdSetMap = new Map();
+  (db.postEventLinks || []).forEach(l => {
+    if (!l || !l.memo_id || !l.event_id) return;
+    let set = memoEventIdSetMap.get(l.memo_id);
+    if (!set) { set = new Set(); memoEventIdSetMap.set(l.memo_id, set); }
+    set.add(String(l.event_id));
+  });
+  memos.forEach(m => {
+    if (m.event_id) {
+      let set = memoEventIdSetMap.get(m.id);
+      if (!set) { set = new Set(); memoEventIdSetMap.set(m.id, set); }
+      set.add(String(m.event_id));
+    }
+  });
+  const memoHasEvent = (m, evId) => {
+    const set = memoEventIdSetMap.get(m.id);
+    if (!set || set.size === 0) return false;
+    return evId ? set.has(String(evId)) : true;
+  };
 
   const allList = memos.filter(m => m.kind !== 'exercise' && m.scope === 'all');
   const partList = memos.filter(m => {
     if (m.kind === 'exercise' || m.scope !== 'part') return false;
-    if (isNonSingingStaffProfile() || !hasBasicPart) return true;
-    const assigned = mySongParts[m.song_id];
-    if (assigned && assigned !== '__none__' && m.target_part === assigned) return true;
-    return m.target_part === myMainPart || String(m.target_part || '').startsWith(myMainPart);
+    if (isNonSingingStaffProfile()) return true;
+    if (m.song_id && Object.prototype.hasOwnProperty.call(mySongParts, m.song_id)) {
+      const assigned = mySongParts[m.song_id];
+      if (assigned === '__none__') return false;
+      if (assigned) return doesPartLabelMatchTarget(assigned, m.target_part);
+    }
+    if (hasBasicPart) return doesPartLabelMatchTarget(myMainPart, m.target_part);
+    if (mySongPartValues.length) return mySongPartValues.some(sp => doesPartLabelMatchTarget(sp, m.target_part));
+    return true;
   });
   const personalList = memos.filter(m => m.kind !== 'exercise' && m.scope === 'personal' && m.author_id === currentUser?.id);
   const exList = memos.filter(m => m.kind === 'exercise' || m.scope === 'exercise');
-  const memoHasEvent = (m, evId) => {
-    const ids = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m.event_id ? [m.event_id] : []);
-    return evId ? ids.includes(String(evId)) : ids.length > 0;
-  };
-  const eventListAll = memos.filter(m => memoHasEvent(m, ''));
-  const selectedVoicesEventId = ui.voicesEventId || '';
-  const eventList = selectedVoicesEventId
-    ? eventListAll.filter(m => memoHasEvent(m, selectedVoicesEventId))
+  const eventListAll = memos.filter(m => m.scope !== 'personal' && memoHasEvent(m, ''));
+  const eventMemoCountMap = new Map();
+  eventListAll.forEach(m => {
+    const set = memoEventIdSetMap.get(m.id);
+    if (set) set.forEach(evId => eventMemoCountMap.set(evId, (eventMemoCountMap.get(evId) || 0) + 1));
+  });
+
+  // 本番チップ選択（voicesEventId）と関連本番セレクト（voicesEventFilter）を単一状態に統一
+  const activeEvFilter = String(ui.voicesEventFilter || ui.voicesEventId || '');
+  const selectedVoicesEventId = activeEvFilter;
+  const eventList = activeEvFilter
+    ? eventListAll.filter(m => memoHasEvent(m, activeEvFilter))
     : eventListAll;
 
   const p = ui.voicesPerspective || 'all';
   const baseShown = p === 'all' ? allList : (p === 'part' ? partList : (p === 'personal' ? personalList : (p === 'event' ? eventList : exList)));
-  const vEvFilter = ui.voicesEventFilter || '';
+  const vEvFilter = activeEvFilter;
   const vSongFilter = ui.voicesSongFilter || '';
   const shown = baseShown.filter(m => {
     if (p !== 'event' && !memoMatchesTagFilter(m)) return false;
@@ -1692,7 +2004,7 @@ function renderVoicesView() {
         <div class="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style="scrollbar-width:none">
           <button type="button" data-voices-ev="" class="voices-ev-chip shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${!selectedVoicesEventId ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-200'}">すべての本番(${eventListAll.length})</button>
           ${eventsList.map(ev => {
-            const cnt = eventListAll.filter(m => memoHasEvent(m, ev.id)).length;
+            const cnt = eventMemoCountMap.get(String(ev.id)) || 0;
             const on = selectedVoicesEventId === ev.id;
             return `<button type="button" data-voices-ev="${esc(ev.id)}" class="voices-ev-chip shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${on ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-600 border-slate-200'}">🎤 ${esc(ev.name)}(${cnt})</button>`;
           }).join('')}
@@ -1725,7 +2037,7 @@ function renderVoicesView() {
                 <div class="flex items-center gap-1.5 flex-wrap">
                   ${m.kind === 'event' ? '<span class="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[10px] font-extrabold">🎤 大会記録</span>' : (m.kind !== 'exercise' ? `<span class="px-2 py-0.5 rounded-lg bg-navy-900 text-amber-300 text-[10px] font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>` : '<span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-extrabold">🤸 体操・発声</span>')}
                   ${renderMemoEventBadgesHTML(m, eventTitleMap)}
-                  ${m.venue_id && typeof getVenueById === 'function' && getVenueById(m.venue_id) ? `<button type="button" data-jump-venue="${esc(m.venue_id)}" class="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">📍 ${esc(getVenueById(m.venue_id).name)}</button>` : ''}
+                  ${m.venue_id && venueByIdMap.get(m.venue_id) ? `<button type="button" data-jump-venue="${esc(m.venue_id)}" class="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">📍 ${esc(venueByIdMap.get(m.venue_id).name)}</button>` : ''}
                   ${m.event_tag ? `<span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🏷️ ${esc(m.event_tag)}</span>` : ''}
                   ${m.scope === 'advisor_only' ? '<span class="px-2 py-0.5 rounded-lg bg-amber-700 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>' : ''}
                   ${songTitle ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">${esc(songTitle)}</span>` : ''}
@@ -1799,6 +2111,7 @@ function bindDeleteMemoButtons(scopeRoot = document) {
         return;
       }
       db.memos = (db.memos || []).filter(x => x.id !== id);
+      if (typeof invalidateTasksUnprocessedCount === 'function') invalidateTasksUnprocessedCount();
       db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== id);
       db.postAttachments = (db.postAttachments || []).filter(a => a.memo_id !== id);
       ui.lastSavedMemos = (ui.lastSavedMemos || []).filter(x => x.id !== id);
@@ -1820,7 +2133,9 @@ function bindVoicesEvents() {
   }));
 
   document.querySelectorAll('.voices-ev-chip').forEach(b => b.addEventListener('click', () => {
-    ui.voicesEventId = b.dataset.voicesEv || '';
+    const val = b.dataset.voicesEv || '';
+    ui.voicesEventId = val;
+    ui.voicesEventFilter = val;
     ui.voicesVisibleLimit = 40;
     renderView();
   }));
@@ -1832,7 +2147,9 @@ function bindVoicesEvents() {
   });
 
   document.getElementById('voices-event-filter')?.addEventListener('change', e => {
-    ui.voicesEventFilter = e.target.value || '';
+    const val = e.target.value || '';
+    ui.voicesEventId = val;
+    ui.voicesEventFilter = val;
     ui.voicesVisibleLimit = 40;
     renderView();
   });
@@ -1865,6 +2182,12 @@ function bindVoicesEvents() {
       const { error } = await sb.from('memos').update({ pinned: next }).eq('id', id);
       if (error) { showToast(error.message, 'error'); return; }
       m.pinned = next;
+      // 録音再生中はプレイヤーDOMを破棄せずボタン表示のみその場更新して再生を維持
+      if (ui.playingMemoId) {
+        b.textContent = next ? '⭐ ピン解除' : '☆ ピン留め';
+        b.className = `pin-memo-btn px-2 py-1 rounded-xl text-[10px] font-extrabold ${next ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600'}`;
+        return;
+      }
       renderView();
     } catch (err) {
       showToast(`更新エラー：${err?.message || err}`, 'error');
@@ -1885,6 +2208,12 @@ function bindVoicesEvents() {
       const { error } = await sb.from('memos').update({ status: next }).eq('id', id);
       if (error) { showToast(error.message, 'error'); return; }
       m.status = next;
+      if (ui.playingMemoId) {
+        const nowCleared = next === 'cleared';
+        b.textContent = nowCleared ? '↩️ 未解決に戻す' : '✅ クリア済';
+        b.className = `clear-memo-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${nowCleared ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-800'}`;
+        return;
+      }
       renderView();
     } catch (err) {
       showToast(`更新エラー：${err?.message || err}`, 'error');
@@ -2098,14 +2427,59 @@ function renderDiaryAndSearchView() {
         <div id="arch-results-wrap" class="space-y-2.5">
           ${renderArchiveSearchResultsHTML()}
         </div>
-      ` : `
-        <section class="bg-white rounded-3xl border border-slate-200 p-3.5 flex items-center justify-between gap-2 shadow-sm flex-wrap">
-          <button type="button" id="diary-prev-btn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-extrabold">◀ 前日</button>
-          <div class="flex items-center gap-1.5">
-            <input id="diary-date-in" type="date" value="${esc(targetDate)}" class="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-950">
-            ${targetDate !== getTodayISO() ? `<button type="button" id="diary-today-btn" class="px-2.5 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[10px] font-extrabold">今日へ</button>` : ''}
+      ` : (() => {
+        const practiceDateSet = new Set();
+        Object.entries(db.dailyPlans || {}).forEach(([d, p]) => {
+          if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+          const explicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(p);
+          const hasContent = (Array.isArray(p.timetable) && p.timetable.length > 0) ||
+            Boolean(String(p.actual_log || '').trim()) ||
+            Boolean(p.part_plans && PARTS.some(pt => String(p.part_plans[pt] || '').trim())) ||
+            (!explicitOff && Boolean(String(p.goal || '').trim()));
+          if (hasContent) practiceDateSet.add(d);
+        });
+        Object.entries(db.exercises || {}).forEach(([d, e]) => {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(d) && Array.isArray(e?.items) && e.items.length > 0) practiceDateSet.add(d);
+        });
+        (db.memos || []).forEach(m => {
+          if (!m) return;
+          if (m.scope === 'advisor_only' && !isAdvisor()) return;
+          if (m.scope === 'personal' && m.author_id !== currentUser?.id) return;
+          const md = String(m.practice_date || '').slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(md)) practiceDateSet.add(md);
+        });
+        (db.events || []).forEach(ev => {
+          const ed = String(ev?.date || '').slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(ed)) practiceDateSet.add(ed);
+        });
+        const sortedPracticeDates = [...practiceDateSet].sort();
+        const prevPracticeDate = [...sortedPracticeDates].reverse().find(d => d < targetDate) || '';
+        const nextPracticeDate = sortedPracticeDates.find(d => d > targetDate) || '';
+        const hasActualDraft = Object.prototype.hasOwnProperty.call(ui.diaryActualDrafts || {}, targetDate);
+        const curActualLog = hasActualDraft ? ui.diaryActualDrafts[targetDate] : (dp.actual_log || '');
+        const isFullEditOpen = Boolean(ui.diaryFullEditOpen || hasActualDraft);
+        const myTagExample = profile?.nickname
+          ? `【${profile.part ? `${profile.part}・` : ''}${profile.nickname}】`
+          : '【氏名】';
+
+        return `
+        <section class="bg-white rounded-3xl border border-slate-200 p-3.5 space-y-2 shadow-sm">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <button type="button" id="diary-prev-practice-btn" data-jump-pdate="${esc(prevPracticeDate)}" ${prevPracticeDate ? '' : 'disabled'}
+              class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${prevPracticeDate ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900' : 'bg-slate-50 border-slate-100 text-slate-300 cursor-not-allowed'}">
+              ◀ 前の練習日${prevPracticeDate ? ` (${esc(formatShortDate(prevPracticeDate))})` : ''}
+            </button>
+            <div class="flex items-center gap-1">
+              <button type="button" id="diary-prev-btn" class="px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700" title="1日前">‹ 前日</button>
+              <input id="diary-date-in" type="date" value="${esc(targetDate)}" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-950">
+              ${targetDate !== getTodayISO() ? `<button type="button" id="diary-today-btn" class="px-2 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[10px] font-extrabold">今日</button>` : ''}
+              <button type="button" id="diary-next-btn" class="px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700" title="1日後">翌日 ›</button>
+            </div>
+            <button type="button" id="diary-next-practice-btn" data-jump-pdate="${esc(nextPracticeDate)}" ${nextPracticeDate ? '' : 'disabled'}
+              class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${nextPracticeDate ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900' : 'bg-slate-50 border-slate-100 text-slate-300 cursor-not-allowed'}">
+              ${nextPracticeDate ? `(${esc(formatShortDate(nextPracticeDate))}) ` : ''}次の練習日 ▶
+            </button>
           </div>
-          <button type="button" id="diary-next-btn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-extrabold">翌日 ▶</button>
         </section>
 
         ${linkedEvItems.length ? `
@@ -2180,19 +2554,49 @@ function renderDiaryAndSearchView() {
               ` : ''}
             </section>
 
-            <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-              <h3 class="text-xs font-extrabold text-slate-900">✍️ 実施記録・振り返りメモ</h3>
-              ${typeof buildEventSelectOptionsHTML === 'function' ? `
-                <div>
-                  <label for="diary-event-in" class="block text-[10px] font-extrabold text-slate-600 mb-1">🎤 紐付ける本番日程（任意）</label>
-                  <select id="diary-event-in" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-                    ${buildEventSelectOptionsHTML(diarySelectedEventId, '紐付けなし（通常練習）')}
-                  </select>
+            <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <h3 class="text-xs font-extrabold text-slate-900">✍️ 実施記録・振り返りメモ</h3>
+                <button type="button" id="toggle-diary-full-edit-btn" class="px-2.5 py-1 rounded-xl ${isFullEditOpen ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'} text-[10px] font-extrabold">
+                  ${isFullEditOpen ? '▲ 全文編集を閉じる' : '✏️ 全文の修正・本番設定'}
+                </button>
+              </div>
+
+              <!-- 現在の振り返りログ表示 -->
+              ${dp.actual_log ? `
+                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(dp.actual_log)}</div>
+              ` : '<p class="text-[11px] text-slate-400 px-1">まだこの日の振り返り記録はありません。下の欄から安全に追記できます。</p>'}
+
+              <!-- 安全な「＋ 自分の振り返りを追記」クイックボックス（上書き事故防止） -->
+              <div class="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <label for="diary-quick-append-in" class="text-[11px] font-extrabold text-indigo-950">＋ 自分の振り返りを追記（他の人の記録を上書きしません）</label>
+                  <span class="text-[10px] font-bold text-indigo-700">${esc(myTagExample)} 付きで末尾に追加</span>
                 </div>
-              ` : ''}
-              <textarea id="diary-actual-in" rows="4"  placeholder="実際にやったこと・変更点・反省など（部員全員が追記できます）"
-                class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.diaryActualDrafts || {}, targetDate) ? ui.diaryActualDrafts[targetDate] : (dp.actual_log || ''))}</textarea>
-              <button type="button" id="save-diary-log-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold transition">💾 日誌メモ・本番紐付けを保存する</button>
+                <div class="flex items-end gap-1.5">
+                  <textarea id="diary-quick-append-in" rows="2" maxlength="500" placeholder="例：通し練習で後半のテンポが走ったので次回メトロノーム確認したい"
+                    class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400"></textarea>
+                  <button type="button" id="append-diary-log-btn" class="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0 shadow-sm transition">＋ 追記</button>
+                </div>
+              </div>
+
+              <!-- 修正・削除・本番紐付け用の全文編集パネル（折りたたみで誤上書き防止） -->
+              <div id="diary-full-edit-wrap" class="${isFullEditOpen ? 'pt-2 border-t border-slate-100 space-y-2.5' : 'hidden'}">
+                ${typeof buildEventSelectOptionsHTML === 'function' ? `
+                  <div>
+                    <label for="diary-event-in" class="block text-[10px] font-extrabold text-slate-600 mb-1">🎤 紐付ける本番日程（任意）</label>
+                    <select id="diary-event-in" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                      ${buildEventSelectOptionsHTML(diarySelectedEventId, '紐付けなし（通常練習）')}
+                    </select>
+                  </div>
+                ` : ''}
+                <div>
+                  <label for="diary-actual-in" class="block text-[10px] font-extrabold text-amber-800 mb-1">⚠️ 全文の直接編集（誤字修正・整理用）</label>
+                  <textarea id="diary-actual-in" rows="4" placeholder="実際にやったこと・変更点・反省など"
+                    class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curActualLog)}</textarea>
+                </div>
+                <button type="button" id="save-diary-log-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold transition">💾 全文・本番紐付けを保存する</button>
+              </div>
             </section>
           </div>
 
@@ -2226,7 +2630,8 @@ function renderDiaryAndSearchView() {
             </section>
           </div>
         </div>
-      `}
+      `;
+      })()}
     </div>
   `;
 }
@@ -2272,13 +2677,13 @@ async function ensureDiaryDateLoaded(dateIso) {
   if (db.fetchedDiaryDates?.[d]) return;
   db.fetchedDiaryDates = db.fetchedDiaryDates || {};
   db.fetchedDiaryDates[d] = true;
-  if (db.dailyPlans[d] && db.exercises[d]) return;
+  if (db.dailyPlans[d] && db.exercises[d] && db.allMemosLoaded) return;
 
   try {
     const [planRes, exRes, memoRes] = await Promise.all([
       db.dailyPlans[d] ? Promise.resolve({ data: null }) : sb.from('daily_plans').select('*').eq('date', d).maybeSingle(),
       db.exercises[d] ? Promise.resolve({ data: null }) : sb.from('exercises').select('*').eq('date', d).maybeSingle(),
-      sb.from('memos').select('*').eq('practice_date', d).order('created_at', { ascending: false })
+      db.allMemosLoaded ? Promise.resolve({ data: null }) : sb.from('memos').select('*').eq('practice_date', d).order('created_at', { ascending: false })
     ]);
     let changed = false;
     if (planRes?.data) { db.dailyPlans[d] = planRes.data; changed = true; }
@@ -2299,7 +2704,16 @@ async function ensureDiaryDateLoaded(dateIso) {
 
 function bindDiaryAndSearchEvents() {
   if (ui.diarySubTab !== 'search') {
-    ensureDiaryDateLoaded(ui.diaryDate || getTodayISO());
+    const curD = ui.diaryDate || getTodayISO();
+    ui.diaryLoadedBase = ui.diaryLoadedBase || {};
+    if (!Object.prototype.hasOwnProperty.call(ui.diaryActualDrafts || {}, curD)) {
+      const curPlan = db.dailyPlans[curD];
+      ui.diaryLoadedBase[curD] = {
+        updated_at: curPlan?.updated_at || null,
+        actual_log: curPlan?.actual_log ?? ''
+      };
+    }
+    ensureDiaryDateLoaded(curD);
   } else if (typeof ensureAllArchiveMemosLoaded === 'function') {
     ensureAllArchiveMemosLoaded().then(added => {
       if (added && ui.tab === 'diary' && ui.diarySubTab === 'search') {
@@ -2354,6 +2768,20 @@ function bindDiaryAndSearchEvents() {
     renderView();
   });
 
+  ['diary-prev-practice-btn', 'diary-next-practice-btn'].forEach(btnId => {
+    document.getElementById(btnId)?.addEventListener('click', e => {
+      const nextD = String(e.currentTarget?.dataset?.jumpPdate || '').slice(0, 10);
+      if (!nextD) return;
+      ui.diaryDate = nextD;
+      renderView();
+    });
+  });
+
+  document.getElementById('toggle-diary-full-edit-btn')?.addEventListener('click', () => {
+    ui.diaryFullEditOpen = !ui.diaryFullEditOpen;
+    renderView();
+  });
+
   document.getElementById('diary-actual-in')?.addEventListener('input', e => {
     const d = ui.diaryDate || getTodayISO();
     ui.diaryActualDrafts = ui.diaryActualDrafts || {};
@@ -2366,27 +2794,118 @@ function bindDiaryAndSearchEvents() {
     ui.diaryEventDrafts[d] = e.target.value;
   });
 
+  document.getElementById('append-diary-log-btn')?.addEventListener('click', async e => {
+    if (!sb) { showToast('データベース未接続です', 'error'); return; }
+    const inp = document.getElementById('diary-quick-append-in');
+    const rawEntry = inp?.value.trim() || '';
+    if (!rawEntry) { showToast('追記する内容を入力してください', 'warn'); return; }
+    const btn = e.currentTarget;
+    const d = ui.diaryDate || getTodayISO();
+    const event_id = document.getElementById('diary-event-in')?.value ?? null;
+    const tagPrefix = profile?.nickname
+      ? `【${profile.part ? `${profile.part}・` : ''}${profile.nickname}】`
+      : '';
+    const formattedEntry = tagPrefix && !rawEntry.startsWith('【') ? `${tagPrefix}${rawEntry}` : rawEntry;
+
+    btn.disabled = true;
+    btn.textContent = '追記中...';
+    try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      const { data: rpcRow, error: rpcErr } = await sb.rpc('append_daily_actual_log', {
+        p_date: d,
+        p_entry: formattedEntry,
+        p_mode: 'append',
+        p_expected_updated_at: null,
+        p_prev_actual_log: null,
+        p_event_id: event_id
+      });
+      if (rpcErr) {
+        if (/append_daily_actual_log|PGRST202|42883/i.test(String(rpcErr.message || rpcErr.code || ''))) {
+          const { data: latest } = await sb.from('daily_plans').select('*').eq('date', d).maybeSingle();
+          const prevLog = String(latest?.actual_log || db.dailyPlans[d]?.actual_log || '').trim();
+          const mergedLog = prevLog ? `${prevLog}\n${formattedEntry}` : formattedEntry;
+          const { error: fbErr } = await sb.rpc('update_actual_log', { p_date: d, p_actual_log: mergedLog, p_event_id: event_id });
+          if (fbErr) throw fbErr;
+          db.dailyPlans[d] = { ...(latest || db.dailyPlans[d] || { date: d, status: 'draft', goal: '' }), date: d, actual_log: mergedLog, ...(event_id !== null ? { event_id } : {}), updated_at: new Date().toISOString() };
+        } else {
+          throw rpcErr;
+        }
+      } else if (rpcRow) {
+        db.dailyPlans[d] = { ...(db.dailyPlans[d] || {}), ...rpcRow };
+      }
+      if (inp) inp.value = '';
+      if (ui.diaryActualDrafts) delete ui.diaryActualDrafts[d];
+      if (ui.diaryEventDrafts) delete ui.diaryEventDrafts[d];
+      ui.diaryLoadedBase = ui.diaryLoadedBase || {};
+      ui.diaryLoadedBase[d] = { updated_at: db.dailyPlans[d]?.updated_at || null, actual_log: db.dailyPlans[d]?.actual_log ?? '' };
+      renderView();
+      showToast('✍️ 日誌に追記しました', 'success');
+    } catch (err) {
+      showToast(`追記エラー：${err?.message || err}`, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '＋ 追記';
+    }
+  });
+
   document.getElementById('save-diary-log-btn')?.addEventListener('click', async e => {
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const btn = e.currentTarget;
     const d = ui.diaryDate || getTodayISO();
     const actual_log = document.getElementById('diary-actual-in')?.value.trim() || '';
     const event_id = document.getElementById('diary-event-in')?.value ?? '';
+    const base = ui.diaryLoadedBase?.[d] || {
+      updated_at: db.dailyPlans[d]?.updated_at || null,
+      actual_log: db.dailyPlans[d]?.actual_log ?? null
+    };
     btn.disabled = true;
     btn.textContent = '保存中...';
     try {
-      const { data: latest } = await sb.from('daily_plans').select('*').eq('date', d).maybeSingle();
-      const existing = latest || db.dailyPlans[d] || { date: d, status: 'draft', goal: '' };
-      const nowIso = new Date().toISOString();
-      const row = { ...existing, date: d, actual_log, event_id, updated_at: nowIso };
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      // 既存行がある場合は actual_log / event_id のみ部分UPDATEし、タイムテーブルやパート計画の同時編集を上書きしない
-      // 一般部員でも安全に更新できる専用RPC（status/timetable等は変更しない）
-      const { error } = await sb.rpc('update_actual_log', { p_date: d, p_actual_log: actual_log, p_event_id: event_id });
-      if (error) { showToast(error.message, 'error'); return; }
-      db.dailyPlans[d] = row;
+      const { data: rpcRow, error: rpcErr } = await sb.rpc('append_daily_actual_log', {
+        p_date: d,
+        p_entry: actual_log,
+        p_mode: 'replace',
+        p_expected_updated_at: base.updated_at || null,
+        p_prev_actual_log: base.actual_log ?? null,
+        p_event_id: event_id
+      });
+      if (rpcErr) {
+        const errText = String(rpcErr.message || '');
+        if (rpcErr.code === '40001' || /先に日誌メモを更新/.test(errText)) {
+          const { data: latest } = await sb.from('daily_plans').select('*').eq('date', d).maybeSingle();
+          if (latest) {
+            db.dailyPlans[d] = latest;
+            ui.diaryLoadedBase = ui.diaryLoadedBase || {};
+            ui.diaryLoadedBase[d] = { updated_at: latest.updated_at || null, actual_log: latest.actual_log ?? '' };
+          }
+          showToast('⚠️ 他のメンバーが先に日誌を更新しました。下書きを保持したまま最新データを取り込みました（内容を確認して再保存してください）', 'warn');
+          return;
+        }
+        if (/append_daily_actual_log|PGRST202|42883/i.test(String(rpcErr.message || rpcErr.code || ''))) {
+          const { data: latest } = await sb.from('daily_plans').select('*').eq('date', d).maybeSingle();
+          if (latest && base.actual_log !== null && String(latest.actual_log || '').trim() !== String(base.actual_log || '').trim()) {
+            db.dailyPlans[d] = latest;
+            ui.diaryLoadedBase = ui.diaryLoadedBase || {};
+            ui.diaryLoadedBase[d] = { updated_at: latest.updated_at || null, actual_log: latest.actual_log ?? '' };
+            showToast('⚠️ 他のメンバーが先に日誌を更新しました。内容を確認してから再保存してください', 'warn');
+            return;
+          }
+          const { error: fbErr } = await sb.rpc('update_actual_log', { p_date: d, p_actual_log: actual_log, p_event_id: event_id });
+          if (fbErr) { showToast(fbErr.message, 'error'); return; }
+          const existing = latest || db.dailyPlans[d] || { date: d, status: 'draft', goal: '' };
+          db.dailyPlans[d] = { ...existing, date: d, actual_log, event_id, updated_at: new Date().toISOString() };
+        } else {
+          showToast(errText, 'error');
+          return;
+        }
+      } else if (rpcRow) {
+        db.dailyPlans[d] = { ...(db.dailyPlans[d] || {}), ...rpcRow };
+      }
       if (ui.diaryActualDrafts) delete ui.diaryActualDrafts[d];
       if (ui.diaryEventDrafts) delete ui.diaryEventDrafts[d];
+      ui.diaryLoadedBase = ui.diaryLoadedBase || {};
+      ui.diaryLoadedBase[d] = { updated_at: db.dailyPlans[d]?.updated_at || null, actual_log: db.dailyPlans[d]?.actual_log ?? '' };
       renderView();
       showToast('💾 日誌メモを保存しました', 'success');
     } catch (err) {

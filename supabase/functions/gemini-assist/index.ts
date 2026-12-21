@@ -8,7 +8,7 @@ const CORS_HEADERS = {
 };
 
 const GEMINI_CONFIG = {
-  primaryModel: Deno.env.get("GEMINI_MODEL_PRIMARY") || "gemini-3.8-flash",
+  primaryModel: Deno.env.get("GEMINI_MODEL_PRIMARY") || "gemini-flash-latest",
   fallbackModel: Deno.env.get("GEMINI_MODEL_FALLBACK") || "gemini-flash-lite-latest",
   maxFallbackRetries: 1,
   requestTimeoutMs: 12000,
@@ -65,9 +65,51 @@ function jsonResp(payload: Record<string, unknown>, status = 200) {
   });
 }
 
+function isBlockedMetadataHost(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return true;
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    if (
+      !h ||
+      h === "localhost" ||
+      h === "metadata.google.internal" ||
+      h === "metadata" ||
+      h.endsWith(".localhost") ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal") ||
+      h.endsWith(".home.arpa")
+    ) {
+      return true;
+    }
+    // Single-integer / hex IPv4 bypass attempts (e.g. http://2130706433 or http://0x7f000001)
+    if (/^\d+$/.test(h) || /^0x[0-9a-f]+$/i.test(h)) return true;
+    // IPv6 loopback, unspecified, link-local, unique-local, and IPv4-mapped IPv6
+    if (
+      h === "::" ||
+      h === "::1" ||
+      h.startsWith("fe80:") ||
+      h.startsWith("fc") ||
+      h.startsWith("fd") ||
+      h.startsWith("::ffff:")
+    ) {
+      return true;
+    }
+    // Private / loopback / link-local / CGNAT / multicast IPv4 ranges
+    if (
+      /^(127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|(22[4-9]|23\d|24\d|25[0-5])\.)/.test(h)
+    ) {
+      return true;
+    }
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
+
 async function fetchUrlMetadata(rawUrl: string): Promise<string> {
   const u = String(rawUrl || "").trim();
-  if (!/^https?:\/\//i.test(u)) return "";
+  if (!/^https?:\/\//i.test(u) || isBlockedMetadataHost(u)) return "";
 
   // 1. YouTube oEmbed (fast, public, no API key required)
   if (/youtu\.be\/|youtube\.com\//i.test(u)) {
@@ -98,6 +140,7 @@ async function fetchUrlMetadata(rawUrl: string): Promise<string> {
         headers: { "User-Agent": "Mozilla/5.0 (compatible; ChoirLogBot/1.0)" },
       });
       clearTimeout(timer);
+      if (res.url && isBlockedMetadataHost(res.url)) return "";
       if (res.ok && (res.headers.get("content-type") || "").includes("text/html")) {
         const html = (await res.text()).slice(0, 35000);
         const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -162,6 +205,7 @@ async function classifyGoalsBatch(admin: any, apiKey: string) {
     .is("analyzed_at", null)
     .eq("kind", "song")
     .neq("scope", "personal")
+    .neq("scope", "advisor_only")
     .neq("song_id", "")
     .order("created_at", { ascending: true })
     .limit(MAX_ROWS);
@@ -353,7 +397,7 @@ async function consolidateTasks(admin: any, apiKey: string, mode: "manual" | "cr
   try {
     const { data: pend, error: pErr } = await admin.from("memos")
       .select("id, song_id, section, raw_text, summary, created_at")
-      .eq("is_processed_to_task", false).eq("kind", "song").neq("scope", "personal").neq("song_id", "")
+      .eq("is_processed_to_task", false).eq("kind", "song").neq("scope", "personal").neq("scope", "advisor_only").neq("song_id", "")
       .order("created_at", { ascending: true }).limit(300);
     if (pErr) return { error: pErr.message };
     const { data: songRows } = await admin.from("songs").select("id, title");
@@ -834,7 +878,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: prof, error: profErr } = await supabaseAdmin
       .from("profiles")
-      .select("id, role, is_approved")
+      .select("id, role, cohort, member_status, is_approved")
       .eq("id", userData.user.id)
       .maybeSingle();
 
@@ -842,16 +886,15 @@ Deno.serve(async (req: Request) => {
     const allowedRoles = ["advisor", "trainer", "accompanist", "exercise", "conductor"];
     const memberAllowedModes = [
       "split_memo",
-      "process_memo_bg",
       "ocr_attachment",
       "suggest_memo_events",
       "compare_series_events",
     ];
-    // 一部モードは承認済み全メンバー利用可（各モード内で advisor_only 等の個別権限・可視性を厳密検証）
+    // 一部モードは承認済み現役メンバー利用可（各モード内で advisor_only 等の個別権限・可視性を厳密検証）
     const roleOk = memberAllowedModes.includes(String(body?.mode || "")) ||
       allowedRoles.includes(prof?.role) ||
       (["consolidate_tasks", "suggest_milestones"].includes(body?.mode) && prof?.role === "partLeader");
-    if (profErr || !prof?.is_approved || !roleOk) {
+    if (profErr || !prof?.is_approved || prof?.member_status === "retired" || !roleOk) {
       return jsonResp({
         ok: false,
         error: "AI補完は顧問・ボイストレーナー・伴奏者・発声担当・学生指揮者のみ利用できます",
@@ -929,13 +972,8 @@ ${text}`;
     }
 
     if (body?.mode === "process_memo_bg") {
-      const memoIds: string[] = Array.isArray(body?.memo_ids) ? body.memo_ids.map(String).slice(0, 10) : [];
-      const partList: string[] = Array.isArray(body?.parts) ? body.parts.map(String).slice(0, 40) : [];
-      const explicitPartIds = new Set<string>(
-        Array.isArray(body?.explicit_part_ids) ? body.explicit_part_ids.map(String).slice(0, 10) : [],
-      );
-      const r = await processMemoBackground(supabaseAdmin, apiKey, userData.user.id, memoIds, partList, explicitPartIds);
-      return jsonResp({ ok: !r.error, ...r });
+      // v20.16で廃止済・v20.34顧問承認制およびadvisor_only秘匿保護のため無効化
+      return jsonResp({ ok: true, skipped: true, processed: 0 });
     }
 
     if (body?.mode === "consolidate_tasks") {
@@ -1253,11 +1291,39 @@ ${JSON.stringify(compactEvents)}`;
       const isAdvisorUser = prof?.role === "advisor";
 
       const [{ data: evRows }, { data: recRows }, { data: songRows }, { data: judgeRows }] = await Promise.all([
-        supabaseAdmin.from("choir_events").select("id, name, date, venue, series_key, event_type").in("id", eventIds),
+        supabaseAdmin.from("choir_events").select("id, name, date, venue, series_key, event_type, result, song_ids, stages, manual_songs").in("id", eventIds),
         supabaseAdmin.from("competition_records").select("event_id, rank_num, rank_label, award_label, total_score, max_score, summary, visibility").in("event_id", eventIds),
-        supabaseAdmin.from("competition_songs").select("event_id, song_title_snapshot, category_label, effort_note").in("event_id", eventIds),
+        supabaseAdmin.from("competition_songs").select("event_id, song_id, song_title_snapshot, category_label, effort_note").in("event_id", eventIds),
         supabaseAdmin.from("competition_judges").select("event_id, judge_name, judge_role, score, max_score, grade_label, critique_text, visibility").in("event_id", eventIds),
       ]);
+
+      const refSongIdSet = new Set<string>();
+      for (const ev of (evRows || []) as Record<string, unknown>[]) {
+        if (Array.isArray(ev.song_ids)) {
+          for (const sid of ev.song_ids) if (sid) refSongIdSet.add(String(sid));
+        }
+        if (Array.isArray(ev.stages)) {
+          for (const st of ev.stages as Record<string, unknown>[]) {
+            const stIds = Array.isArray(st?.songIds) ? st.songIds : (Array.isArray(st?.song_ids) ? st.song_ids : []);
+            for (const sid of stIds) if (sid) refSongIdSet.add(String(sid));
+          }
+        }
+      }
+      for (const cs of (songRows || []) as Record<string, unknown>[]) {
+        if (cs?.song_id) refSongIdSet.add(String(cs.song_id));
+      }
+      const songTitleMap = new Map<string, string>();
+      if (refSongIdSet.size > 0) {
+        const { data: masterSongs } = await supabaseAdmin
+          .from("songs")
+          .select("id, title")
+          .in("id", [...refSongIdSet]);
+        for (const ms of (masterSongs || []) as Record<string, unknown>[]) {
+          if (ms?.id && ms?.title) songTitleMap.set(String(ms.id), String(ms.title).trim());
+        }
+      }
+      const normSongKey = (t: unknown) =>
+        String(t || "").toLowerCase().replace(/[\s　「」『』()（）【】・\-_]/g, "").trim();
 
       const visibleRecs = (recRows || []).filter((r: Record<string, unknown>) => isAdvisorUser || r.visibility !== "advisor_only");
       const visibleJudges = (judgeRows || []).filter((j: Record<string, unknown>) => isAdvisorUser || j.visibility !== "advisor_only");
@@ -1266,9 +1332,47 @@ ${JSON.stringify(compactEvents)}`;
         .sort((a: Record<string, unknown>, b: Record<string, unknown>) => String(a.date || "").localeCompare(String(b.date || "")))
         .map((ev: Record<string, unknown>) => {
           const rec = visibleRecs.find((r: Record<string, unknown>) => String(r.event_id) === String(ev.id));
-          const songs = (songRows || [])
+          const songs: string[] = [];
+          const seenSongIds = new Set<string>();
+          const seenTitleKeys = new Set<string>();
+          const pushSongEntry = (stageLabel: unknown, songId: unknown, rawTitle: unknown) => {
+            const sid = String(songId || "").trim();
+            const title = String(rawTitle || (sid ? songTitleMap.get(sid) : "") || "").trim();
+            if (!title) return;
+            const tk = normSongKey(title);
+            if ((sid && seenSongIds.has(sid)) || (tk && seenTitleKeys.has(tk))) return;
+            if (sid) seenSongIds.add(sid);
+            if (tk) seenTitleKeys.add(tk);
+            const st = String(stageLabel || "").trim();
+            songs.push(`${st ? `[${st}]` : ""}${title}`.trim());
+          };
+
+          const stagesArr = Array.isArray(ev.stages) ? (ev.stages as Record<string, unknown>[]) : [];
+          const hasStageSongs = stagesArr.some((st) =>
+            (Array.isArray(st?.songIds) && st.songIds.length > 0) || (Array.isArray(st?.song_ids) && st.song_ids.length > 0)
+          );
+          if (hasStageSongs) {
+            stagesArr.forEach((st, idx) => {
+              const lbl = String(st?.label || "").trim() || `第${idx + 1}ステージ`;
+              const stIds = Array.isArray(st?.songIds) ? st.songIds : (Array.isArray(st?.song_ids) ? st.song_ids : []);
+              stIds.forEach((sid: unknown) => pushSongEntry(lbl, sid, ""));
+            });
+          } else if (Array.isArray(ev.song_ids)) {
+            ev.song_ids.forEach((sid: unknown) => pushSongEntry("", sid, ""));
+          }
+
+          if (Array.isArray(ev.manual_songs)) {
+            (ev.manual_songs as Record<string, unknown>[]).forEach((ms) => {
+              if (typeof ms === "string") pushSongEntry("", "", ms);
+              else if (ms && typeof ms === "object") pushSongEntry(ms.stage, "", ms.title);
+            });
+          }
+
+          (songRows || [])
             .filter((s: Record<string, unknown>) => String(s.event_id) === String(ev.id))
-            .map((s: Record<string, unknown>) => `${s.category_label ? `[${s.category_label}]` : ""}${s.song_title_snapshot || ""}`.trim());
+            .forEach((s: Record<string, unknown>) => {
+              pushSongEntry(s.category_label, s.song_id, s.song_title_snapshot);
+            });
           const judges = visibleJudges
             .filter((j: Record<string, unknown>) => String(j.event_id) === String(ev.id))
             .map((j: Record<string, unknown>) => ({

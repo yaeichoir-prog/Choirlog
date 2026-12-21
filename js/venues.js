@@ -51,41 +51,63 @@ function getEventResultSummaryForVenue(ev) {
   if (typeof getCompRecordForEvent === 'function') {
     const rec = getCompRecordForEvent(ev.id);
     if (rec) {
-      const parts = [rec.award, rec.rank_text].map(x => String(x || '').trim()).filter(Boolean);
+      const rankText = String(rec.rank_label || '').trim() || (rec.rank_num ? `${rec.rank_num}位` : '');
+      const parts = [rec.award_label, rankText, rec.award, rec.rank_text]
+        .map(x => String(x || '').trim())
+        .filter((x, i, arr) => x && arr.indexOf(x) === i);
       if (parts.length) return parts.join(' / ');
     }
   }
   return '';
 }
 
-function getVenueLinkedStats(venueId) {
-  const vid = String(venueId || '');
-  const events = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []))
-    .filter(ev => ev && String(ev.venueId || '') === vid)
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  const plans = Object.values(db.dailyPlans || {})
-    .filter(p => p && String(p.venue_id || '') === vid)
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  const memos = (db.memos || [])
-    .filter(m => m && String(m.venue_id || '') === vid
-      && (m.scope !== 'advisor_only' || isAdvisor())
-      && (m.scope !== 'personal' || m.author_id === currentUser?.id))
-    .sort((a, b) => String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || '')));
+/**
+ * 全会場の関連データ集計を1パス O(E+P+M+N+L) で Map 構築する（一覧描画時の O(V×N) 走査を解消）
+ */
+function buildAllVenueLinkedStatsMap() {
+  const statsByVenue = new Map();
+  const ensure = vid => {
+    const key = String(vid || '');
+    if (!key) return null;
+    let st = statsByVenue.get(key);
+    if (!st) {
+      st = { events: [], plans: [], memos: [], venueRecords: [], _seenRecKeys: new Set() };
+      statsByVenue.set(key, st);
+    }
+    return st;
+  };
 
-  // この会場に紐づく本番の「会場・音響」観点の大会記録（公開範囲を厳守）
-  const evMap = new Map(events.map(ev => [String(ev.id), ev]));
-  const venueRecords = [];
-  const seenRecKeys = new Set();
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const eventById = new Map();
+  allEvents.forEach(ev => {
+    if (!ev || !ev.id) return;
+    eventById.set(String(ev.id), ev);
+    if (ev.venueId) {
+      const st = ensure(ev.venueId);
+      if (st) st.events.push(ev);
+    }
+  });
+
+  Object.values(db.dailyPlans || {}).forEach(p => {
+    if (!p || !p.venue_id) return;
+    const st = ensure(p.venue_id);
+    if (st) st.plans.push(p);
+  });
+
+  const advisor = isAdvisor();
+  const myUid = currentUser?.id || '';
 
   (db.competitionNotes || []).forEach(n => {
-    if (!n || !evMap.has(String(n.event_id || ''))) return;
-    if (String(n.category_tag || '') !== '会場・音響') return;
-    if (n.visibility === 'advisor_only' && !isAdvisor()) return;
-    const ev = evMap.get(String(n.event_id));
+    if (!n || String(n.category_tag || '') !== '会場・音響') return;
+    if (n.visibility === 'advisor_only' && !advisor) return;
+    const ev = eventById.get(String(n.event_id || ''));
+    if (!ev || !ev.venueId) return;
+    const st = ensure(ev.venueId);
+    if (!st) return;
     const key = `note:${n.id}`;
-    if (seenRecKeys.has(key)) return;
-    seenRecKeys.add(key);
-    venueRecords.push({
+    if (st._seenRecKeys.has(key)) return;
+    st._seenRecKeys.add(key);
+    st.venueRecords.push({
       source: 'note',
       id: n.id,
       eventId: ev.id,
@@ -101,41 +123,122 @@ function getVenueLinkedStats(venueId) {
     });
   });
 
-  // 本番に紐づくつぶやきのうち「会場・音響」タグが付いたもの
   const linkedMemoEvMap = new Map();
   (db.postEventLinks || []).forEach(l => {
-    if (!l || !evMap.has(String(l.event_id || ''))) return;
-    const mid = String(l.memo_id || '');
-    if (mid && !linkedMemoEvMap.has(mid)) linkedMemoEvMap.set(mid, String(l.event_id));
-  });
-  (db.memos || []).forEach(m => {
-    if (!m || String(m.event_tag || '') !== '会場・音響') return;
-    if (m.scope === 'advisor_only' && !isAdvisor()) return;
-    if (m.scope === 'personal' && m.author_id !== currentUser?.id && !isAdvisor()) return;
-    const evId = evMap.has(String(m.event_id || ''))
-      ? String(m.event_id)
-      : (linkedMemoEvMap.get(String(m.id)) || '');
-    if (!evId || !evMap.has(evId)) return;
-    const ev = evMap.get(evId);
-    const key = `memo:${m.id}`;
-    if (seenRecKeys.has(key)) return;
-    seenRecKeys.add(key);
-    venueRecords.push({
-      source: 'memo',
-      id: m.id,
-      eventId: ev.id,
-      eventName: ev.name || '',
-      eventDate: ev.date || m.practice_date || '',
-      sortKey: String(m.created_at || m.practice_date || ev.date || ''),
-      body: String(m.summary || m.raw_text || '').trim(),
-      authorName: typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || ''),
-      isAdvisorOnly: m.scope === 'advisor_only',
-      tag: m.event_tag || '会場・音響'
-    });
+    if (!l || !l.memo_id || !l.event_id) return;
+    const ev = eventById.get(String(l.event_id));
+    if (!ev || !ev.venueId) return;
+    const mid = String(l.memo_id);
+    if (!linkedMemoEvMap.has(mid)) linkedMemoEvMap.set(mid, ev);
   });
 
-  venueRecords.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
-  return { events, plans, memos, venueRecords };
+  (db.memos || []).forEach(m => {
+    if (!m) return;
+    const visibleToMe = (m.scope !== 'advisor_only' || advisor) && (m.scope !== 'personal' || m.author_id === myUid);
+    if (m.venue_id && visibleToMe) {
+      const st = ensure(m.venue_id);
+      if (st) st.memos.push(m);
+    }
+    if (String(m.event_tag || '') === '会場・音響' && m.scope !== 'personal' && (m.scope !== 'advisor_only' || advisor)) {
+      const directEv = m.event_id ? eventById.get(String(m.event_id)) : null;
+      const ev = (directEv && directEv.venueId) ? directEv : (linkedMemoEvMap.get(String(m.id)) || null);
+      if (ev && ev.venueId) {
+        const st = ensure(ev.venueId);
+        const key = `memo:${m.id}`;
+        if (st && !st._seenRecKeys.has(key)) {
+          st._seenRecKeys.add(key);
+          st.venueRecords.push({
+            source: 'memo',
+            id: m.id,
+            eventId: ev.id,
+            eventName: ev.name || '',
+            eventDate: ev.date || m.practice_date || '',
+            sortKey: String(m.created_at || m.practice_date || ev.date || ''),
+            body: String(m.summary || m.raw_text || '').trim(),
+            authorName: typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || ''),
+            isAdvisorOnly: m.scope === 'advisor_only',
+            tag: m.event_tag || '会場・音響'
+          });
+        }
+      }
+    }
+  });
+
+  statsByVenue.forEach(st => {
+    st.events.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    st.plans.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    st.memos.sort((a, b) => String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || '')));
+    st.venueRecords.sort((a, b) => String(b.sortKey || '').localeCompare(String(a.sortKey || '')));
+    delete st._seenRecKeys;
+  });
+
+  return statsByVenue;
+}
+
+function purgeDeletedVenueReferences(venueId) {
+  const sVid = String(venueId || '');
+  if (!sVid) return;
+  (db.events || []).forEach(ev => { if (ev && String(ev.venueId || '') === sVid) ev.venueId = ''; });
+  (db.memos || []).forEach(m => { if (m && String(m.venue_id || '') === sVid) m.venue_id = null; });
+  Object.values(db.dailyPlans || {}).forEach(p => { if (p && String(p.venue_id || '') === sVid) p.venue_id = null; });
+  if (String(ui.selectedVenueId || '') === sVid) ui.selectedVenueId = '';
+  if (String(ui.recVenueId || '') === sVid) ui.recVenueId = '';
+  if (ui.planDraft && String(ui.planDraft.venue_id || '') === sVid) ui.planDraft.venue_id = '';
+  if (ui.evDraft && String(ui.evDraft.venueId || '') === sVid) ui.evDraft.venueId = '';
+}
+
+function getVenueLinkedStats(venueId, prebuiltMap = null) {
+  const vid = String(venueId || '');
+  if (!vid) return { events: [], plans: [], memos: [], venueRecords: [] };
+  const map = prebuiltMap || buildAllVenueLinkedStatsMap();
+  return map.get(vid) || { events: [], plans: [], memos: [], venueRecords: [] };
+}
+
+function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
+  return `
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+      ${filtered.length ? filtered.map(v => {
+        const meta = venueTypeMeta(v.venue_type);
+        const stats = getVenueLinkedStats(v.id, statsMap);
+        const active = selected && selected.id === v.id;
+        return `
+          <article data-ven-select="${esc(v.id)}" class="ven-card cursor-pointer p-3.5 rounded-3xl bg-white border transition ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
+                  ${v.capacity ? `<span class="text-[10px] font-bold text-slate-500">👥 ${esc(String(v.capacity))}名</span>` : ''}
+                </div>
+                <h3 class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(v.name)}</h3>
+              </div>
+              <span class="text-xs font-extrabold text-indigo-600 shrink-0">${active ? '表示中' : '詳細 ›'}</span>
+            </div>
+            ${v.address || v.access_info ? `<p class="text-[11px] text-slate-600 line-clamp-2 break-words">🗺️ ${esc(v.access_info || v.address)}</p>` : ''}
+            ${v.piano_info ? `<p class="text-[11px] font-bold text-indigo-800 truncate">🎹 ${esc(v.piano_info)}</p>` : ''}
+            <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-extrabold text-slate-500">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span>🎤 本番 ${stats.events.length}</span>
+                ${stats.venueRecords.length ? `<span>🏛️ 音響記録 ${stats.venueRecords.length}</span>` : ''}
+                <span>📅 練習 ${stats.plans.length}</span>
+                <span>💭 つぶやき ${stats.memos.length}</span>
+              </div>
+              ${safeHttpUrl(v.map_url) ? `
+                <a href="${esc(safeHttpUrl(v.map_url))}" target="_blank" rel="noopener noreferrer"
+                  class="ven-card-map-link inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold shrink-0">
+                  📍 Googleマップ ↗
+                </a>
+              ` : ''}
+            </div>
+          </article>
+        `;
+      }).join('') : `
+        <div class="md:col-span-2 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
+          <p class="text-xs font-extrabold text-slate-600">${all.length ? '条件に一致する会場はありません' : 'まだ会場が登録されていません'}</p>
+          ${(!all.length && canEdit) ? '<p class="text-[11px] text-slate-400">右上の「＋ 会場を登録」からよく使う練習場所や本番ホールを追加できます</p>' : ''}
+        </div>
+      `}
+    </div>
+  `;
 }
 
 function openVenueFormModal(existing = null, onSaved = null) {
@@ -312,7 +415,7 @@ function renderVenueDetailHTML(v) {
           <p class="text-[11px] font-extrabold text-slate-800">🗺️ 所在地・アクセス</p>
           ${v.address ? `<p class="text-xs font-bold text-slate-800 break-words">${esc(v.address)}</p>` : ''}
           ${v.access_info ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${esc(v.access_info)}</p>` : ''}
-          ${(v.map_url && /^https?:\/\//i.test(String(v.map_url).trim())) ? `<a href="${esc(String(v.map_url).trim())}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 Googleマップを開く ↗</a>` : ''}
+          ${safeHttpUrl(v.map_url) ? `<a href="${esc(safeHttpUrl(v.map_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 Googleマップを開く ↗</a>` : ''}
           ${(!v.address && !v.access_info && !v.map_url) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
         </div>
 
@@ -329,7 +432,7 @@ function renderVenueDetailHTML(v) {
         <div class="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-1.5">
           <p class="text-[11px] font-extrabold text-amber-950">📅 予約・申請情報</p>
           ${v.booking_info ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${esc(v.booking_info)}</p>` : ''}
-          ${v.booking_url ? `<a href="${esc(v.booking_url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">🔗 予約・公式サイトを開く ↗</a>` : ''}
+          ${safeHttpUrl(v.booking_url) ? `<a href="${esc(safeHttpUrl(v.booking_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">🔗 予約・公式サイトを開く ↗</a>` : ''}
           ${(!v.booking_info && !v.booking_url) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
         </div>
 
@@ -426,6 +529,26 @@ function renderVenueDetailHTML(v) {
   `;
 }
 
+function renderVenueBottomSheetHTML(v) {
+  if (!v) return '';
+  return `
+    <div id="ven-sheet-backdrop" class="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4 animate-fade">
+      <div class="w-full md:max-w-2xl max-h-[85vh] bg-white rounded-t-3xl md:rounded-3xl shadow-2xl overflow-y-auto overscroll-contain">
+        <div class="sticky top-0 z-20 bg-white/95 backdrop-blur px-4 pt-2.5 pb-2 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="md:hidden w-8 h-1 rounded-full bg-slate-300 shrink-0"></span>
+            <span class="text-xs font-extrabold text-slate-800 truncate">📍 ${esc(v.name)}</span>
+          </div>
+          <button type="button" id="ven-sheet-top-close" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold shrink-0">×</button>
+        </div>
+        <div class="p-1">
+          ${renderVenueDetailHTML(v)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 window.ChoirViews.venues = {
   title: '📍 会場データベース',
   render() {
@@ -451,7 +574,7 @@ window.ChoirViews.venues = {
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div>
               <h2 class="text-sm font-extrabold text-slate-900">📍 会場データベース（${all.length}件）</h2>
-              <p class="text-[10px] text-slate-500 mt-0.5">本番ホール・練習施設の設備・響き・アクセス・予約情報を一元管理</p>
+              <p class="text-[10px] text-slate-500 mt-0.5">本番ホール・練習施設の設備・響き・アクセス・予約情報を一元管理（タップで詳細シート表示）</p>
             </div>
             ${canEdit ? `<button type="button" id="ven-add-btn" class="px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">＋ 会場を登録</button>` : ''}
           </div>
@@ -474,49 +597,12 @@ window.ChoirViews.venues = {
           </div>
         </section>
 
-        ${selected ? renderVenueDetailHTML(selected) : ''}
+        <div id="ven-cards-list-wrap">
+          ${renderVenueCardsGridHTML(filtered, selected, all, canEdit, buildAllVenueLinkedStatsMap())}
+        </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
-          ${filtered.length ? filtered.map(v => {
-            const meta = venueTypeMeta(v.venue_type);
-            const stats = getVenueLinkedStats(v.id);
-            const active = selected && selected.id === v.id;
-            return `
-              <article data-ven-select="${esc(v.id)}" class="ven-card cursor-pointer p-3.5 rounded-3xl bg-white border transition ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-2">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
-                      ${v.capacity ? `<span class="text-[10px] font-bold text-slate-500">👥 ${esc(String(v.capacity))}名</span>` : ''}
-                    </div>
-                    <h3 class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(v.name)}</h3>
-                  </div>
-                  <span class="text-xs font-extrabold text-indigo-600 shrink-0">${active ? '表示中' : '詳細 ›'}</span>
-                </div>
-                ${v.address || v.access_info ? `<p class="text-[11px] text-slate-600 line-clamp-2 break-words">🗺️ ${esc(v.access_info || v.address)}</p>` : ''}
-                ${v.piano_info ? `<p class="text-[11px] font-bold text-indigo-800 truncate">🎹 ${esc(v.piano_info)}</p>` : ''}
-                <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-extrabold text-slate-500">
-                  <div class="flex items-center gap-2 flex-wrap">
-                    <span>🎤 本番 ${stats.events.length}</span>
-                    ${stats.venueRecords.length ? `<span>🏛️ 音響記録 ${stats.venueRecords.length}</span>` : ''}
-                    <span>📅 練習 ${stats.plans.length}</span>
-                    <span>💭 つぶやき ${stats.memos.length}</span>
-                  </div>
-                  ${(v.map_url && /^https?:\/\//i.test(String(v.map_url).trim())) ? `
-                    <a href="${esc(String(v.map_url).trim())}" target="_blank" rel="noopener noreferrer"
-                      class="ven-card-map-link inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold shrink-0">
-                      📍 Googleマップ ↗
-                    </a>
-                  ` : ''}
-                </div>
-              </article>
-            `;
-          }).join('') : `
-            <div class="md:col-span-2 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
-              <p class="text-xs font-extrabold text-slate-600">${all.length ? '条件に一致する会場はありません' : 'まだ会場が登録されていません'}</p>
-              ${(!all.length && canEdit) ? '<p class="text-[11px] text-slate-400">右上の「＋ 会場を登録」からよく使う練習場所や本番ホールを追加できます</p>' : ''}
-            </div>
-          `}
+        <div id="ven-detail-sheet-wrap">
+          ${selected ? renderVenueBottomSheetHTML(selected) : ''}
         </div>
       </div>
     `;
@@ -525,6 +611,126 @@ window.ChoirViews.venues = {
   bind() {
     document.getElementById('ven-add-btn')?.addEventListener('click', () => openVenueFormModal(null));
 
+    const bindVenueDetailSheetActions = () => {
+      const sheetWrap = document.getElementById('ven-detail-sheet-wrap');
+      if (!sheetWrap) return;
+
+      const closeSheet = () => {
+        ui.selectedVenueId = '';
+        sheetWrap.innerHTML = '';
+        updateVenueListOnly();
+      };
+
+      sheetWrap.querySelector('#ven-close-detail')?.addEventListener('click', closeSheet);
+      sheetWrap.querySelector('#ven-sheet-top-close')?.addEventListener('click', closeSheet);
+      sheetWrap.querySelector('#ven-sheet-backdrop')?.addEventListener('click', e => {
+        if (e.target.id === 'ven-sheet-backdrop') closeSheet();
+      });
+
+      sheetWrap.querySelectorAll('.ven-edit-btn').forEach(b => b.addEventListener('click', () => {
+        const v = getVenueById(b.dataset.venEdit);
+        if (v) openVenueFormModal(v);
+      }));
+
+      sheetWrap.querySelectorAll('.ven-del-btn').forEach(b => b.addEventListener('click', async () => {
+        if (!sb || !canManageVenues()) return;
+        const vid = b.dataset.venDel;
+        if (b.dataset.confirmStep !== '1') {
+          b.dataset.confirmStep = '1';
+          b.textContent = '本当に削除？';
+          b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold';
+          return;
+        }
+        const linked = getVenueLinkedStats(vid);
+        const totalLinked = linked.events.length + linked.plans.length + linked.memos.length;
+        if (totalLinked > 0) {
+          const parts = [];
+          if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
+          if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
+          if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
+          if (!confirm(`この会場には ${parts.join('・')} が紐づいています。\n\n会場を削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`)) {
+            b.dataset.confirmStep = '';
+            b.textContent = '🗑️ 削除';
+            b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold';
+            return;
+          }
+        }
+        b.disabled = true;
+        try {
+          if (typeof markLocalWrite === 'function') markLocalWrite();
+          const { error } = await sb.from('venues').delete().eq('id', vid);
+          if (error) { showToast(`削除失敗: ${error.message}`, 'error'); b.disabled = false; return; }
+          db.venues = (db.venues || []).filter(x => x.id !== vid);
+          purgeDeletedVenueReferences(vid);
+          renderView();
+          showToast('🗑️ 会場を削除しました（関連データの紐づけを解除）', 'info');
+        } catch (err) {
+          b.disabled = false;
+          showToast(`削除エラー: ${err?.message || err}`, 'error');
+        }
+      }));
+
+      sheetWrap.querySelectorAll('.ven-post-btn').forEach(b => b.addEventListener('click', () => {
+        ui.recVenueId = b.dataset.venPost || '';
+        ui.tab = 'record';
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }));
+
+      sheetWrap.querySelectorAll('.ven-jump-ev-btn').forEach(b => b.addEventListener('click', () => {
+        ui.selectedEventId = b.dataset.venJumpEv || '';
+        ui.tab = 'events';
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }));
+
+      sheetWrap.querySelectorAll('.ven-jump-date-btn').forEach(b => b.addEventListener('click', () => {
+        ui.diaryDate = b.dataset.venJumpDate || getTodayISO();
+        ui.diarySubTab = 'diary';
+        ui.tab = 'diary';
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }));
+    };
+
+    const bindVenueCardsInScope = (scopeRoot = document) => {
+      scopeRoot.querySelectorAll('.ven-card-map-link').forEach(a => a.addEventListener('click', e => {
+        e.stopPropagation();
+      }));
+      scopeRoot.querySelectorAll('.ven-card').forEach(card => card.addEventListener('click', () => {
+        const vid = card.dataset.venSelect || '';
+        // 一覧のスクロール位置を一切動かさずにボトムシートのみ部分開閉
+        ui.selectedVenueId = ui.selectedVenueId === vid ? '' : vid;
+        const sheetWrap = document.getElementById('ven-detail-sheet-wrap');
+        const nextSel = ui.selectedVenueId ? getVenueById(ui.selectedVenueId) : null;
+        if (sheetWrap) {
+          sheetWrap.innerHTML = nextSel ? renderVenueBottomSheetHTML(nextSel) : '';
+          bindVenueDetailSheetActions();
+          updateVenueListOnly();
+        } else {
+          renderView();
+        }
+      }));
+    };
+
+    const updateVenueListOnly = () => {
+      const wrap = document.getElementById('ven-cards-list-wrap');
+      if (!wrap) return;
+      const all = getVenuesList();
+      const q = String(ui.venueSearch || '').trim().toLowerCase();
+      const tf = ui.venueTypeFilter || '';
+      const filtered = all.filter(v => {
+        if (tf && v.venue_type !== tf && !(tf !== 'both' && v.venue_type === 'both')) return false;
+        if (!q) return true;
+        const hay = `${v.name || ''} ${v.address || ''} ${v.access_info || ''} ${v.piano_info || ''} ${v.acoustics_note || ''} ${v.equipment_note || ''} ${v.booking_info || ''} ${v.memo || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+      const selected = ui.selectedVenueId ? getVenueById(ui.selectedVenueId) : null;
+      wrap.innerHTML = renderVenueCardsGridHTML(filtered, selected, all, canManageVenues(), buildAllVenueLinkedStatsMap());
+      bindVenueCardsInScope(wrap);
+    };
+
+    // 検索窓のDOM自体を破棄せず一覧コンテナのみ部分更新することで、スマホ日本語IME変換確定時のキーボード閉じを解消
     const searchIn = document.getElementById('ven-search-in');
     if (searchIn) {
       let composing = false;
@@ -532,15 +738,12 @@ window.ChoirViews.venues = {
       searchIn.addEventListener('compositionend', () => {
         composing = false;
         ui.venueSearch = searchIn.value;
-        renderView();
+        updateVenueListOnly();
       });
-      searchIn.addEventListener('input', () => {
+      searchIn.addEventListener('input', e => {
         ui.venueSearch = searchIn.value;
-        if (!composing) {
-          const pos = searchIn.selectionStart;
-          renderView();
-          const el = document.getElementById('ven-search-in');
-          if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (_) {} }
+        if (!composing && !e.isComposing) {
+          updateVenueListOnly();
         }
       });
     }
@@ -550,90 +753,8 @@ window.ChoirViews.venues = {
       renderView();
     }));
 
-    document.querySelectorAll('.ven-card-map-link').forEach(a => a.addEventListener('click', e => {
-      e.stopPropagation();
-    }));
-
-    document.querySelectorAll('.ven-card').forEach(card => card.addEventListener('click', () => {
-      const vid = card.dataset.venSelect || '';
-      ui.selectedVenueId = ui.selectedVenueId === vid ? '' : vid;
-      renderView();
-      if (ui.selectedVenueId) window.scrollTo({ top: 0, behavior: 'smooth' });
-    }));
-
-    document.getElementById('ven-close-detail')?.addEventListener('click', () => {
-      ui.selectedVenueId = '';
-      renderView();
-    });
-
-    document.querySelectorAll('.ven-edit-btn').forEach(b => b.addEventListener('click', () => {
-      const v = getVenueById(b.dataset.venEdit);
-      if (v) openVenueFormModal(v);
-    }));
-
-    document.querySelectorAll('.ven-del-btn').forEach(b => b.addEventListener('click', async () => {
-      if (!sb || !canManageVenues()) return;
-      const vid = b.dataset.venDel;
-      if (b.dataset.confirmStep !== '1') {
-        b.dataset.confirmStep = '1';
-        b.textContent = '本当に削除？';
-        b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold';
-        return;
-      }
-      const linked = getVenueLinkedStats(vid);
-      const totalLinked = linked.events.length + linked.plans.length + linked.memos.length;
-      if (totalLinked > 0) {
-        const parts = [];
-        if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
-        if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
-        if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
-        if (!confirm(`この会場には ${parts.join('・')} が紐づいています。\n\n会場を削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`)) {
-          b.dataset.confirmStep = '';
-          b.textContent = '🗑️ 削除';
-          b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold';
-          return;
-        }
-      }
-      b.disabled = true;
-      try {
-        if (typeof markLocalWrite === 'function') markLocalWrite();
-        const { error } = await sb.from('venues').delete().eq('id', vid);
-        if (error) { showToast(`削除失敗: ${error.message}`, 'error'); b.disabled = false; return; }
-        db.venues = (db.venues || []).filter(x => x.id !== vid);
-        // DB側 ON DELETE SET NULL に合わせてローカルキャッシュの紐づけも即座に解除
-        (db.events || []).forEach(ev => { if (ev && String(ev.venueId || '') === String(vid)) ev.venueId = ''; });
-        (db.memos || []).forEach(m => { if (m && String(m.venue_id || '') === String(vid)) m.venue_id = null; });
-        Object.values(db.dailyPlans || {}).forEach(p => { if (p && String(p.venue_id || '') === String(vid)) p.venue_id = null; });
-        if (ui.selectedVenueId === vid) ui.selectedVenueId = '';
-        renderView();
-        showToast('🗑️ 会場を削除しました（関連データの紐づけを解除）', 'info');
-      } catch (err) {
-        b.disabled = false;
-        showToast(`削除エラー: ${err?.message || err}`, 'error');
-      }
-    }));
-
-    document.querySelectorAll('.ven-post-btn').forEach(b => b.addEventListener('click', () => {
-      ui.recVenueId = b.dataset.venPost || '';
-      ui.tab = 'record';
-      renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }));
-
-    document.querySelectorAll('.ven-jump-ev-btn').forEach(b => b.addEventListener('click', () => {
-      ui.selectedEventId = b.dataset.venJumpEv || '';
-      ui.tab = 'events';
-      renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }));
-
-    document.querySelectorAll('.ven-jump-date-btn').forEach(b => b.addEventListener('click', () => {
-      ui.diaryDate = b.dataset.venJumpDate || getTodayISO();
-      ui.diarySubTab = 'diary';
-      ui.tab = 'diary';
-      renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }));
+    bindVenueCardsInScope(document);
+    bindVenueDetailSheetActions();
   }
 };
 

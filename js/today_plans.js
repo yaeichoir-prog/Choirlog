@@ -61,30 +61,91 @@ function getDateShortLabel(dateISO) {
   return typeof formatJPDate === 'function' ? formatJPDate(d) : d;
 }
 
+function getNowJstMinutes() {
+  try {
+    const hm = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Tokyo',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(new Date());
+    return timeToMin(hm);
+  } catch (_) {
+    const d = new Date();
+    return d.getHours() * 60 + d.getMinutes();
+  }
+}
+
+function parseSlotMinuteRange(slot) {
+  if (!slot) return null;
+  let st = slot.startTime || '';
+  let ed = slot.endTime || '';
+  if ((!st || !ed) && slot.time) {
+    const parts = String(slot.time).split(/[〜~\-]/);
+    if (!st && parts[0]) st = parts[0].trim();
+    if (!ed && parts[1]) ed = parts[1].trim();
+  }
+  const sMin = timeToMin(st);
+  const eMin = timeToMin(ed);
+  if (!Number.isFinite(sMin) || !Number.isFinite(eMin) || eMin <= sMin) return null;
+  return { sMin, eMin };
+}
+
+function isCurrentTimetableSlot(slot, isActualToday, nowMin = getNowJstMinutes()) {
+  if (!isActualToday) return false;
+  const r = parseSlotMinuteRange(slot);
+  if (!r) return false;
+  return nowMin >= r.sMin && nowMin < r.eMin;
+}
+
+function ensureTodayNowSlotTicker() {
+  if (window._todayNowSlotTicker) return;
+  window._todayNowSlotTicker = setInterval(() => {
+    if (ui.tab !== 'today' || getSelectedPlanDate() !== getTodayISO()) return;
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+    const dp = getPlanByDate(getTodayISO());
+    const tt = Array.isArray(dp?.timetable) ? dp.timetable : [];
+    const nowMin = getNowJstMinutes();
+    const nowKey = tt.map((s, idx) => (isCurrentTimetableSlot(s, true, nowMin) ? `${s.id || idx}` : '')).filter(Boolean).join(',');
+    if (ui._lastTodayNowKey !== undefined && ui._lastTodayNowKey !== nowKey) {
+      ui._lastTodayNowKey = nowKey;
+      renderView();
+    }
+  }, 30000);
+}
+
 /**
- * 今日〜数日先（＋任意日付）を切り替える共通日付バー
+ * 今日〜数日先（＋任意日付）を切り替える共通日付バー（予定・発声・パート練の3作成画面とホームで統一）
  * @param {string} targetDate YYYY-MM-DD
- * @param {{ accent?: string, showExerciseDot?: boolean }} opts
+ * @param {{ accent?: string, showExerciseDot?: boolean, showPartDot?: boolean, showPlanDot?: boolean, modeLabel?: string }} opts
  */
 function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
   const today = getTodayISO();
   const accent = opts.accent || 'indigo';
   const activeCls = accent === 'emerald'
     ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-    : 'bg-navy-900 text-white border-navy-900 shadow-sm';
+    : (accent === 'violet'
+        ? 'bg-violet-600 text-white border-violet-600 shadow-sm'
+        : 'bg-navy-900 text-white border-navy-900 shadow-sm');
+  const labelPrefix = opts.modeLabel || '対象日';
   const days = [];
   for (let i = 0; i < 7; i++) {
     const iso = typeof offsetDateISO === 'function' ? offsetDateISO(i) : today;
     const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(iso) : '';
     const md = `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
     const rel = i === 0 ? '今日' : (i === 1 ? '明日' : '');
-    const hasPlan = Boolean(db.dailyPlans && db.dailyPlans[iso] && (
-      (Array.isArray(db.dailyPlans[iso].timetable) && db.dailyPlans[iso].timetable.length > 0) ||
-      (db.dailyPlans[iso].goal && db.dailyPlans[iso].goal.trim())
+    const dpItem = db.dailyPlans && db.dailyPlans[iso];
+    const hasPlan = Boolean(dpItem && (
+      (Array.isArray(dpItem.timetable) && dpItem.timetable.length > 0) ||
+      (dpItem.goal && dpItem.goal.trim())
     ));
+    const hasPart = Boolean(dpItem && dpItem.part_plans && PARTS.some(pt => String(dpItem.part_plans[pt] || '').trim()));
     const hasEx = Boolean(db.exercises && db.exercises[iso] && Array.isArray(db.exercises[iso].items) && db.exercises[iso].items.length > 0);
     const isRegOff = typeof isRegularOffDay === 'function' && isRegularOffDay(iso);
-    const hasDot = opts.showExerciseDot ? hasEx : (hasPlan || hasEx);
+    const hasDot = opts.showExerciseDot
+      ? hasEx
+      : (opts.showPartDot ? hasPart : (opts.showPlanDot ? hasPlan : (hasPlan || hasEx || hasPart)));
     days.push({ iso, wd, md, rel, hasDot, isRegOff });
   }
   const isNotToday = targetDate !== today;
@@ -92,7 +153,7 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     <section class="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-sm space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <span class="text-[11px] font-extrabold text-slate-700">📅 対象日：${esc(formatJPDate(targetDate))}${targetDate === today ? '（今日）' : ''}</span>
+          <span class="text-[11px] font-extrabold text-slate-700">📅 ${esc(labelPrefix)}：${esc(formatJPDate(targetDate))}${targetDate === today ? '（今日）' : ''}</span>
           ${isNotToday ? `<button type="button" data-plan-date="${esc(today)}" class="plan-date-chip px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">今日へ戻す</button>` : ''}
         </div>
         <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
@@ -173,9 +234,9 @@ function renderTodayView() {
   const partPlans = (dp.part_plans && typeof dp.part_plans === 'object') ? dp.part_plans : {};
   const filledPartCount = PARTS.filter(pt => String(partPlans[pt] || '').trim()).length;
 
-  // 全体共有・パート共有のピン留め課題のみ抽出（個人メモ scope === 'personal' は除外してプライバシー保護）
+  // 全体共有・パート共有のピン留め課題のみ抽出（personal / advisor_only は除外してプライバシー保護）
   const pinnedMemos = (db.memos || [])
-    .filter(m => m.kind !== 'exercise' && m.scope !== 'personal' && m.status !== 'cleared' && (m.pinned || m.adopted_to_plan))
+    .filter(m => isMemoQuotableToSharedPlan(m) && m.kind !== 'exercise' && m.status !== 'cleared' && (m.pinned || m.adopted_to_plan))
     .slice(0, 4);
 
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
@@ -545,7 +606,15 @@ function renderTodayView() {
 
             <!-- タイムテーブル（縦タイムライン：OFF日は非表示） -->
             ${!isOffToday ? (
-              (Array.isArray(dp.timetable) && dp.timetable.length) ? `
+              (Array.isArray(dp.timetable) && dp.timetable.length) ? (() => {
+                const nowMin = getNowJstMinutes();
+                if (isActualToday) {
+                  ui._lastTodayNowKey = dp.timetable
+                    .map((s, idx) => (isCurrentTimetableSlot(s, true, nowMin) ? `${s.id || idx}` : ''))
+                    .filter(Boolean)
+                    .join(',');
+                }
+                return `
                 <div class="relative pl-4 space-y-2.5 before:content-[''] before:absolute before:left-1.5 before:top-2.5 before:bottom-2.5 before:w-0.5 before:bg-indigo-200">
                   ${dp.timetable.map(s => {
                     const slotRange = s.time || (s.startTime && s.endTime ? `${s.startTime}-${s.endTime}` : '');
@@ -553,18 +622,35 @@ function renderTodayView() {
                     const isEx = s.typeId === 'exercise' || /体操|発声/.test(s.title || '');
                     const isPart = s.typeId === 'part' || /パート/.test(s.title || '');
                     const slotSongObj = s.songId ? (db.songs || []).find(sg => sg.id === s.songId) : null;
-                    const dotCls = isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600');
+                    const isNowSlot = isCurrentTimetableSlot(s, isActualToday, nowMin);
+                    const dotCls = isNowSlot
+                      ? 'bg-rose-600 ring-4 ring-rose-200 animate-pulse'
+                      : `${isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600')} ring-2 ring-white`;
+                    const cardCls = isNowSlot
+                      ? 'bg-indigo-50/90 border-2 border-indigo-500 ring-2 ring-indigo-100 shadow-sm'
+                      : 'bg-slate-50 border border-slate-200/90';
+                    const recTarget = slotSongObj ? slotSongObj.id : (isEx ? '__exercise__' : '');
                     return `
                       <div class="relative">
-                        <span class="absolute -left-[13px] top-3 w-2.5 h-2.5 rounded-full ${dotCls} ring-2 ring-white"></span>
-                        <div class="p-3 md:p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-1">
+                        <span class="absolute -left-[13px] top-3 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
+                        <div class="p-3 md:p-3.5 rounded-2xl ${cardCls} space-y-1.5 transition">
                           <div class="flex items-center justify-between gap-2 flex-wrap">
-                            <span class="text-[11px] font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
-                            <div class="flex items-center gap-1 flex-wrap">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              ${isNowSlot ? '<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-sm">▶ NOW</span>' : ''}
+                              <span class="text-[11px] font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
                               ${slotDur ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-extrabold text-slate-500">${esc(slotDur)}</span>` : ''}
-                              ${slotSongObj ? `<button type="button" data-today-song="${esc(slotSongObj.id)}" class="today-song-btn px-2 py-0.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[9px] font-extrabold">🎧 曲・参考音源 ›</button>` : ''}
-                              ${isEx ? `<button type="button" data-today-sub="exercise" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">メニューを見る ›</button>` : ''}
-                              ${isPart ? `<button type="button" data-today-sub="part" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[9px] font-extrabold">パート練を見る ›</button>` : ''}
+                            </div>
+                            <div class="flex items-center gap-1 flex-wrap">
+                              <button type="button"
+                                data-slot-rec-target="${esc(recTarget)}"
+                                data-slot-rec-venue="${esc(dp.venue_id || '')}"
+                                data-slot-rec-part="${isPart ? '1' : ''}"
+                                class="today-slot-rec-btn px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[9px] font-extrabold transition">
+                                🎙️ 録音・✏️ メモ
+                              </button>
+                              ${slotSongObj ? `<button type="button" data-today-song="${esc(slotSongObj.id)}" class="today-song-btn px-2 py-0.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[9px] font-extrabold">🎧 曲・音源 ›</button>` : ''}
+                              ${isEx ? `<button type="button" data-today-sub="exercise" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">メニュー ›</button>` : ''}
+                              ${isPart ? `<button type="button" data-today-sub="part" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[9px] font-extrabold">パート練 ›</button>` : ''}
                             </div>
                           </div>
                           <p class="text-xs font-extrabold text-slate-900 break-words">${esc(s.title)}</p>
@@ -574,7 +660,8 @@ function renderTodayView() {
                     `;
                   }).join('')}
                 </div>
-              ` : `
+                `;
+              })() : `
                 <div class="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
                   <p class="text-xs font-bold text-slate-500">今日のタイムテーブルはまだ作成されていません</p>
                   ${canEditPlan() ? `<button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">📝 今日の練習予定を作る</button>` : ''}
@@ -614,7 +701,23 @@ function renderTodayView() {
 }
 
 function bindTodayEvents() {
+  ensureTodayNowSlotTicker();
   bindPracticeDateSelectorEvents();
+
+  document.querySelectorAll('.today-slot-rec-btn').forEach(b => b.addEventListener('click', () => {
+    const target = String(b.dataset.slotRecTarget || '').trim();
+    const venueId = String(b.dataset.slotRecVenue || '').trim();
+    const isPartSlot = b.dataset.slotRecPart === '1';
+    ui.recordTargets = target ? [target] : [];
+    if (venueId) ui.recVenueId = venueId;
+    ui.recIsDedicatedEventMemo = false;
+    if (isPartSlot && (!ui.recDraftScope || ui.recDraftScope === 'auto')) {
+      ui.recDraftScope = 'part';
+    }
+    ui.tab = 'record';
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
 
   document.querySelectorAll('.today-sub-btn').forEach(b => b.addEventListener('click', () => {
     ui.todaySubTab = b.dataset.todaySub || 'plan';
@@ -905,9 +1008,9 @@ function renderCreatePlanView() {
     ? openTasks.filter(t => t.song_id === selectedMs.song_id && !t.milestone_id).sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999))
     : [];
 
-  // 個人メモ（scope === 'personal'）は全体練習ゴールへの引用候補から除外
+  // 個人メモ（personal）および顧問限定メモ（advisor_only）は全体練習ゴールへの引用候補から除外
   const activeIssues = (db.memos || [])
-    .filter(m => m.kind !== 'exercise' && m.scope !== 'personal' && m.status !== 'cleared')
+    .filter(m => isMemoQuotableToSharedPlan(m) && m.kind !== 'exercise' && m.status !== 'cleared')
     .slice(0, 6);
 
   const absenceCardHtml = typeof renderDateAbsenceSummaryCard === 'function'
@@ -924,7 +1027,7 @@ function renderCreatePlanView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
-      ${renderPracticeDateSelectorHTML(today)}
+      ${renderPracticeDateSelectorHTML(today, { accent: 'indigo', showPlanDot: true, modeLabel: '予定作成の対象日' })}
       <form id="cplan-form" class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
         <!-- 左カラム：練習時間・今日のゴール・課題引用・欠席サマリー -->
         <div class="lg:col-span-5 space-y-3.5 lg:sticky lg:top-20">
@@ -936,7 +1039,10 @@ function renderCreatePlanView() {
                 <h2 class="text-sm font-extrabold text-slate-900">📝 ${esc(dateWord)}の練習予定を作る</h2>
                 ${statusBadge(dp.status)}
               </div>
-              <button type="button" id="cp-reset-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">保存済に戻す</button>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" id="cp-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📋 前回の予定をコピー</button>
+                <button type="button" id="cp-reset-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">保存済に戻す</button>
+              </div>
             </div>
 
             ${isTodayRegOff ? `
@@ -1208,6 +1314,75 @@ function bindCreatePlanEvents() {
     showToast('保存済みの予定データを読み込みました', 'info');
   });
 
+  document.getElementById('cp-copy-prev-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    const draft = syncPlanDraftFromDOM();
+    const targetDate = getSelectedPlanDate();
+    const isValidPlanSource = p => Boolean(
+      p &&
+      !(typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(p)) &&
+      Array.isArray(p.timetable) &&
+      p.timetable.length > 0
+    );
+    let prev = Object.keys(db.dailyPlans || {})
+      .filter(d => d < targetDate)
+      .sort((a, b) => b.localeCompare(a))
+      .map(d => db.dailyPlans[d])
+      .find(isValidPlanSource) || null;
+
+    if (!prev && sb) {
+      btn.disabled = true;
+      try {
+        const { data } = await sb
+          .from('daily_plans')
+          .select('*')
+          .lt('date', targetDate)
+          .order('date', { ascending: false })
+          .limit(12);
+        if (Array.isArray(data)) {
+          data.forEach(r => { if (r?.date) db.dailyPlans[r.date] = r; });
+          prev = data.find(isValidPlanSource) || null;
+        }
+      } catch (_) {} finally {
+        btn.disabled = false;
+      }
+    }
+    if (!prev) {
+      showToast('コピーできる過去の練習予定が見つかりませんでした', 'warn');
+      return;
+    }
+
+    const defWin = typeof getDefaultPracticeWindow === 'function'
+      ? getDefaultPracticeWindow(targetDate)
+      : { start: '15:35', end: '17:00' };
+    const nextStart = draft.practice_start || prev.practice_start || defWin.start;
+    const nextEnd = (timeToMin(draft.practice_end) > timeToMin(nextStart))
+      ? draft.practice_end
+      : (prev.practice_end || defWin.end);
+
+    const clonedSlots = prev.timetable.map(s => ({
+      id: genId('tt'),
+      startTime: s.startTime || (s.time ? String(s.time).split(/[〜~\-]/)[0]?.trim() || nextStart : nextStart),
+      endTime: s.endTime || (s.time ? String(s.time).split(/[〜~\-]/)[1]?.trim() || nextEnd : nextEnd),
+      typeId: s.typeId || (/体操|発声/.test(s.title || '') ? 'exercise' : (/パート/.test(s.title || '') ? 'part' : 'all')),
+      songId: s.songId || '',
+      detail: s.detail || ''
+    }));
+
+    draft.isOffMode = false;
+    draft.practice_start = nextStart;
+    draft.practice_end = nextEnd;
+    draft.timetable = (prev.practice_start === nextStart && prev.practice_end === nextEnd)
+      ? clonedSlots
+      : fitExistingSlotsToWindow(clonedSlots, nextStart, nextEnd);
+    if (!draft.venue_id && prev.venue_id) draft.venue_id = String(prev.venue_id);
+    if (!draft.goal.trim() && prev.goal && !(typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(prev))) {
+      draft.goal = prev.goal;
+    }
+    renderView();
+    showToast(`📋 ${formatShortDate(prev.date)} の予定構成をコピーしました`, 'success');
+  });
+
   const switchDraftToPracticeWindow = (nextStart, nextEnd) => {
     const draft = syncPlanDraftFromDOM();
     const wasOff = Boolean(draft.isOffMode) || (typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(draft));
@@ -1228,8 +1403,9 @@ function bindCreatePlanEvents() {
 
   document.getElementById('cp-resume-practice-btn')?.addEventListener('click', () => {
     const draft = syncPlanDraftFromDOM();
+    const targetDate = draft.date || getSelectedPlanDate();
     const defWin = typeof getDefaultPracticeWindow === 'function'
-      ? getDefaultPracticeWindow(getTodayISO())
+      ? getDefaultPracticeWindow(targetDate)
       : { start: '15:35', end: '17:00' };
     const s = draft.practice_start || defWin.start;
     const e = (timeToMin(draft.practice_end) > timeToMin(s)) ? draft.practice_end : defWin.end;
@@ -1303,6 +1479,7 @@ function bindCreatePlanEvents() {
   // サイドバーや下部タブで他画面へ移動しても入力中のゴール・曲選択・詳細メモが消えないようリアルタイム同期
   document.getElementById('cp-goal')?.addEventListener('input', syncPlanDraftFromDOM);
   document.getElementById('cp-source')?.addEventListener('input', syncPlanDraftFromDOM);
+  document.getElementById('cp-event-id')?.addEventListener('change', syncPlanDraftFromDOM);
   document.getElementById('cp-venue-id')?.addEventListener('change', syncPlanDraftFromDOM);
   document.querySelectorAll('.cp-slot-song').forEach(el => el.addEventListener('change', syncPlanDraftFromDOM));
   document.querySelectorAll('.cp-slot-detail').forEach(el => el.addEventListener('input', syncPlanDraftFromDOM));
@@ -1475,8 +1652,8 @@ function bindCreatePlanEvents() {
       const exSlots = timetable.filter(s => s.typeId === 'exercise');
       const partSlots = timetable.filter(s => s.typeId === 'part');
 
-      const row = {
-        ...existing,
+      // part_plans / actual_log / advisor_comment は他メンバーの同時編集を潰さないよう RPC ペイロードに含めない
+      const rpcPlan = {
         date: today,
         status: mode,
         updated_by: profile?.nickname || '学指揮',
@@ -1495,9 +1672,10 @@ function bindCreatePlanEvents() {
         part_practice_note: partSlots.map(s => `${s.time} ${s.title}${s.detail ? `（${s.detail}）` : ''}`).join(' ／ '),
         updated_at: new Date().toISOString()
       };
+      const row = { ...existing, ...rpcPlan };
 
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { data: savedRow, error } = await sb.rpc('save_daily_plan_atomic', { p_plan: row });
+      const { data: savedRow, error } = await sb.rpc('save_daily_plan_atomic', { p_plan: rpcPlan });
       if (error) { showToast(error.message, 'error'); return; }
       db.dailyPlans[today] = (savedRow && typeof savedRow === 'object' && savedRow.date) ? savedRow : row;
       ui.planDraft = null;

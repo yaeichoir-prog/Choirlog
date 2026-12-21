@@ -619,12 +619,19 @@ function getAdminTaskTemplateByKey(key) {
 function inferAdminTaskTemplateKey(eventName) {
   const s = String(eventName || '').toLowerCase();
   if (!s) return 'regular_concert';
+  // 「部内コンクール」より先に「コンクール」が部分一致しないよう、最長一致キーワードのテンプレートを優先
+  let bestKey = '';
+  let bestKwLen = 0;
   for (const tpl of ADMIN_TASK_EVENT_TEMPLATES) {
-    if ((tpl.keywords || []).some(kw => s.includes(String(kw).toLowerCase()))) {
-      return tpl.key;
+    for (const kw of (tpl.keywords || [])) {
+      const cleanKw = String(kw || '').toLowerCase().trim();
+      if (cleanKw && s.includes(cleanKw) && cleanKw.length > bestKwLen) {
+        bestKwLen = cleanKw.length;
+        bestKey = tpl.key;
+      }
     }
   }
-  return 'regular_concert';
+  return bestKey || 'regular_concert';
 }
 
 function computeTemplateOffsetDate(baseDateStr, offsetDays) {

@@ -24,16 +24,24 @@ Deno.serve(async (req) => {
     const { data: n } = await admin.from("notifications").select("*").eq("id", id).maybeSingle();
     if (!n) return new Response("no notification", { status: 200 });
 
-    // 宛先ユーザー解決（ロールも保持して未読バッジ件数を算出）
+    // 宛先ユーザー解決（ロールも保持して未読バッジ件数を算出・退部者は除外）
     let targets: { id: string; role: string }[] = [];
     if (n.target_user_id) {
-      const { data: p } = await admin.from("profiles").select("id, role").eq("id", n.target_user_id).maybeSingle();
-      if (p) targets = [{ id: p.id, role: p.role || "" }];
+      const { data: p } = await admin
+        .from("profiles")
+        .select("id, role, is_approved, member_status")
+        .eq("id", n.target_user_id)
+        .maybeSingle();
+      if (p && p.is_approved && p.member_status !== "retired") {
+        targets = [{ id: p.id, role: p.role || "" }];
+      }
     } else {
-      let q = admin.from("profiles").select("id, role").eq("is_approved", true);
+      let q = admin.from("profiles").select("id, role, member_status").eq("is_approved", true);
       if (n.target_role && n.target_role !== "all") q = q.eq("role", n.target_role);
       const { data: ps } = await q;
-      targets = (ps || []).map((p: { id: string; role: string }) => ({ id: p.id, role: p.role || "" }));
+      targets = (ps || [])
+        .filter((p: { member_status?: string | null }) => p.member_status !== "retired")
+        .map((p: { id: string; role: string }) => ({ id: p.id, role: p.role || "" }));
     }
     const read: string[] = Array.isArray(n.read_by) ? n.read_by : [];
     targets = targets.filter((t) => !read.includes(t.id));
@@ -88,8 +96,9 @@ Deno.serve(async (req) => {
       Deno.env.get("VAPID_PRIVATE_KEY") || "",
     );
 
-    const sourceId = String(n.source_memo_id || n.target_id || "").trim();
-    const notifTag = sourceId ? `choirlog-src-${sourceId}` : `choirlog-notif-${n.id}`;
+    // つぶやき投稿通知のみ source_memo_id で重複抑止し、それ以外（タスク更新・コメント・本番・同日複数欠席等）は通知行ID単位で配信
+    const memoSourceId = String(n.source_memo_id || "").trim();
+    const notifTag = memoSourceId ? `choirlog-memo-${memoSourceId}` : `choirlog-notif-${n.id}`;
 
     let sent = 0;
     let skipped = 0;
@@ -98,16 +107,16 @@ Deno.serve(async (req) => {
     await Promise.all(subs.map(async (s) => {
       const subId = s.id || null;
       const subKey = subId || s.endpoint;
-      // 同一投稿ID（または通知ID）× 同一購読ID の冪等キーで重複送信を完全防止
-      const idempotencyKey = sourceId
-        ? `src:${sourceId}:sub:${subKey}`
+      // 同一つぶやきID（または通知ID）× 同一購読ID の冪等キーで重複送信を防止
+      const idempotencyKey = memoSourceId
+        ? `memo:${memoSourceId}:sub:${subKey}`
         : `notif:${n.id}:sub:${subKey}`;
 
       // 送信前に冪等ログ行を確保（既存なら 23505 で重複送信スキップ）
       const { error: lockErr } = await admin.from("push_delivery_logs").insert({
         idempotency_key: idempotencyKey,
         notification_id: String(n.id),
-        source_id: sourceId,
+        source_id: memoSourceId || String(n.target_id || "").trim(),
         subscription_id: subId,
         user_id: s.user_id,
         endpoint: s.endpoint,
@@ -129,7 +138,7 @@ Deno.serve(async (req) => {
         sub_tab: n.sub_tab || "",
         target_id: n.target_id || "",
         notification_id: String(n.id),
-        source_id: sourceId,
+        source_id: memoSourceId,
         tag: notifTag,
         badge: unreadCountFor(s.user_id),
       });

@@ -1,8 +1,20 @@
-// ChoirLog Service Worker v20.27（キャッシュ世代管理・HTML/CSS/JS最新優先取得＋Web Push重複抑止・該当画面遷移）
-const CACHE_VERSION = 'choirlog-cache-v20.27';
+// ChoirLog Service Worker v20.44（事前ビルドCSS＆固定CDNオフラインキャッシュ・ignoreSearch対応・Web Push遷移）
+const CACHE_VERSION = 'choirlog-cache-v20.44';
+const PRECACHE_URLS = [
+  './',
+  './index.html',
+  './css/tailwind.css',
+  './manifest.webmanifest',
+  './icons/icon-192.png'
+];
+const ALLOWED_CDN_HOSTS = new Set(['cdn.jsdelivr.net']);
 
-self.addEventListener('install', () => {
-  self.skipWaiting();
+self.addEventListener('install', e => {
+  e.waitUntil(
+    caches.open(CACHE_VERSION)
+      .then(c => Promise.allSettled(PRECACHE_URLS.map(u => c.add(u))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', e => {
@@ -17,8 +29,28 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || req.headers.has('range')) return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  const isSameOrigin = url.origin === self.location.origin;
+  const isPinnedCdn = ALLOWED_CDN_HOSTS.has(url.hostname);
+  if (!isSameOrigin && !isPinnedCdn) return;
 
+  // バージョン固定済みCDN（@supabase/supabase-js@2.49.1 等）はCache-Firstで高速化＆圏外対応
+  if (isPinnedCdn) {
+    e.respondWith(
+      caches.match(req).then(cached => {
+        if (cached) return cached;
+        return fetch(req).then(res => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_VERSION).then(c => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // 自サイト資産はNetwork-First、オフライン時は ?notif_page=... や ?v=... クエリ違いも ignoreSearch で確実にヒットさせる
   e.respondWith(
     fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then(res => {
@@ -28,7 +60,17 @@ self.addEventListener('fetch', e => {
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(async () => {
+        const exact = await caches.match(req);
+        if (exact) return exact;
+        const withoutQuery = await caches.match(req, { ignoreSearch: true });
+        if (withoutQuery) return withoutQuery;
+        if (req.mode === 'navigate') {
+          return (await caches.match('./index.html', { ignoreSearch: true }))
+            || (await caches.match('./', { ignoreSearch: true }));
+        }
+        return undefined;
+      })
   );
 });
 

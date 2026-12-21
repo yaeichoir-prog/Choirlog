@@ -18,9 +18,31 @@ const TK = {
   msFold: new Map(),      // マイルストーンカード内の課題アコーディオン開閉状態 (id -> boolean)
   msId: '',               // マイルストーン詳細
   unprocessed: null,
+  unprocessedFetchedAt: 0,
   running: false,
   memoCache: new Map()
 };
+
+function invalidateTasksUnprocessedCount() {
+  TK.unprocessed = null;
+  TK.unprocessedFetchedAt = 0;
+}
+
+function resetTasksSessionState() {
+  TK.view = 'tasks';
+  TK.songId = '';
+  TK.sort = 'measure';
+  TK.assign = 'unassigned';
+  TK.status = 'open';
+  TK.selected = new Set();
+  TK.openSrc = new Set();
+  TK.msFold = new Map();
+  TK.msId = '';
+  TK.unprocessed = null;
+  TK.unprocessedFetchedAt = 0;
+  TK.running = false;
+  TK.memoCache = new Map();
+}
 
 function tkCanEdit() { return typeof canEditPartPlan === 'function' && canEditPartPlan(); }
 function tkApprovedTasks() { return (db.tasks || []).filter(t => t && t.review_status !== 'pending_review'); }
@@ -47,8 +69,11 @@ async function tkFetchUnprocessed() {
   if (!sb) return;
   try {
     const { count, error } = await sb.from('memos').select('id', { count: 'exact', head: true })
-      .eq('is_processed_to_task', false).eq('kind', 'song').neq('scope', 'personal').neq('song_id', '');
-    if (!error) TK.unprocessed = count || 0;
+      .eq('is_processed_to_task', false).eq('kind', 'song').neq('scope', 'personal').neq('scope', 'advisor_only').neq('song_id', '');
+    if (!error) {
+      TK.unprocessed = count || 0;
+      TK.unprocessedFetchedAt = Date.now();
+    }
   } catch (_) { /* 未マイグレーション時は無視 */ }
   tkUpdateBadge();
 }
@@ -122,9 +147,14 @@ function tkListHtml(tasks, selectable = true) {
   if (!tasks.length) return '<p class="text-center text-xs text-slate-400 py-6">該当する課題はありません</p>';
   const edit = tkCanEdit() && selectable;
   if (TK.sort === 'tag') {
+    const placed = new Set();
+    const hasKnownTag = t => Array.isArray(t.tags) && t.tags.some(tg => TK_TAGS.includes(tg));
     return TK_TAGS.map(tag => {
-      const list = tasks.filter(t => (t.tags || []).includes(tag)).sort((a, b) => a.measure_sort - b.measure_sort);
+      const list = tasks
+        .filter(t => !placed.has(t.id) && ((Array.isArray(t.tags) && t.tags.includes(tag)) || (tag === 'その他' && !hasKnownTag(t))))
+        .sort((a, b) => a.measure_sort - b.measure_sort);
       if (!list.length) return '';
+      list.forEach(t => placed.add(t.id));
       const allSel = list.every(t => TK.selected.has(t.id));
       return `<section class="space-y-2">
         <div class="flex items-center gap-2 pt-1">
@@ -347,7 +377,7 @@ function renderMilestonesList() {
 
 function renderMilestoneDetail(ms) {
   const edit = tkCanEdit();
-  const tasks = (db.tasks || []).filter(t => t.milestone_id === ms.id);
+  const tasks = tkApprovedTasks().filter(t => t.milestone_id === ms.id);
   const p = tkMsProgress(ms.id);
   return `<div class="space-y-3">
     <button type="button" data-tk="msback" class="text-[11px] font-extrabold text-indigo-700">← マイルストーン一覧へ</button>
@@ -463,7 +493,7 @@ async function tkCreateMilestone(songId, title, due, desc) {
 
 function tkOpenMakeMilestoneModal() {
   const song = tkCurrentSong();
-  const ids = [...TK.selected].filter(id => (db.tasks || []).some(t => t.id === id && t.song_id === song?.id));
+  const ids = [...TK.selected].filter(id => tkApprovedTasks().some(t => t.id === id && t.song_id === song?.id));
   if (!song || !ids.length) return;
   const existing = (db.milestones || []).filter(m => m.song_id === song.id && m.status === 'active');
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
@@ -582,12 +612,21 @@ async function tkMarkDraftStatus(songId, status) {
 }
 
 function tkOpenProposalModal(song, rawProposals, opts = {}) {
-  const byId = new Map((db.tasks || []).map(t => [t.id, t]));
+  const byId = new Map(tkApprovedTasks().map(t => [t.id, t]));
   const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
   const proposals = (Array.isArray(rawProposals) ? rawProposals : [])
     .map(p => ({ ...p, task_ids: (Array.isArray(p.task_ids) ? p.task_ids : []).filter(id => byId.has(id)) }))
     .filter(p => p.title && p.task_ids.length);
-  if (!proposals.length) { showToast('有効な対象課題が残っていないため提案を開けませんでした', 'warn'); return; }
+  if (!proposals.length) {
+    const hasPendingForSong = tkPendingReviewTasks().some(t => t.song_id === song?.id);
+    showToast(
+      hasPendingForSong
+        ? '対象課題が「顧問承認待ち」のため開けません。先にAI課題候補を承認してください'
+        : '有効な対象課題が残っていないため提案を開けませんでした',
+      'warn'
+    );
+    return;
+  }
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
   const dueHint = nextEv ? `期日未入力は次の本番（${formatShortDate(nextEv.date)}）が自動設定されます。` : '期日は任意です。';
   openModal(`
@@ -640,7 +679,11 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
 function bindTasksView() {
   const root = document.getElementById('tk-root');
   if (!root) return;
-  if (TK.unprocessed == null) tkFetchUnprocessed(); else tkUpdateBadge();
+  if (TK.unprocessed == null || (Date.now() - (TK.unprocessedFetchedAt || 0) > 15000)) {
+    tkFetchUnprocessed();
+  } else {
+    tkUpdateBadge();
+  }
 
   root.querySelector('#tk-song')?.addEventListener('change', e => {
     TK.songId = e.target.value; TK.selected.clear(); TK.msId = ''; tkRerender();
@@ -742,7 +785,8 @@ function bindTasksView() {
       tkRerender();
     } else if (el.dataset?.tk === 'selsec') {
       const song = tkCurrentSong();
-      (db.tasks || []).filter(t => t.song_id === song?.id && t.status === TK.status && (TK.assign === 'all' || !t.milestone_id) && (t.tags || []).includes(el.dataset.tag))
+      const hasKnownTag = t => Array.isArray(t.tags) && t.tags.some(tg => TK_TAGS.includes(tg));
+      tkApprovedTasks().filter(t => t.song_id === song?.id && t.status === TK.status && (TK.assign === 'all' || !t.milestone_id) && ((Array.isArray(t.tags) && t.tags.includes(el.dataset.tag)) || (el.dataset.tag === 'その他' && !hasKnownTag(t))))
         .forEach(t => { if (el.checked) TK.selected.add(t.id); else TK.selected.delete(t.id); });
       tkRerender();
     }

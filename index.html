@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.4 -->
+<!-- ChoirLog Web Application v20.44 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -47,19 +47,8 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script>
-    if (window.tailwind) {
-      tailwind.config = {
-        theme: {
-          extend: {
-            colors: { navy: { 800: '#1e293b', 900: '#0f172a', 950: '#090e1a' } }
-          }
-        }
-      };
-    }
-  </script>
+  <link rel="stylesheet" href="css/tailwind.css?v=20.44">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif;
@@ -120,6 +109,14 @@
       #modal-overlay .text-base:not([class*="md:text-"]):not([class*="lg:text-"]) {
         font-size: 1.15rem;
         line-height: 1.65rem;
+      }
+    }
+    /* ピンチズーム解禁時も iOS Safari でテキスト入力タップ時の意図しない自動ズームを防止 */
+    @media (max-width: 767px) {
+      input:not([type="checkbox"]):not([type="radio"]),
+      select,
+      textarea {
+        font-size: 16px !important;
       }
     }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
@@ -197,7 +194,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.5', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.44', { updateViaCache: 'none' })
           .then(function (reg) { reg.update().catch(function () {}); })
           .catch(function () {});
       });
@@ -336,18 +333,50 @@
         <button type="submit" id="signup-btn" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-md transition">登録してはじめる</button>
       </form>
 
-      <!-- 合言葉有効化フォーム -->
+      <!-- 合言葉有効化フォーム（期生・役割の保持対応） -->
       <form id="activate-form" class="space-y-3 hidden">
         <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-bold leading-relaxed">
-          アカウント作成は完了しています。合言葉（顧問の先生は顧問パスワード）と<strong>本名のフルネーム</strong>を入力して有効化してください。
+          アカウント作成は完了しています。区分・期生を確認のうえ、合言葉と<strong>本名のフルネーム</strong>を入力して有効化してください。
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" id="act-type-member" class="py-2 rounded-xl text-xs font-extrabold border bg-indigo-600 text-white border-indigo-600 shadow-sm">🎤 部員として有効化</button>
+          <button type="button" id="act-type-staff" class="py-2 rounded-xl text-xs font-extrabold border bg-slate-50 text-slate-600 border-slate-200">🏫 顧問・指導スタッフ</button>
+        </div>
+        <div id="act-staff-box" class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-300 space-y-1.5 hidden">
+          <label for="act-staff-role" class="block text-[11px] font-extrabold text-amber-950">スタッフ区分</label>
+          <select id="act-staff-role" class="w-full px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs font-extrabold text-slate-900">
+            <option value="advisor">🏫 顧問・管理者（全機能＋顧問BOX）</option>
+            <option value="trainer">🗣️ ボイストレーナー（指導スタッフ用合言葉）</option>
+            <option value="accompanist">🎹 伴奏者・ピアニスト（指導スタッフ用合言葉）</option>
+          </select>
         </div>
         <div class="relative">
-          <input id="act-passcode" type="password" autocomplete="off" required placeholder="部員合言葉 / 顧問パスワードを入力" class="w-full pl-3.5 pr-11 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm font-semibold">
+          <input id="act-passcode" type="password" autocomplete="off" required placeholder="部員合言葉を入力" class="w-full pl-3.5 pr-11 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm font-semibold">
           <button type="button" data-toggle-pw="act-passcode" class="pw-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl text-slate-500 hover:bg-slate-200/70 flex items-center justify-center text-sm" aria-label="表示切替">👁️</button>
         </div>
         <div>
           <input id="act-nick" type="text" required maxlength="24" placeholder="氏名（実名フルネーム 例：山田 花子）" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-indigo-300 text-sm font-semibold">
           <p class="mt-1 text-[10px] font-bold text-indigo-800">※把握しやすいよう本名のフルネームで入力してください</p>
+        </div>
+        <div id="act-member-fields" class="grid grid-cols-2 gap-2">
+          <div>
+            <label for="act-cohort" class="block text-[11px] font-extrabold text-slate-700 mb-1">期生</label>
+            <select id="act-cohort" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <option value="7">7期生</option>
+              <option value="8">8期生</option>
+              <option value="9" selected>9期生</option>
+              <option value="10">10期生</option>
+            </select>
+          </div>
+          <div>
+            <label for="act-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">役割（後から変更可）</label>
+            <select id="act-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <option value="member">🎤 一般部員</option>
+              <option value="conductor">🎼 学生指揮者</option>
+              <option value="partLeader">🎵 パーリー</option>
+              <option value="exercise">🤸 発声・体操担当</option>
+            </select>
+          </div>
         </div>
         <p id="activate-err" class="text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 p-2.5 rounded-xl hidden"></p>
         <button type="submit" id="activate-btn" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md">有効化してはじめる</button>
@@ -381,6 +410,19 @@
             <span id="hdr-desktop-date" class="hidden lg:inline-flex items-center px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold"></span>
             <button type="button" id="hdr-profile-btn" class="px-2 sm:px-2.5 lg:px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 lg:bg-slate-100 lg:hover:bg-slate-200 lg:text-slate-800 text-[11px] lg:text-xs font-extrabold max-w-[96px] sm:max-w-[130px] lg:max-w-[180px] truncate">👤</button>
             <button type="button" id="hdr-reload-btn" aria-label="同期" class="w-8 h-8 lg:w-auto lg:px-3 lg:py-1.5 rounded-xl bg-white/10 hover:bg-white/20 lg:bg-indigo-50 lg:hover:bg-indigo-100 lg:border lg:border-indigo-200 lg:text-indigo-800 flex items-center justify-center gap-1 text-xs font-extrabold shrink-0"><span>🔄</span><span class="hidden lg:inline">同期</span></button>
+          </div>
+        </div>
+        <!-- 別タブ移動中も画面上部に常駐するフローティング録音バー -->
+        <div id="floating-rec-bar" class="hidden bg-rose-600 text-white border-t border-rose-500 shadow-md">
+          <div class="max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3 sm:px-5 lg:px-8 py-1.5 flex items-center justify-between gap-2 flex-wrap">
+            <button type="button" id="floating-rec-jump-btn" class="text-left text-[11px] font-extrabold flex items-center gap-1.5 hover:underline">
+              <span id="floating-rec-status">🔴 録音中 00:00</span>
+              <span class="text-[10px] text-rose-100 font-bold">（投稿画面へ ›）</span>
+            </button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="floating-rec-pause-btn" class="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[10px] font-extrabold">⏸ 一時停止</button>
+              <button type="button" id="floating-rec-stop-btn" class="px-2.5 py-1 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-[10px] font-extrabold shadow-sm">⏹️ 停止</button>
+            </div>
           </div>
         </div>
       </header>
@@ -484,25 +526,25 @@
   </script>
 
   <!-- ==================== JavaScript モジュール群 ==================== -->
-  <script src="js/core.js?v=20.39"></script>
-  <script src="js/memo_tags.js?v=20.32"></script>
-  <script src="js/absence_advisor.js?v=20.31"></script>
-  <script src="js/event_records.js?v=20.37"></script>
-  <script src="js/events.js?v=20.40"></script>
-  <script src="js/venues.js?v=20.40"></script>
-  <script src="js/stage_history.js?v=20.40"></script>
-  <script src="js/songs_events.js?v=20.34"></script>
-  <script src="js/song_database.js?v=20.37"></script>
-  <script src="js/record_diary.js?v=20.39"></script>
-  <script src="js/today_plans.js?v=20.39"></script>
-  <script src="js/exercise_part.js?v=20.39"></script>
-  <script src="js/library.js?v=20.16"></script>
-  <script src="js/tasks.js?v=20.34"></script>
-  <script src="js/admin_task_templates.js?v=20.26"></script>
-  <script src="js/admin_tasks.js?v=20.39"></script>
-  <script src="js/notify.js?v=20.39"></script>
-  <script src="js/tutorial.js?v=20.39"></script>
-  <script src="js/muse.js?v=20.22"></script>
-  <script src="js/app.js?v=20.39"></script>
+  <script src="js/core.js?v=20.44"></script>
+  <script src="js/memo_tags.js?v=20.44"></script>
+  <script src="js/absence_advisor.js?v=20.44"></script>
+  <script src="js/event_records.js?v=20.44"></script>
+  <script src="js/events.js?v=20.44"></script>
+  <script src="js/venues.js?v=20.44"></script>
+  <script src="js/stage_history.js?v=20.44"></script>
+  <script src="js/songs_events.js?v=20.44"></script>
+  <script src="js/song_database.js?v=20.44"></script>
+  <script src="js/record_diary.js?v=20.44"></script>
+  <script src="js/today_plans.js?v=20.44"></script>
+  <script src="js/exercise_part.js?v=20.44"></script>
+  <script src="js/library.js?v=20.44"></script>
+  <script src="js/tasks.js?v=20.44"></script>
+  <script src="js/admin_task_templates.js?v=20.44"></script>
+  <script src="js/admin_tasks.js?v=20.44"></script>
+  <script src="js/notify.js?v=20.44"></script>
+  <script src="js/tutorial.js?v=20.44"></script>
+  <script src="js/muse.js?v=20.44"></script>
+  <script src="js/app.js?v=20.44"></script>
 </body>
 </html>

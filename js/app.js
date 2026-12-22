@@ -254,6 +254,11 @@ function getNavMenuGroups() {
   const pendingAiTaskCount = isAdvisor()
     ? (db.tasks || []).filter(t => t && t.review_status === 'pending_review').length
     : 0;
+  const gcalAttentionCount = (db.calendarSyncItems || []).filter(
+    it => it && (it.sync_state === 'updated' || it.sync_state === 'calendar_deleted')
+  ).length;
+  const gcalConfigured = Boolean(db.googleSyncConfig && db.googleSyncConfig.bridgeConfigured);
+  const canEditAnnual = Boolean(isAdvisor() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()));
 
   const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
   const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan() || canManageEvents());
@@ -270,7 +275,8 @@ function getNavMenuGroups() {
         { tab: 'voices', label: '💭 みんなのつぶやき' },
         { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
-        { tab: 'events', label: '🎤 本番・ステージ予定' }
+        { tab: 'events', label: '🎤 本番・ステージ予定' },
+        { tab: 'annualPlan', label: '📆 年間指導計画', badge: gcalAttentionCount ? `確認${gcalAttentionCount}` : '', badgeTone: 'amber' }
       ]
     },
     {
@@ -315,6 +321,7 @@ function getNavMenuGroups() {
       hidden: !canAnySettings,
       items: [
         ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退' }] : []),
+        ...(canEditAnnual ? [{ action: 'googleSync', label: '📅 Classroom・カレンダー連携', badge: gcalConfigured ? 'ON' : '未設定', badgeTone: gcalConfigured ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : []),
         ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード' }] : []),
@@ -376,6 +383,8 @@ function handleNavMenuAction(tab, subTab, action) {
     }
   } else if (action === 'instagramSetting') {
     openInstagramSettingModal();
+  } else if (action === 'googleSync') {
+    if (typeof openGoogleSyncSettingModal === 'function') openGoogleSyncSettingModal();
   }
 }
 
@@ -1907,6 +1916,9 @@ async function enterAppShell() {
   if (typeof maybeAutoOpenTutorial === 'function') maybeAutoOpenTutorial();
   if (!pendingNotifTarget && typeof maybeShowDailyAdminTaskReminder === 'function') {
     setTimeout(() => { maybeShowDailyAdminTaskReminder(); }, 600);
+  }
+  if (typeof maybeAutoCheckGoogleCalendarSync === 'function') {
+    setTimeout(() => { maybeAutoCheckGoogleCalendarSync(); }, 1500);
   }
 }
 

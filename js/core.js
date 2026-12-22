@@ -114,6 +114,9 @@ const db = {
   driveGasToken: '',
   geminiConfigured: false,
   adminTaskTemplatesCustom: null,
+  annualPlans: {},
+  calendarSyncItems: [],
+  googleSyncConfig: null,
   _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false },
   _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null },
   _lazyRetryAfter: {}
@@ -280,6 +283,9 @@ function resetSessionState() {
   db.geminiConfigured = false;
   db.nightlyBatchStatus = null;
   db.adminTaskTemplatesCustom = null;
+  db.annualPlans = {};
+  db.calendarSyncItems = [];
+  db.googleSyncConfig = null;
   db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
   db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null };
   db._lazyRetryAfter = {};
@@ -395,10 +401,14 @@ function resetSessionState() {
   ui.repSort = 'default';
   ui.playingRepId = '';
   ui.drawerOpenGroup = '';
+  ui.annualPlanFiscalYear = null;
+  ui.annualPlanDrafts = {};
+  ui.annualPlanDirtyMap = {};
 
   if (typeof teardownNotificationsState === 'function') teardownNotificationsState();
   if (typeof resetMuseSessionState === 'function') resetMuseSessionState();
   if (typeof resetTasksSessionState === 'function') resetTasksSessionState();
+  if (typeof resetAnnualPlanSessionState === 'function') resetAnnualPlanSessionState();
 }
 
 // ----------------------------------------------------------------------------
@@ -1103,7 +1113,7 @@ async function loadAllData(options = {}) {
     // app_meta は肥大化しない設定キーのみピンポイント取得
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'drive_gas_token', 'gemini_ai_configured', 'instagram_url', 'nightly_batch_status']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'drive_gas_token', 'gemini_ai_configured', 'instagram_url', 'nightly_batch_status', 'google_sync_config']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -1232,7 +1242,10 @@ async function loadAllData(options = {}) {
     db.driveGasToken = '';
     db.instagramUrl = '';
     db.geminiConfigured = false;
+    db.googleSyncConfig = null;
     if (!preserveHistory || forceFull) {
+      db.annualPlans = {};
+      db.calendarSyncItems = [];
       db.voiceLibrary = [];
       db.competitionRecords = [];
       db.advisorLockedCompEventIds = [];
@@ -1255,6 +1268,7 @@ async function loadAllData(options = {}) {
     if (typeof metaMap.instagram_url === 'string') db.instagramUrl = metaMap.instagram_url;
     if (typeof metaMap.gemini_ai_configured === 'boolean') db.geminiConfigured = metaMap.gemini_ai_configured;
     if (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object') db.nightlyBatchStatus = metaMap.nightly_batch_status;
+    if (metaMap.google_sync_config && typeof metaMap.google_sync_config === 'object') db.googleSyncConfig = metaMap.google_sync_config;
 
     if (!eventsTableRes?.error && Array.isArray(eventsTableRes?.data)) {
       db.events = eventsTableRes.data.map(mapEventRowToApp);
@@ -1964,6 +1978,34 @@ function applyRealtimePayloadToLocalDb(payload) {
       if (newRow?.id) {
         db.venues = upsertByIdInArray(db.venues || [], newRow, 'id', false)
           .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+        return true;
+      }
+      return false;
+    }
+    case 'annual_teaching_plans': {
+      if (evType === 'DELETE' && oldRow?.fiscal_year) {
+        if (db.annualPlans) delete db.annualPlans[String(oldRow.fiscal_year)];
+        return true;
+      }
+      if (newRow?.fiscal_year) {
+        if (!db.annualPlans) db.annualPlans = {};
+        const k = String(newRow.fiscal_year);
+        db.annualPlans[k] = newRow;
+        if (!(ui.annualPlanDirtyMap && ui.annualPlanDirtyMap[k]) && typeof resetAnnualPlanDraftFromDb === 'function') {
+          resetAnnualPlanDraftFromDb(newRow.fiscal_year);
+        }
+        return true;
+      }
+      return false;
+    }
+    case 'calendar_sync_items': {
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => x.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        db.calendarSyncItems = upsertByIdInArray(db.calendarSyncItems || [], newRow, 'id', false)
+          .sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
         return true;
       }
       return false;

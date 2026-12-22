@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.56 -->
+<!-- ChoirLog Web Application v20.57 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.56">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.57">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1"></script>
   <style>
     body {
@@ -205,6 +205,124 @@
     #app-shell nav .pb-safe-nav {
       padding-bottom: calc(0.375rem + env(safe-area-inset-bottom, 0px));
     }
+
+    /* ==================== 年間指導計画：管理職提出用 A4帳票・印刷専用スタイル ==================== */
+    #annual-plan-print-root {
+      display: none;
+    }
+    .ap-pdf-capture-stage {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      width: 794px;
+      background: #ffffff;
+      z-index: -1;
+      padding: 0;
+    }
+    .ap-print-sheet {
+      font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      width: 100%;
+      line-height: 1.42;
+      font-size: 9.5pt;
+    }
+    .ap-header {
+      margin-bottom: 6px;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 4px;
+    }
+    .ap-header-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 8.5pt;
+      color: #334155;
+      margin-bottom: 2px;
+    }
+    .ap-title {
+      font-size: 14pt;
+      font-weight: 800;
+      text-align: center;
+      letter-spacing: 0.04em;
+      margin: 2px 0;
+    }
+    .ap-section {
+      margin-top: 8px;
+    }
+    .ap-h3 {
+      font-size: 10pt;
+      font-weight: 800;
+      margin: 0 0 3px 0;
+      padding-left: 6px;
+      border-left: 3.5px solid #0f172a;
+      color: #0f172a;
+    }
+    .ap-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 8.8pt;
+    }
+    .ap-meta-table {
+      margin-top: 4px;
+    }
+    .ap-th, .ap-td {
+      border: 1px solid #334155;
+      padding: 3.5px 5px;
+      vertical-align: top;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+    }
+    .ap-th {
+      background: #f1f5f9;
+      font-weight: 800;
+      text-align: center;
+      color: #0f172a;
+    }
+    .ap-td-center {
+      text-align: center;
+      vertical-align: middle;
+    }
+    .ap-font-bold {
+      font-weight: 800;
+    }
+    .ap-subtext {
+      font-size: 7.5pt;
+      color: #475569;
+    }
+    .ap-avoid-break {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    @page {
+      size: A4 portrait;
+      margin: 10mm;
+    }
+    @media print {
+      html, body {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #auth-gate,
+      #app-shell,
+      #drawer-overlay,
+      #modal-overlay,
+      #toast-wrap,
+      #boot-error-banner,
+      #boot-status,
+      #notif-panel {
+        display: none !important;
+      }
+      #annual-plan-print-root {
+        display: block !important;
+        width: 100% !important;
+      }
+      .ap-th {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
   </style>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -213,7 +331,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.56', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.57', { updateViaCache: 'none' })
           .then(function (reg) { reg.update().catch(function () {}); })
           .catch(function () {});
       });
@@ -489,6 +607,9 @@
   <!-- トースト通知（モーダルや認証画面より常に手前に出るよう z-[60] に設定・PCではメイン領域中央に表示） -->
   <div id="toast-wrap" class="fixed top-safe-toast left-1/2 lg:left-[calc(50%+8rem)] xl:left-[calc(50%+9rem)] -translate-x-1/2 z-[60] w-[92%] max-w-sm md:max-w-md pointer-events-none flex flex-col gap-2"></div>
 
+  <!-- 年間指導計画 印刷専用A4ルート（通常画面では非表示・@media print 時のみ表示） -->
+  <div id="annual-plan-print-root" aria-hidden="true"></div>
+
   <!-- 最前面エラー診断バナー（ログイン画面が開いた後でもJSエラーが隠れず確認できる） -->
   <div id="boot-error-banner" class="fixed top-safe-banner left-1/2 -translate-x-1/2 z-[70] w-[94%] max-w-md hidden">
     <div class="p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 shadow-xl space-y-2">
@@ -545,25 +666,26 @@
   </script>
 
   <!-- ==================== JavaScript モジュール群 ==================== -->
-  <script src="js/core.js?v=20.56"></script>
-  <script src="js/memo_tags.js?v=20.56"></script>
-  <script src="js/absence_advisor.js?v=20.56"></script>
-  <script src="js/event_records.js?v=20.56"></script>
-  <script src="js/events.js?v=20.56"></script>
-  <script src="js/venues.js?v=20.56"></script>
-  <script src="js/stage_history.js?v=20.56"></script>
-  <script src="js/songs_events.js?v=20.56"></script>
-  <script src="js/song_database.js?v=20.56"></script>
-  <script src="js/record_diary.js?v=20.56"></script>
-  <script src="js/today_plans.js?v=20.56"></script>
-  <script src="js/exercise_part.js?v=20.56"></script>
-  <script src="js/library.js?v=20.56"></script>
-  <script src="js/tasks.js?v=20.56"></script>
-  <script src="js/admin_task_templates.js?v=20.56"></script>
-  <script src="js/admin_tasks.js?v=20.56"></script>
-  <script src="js/notify.js?v=20.56"></script>
-  <script src="js/tutorial.js?v=20.56"></script>
-  <script src="js/muse.js?v=20.56"></script>
-  <script src="js/app.js?v=20.56"></script>
+  <script src="js/core.js?v=20.57"></script>
+  <script src="js/memo_tags.js?v=20.57"></script>
+  <script src="js/absence_advisor.js?v=20.57"></script>
+  <script src="js/event_records.js?v=20.57"></script>
+  <script src="js/events.js?v=20.57"></script>
+  <script src="js/venues.js?v=20.57"></script>
+  <script src="js/stage_history.js?v=20.57"></script>
+  <script src="js/songs_events.js?v=20.57"></script>
+  <script src="js/song_database.js?v=20.57"></script>
+  <script src="js/record_diary.js?v=20.57"></script>
+  <script src="js/today_plans.js?v=20.57"></script>
+  <script src="js/exercise_part.js?v=20.57"></script>
+  <script src="js/library.js?v=20.57"></script>
+  <script src="js/tasks.js?v=20.57"></script>
+  <script src="js/admin_task_templates.js?v=20.57"></script>
+  <script src="js/admin_tasks.js?v=20.57"></script>
+  <script src="js/annual_plan.js?v=20.57"></script>
+  <script src="js/notify.js?v=20.57"></script>
+  <script src="js/tutorial.js?v=20.57"></script>
+  <script src="js/muse.js?v=20.57"></script>
+  <script src="js/app.js?v=20.57"></script>
 </body>
 </html>

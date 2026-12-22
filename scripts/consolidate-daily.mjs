@@ -3,6 +3,8 @@
 // 任意環境変数: GEMINI_API_KEY（未設定時は Supabase public.app_secrets の gemini_api_key から自動取得）
 // 任意環境変数: FORCE_ALL ('true' で直近変化がない現役曲も全曲見直し)
 // ロジック方針は supabase/functions/gemini-assist/index.ts と統一（変更時は両方更新）
+import fs from 'node:fs';
+
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/$/, '');
 const SERVICE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 let GEMINI_KEY = (process.env.GEMINI_API_KEY || '').trim();
@@ -19,7 +21,9 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 
 const TAGS = ['発声', '音程', 'リズム', '言葉', '表現', 'その他'];
 const LOCK_KEY = 'consolidate_tasks';
-const LOCK_TTL_MS = 5 * 60 * 1000;
+const LOCK_TTL_MS = 15 * 60 * 1000; // ジョブ最大実行時間(15分)に合わせて延長
+const LOCK_REFRESH_INTERVAL_MS = 2 * 60 * 1000; // 実行中は2分おきにロック時刻を延長
+const GEMINI_TIMEOUT_MS = 60_000; // 1リクエスト最大60秒で打ち切り無応答ハングを防止
 const MAX_CALLS = 30;
 const CHUNK = 40;
 const CALL_INTERVAL_MS = 3500; // 無料枠RPM制限(429)回避のための呼び出し間隔
@@ -29,6 +33,8 @@ const MODE = 'cron';
 const HEAD = { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, 'Content-Type': 'application/json' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let lastCallAt = 0;
+let lastLockRefreshAt = 0;
+const warningLogs = [];
 
 async function rest(method, path, body, prefer) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
@@ -46,13 +52,32 @@ const inList = ids => `in.(${ids.map(i => `"${String(i).replace(/"/g, '')}"`).jo
 async function acquireLock() {
   await rest('POST', 'app_locks?on_conflict=lock_key', { lock_key: LOCK_KEY }, 'resolution=ignore-duplicates');
   const cutoff = new Date(Date.now() - LOCK_TTL_MS).toISOString();
+  const nowIso = new Date().toISOString();
   const rows = await rest(
     'PATCH',
     `app_locks?lock_key=eq.${LOCK_KEY}&or=(locked_at.is.null,locked_at.lt.${encodeURIComponent(cutoff)})`,
-    { locked_at: new Date().toISOString(), locked_by: MODE },
+    { locked_at: nowIso, locked_by: MODE },
     'return=representation'
   );
-  return Array.isArray(rows) && rows.length > 0;
+  if (Array.isArray(rows) && rows.length > 0) {
+    lastLockRefreshAt = Date.now();
+    return true;
+  }
+  return false;
+}
+
+async function refreshLockIfNeeded() {
+  if (Date.now() - lastLockRefreshAt < LOCK_REFRESH_INTERVAL_MS) return;
+  try {
+    await rest(
+      'PATCH',
+      `app_locks?lock_key=eq.${LOCK_KEY}&locked_by=eq.${MODE}`,
+      { locked_at: new Date().toISOString() }
+    );
+    lastLockRefreshAt = Date.now();
+  } catch (e) {
+    console.warn('ロック延長失敗:', e.message);
+  }
 }
 
 async function releaseLock() {
@@ -179,7 +204,45 @@ const NIGHTLY_REVIEW_SCHEMA = {
   required: ['merges', 'progress_summary', 'proposals']
 };
 
+function recordWarn(msg) {
+  console.warn(msg);
+  if (warningLogs.length < 25) warningLogs.push(msg);
+}
+
+function writeGitHubSummary({ statusCode, statusMsg, result, startedAt, finishedAt }) {
+  const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryPath) return;
+  const icon = statusCode === 'ok' ? '✅' : (statusCode === 'partial' || statusCode === 'skipped' ? '⚠️' : '❌');
+  const lines = [
+    `### ${icon} ChoirLog Nightly AI Review (${statusCode})`,
+    '',
+    `- **メッセージ**: ${statusMsg}`,
+    `- **実行時刻**: ${startedAt} 〜 ${finishedAt}`,
+    '',
+    '| 指標 | 件数 |',
+    '| :--- | ---: |',
+    `| Gemini 呼び出し (calls / 成功) | ${result.calls} / ${result.succeededCalls ?? 0} |`,
+    `| 失敗件数 (failed) | ${result.failed} |`,
+    `| 次回持越し (remaining) | ${result.remaining} |`,
+    `| 新規課題作成 (created) | ${result.created} |`,
+    `| 既存課題へ追記 (merged) | ${result.merged} |`,
+    `| 処理済みつぶやき (processed) | ${result.processed} |`,
+    `| 重複課題統合 (deduped) | ${result.deduped} |`,
+    `| マイルストーン下書き更新曲数 (draftedSongs) | ${result.draftedSongs} |`,
+    ''
+  ];
+  if (warningLogs.length) {
+    lines.push('<details><summary>Gemini リトライ・警告ログ</summary>', '', '```text', ...warningLogs, '```', '</details>', '');
+  }
+  try {
+    fs.appendFileSync(summaryPath, lines.join('\n') + '\n', 'utf8');
+  } catch (e) {
+    console.warn('GITHUB_STEP_SUMMARY 出力失敗:', e.message);
+  }
+}
+
 async function callGemini(system, prompt, schema) {
+  await refreshLockIfNeeded();
   const wait = CALL_INTERVAL_MS - (Date.now() - lastCallAt);
   if (wait > 0) await sleep(wait);
   lastCallAt = Date.now();
@@ -192,6 +255,7 @@ async function callGemini(system, prompt, schema) {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: system }] },
               contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -200,19 +264,29 @@ async function callGemini(system, prompt, schema) {
           }
         );
         const data = await res.json().catch(() => ({}));
-        if (res.status === 429 && attempt === 0) {
-          console.warn(`Gemini ${model}: 429 rate limit, waiting 12s before retry...`);
-          await sleep(12000);
+        const isTransientHttp = res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504;
+        if (isTransientHttp && attempt === 0) {
+          const backoffMs = res.status === 429 ? 12000 : 6000;
+          recordWarn(`Gemini ${model}: HTTP ${res.status} (${data?.error?.message || 'transient'}), waiting ${backoffMs / 1000}s before retry...`);
+          await sleep(backoffMs);
           lastCallAt = Date.now();
           continue;
         }
         if (!res.ok) {
-          console.warn(`Gemini ${model}: ${data?.error?.message || res.status}`);
+          recordWarn(`Gemini ${model}: ${data?.error?.message || res.status}`);
           break;
         }
-        return JSON.parse(String(data?.candidates?.[0]?.content?.parts?.[0]?.text || ''));
+        const rawText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '');
+        return JSON.parse(rawText);
       } catch (e) {
-        console.warn(`Gemini ${model} parse/network error: ${e.message}`);
+        const isTimeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+        const reason = isTimeout ? `timeout after ${GEMINI_TIMEOUT_MS}ms` : e.message;
+        recordWarn(`Gemini ${model} ${isTimeout ? 'timeout' : 'parse/network error'}: ${reason}`);
+        if ((isTimeout || /fetch failed|network|socket|ECONNRESET/i.test(String(e?.message || ''))) && attempt === 0) {
+          await sleep(5000);
+          lastCallAt = Date.now();
+          continue;
+        }
         break;
       }
     }
@@ -252,6 +326,7 @@ async function run() {
     deduped: 0,
     draftedSongs: 0,
     calls: 0,
+    succeededCalls: 0,
     failed: 0,
     remaining: 0
   };
@@ -290,6 +365,7 @@ async function run() {
         result.calls++;
         const out = await callGemini(CONSOLIDATE_SYSTEM, prompt, CONSOLIDATE_SCHEMA);
         if (!out || !Array.isArray(out.tasks)) { result.failed += chunk.length; continue; }
+        result.succeededCalls++;
 
         const chunkIds = new Set(chunk.map(m => m.id));
         const openById = new Map(open.map(t => [t.id, t]));
@@ -371,7 +447,9 @@ async function run() {
     }
 
     if (!reviewSongs.length) {
-      statusMsg = '差分なし（対象0曲）';
+      if (result.calls === 0 && result.processed === 0 && result.failed === 0) {
+        statusMsg = '差分なし（対象0曲）';
+      }
       console.log('夜間見直しの対象曲は0曲です（差分なし）。');
       return;
     }
@@ -401,6 +479,7 @@ ${JSON.stringify(open.map(t => ({
       result.calls++;
       const out = await callGemini(NIGHTLY_REVIEW_SYSTEM, prompt, NIGHTLY_REVIEW_SCHEMA);
       if (!out) { result.failed++; continue; }
+      result.succeededCalls++;
 
       const openById = new Map(open.map(t => [t.id, t]));
       const droppedIds = new Set();
@@ -486,17 +565,33 @@ ${JSON.stringify(open.map(t => ({
     statusMsg = e instanceof Error ? e.message : String(e);
     throw e;
   } finally {
+    const finishedAt = new Date().toISOString();
     try { await releaseLock(); } catch (e) { console.error('ロック解放失敗:', e.message); }
-    if (statusCode === 'ok' && result.failed > 0) statusCode = 'partial';
+    const totalFailedRun = statusCode === 'ok' && result.calls > 0 && result.succeededCalls === 0 && result.failed > 0;
+    if (statusCode === 'ok' && result.failed > 0) {
+      statusCode = totalFailedRun ? 'error' : 'partial';
+    }
+    const finalMessage = statusMsg || (
+      totalFailedRun
+        ? `全リクエスト失敗(${result.failed}件)`
+        : (result.failed > 0 ? `一部失敗(${result.failed}件・次回再試行)` : '正常終了')
+    );
     await saveBatchStatus({
-      ran_at: new Date().toISOString(),
+      ran_at: finishedAt,
       status: statusCode,
       ...result,
-      message: statusMsg || (result.failed > 0 ? `一部失敗(${result.failed}件)` : '正常終了')
+      message: finalMessage
     });
     console.log('結果:', JSON.stringify(result));
+    writeGitHubSummary({ statusCode, statusMsg: finalMessage, result, startedAt, finishedAt });
+
+    if (statusCode === 'partial') {
+      console.log(`::warning title=Nightly AI Partial (${result.failed} failed)::${finalMessage} - ${JSON.stringify(result)}`);
+    } else if (totalFailedRun) {
+      console.error(`::error title=Nightly AI All Calls Failed::${finalMessage} - ${JSON.stringify(result)}`);
+      process.exitCode = 1;
+    }
   }
-  if (result.failed > 0) process.exitCode = 1;
 }
 
 run().catch(e => { console.error(e); process.exit(1); });

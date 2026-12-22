@@ -680,7 +680,7 @@ function openLibraryFormModal(existingItem) {
           <input id="lf-url" type="url" value="${esc(existingItem?.url || '')}"
             placeholder="https://youtu.be/... または https://drive.google.com/..."
             class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-          <p class="text-[10px] text-slate-400 mt-0.5">※YouTubeやGoogleドライブのURLならアプリ内でそのまま再生できます。URLを貼って下のGemini AIボタンを押すとタイトル・説明・タグも自動提案します！</p>
+          <p class="text-[10px] text-slate-400 mt-0.5">※YouTubeやGoogleドライブのURLならアプリ内でそのまま再生できます。タイトルやURLを入力して下の「⚡ 自動タグ＆ポイント補完」を押すとカテゴリ・タグ・意識ポイントを自動提案します！</p>
         </div>
 
         <div>

@@ -805,6 +805,7 @@ async function applyCalendarEventsDiff(params: {
         classroom_id: clsId,
         classroom_name: clsName,
         gcal_event_id: ev.gcalEventId,
+        ical_uid: String(prev?.ical_uid || ""),
         target_date: ev.targetDate,
         item_kind: itemKind,
         summary: ev.title || "",
@@ -881,21 +882,27 @@ async function applyCalendarEventsDiff(params: {
     }
   }
 
-  // DB一括書き込み（チャンク分割）
+  // DB一括書き込み（チャンク分割・新規行と既存スプレッド行の混在時もDB DEFAULTを維持）
   const eventRows = [...eventUpserts.values()];
   for (let i = 0; i < eventRows.length; i += 100) {
-    const { error } = await admin.from("choir_events").upsert(eventRows.slice(i, i + 100));
+    const { error } = await admin
+      .from("choir_events")
+      .upsert(eventRows.slice(i, i + 100), { onConflict: "id", defaultToNull: false });
     if (error) throw new Error(`本番予定の反映エラー: ${error.message}`);
   }
 
   const planRows = [...planUpserts.values()];
   for (let i = 0; i < planRows.length; i += 150) {
-    const { error } = await admin.from("daily_plans").upsert(planRows.slice(i, i + 150));
+    const { error } = await admin
+      .from("daily_plans")
+      .upsert(planRows.slice(i, i + 150), { onConflict: "date", defaultToNull: false });
     if (error) throw new Error(`練習計画の反映エラー: ${error.message}`);
   }
 
   for (let i = 0; i < syncUpserts.length; i += 200) {
-    const { error } = await admin.from("calendar_sync_items").upsert(syncUpserts.slice(i, i + 200));
+    const { error } = await admin
+      .from("calendar_sync_items")
+      .upsert(syncUpserts.slice(i, i + 200), { onConflict: "id", defaultToNull: false });
     if (error) throw new Error(`同期履歴の保存エラー: ${error.message}`);
   }
 

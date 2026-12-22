@@ -490,19 +490,247 @@ async function museRevokeToken(tokenId, tokenName) {
   }
 }
 
+function museGetPendingTemplateReviews() {
+  return (MUSE.requests || []).filter(r => {
+    if (!r || r.type !== 'update_admin_task_template' || r.status !== 'done') return false;
+    if (!r.result || typeof r.result !== 'object') return false;
+    const rev = String(r.result.review_status || '');
+    return rev !== 'approved' && rev !== 'rejected';
+  });
+}
+
+function museParseTemplateProposal(reqRow) {
+  const res = (reqRow?.result && typeof reqRow.result === 'object') ? reqRow.result : {};
+  const payload = (reqRow?.payload && typeof reqRow.payload === 'object') ? reqRow.payload : {};
+  const taskInfo = (payload.task && typeof payload.task === 'object') ? payload.task : {};
+  const rawTplKey = String(res.template_key || payload.template_key || '').trim();
+  const templates = typeof getEffectiveAdminTaskTemplates === 'function' ? getEffectiveAdminTaskTemplates() : [];
+  let matchedTpl = rawTplKey ? templates.find(t => t.key === rawTplKey) : null;
+  if (!matchedTpl && typeof inferAdminTaskTemplateKey === 'function') {
+    const inferred = inferAdminTaskTemplateKey(`${taskInfo.title || ''} ${taskInfo.category || ''}`);
+    matchedTpl = templates.find(t => t.key === inferred) || null;
+  }
+  const templateKey = matchedTpl?.key || rawTplKey || '';
+  const templateLabel = matchedTpl?.label || res.template_label || rawTplKey || '対象テンプレート';
+  const dateMode = matchedTpl?.dateMode || 'event';
+
+  const fullItemsRaw = Array.isArray(res.proposed_items)
+    ? res.proposed_items
+    : (Array.isArray(res.items)
+        ? res.items
+        : (Array.isArray(res.template?.items) ? res.template.items : null));
+  const addItemsRaw = Array.isArray(res.add_items)
+    ? res.add_items
+    : (Array.isArray(res.added_items) ? res.added_items : null);
+
+  let nextItems = [];
+  let modeLabel = '項目更新';
+  const normItem = (it, idx) => (typeof normalizeAdminTaskTemplateItem === 'function'
+    ? normalizeAdminTaskTemplateItem(it, idx, dateMode)
+    : {
+        key: String(it?.key || `item_${idx + 1}`),
+        title: String(it?.title || '').trim(),
+        offset_days: it?.offset_days != null && it?.offset_days !== '' ? Number(it.offset_days) : null,
+        owner_role: String(it?.owner_role || 'leader'),
+        note: String(it?.note || it?.description || '').trim(),
+        require_submission: Boolean(it?.require_submission),
+        submission_prompt: String(it?.submission_prompt || '').trim()
+      });
+
+  if (fullItemsRaw && fullItemsRaw.length) {
+    nextItems = fullItemsRaw.map((it, i) => normItem(it, i)).filter(it => it.title);
+    modeLabel = `全${nextItems.length}項目に更新`;
+  } else if (addItemsRaw && addItemsRaw.length) {
+    const baseItems = Array.isArray(matchedTpl?.items) ? matchedTpl.items.map((it, i) => normItem(it, i)) : [];
+    const merged = [...baseItems];
+    addItemsRaw.map((it, i) => normItem(it, baseItems.length + i)).filter(it => it.title).forEach(addIt => {
+      const existIdx = merged.findIndex(x => x.title === addIt.title);
+      if (existIdx >= 0) merged[existIdx] = { ...merged[existIdx], ...addIt, key: merged[existIdx].key };
+      else merged.push(addIt);
+    });
+    nextItems = merged;
+    modeLabel = `${addItemsRaw.length}項目を追加・反映`;
+  }
+
+  if (typeof sortAdminTaskTemplateItemsByOffset === 'function') {
+    nextItems = sortAdminTaskTemplateItemsByOffset(nextItems, dateMode);
+  }
+
+  return {
+    reqId: reqRow.id,
+    taskTitle: String(taskInfo.title || '完了した事務タスク'),
+    templateKey,
+    templateLabel,
+    matchedTpl,
+    summary: String(res.summary || res.message || '').trim(),
+    rationale: String(res.rationale || res.reason || '').trim(),
+    nextItems,
+    modeLabel,
+    canApplyDirectly: Boolean(matchedTpl && nextItems.length > 0)
+  };
+}
+
+async function museApplyTemplateProposal(reqId) {
+  if (!sb || !isAdvisor() || !reqId) return;
+  const reqRow = (MUSE.requests || []).find(r => r.id === reqId);
+  if (!reqRow) return;
+  try {
+    if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
+      await ensureAdminTaskTemplatesLoaded(true);
+    }
+    const parsed = museParseTemplateProposal(reqRow);
+    if (!parsed.canApplyDirectly || typeof getEffectiveAdminTaskTemplatesConfig !== 'function' || typeof saveAdminTaskTemplatesConfig !== 'function') {
+      showToast('自動反映できる項目形式ではないため、テンプレ編集画面から反映してください', 'info');
+      if (typeof openAdminTaskTemplateEditorModal === 'function') {
+        openAdminTaskTemplateEditorModal({ selectedKey: parsed.templateKey || undefined });
+      }
+      return;
+    }
+
+    const cfg = JSON.parse(JSON.stringify(getEffectiveAdminTaskTemplatesConfig()));
+    const target = (cfg.templates || []).find(t => t.key === parsed.templateKey);
+    if (!target) {
+      showToast('対象のテンプレートが見つかりません。テンプレ編集画面で確認してください', 'warn');
+      return;
+    }
+    target.items = parsed.nextItems;
+    await saveAdminTaskTemplatesConfig(cfg);
+
+    const nowIso = new Date().toISOString();
+    const nextResult = {
+      ...(reqRow.result || {}),
+      review_status: 'approved',
+      reviewed_by: currentUser?.id || null,
+      reviewed_at: nowIso
+    };
+    const { error } = await sb
+      .from('muse_requests')
+      .update({ result: nextResult, updated_at: nowIso })
+      .eq('id', reqId);
+    if (error) throw error;
+
+    showToast(`✅ テンプレート「${parsed.templateLabel}」を更新しました！`, 'success');
+    await museLoadAll();
+  } catch (err) {
+    console.error('[Muse template apply error]', err);
+    showToast(`テンプレ更新に失敗しました: ${err?.message || err}`, 'error');
+  }
+}
+
+async function museRejectTemplateProposal(reqId) {
+  if (!sb || !isAdvisor() || !reqId) return;
+  const reqRow = (MUSE.requests || []).find(r => r.id === reqId);
+  if (!reqRow) return;
+  try {
+    const nowIso = new Date().toISOString();
+    const nextResult = {
+      ...(reqRow.result || {}),
+      review_status: 'rejected',
+      reviewed_by: currentUser?.id || null,
+      reviewed_at: nowIso
+    };
+    const { error } = await sb
+      .from('muse_requests')
+      .update({ result: nextResult, updated_at: nowIso })
+      .eq('id', reqId);
+    if (error) throw error;
+    showToast('テンプレ更新案を見送りました', 'info');
+    await museLoadAll();
+  } catch (err) {
+    showToast(`更新に失敗しました: ${err?.message || err}`, 'error');
+  }
+}
+
 // ---- 描画パーツ ----
+function museRenderTemplateReviewCardsHTML(tplReviews) {
+  if (!tplReviews.length) return '';
+  const roleLabels = window.ADMIN_TASK_OWNER_ROLE_LABELS || {
+    advisor: '顧問',
+    leader: '部長・副部長',
+    conductor: '学指揮',
+    partLeader: 'パーリー',
+    member: '担当者'
+  };
+  return `
+    <div class="space-y-2.5">
+      <p class="text-xs font-extrabold text-indigo-950 px-1">🧩 事務タスクテンプレート更新案（${tplReviews.length}件）</p>
+      ${tplReviews.map(r => {
+        const p = museParseTemplateProposal(r);
+        return `
+          <article class="p-4 rounded-3xl bg-white border-2 border-indigo-200 shadow-sm space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-900">🧩 テンプレ更新案</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">📂 ${esc(p.templateLabel)}</span>
+                ${p.nextItems.length ? `<span class="text-[10px] font-bold text-slate-500">${esc(p.modeLabel)}</span>` : ''}
+              </div>
+              <span class="text-[10px] text-slate-400">${esc(museFormatDT(r.processed_at || r.updated_at || r.created_at))}</span>
+            </div>
+
+            <p class="text-xs font-extrabold text-slate-900">完了タスク実績：${esc(p.taskTitle)}</p>
+            ${p.summary ? `<div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs font-bold text-indigo-950 leading-relaxed">${esc(p.summary)}</div>` : ''}
+            ${p.rationale ? `<p class="text-[11px] text-slate-600 leading-relaxed"><span class="font-extrabold text-slate-700">提案理由:</span> ${esc(p.rationale)}</p>` : ''}
+
+            ${p.nextItems.length ? `
+              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 max-h-52 overflow-y-auto">
+                <p class="text-[10px] font-extrabold text-slate-600">📋 提案されたテンプレート固有項目（${p.nextItems.length}件）</p>
+                ${p.nextItems.map(it => {
+                  const offText = typeof formatTemplateOffsetLabel === 'function'
+                    ? formatTemplateOffsetLabel(it.offset_days)
+                    : (it.offset_days == null ? '期限なし' : `${it.offset_days}日`);
+                  return `
+                    <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-0.5">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offText)}</span>
+                        <span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[9px] font-extrabold">👤 ${esc(roleLabels[it.owner_role] || '担当者')}</span>
+                        ${it.require_submission ? '<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[9px] font-extrabold">📝 提出</span>' : ''}
+                      </div>
+                      <p class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title)}</p>
+                      ${it.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(it.note)}</p>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `
+              <pre class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[10px] text-slate-700 overflow-x-auto whitespace-pre-wrap">${esc(JSON.stringify(r.result, null, 2))}</pre>
+            `}
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
+              ${p.canApplyDirectly ? `
+                <button type="button" data-muse-tpl-act="apply" data-rid="${esc(r.id)}"
+                  class="py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+                  ✅ 承認してテンプレ更新
+                </button>
+              ` : ''}
+              <button type="button" data-muse-tpl-act="editor" data-tpl-key="${esc(p.templateKey)}"
+                class="py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+                ✏️ テンプレ編集画面を開く
+              </button>
+              <button type="button" data-muse-tpl-act="reject" data-rid="${esc(r.id)}"
+                class="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
+                ✕ 見送る
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
 function museRenderReviewTab() {
+  const tplReviews = museGetPendingTemplateReviews();
   const list = MUSE.suggestions || [];
-  if (!list.length) {
+  if (!list.length && !tplReviews.length) {
     return `
       <div class="p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
         <p class="text-xs font-extrabold text-slate-700">レビュー待ちの候補はありません</p>
-        <p class="text-[11px] text-slate-400">上部の「Museに分類を依頼」から依頼を作成し、Museの処理完了後にここへ候補が届きます。</p>
+        <p class="text-[11px] text-slate-400">「Museに分類を依頼」または事務タスクの「全タスク終了＆Museにテンプレ更新依頼」後、処理完了するとここへ届きます。</p>
       </div>
     `;
   }
 
-  return `<div class="space-y-3">${list.map(s => {
+  return `<div class="space-y-3">${museRenderTemplateReviewCardsHTML(tplReviews)}${list.map(s => {
     const memo = s.post_id ? MUSE.memoMap.get(s.post_id) : null;
     const prof = memo?.author_id ? MUSE.profileMap.get(memo.author_id) : null;
     const authorPart = prof?.part || memo?.target_part || '';
@@ -569,13 +797,26 @@ function museRenderRequestsTab() {
   }
   return `<div class="space-y-2">${list.map(r => {
     const meta = MUSE_STATUS_META[r.status] || { label: r.status, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
-    const count = Array.isArray(r.payload?.post_ids) ? r.payload.post_ids.length : 0;
+    const isTplReq = r.type === 'update_admin_task_template';
+    const count = isTplReq
+      ? (Array.isArray(r.payload?.task?.subtasks) ? r.payload.task.subtasks.length : 0)
+      : (Array.isArray(r.payload?.post_ids) ? r.payload.post_ids.length : 0);
+    const titleLabel = isTplReq
+      ? `🧩 テンプレ更新依頼：${r.payload?.task?.title || '事務タスク'}（工程 ${count}件）`
+      : `💭 つぶやき分類（対象 ${count}件）`;
+    const revStatus = isTplReq && r.status === 'done' && r.result ? String(r.result.review_status || 'pending_review') : '';
+    const revBadge = revStatus === 'approved'
+      ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">反映済</span>'
+      : (revStatus === 'rejected'
+          ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-extrabold">見送り</span>'
+          : (revStatus ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">候補タブで確認待ち</span>' : ''));
     return `
       <div class="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-1.5">
         <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
+          <div class="flex items-center gap-2 min-w-0 flex-wrap">
             <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${meta.cls}">${esc(meta.label)}</span>
-            <span class="text-xs font-extrabold text-slate-900 truncate">${esc(r.type)}（対象 ${count}件）</span>
+            <span class="text-xs font-extrabold text-slate-900 truncate">${esc(titleLabel)}</span>
+            ${revBadge}
           </div>
           ${r.status === 'failed' ? `<button type="button" data-muse-retry="${esc(r.id)}" class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 text-[11px] font-extrabold shrink-0">🔄 再試行</button>` : ''}
         </div>
@@ -652,7 +893,7 @@ window.ChoirViews.muse = {
       return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-500">この画面は顧問のみアクセスできます。</div>';
     }
 
-    const pendingCount = (MUSE.suggestions || []).length;
+    const pendingCount = (MUSE.suggestions || []).length + museGetPendingTemplateReviews().length;
     const failedCount = (MUSE.requests || []).filter(r => r.status === 'failed').length;
     const unclsText = MUSE.unclassifiedCount == null ? '…' : `${MUSE.unclassifiedCount}件`;
 
@@ -726,6 +967,27 @@ window.ChoirViews.muse = {
           museApproveSuggestion(s, { createTask: false, edited: false });
         } else if (act === 'reject') {
           museRejectSuggestion(s);
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-muse-tpl-act]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const act = btn.dataset.museTplAct;
+        const rid = btn.dataset.rid || '';
+        if (act === 'apply' && rid) {
+          btn.disabled = true;
+          await museApplyTemplateProposal(rid);
+        } else if (act === 'reject' && rid) {
+          btn.disabled = true;
+          await museRejectTemplateProposal(rid);
+        } else if (act === 'editor') {
+          const tplKey = btn.dataset.tplKey || '';
+          if (typeof openAdminTaskTemplateEditorModal === 'function') {
+            openAdminTaskTemplateEditorModal({ selectedKey: tplKey || undefined });
+          } else {
+            showToast('テンプレ編集機能を読み込めませんでした', 'error');
+          }
         }
       });
     });

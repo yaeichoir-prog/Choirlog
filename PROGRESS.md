@@ -244,3 +244,6 @@
 - 完了(2026-12-22 v20.55): 事務タスク一覧の日付順フラット表示（初期表示）＆行事別アコーディオン切替・バッジ整理・検索部分更新、テンプレ「○月」廃止＆逆算日数順自動整列・詳細折りたたみ、決定キー誤更新防止＆未保存確認、モーダル単一スクロール化によるカーソルずれ対策を実装（`js/admin_tasks.js`, `js/admin_task_templates.js`, `js/core.js`, `index.html`, `sw.js`）。
 - 反映・確認済(2026-12-22 v20.55 / `573d585`): `origin/main` へ push 後、公開URL（モバイル390x844）で `?v=20.55` 全21件配信・事務タスクの日付順/まとまり別切替・テンプレ「○月」廃止・逆算日数順自動整列・Enter誤送信防止をコンソール/HTTPエラー0件で確認完了。
 - 次: 実機（スマホ/PWA・部長/副部長アカウント）での通常運用確認と新規要望・フィードバック対応（未対応バックログ0件）。
+- 完了(2026-12-22 v20.56): 事務タスクの複数本番紐づけ（`admin_tasks.event_ids`・複数選択ピッカー・本番カードの「🔗 既存タスクを紐づけ」モーダル）と、全タスク終了＝Museテンプレ更新依頼連携（`request_muse_template_update` RPC・親タスク終了時の自動依頼・Muse画面での更新案レビュー＆反映・`muse-api` `/context` テンプレ同梱）を実装し全JS構文・CSSクラス検証済（`docs/migration_admin_tasks_multi_events_muse.sql`, `js/admin_tasks.js`, `js/events.js`, `js/muse.js`, `supabase/functions/muse-api/index.ts`, `index.html`, `sw.js`）。
+- 修正・反映済(2026-12-22 v20.56): 本番Supabaseへ `migration_admin_tasks_multi_events_muse.sql` 適用＆`muse-api` 再デプロイ完了。サブタスク追加・テンプレ項目追加時にモーダルやピッカーが画面外へ飛ぶ/隠れるUI不具合（`#modal-overlay` の `overflow: clip`・高さバジェット修正、サブタスク追加欄の上部配置、担当者ピッカー＆追加項目の `#modal-box` 内自動スクロール、モバイル行崩れ解消：`index.html`, `js/admin_tasks.js`）を修正し `origin/main` へ push。
+- 次: 実機（スマホ/PWA）で複数本番紐づけ・親タスク終了時のMuse依頼・サブタスク追加UIの通常運用確認。

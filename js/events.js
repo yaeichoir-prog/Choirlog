@@ -317,7 +317,11 @@ function renderEventsView() {
         ${renderEventScheduleSectionHTML(ev, isPast)}
         ${(() => {
           const canAdmin = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
-          const linkedTasks = (db.adminTasks || []).filter(t => t && String(t.event_id || '') === String(ev.id));
+          const linkedTasks = (db.adminTasks || []).filter(t =>
+            t && (typeof isAdminTaskLinkedToEvent === 'function'
+              ? isAdminTaskLinkedToEvent(t, ev.id)
+              : String(t.event_id || '') === String(ev.id))
+          );
           if (!canAdmin && !linkedTasks.length) return '';
           const openTasks = linkedTasks.filter(t => t.status === 'open').length;
           return `
@@ -330,6 +334,12 @@ function renderEventsView() {
                   <button type="button" data-ev-open-atasks="${esc(ev.id)}"
                     class="ev-open-atasks-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
                     📋 タスクを見る ›
+                  </button>
+                ` : ''}
+                ${canAdmin ? `
+                  <button type="button" data-ev-link-atask="${esc(ev.id)}"
+                    class="ev-link-atask-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold transition">
+                    🔗 既存タスクを紐づけ
                   </button>
                 ` : ''}
                 ${canAdmin && !isPast ? `
@@ -534,6 +544,13 @@ function bindEventsEvents() {
     ui.tab = 'adminTasks';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('.ev-link-atask-btn').forEach(b => b.addEventListener('click', () => {
+    const evId = b.dataset.evLinkAtask || '';
+    if (evId && typeof openLinkExistingAdminTasksModal === 'function') {
+      openLinkExistingAdminTasksModal(evId);
+    }
   }));
 
   document.querySelectorAll('.ev-create-tpl-task-btn').forEach(b => b.addEventListener('click', () => {
@@ -1623,7 +1640,11 @@ function bindManageEventsEvents() {
         typeof canManageAdminTasks === 'function' && canManageAdminTasks() &&
         typeof syncAdminTasksForEventDateChange === 'function'
       ) {
-        const linkedOpenCount = (db.adminTasks || []).filter(t => t && t.status === 'open' && String(t.event_id || '') === String(targetId)).length;
+        const linkedOpenCount = (db.adminTasks || []).filter(t =>
+          t && t.status === 'open' && (typeof isAdminTaskLinkedToEvent === 'function'
+            ? isAdminTaskLinkedToEvent(t, targetId)
+            : String(t.event_id || '') === String(targetId))
+        ).length;
         if (linkedOpenCount > 0) {
           const pA = prevEventDate.split('-').map(Number);
           const pB = nextEventDate.split('-').map(Number);
@@ -1645,7 +1666,7 @@ function bindManageEventsEvents() {
         }
       }
       if (!isEdit && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function') {
-        if (confirm(`本番「${name}」を登録しました。\n続けてイベント別テンプレートから準備タスクを一括作成しますか？`)) {
+        if (confirm(`本番「${name}」を登録しました。\n続けてイベント別テンプレートから準備タスクを一括作成しますか？\n（※すでに作成した共通タスクを共有する場合は「キャンセル」→本番カードの「🔗 既存タスクを紐づけ」から選べます）`)) {
           openAdminTaskTemplateModal({
             eventId: targetId,
             eventName: name,
@@ -1717,6 +1738,15 @@ function bindManageEventsEvents() {
       db.competitionNotes = (db.competitionNotes || []).filter(n => String(n.event_id || '') !== String(id));
       db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a.event_id || '') !== String(id));
       db.postEventLinks = (db.postEventLinks || []).filter(l => String(l.event_id || '') !== String(id));
+      (db.adminTasks || []).forEach(t => {
+        if (!t) return;
+        if (Array.isArray(t.event_ids)) {
+          t.event_ids = t.event_ids.filter(eid => String(eid) !== String(id));
+        }
+        if (String(t.event_id || '') === String(id)) {
+          t.event_id = (Array.isArray(t.event_ids) && t.event_ids[0]) ? t.event_ids[0] : null;
+        }
+      });
       if (ui.editingEventId === id) {
         ui.editingEventId = '';
         ui.evDraft = null;

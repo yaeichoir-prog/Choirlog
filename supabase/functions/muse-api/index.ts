@@ -367,7 +367,7 @@ Deno.serve(async (req: Request) => {
         return await respondErr(403, "forbidden", "Missing required scope: context:read");
       }
 
-      const [songsRes, plansRes, tasksRes] = await Promise.all([
+      const [songsRes, plansRes, tasksRes, tplMetaRes] = await Promise.all([
         admin
           .from("songs")
           .select("id, title, composer, event_name, target_date")
@@ -387,6 +387,11 @@ Deno.serve(async (req: Request) => {
           .eq("review_status", "approved")
           .order("created_at", { ascending: false })
           .limit(100),
+        admin
+          .from("app_meta")
+          .select("value")
+          .eq("key", "admin_task_templates")
+          .maybeSingle(),
       ]);
 
       if (songsRes.error || plansRes.error || tasksRes.error) {
@@ -405,6 +410,7 @@ Deno.serve(async (req: Request) => {
         recent_diaries: recentDiaries,
         open_tasks: tasksRes.data || [],
         categories: Array.from(VALID_CATEGORIES),
+        admin_task_templates: tplMetaRes.data?.value ?? null,
       });
     }
 

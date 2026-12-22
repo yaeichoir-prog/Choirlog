@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.52 -->
+<!-- ChoirLog Web Application v20.56 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.55">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.56">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1"></script>
   <style>
     body {
@@ -58,8 +58,8 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .modal-max-h {
-      max-height: calc(100vh - 2rem);
-      max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 1.5rem);
+      max-height: calc(100vh - 2.5rem);
+      max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2.5rem);
     }
     /* スマホでの可読性底上げ（極小文字の解消） */
     #main-root .text-\[9px\], #modal-overlay .text-\[9px\] { font-size: 0.65rem; line-height: 0.95rem; }
@@ -174,14 +174,18 @@
       padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
       box-sizing: border-box;
       align-items: flex-start;
+      overflow: hidden;
+      overflow: clip;
     }
     #modal-box.modal-box-pos {
-      margin-top: 0.25rem;
+      margin-top: 0;
       margin-bottom: auto;
       -webkit-overflow-scrolling: touch;
     }
     @media (min-width: 640px) {
       #modal-overlay.p-safe-modal {
+        padding-top: calc(env(safe-area-inset-top, 0px) + 20px);
+        padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
         align-items: center;
       }
       #modal-box.modal-box-pos {
@@ -209,7 +213,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.54', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.56', { updateViaCache: 'none' })
           .then(function (reg) { reg.update().catch(function () {}); })
           .catch(function () {});
       });
@@ -541,25 +545,25 @@
   </script>
 
   <!-- ==================== JavaScript モジュール群 ==================== -->
-  <script src="js/core.js?v=20.55"></script>
-  <script src="js/memo_tags.js?v=20.55"></script>
-  <script src="js/absence_advisor.js?v=20.55"></script>
-  <script src="js/event_records.js?v=20.55"></script>
-  <script src="js/events.js?v=20.55"></script>
-  <script src="js/venues.js?v=20.55"></script>
-  <script src="js/stage_history.js?v=20.55"></script>
-  <script src="js/songs_events.js?v=20.55"></script>
-  <script src="js/song_database.js?v=20.55"></script>
-  <script src="js/record_diary.js?v=20.55"></script>
-  <script src="js/today_plans.js?v=20.55"></script>
-  <script src="js/exercise_part.js?v=20.55"></script>
-  <script src="js/library.js?v=20.55"></script>
-  <script src="js/tasks.js?v=20.55"></script>
-  <script src="js/admin_task_templates.js?v=20.55"></script>
-  <script src="js/admin_tasks.js?v=20.55"></script>
-  <script src="js/notify.js?v=20.55"></script>
-  <script src="js/tutorial.js?v=20.55"></script>
-  <script src="js/muse.js?v=20.55"></script>
-  <script src="js/app.js?v=20.55"></script>
+  <script src="js/core.js?v=20.56"></script>
+  <script src="js/memo_tags.js?v=20.56"></script>
+  <script src="js/absence_advisor.js?v=20.56"></script>
+  <script src="js/event_records.js?v=20.56"></script>
+  <script src="js/events.js?v=20.56"></script>
+  <script src="js/venues.js?v=20.56"></script>
+  <script src="js/stage_history.js?v=20.56"></script>
+  <script src="js/songs_events.js?v=20.56"></script>
+  <script src="js/song_database.js?v=20.56"></script>
+  <script src="js/record_diary.js?v=20.56"></script>
+  <script src="js/today_plans.js?v=20.56"></script>
+  <script src="js/exercise_part.js?v=20.56"></script>
+  <script src="js/library.js?v=20.56"></script>
+  <script src="js/tasks.js?v=20.56"></script>
+  <script src="js/admin_task_templates.js?v=20.56"></script>
+  <script src="js/admin_tasks.js?v=20.56"></script>
+  <script src="js/notify.js?v=20.56"></script>
+  <script src="js/tutorial.js?v=20.56"></script>
+  <script src="js/muse.js?v=20.56"></script>
+  <script src="js/app.js?v=20.56"></script>
 </body>
 </html>

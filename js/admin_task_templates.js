@@ -88,7 +88,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'shinkan',
     group: 'event',
-    monthHint: '4月',
     label: '新歓',
     category: '合宿・行事',
     dateMode: 'event',
@@ -115,7 +114,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'concours',
     group: 'event',
-    monthHint: '7〜8月',
     label: 'Nコン・連盟コンクール',
     category: 'コンクール',
     dateMode: 'event',
@@ -149,7 +147,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'club_trial',
     group: 'event',
-    monthHint: '8月・10月',
     label: '部活動体験（中学生向け）',
     category: '合宿・行事',
     dateMode: 'event',
@@ -189,7 +186,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'cultural_festival',
     group: 'event',
-    monthHint: '9月',
     label: '文化祭',
     category: '演奏会・依頼演奏',
     dateMode: 'event',
@@ -230,7 +226,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'internal_concours',
     group: 'event',
-    monthHint: '9〜10月',
     label: '部内コンクール',
     category: '合宿・行事',
     dateMode: 'event',
@@ -272,7 +267,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'school_visit',
     group: 'event',
-    monthHint: '9月',
     label: '他校練習見学',
     category: '合宿・行事',
     dateMode: 'event',
@@ -306,7 +300,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'joint_practice',
     group: 'event',
-    monthHint: '10月',
     label: '合同練習・歌交換会',
     category: '合宿・行事',
     dateMode: 'event',
@@ -346,7 +339,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'fureai_youth',
     group: 'event',
-    monthHint: '11月',
     label: 'ふれあいコンサート／ユースコーラルフェスタ',
     category: '演奏会・依頼演奏',
     dateMode: 'event',
@@ -372,7 +364,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'regional_kobenren',
     group: 'event',
-    monthHint: '12月',
     label: '地域演奏・高文連（虹の家／もみの木／高文連）',
     category: '演奏会・依頼演奏',
     dateMode: 'event',
@@ -429,7 +420,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'ensemble',
     group: 'event',
-    monthHint: '1月',
     label: 'アンコン（アンサンブルコンテスト）',
     category: 'コンクール',
     dateMode: 'event',
@@ -471,7 +461,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'regular_concert',
     group: 'event',
-    monthHint: '3月',
     label: '定期演奏会',
     category: '定期演奏会',
     dateMode: 'event',
@@ -515,7 +504,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'external_lesson',
     group: 'spot',
-    monthHint: '随時',
     label: '外部指導者レッスン',
     category: '合宿・行事',
     dateMode: 'lesson',
@@ -565,7 +553,6 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'daily_ops',
     group: 'daily',
-    monthHint: '通年',
     label: '日常運営チェックリスト',
     category: '日常運営',
     dateMode: 'none',
@@ -638,6 +625,24 @@ function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
   };
 }
 
+function sortAdminTaskTemplateItemsByOffset(items, dateMode = 'event') {
+  const arr = Array.isArray(items) ? items : [];
+  if (dateMode === 'none') return [...arr];
+  return arr
+    .map((it, idx) => ({ it, idx }))
+    .sort((a, b) => {
+      const rawA = a.it?.offset_days;
+      const rawB = b.it?.offset_days;
+      const oa = (rawA === null || rawA === undefined || String(rawA).trim() === '') ? 99999 : Number(rawA);
+      const ob = (rawB === null || rawB === undefined || String(rawB).trim() === '') ? 99999 : Number(rawB);
+      const na = Number.isFinite(oa) ? oa : 99999;
+      const nb = Number.isFinite(ob) ? ob : 99999;
+      if (na !== nb) return na - nb;
+      return a.idx - b.idx;
+    })
+    .map(x => x.it);
+}
+
 function normalizeAdminTaskTemplateDef(raw, idx = 0) {
   const group = VALID_ADMIN_TASK_GROUPS.has(String(raw?.group || '')) ? String(raw.group) : 'event';
   const defaultDateMode = group === 'daily' ? 'none' : (group === 'spot' ? 'lesson' : 'event');
@@ -649,13 +654,14 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
   const keywords = Array.isArray(raw?.keywords)
     ? raw.keywords.map(k => String(k || '').trim()).filter(Boolean)
     : String(raw?.keywords || '').split(/[,、，\n]+/).map(k => k.trim()).filter(Boolean);
-  const items = Array.isArray(raw?.items)
+  const rawItems = Array.isArray(raw?.items)
     ? raw.items.map((it, i) => normalizeAdminTaskTemplateItem(it, i, dateMode)).filter(it => it.title)
     : [];
+  const items = sortAdminTaskTemplateItemsByOffset(rawItems, dateMode);
   return {
     key,
     group,
-    monthHint: String(raw?.monthHint || (group === 'daily' ? '通年' : (group === 'spot' ? '随時' : ''))).trim(),
+    monthHint: '',
     label: String(raw?.label || '').trim() || '無題テンプレート',
     category: String(raw?.category || '日常運営').trim() || '日常運営',
     dateMode,
@@ -669,7 +675,10 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
 function getDefaultAdminTaskTemplatesConfig() {
   return {
     version: 1,
-    common_items: ADMIN_TASK_COMMON_ITEMS.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')),
+    common_items: sortAdminTaskTemplateItemsByOffset(
+      ADMIN_TASK_COMMON_ITEMS.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')),
+      'event'
+    ),
     templates: ADMIN_TASK_EVENT_TEMPLATES.map((tpl, i) => normalizeAdminTaskTemplateDef(tpl, i))
   };
 }
@@ -678,7 +687,10 @@ function normalizeAdminTaskTemplatesConfig(raw) {
   const fallback = getDefaultAdminTaskTemplatesConfig();
   if (!raw || typeof raw !== 'object') return fallback;
   const commonItems = Array.isArray(raw.common_items)
-    ? raw.common_items.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')).filter(it => it.title)
+    ? sortAdminTaskTemplateItemsByOffset(
+        raw.common_items.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')).filter(it => it.title),
+        'event'
+      )
     : fallback.common_items;
   const templates = Array.isArray(raw.templates) && raw.templates.length > 0
     ? raw.templates.map((tpl, i) => normalizeAdminTaskTemplateDef(tpl, i))
@@ -907,3 +919,4 @@ window.computeTemplateOffsetDate = computeTemplateOffsetDate;
 window.formatTemplateOffsetLabel = formatTemplateOffsetLabel;
 window.resolveTemplateRoleAssigneeIds = resolveTemplateRoleAssigneeIds;
 window.buildAdminTaskTemplateItems = buildAdminTaskTemplateItems;
+window.sortAdminTaskTemplateItemsByOffset = sortAdminTaskTemplateItemsByOffset;

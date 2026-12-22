@@ -241,3 +241,5 @@
 - 次: ユーザー確認後に本番Supabaseへ `docs/migration_admin_task_templates.sql` を適用 → `git commit & push` → 公開URLでテンプレート編集・保存・初期値リセットの実機確認。
 - 反映・確認済(2026-12-22 v20.54 / `8391b0c`): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_admin_task_templates.sql` 適用＆RLS検証後、`origin/main` へ push し、公開URLでテンプレート項目追加・保存永続化・初期設定リセット原状復帰・モバイル390px表示をエラー0件で確認完了。
 - 次: 実機運用（スマホ/PWA・部長/副部長アカウントでのテンプレ編集含む）の継続確認と新規要望・フィードバック対応（未対応バックログ0件）。
+- 完了(2026-12-22 v20.55): 事務タスク一覧の日付順フラット表示（初期表示）＆行事別アコーディオン切替・バッジ整理・検索部分更新、テンプレ「○月」廃止＆逆算日数順自動整列・詳細折りたたみ、決定キー誤更新防止＆未保存確認、モーダル単一スクロール化によるカーソルずれ対策を実装（`js/admin_tasks.js`, `js/admin_task_templates.js`, `js/core.js`, `index.html`, `sw.js`）。
+- 次: ユーザー確認後に `git commit & push` し、実機（スマホ/PWA）で事務タスクの日付順表示・テンプレ編集の入力操作感とカーソル位置を確認。

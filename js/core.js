@@ -2929,11 +2929,13 @@ function openModal(html, onReady, options = {}) {
   const box = document.getElementById('modal-box');
   const body = document.getElementById('modal-body');
   if (!overlay || !body) return;
+  ui.beforeModalClose = typeof options.beforeClose === 'function' ? options.beforeClose : null;
   if (box) {
     const wideCls = options.wide
       ? 'w-full max-w-md md:max-w-2xl lg:max-w-4xl'
       : 'w-full max-w-md md:max-w-xl lg:max-w-2xl';
-    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain my-auto animate-fade`;
+    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos`;
+    box.scrollTop = 0;
   }
   body.innerHTML = html;
   overlay.classList.remove('hidden');
@@ -2941,14 +2943,19 @@ function openModal(html, onReady, options = {}) {
   document.body.style.overflow = 'hidden';
 
   body.querySelectorAll('[data-close-modal="1"]').forEach(btn => {
-    btn.addEventListener('click', closeModal);
+    btn.addEventListener('click', () => closeModal());
   });
   if (typeof onReady === 'function') onReady(body);
 }
 
-function closeModal() {
+function closeModal(force = false) {
   const overlay = document.getElementById('modal-overlay');
   if (!overlay) return;
+  if (!force && typeof ui.beforeModalClose === 'function') {
+    const allow = ui.beforeModalClose();
+    if (allow === false) return;
+  }
+  ui.beforeModalClose = null;
   overlay.classList.add('hidden');
   overlay.classList.remove('flex');
   document.body.style.overflow = '';

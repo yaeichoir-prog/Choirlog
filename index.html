@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.54">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.55">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1"></script>
   <style>
     body {
@@ -173,6 +173,21 @@
       padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
       padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
       box-sizing: border-box;
+      align-items: flex-start;
+    }
+    #modal-box.modal-box-pos {
+      margin-top: 0.25rem;
+      margin-bottom: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    @media (min-width: 640px) {
+      #modal-overlay.p-safe-modal {
+        align-items: center;
+      }
+      #modal-box.modal-box-pos {
+        margin-top: auto;
+        margin-bottom: auto;
+      }
     }
     #notif-panel.pt-safe-panel {
       padding-top: calc(env(safe-area-inset-top, 0px) + 4.5rem);
@@ -460,9 +475,9 @@
     </aside>
   </div>
 
-  <!-- 汎用モーダル -->
-  <div id="modal-overlay" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden items-center justify-center p-3 sm:p-5 p-safe-modal overflow-y-auto">
-    <div id="modal-box" class="w-full max-w-md md:max-w-xl lg:max-w-2xl bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain my-auto animate-fade">
+  <!-- 汎用モーダル（二重スクロール・transform干渉によるiOSカーソルずれ防止のため単一スクロール構造） -->
+  <div id="modal-overlay" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden justify-center p-3 sm:p-5 p-safe-modal overflow-hidden">
+    <div id="modal-box" class="w-full max-w-md md:max-w-xl lg:max-w-2xl bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos">
       <div id="modal-body"></div>
     </div>
   </div>
@@ -526,25 +541,25 @@
   </script>
 
   <!-- ==================== JavaScript モジュール群 ==================== -->
-  <script src="js/core.js?v=20.54"></script>
-  <script src="js/memo_tags.js?v=20.54"></script>
-  <script src="js/absence_advisor.js?v=20.54"></script>
-  <script src="js/event_records.js?v=20.54"></script>
-  <script src="js/events.js?v=20.54"></script>
-  <script src="js/venues.js?v=20.54"></script>
-  <script src="js/stage_history.js?v=20.54"></script>
-  <script src="js/songs_events.js?v=20.54"></script>
-  <script src="js/song_database.js?v=20.54"></script>
-  <script src="js/record_diary.js?v=20.54"></script>
-  <script src="js/today_plans.js?v=20.54"></script>
-  <script src="js/exercise_part.js?v=20.54"></script>
-  <script src="js/library.js?v=20.54"></script>
-  <script src="js/tasks.js?v=20.54"></script>
-  <script src="js/admin_task_templates.js?v=20.54"></script>
-  <script src="js/admin_tasks.js?v=20.54"></script>
-  <script src="js/notify.js?v=20.54"></script>
-  <script src="js/tutorial.js?v=20.54"></script>
-  <script src="js/muse.js?v=20.54"></script>
-  <script src="js/app.js?v=20.54"></script>
+  <script src="js/core.js?v=20.55"></script>
+  <script src="js/memo_tags.js?v=20.55"></script>
+  <script src="js/absence_advisor.js?v=20.55"></script>
+  <script src="js/event_records.js?v=20.55"></script>
+  <script src="js/events.js?v=20.55"></script>
+  <script src="js/venues.js?v=20.55"></script>
+  <script src="js/stage_history.js?v=20.55"></script>
+  <script src="js/songs_events.js?v=20.55"></script>
+  <script src="js/song_database.js?v=20.55"></script>
+  <script src="js/record_diary.js?v=20.55"></script>
+  <script src="js/today_plans.js?v=20.55"></script>
+  <script src="js/exercise_part.js?v=20.55"></script>
+  <script src="js/library.js?v=20.55"></script>
+  <script src="js/tasks.js?v=20.55"></script>
+  <script src="js/admin_task_templates.js?v=20.55"></script>
+  <script src="js/admin_tasks.js?v=20.55"></script>
+  <script src="js/notify.js?v=20.55"></script>
+  <script src="js/tutorial.js?v=20.55"></script>
+  <script src="js/muse.js?v=20.55"></script>
+  <script src="js/app.js?v=20.55"></script>
 </body>
 </html>

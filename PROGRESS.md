@@ -239,3 +239,5 @@
 - 反映・確認済(2026-12-22 v20.53 / `c68f454`): `origin/main` 同期済を確認し、公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）で `sw.js` (`choirlog-cache-v20.53`)・CSS/JS (`?v=20.53`) 配信・左メニュー5グループ・モバイル390px表示をエラー0件で確認。
 - 完了(2026-12-22 v20.54): 事務タスクテンプレート編集機能（`app_meta.admin_task_templates` 遅延取得・保存・初期設定リセット、顧問＋部長/副部長書込許可RLS、共通タスク/イベント別テンプレの項目追加・編集・順序変更・削除・新規テンプレ作成モーダル：`docs/migration_admin_task_templates.sql`, `js/admin_task_templates.js`, `js/admin_tasks.js`, `js/core.js`, `index.html`, `sw.js`）を実装し全構文・ロジック・CSSクラス検証済。
 - 次: ユーザー確認後に本番Supabaseへ `docs/migration_admin_task_templates.sql` を適用 → `git commit & push` → 公開URLでテンプレート編集・保存・初期値リセットの実機確認。
+- 反映・確認済(2026-12-22 v20.54 / `8391b0c`): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_admin_task_templates.sql` 適用＆RLS検証後、`origin/main` へ push し、公開URLでテンプレート項目追加・保存永続化・初期設定リセット原状復帰・モバイル390px表示をエラー0件で確認完了。
+- 次: 実機運用（スマホ/PWA・部長/副部長アカウントでのテンプレ編集含む）の継続確認と新規要望・フィードバック対応（未対応バックログ0件）。

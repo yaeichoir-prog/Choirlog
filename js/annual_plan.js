@@ -1658,10 +1658,7 @@ function renderAnnualPlanView() {
     yearOptions.sort((a, b) => a - b);
   }
 
-  const miniTut = typeof renderPageMiniTutorialHTML === 'function' ? renderPageMiniTutorialHTML('annualPlan') : '';
-
   return `
-    ${miniTut}
     <div class="space-y-4 animate-fade">
 
       ${_annualPlanSchemaMissing ? `
@@ -1996,9 +1993,6 @@ function renderAnnualPlanView() {
 }
 
 function bindAnnualPlanViewEvents() {
-  if (typeof bindPageMiniTutorialEvents === 'function') {
-    bindPageMiniTutorialEvents('annualPlan');
-  }
   const fy = getSelectedAnnualFiscalYear();
   const draft = getAnnualPlanDraft(fy);
 

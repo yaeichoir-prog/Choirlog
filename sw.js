@@ -1,9 +1,9 @@
-// ChoirLog Service Worker v20.53（静的アセットCache-First高速化・HTML更新検知・Web Push遷移）
-const CACHE_VERSION = 'choirlog-cache-v20.53';
+// ChoirLog Service Worker v20.54（静的アセットCache-First高速化・HTML更新検知・Web Push遷移）
+const CACHE_VERSION = 'choirlog-cache-v20.54';
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './css/tailwind.css?v=20.53',
+  './css/tailwind.css?v=20.54',
   './manifest.webmanifest',
   './icons/icon-192.png'
 ];

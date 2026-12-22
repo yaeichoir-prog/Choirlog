@@ -236,4 +236,6 @@
 - 完了(2026-12-22 v20.52): みんなのつぶやき（`js/record_diary.js`, `js/memo_tags.js`）・課題整理（`js/tasks.js`）・過去ステージ履歴（`js/stage_history.js`）の上部フィルタと一覧タグ/ボタンを削減し、タップ詳細モーダルの2階層へ整理（`index.html`, `sw.js` 更新、全JS構文＆CSSクラス検証済）。
 - 次: ローカル/実機で6画面（DB3画面＋つぶやき・課題整理・過去ステージ履歴）の2階層UI動作を確認し、ユーザー確認後に `git commit & push`（必要ならメニュー階層の整理へ進む）。
 - 完了(2026-12-22 v20.53): メニュー階層を5グループ（練習・日常／タスク・連絡は初期展開、書庫・検索／予定・メニュー作成／部活管理・設定は初期折りたたみ＋要対応バッジ集約＋下部ユーティリティ行）へ整理し、6画面＋メニューのPC/モバイル390px検証で発見した会場詳細シートの`fixed`見切れ（`.animate-fade`の`transform`残存修正＋シート外出し）とつぶやき5タブ文字切れを修正・全PASS確認（`js/app.js`, `js/venues.js`, `js/record_diary.js`, `index.html`, `sw.js`）。
-- 次: ユーザー承認後に v20.51〜v20.53 を `git commit & push`（GitHub Pages反映）し、公開URL・実機スマホで最終確認する。
+- 反映・確認済(2026-12-22 v20.53 / `c68f454`): `origin/main` 同期済を確認し、公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）で `sw.js` (`choirlog-cache-v20.53`)・CSS/JS (`?v=20.53`) 配信・左メニュー5グループ・モバイル390px表示をエラー0件で確認。
+- 完了(2026-12-22 v20.54): 事務タスクテンプレート編集機能（`app_meta.admin_task_templates` 遅延取得・保存・初期設定リセット、顧問＋部長/副部長書込許可RLS、共通タスク/イベント別テンプレの項目追加・編集・順序変更・削除・新規テンプレ作成モーダル：`docs/migration_admin_task_templates.sql`, `js/admin_task_templates.js`, `js/admin_tasks.js`, `js/core.js`, `index.html`, `sw.js`）を実装し全構文・ロジック・CSSクラス検証済。
+- 次: ユーザー確認後に本番Supabaseへ `docs/migration_admin_task_templates.sql` を適用 → `git commit & push` → 公開URLでテンプレート編集・保存・初期値リセットの実機確認。

@@ -612,17 +612,183 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   }
 ];
 
+const VALID_ADMIN_TASK_OWNER_ROLES = new Set(['advisor', 'leader', 'conductor', 'partLeader', 'member']);
+const VALID_ADMIN_TASK_GROUPS = new Set(['event', 'spot', 'daily']);
+const VALID_ADMIN_TASK_DATE_MODES = new Set(['event', 'lesson', 'none']);
+
+function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
+  const title = String(raw?.title || '').trim();
+  let offsetDays = null;
+  if (dateMode !== 'none' && raw?.offset_days !== null && raw?.offset_days !== undefined && String(raw.offset_days).trim() !== '') {
+    const n = Number(raw.offset_days);
+    if (Number.isFinite(n)) offsetDays = Math.trunc(n);
+  }
+  const ownerRole = VALID_ADMIN_TASK_OWNER_ROLES.has(String(raw?.owner_role || ''))
+    ? String(raw.owner_role)
+    : 'member';
+  const reqSub = Boolean(raw?.require_submission);
+  return {
+    key: String(raw?.key || `item_${idx + 1}`).trim() || `item_${idx + 1}`,
+    title,
+    offset_days: offsetDays,
+    owner_role: ownerRole,
+    note: String(raw?.note || '').trim(),
+    require_submission: reqSub,
+    submission_prompt: reqSub ? String(raw?.submission_prompt || '').trim() : ''
+  };
+}
+
+function normalizeAdminTaskTemplateDef(raw, idx = 0) {
+  const group = VALID_ADMIN_TASK_GROUPS.has(String(raw?.group || '')) ? String(raw.group) : 'event';
+  const defaultDateMode = group === 'daily' ? 'none' : (group === 'spot' ? 'lesson' : 'event');
+  const dateMode = VALID_ADMIN_TASK_DATE_MODES.has(String(raw?.dateMode || ''))
+    ? String(raw.dateMode)
+    : defaultDateMode;
+  const rawKey = String(raw?.key || `custom_${idx + 1}`).trim();
+  const key = rawKey.replace(/[^a-zA-Z0-9_-]/g, '_') || `custom_${idx + 1}`;
+  const keywords = Array.isArray(raw?.keywords)
+    ? raw.keywords.map(k => String(k || '').trim()).filter(Boolean)
+    : String(raw?.keywords || '').split(/[,、，\n]+/).map(k => k.trim()).filter(Boolean);
+  const items = Array.isArray(raw?.items)
+    ? raw.items.map((it, i) => normalizeAdminTaskTemplateItem(it, i, dateMode)).filter(it => it.title)
+    : [];
+  return {
+    key,
+    group,
+    monthHint: String(raw?.monthHint || (group === 'daily' ? '通年' : (group === 'spot' ? '随時' : ''))).trim(),
+    label: String(raw?.label || '').trim() || '無題テンプレート',
+    category: String(raw?.category || '日常運営').trim() || '日常運営',
+    dateMode,
+    includeCommonDefault: dateMode === 'event' ? Boolean(raw?.includeCommonDefault) : false,
+    keywords,
+    items,
+    isCustom: Boolean(raw?.isCustom)
+  };
+}
+
+function getDefaultAdminTaskTemplatesConfig() {
+  return {
+    version: 1,
+    common_items: ADMIN_TASK_COMMON_ITEMS.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')),
+    templates: ADMIN_TASK_EVENT_TEMPLATES.map((tpl, i) => normalizeAdminTaskTemplateDef(tpl, i))
+  };
+}
+
+function normalizeAdminTaskTemplatesConfig(raw) {
+  const fallback = getDefaultAdminTaskTemplatesConfig();
+  if (!raw || typeof raw !== 'object') return fallback;
+  const commonItems = Array.isArray(raw.common_items)
+    ? raw.common_items.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')).filter(it => it.title)
+    : fallback.common_items;
+  const templates = Array.isArray(raw.templates) && raw.templates.length > 0
+    ? raw.templates.map((tpl, i) => normalizeAdminTaskTemplateDef(tpl, i))
+    : fallback.templates;
+  // キー重複を防止
+  const seenKeys = new Set();
+  const dedupedTemplates = templates.map((tpl, idx) => {
+    let k = tpl.key;
+    while (seenKeys.has(k)) k = `${tpl.key}_${idx + 1}`;
+    seenKeys.add(k);
+    return { ...tpl, key: k };
+  });
+  return {
+    version: 1,
+    common_items: commonItems,
+    templates: dedupedTemplates,
+    updated_at: raw.updated_at || null,
+    updated_by: raw.updated_by || null
+  };
+}
+
+function hasCustomAdminTaskTemplates() {
+  return Boolean(typeof db !== 'undefined' && db?.adminTaskTemplatesCustom && typeof db.adminTaskTemplatesCustom === 'object');
+}
+
+function getEffectiveAdminTaskTemplatesConfig() {
+  if (hasCustomAdminTaskTemplates()) {
+    return normalizeAdminTaskTemplatesConfig(db.adminTaskTemplatesCustom);
+  }
+  return getDefaultAdminTaskTemplatesConfig();
+}
+
+function getEffectiveAdminTaskCommonItems() {
+  return getEffectiveAdminTaskTemplatesConfig().common_items;
+}
+
+function getEffectiveAdminTaskTemplates() {
+  return getEffectiveAdminTaskTemplatesConfig().templates;
+}
+
+async function ensureAdminTaskTemplatesLoaded(force = false) {
+  if (typeof loadLazyGroupOnce === 'function') {
+    await loadLazyGroupOnce('adminTaskTemplates', force);
+    return getEffectiveAdminTaskTemplatesConfig();
+  }
+  if (!sb) return getEffectiveAdminTaskTemplatesConfig();
+  try {
+    const { data, error } = await sb
+      .from('app_meta')
+      .select('key, value')
+      .eq('key', 'admin_task_templates')
+      .maybeSingle();
+    if (!error && typeof db !== 'undefined' && db) {
+      db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
+    }
+  } catch (err) {
+    console.warn('[ChoirLog adminTaskTemplates load warning]', err);
+  }
+  return getEffectiveAdminTaskTemplatesConfig();
+}
+
+async function saveAdminTaskTemplatesConfig(rawConfig) {
+  if (!sb) throw new Error('データベース未接続です');
+  const normalized = normalizeAdminTaskTemplatesConfig(rawConfig);
+  const nowIso = new Date().toISOString();
+  const payload = {
+    version: 1,
+    common_items: normalized.common_items,
+    templates: normalized.templates,
+    updated_at: nowIso,
+    updated_by: currentUser?.id || null
+  };
+  const { error } = await sb
+    .from('app_meta')
+    .upsert({ key: 'admin_task_templates', value: payload, updated_at: nowIso }, { onConflict: 'key' });
+  if (error) throw error;
+  if (typeof db !== 'undefined' && db) {
+    db.adminTaskTemplatesCustom = payload;
+    if (db._lazyLoaded) db._lazyLoaded.adminTaskTemplates = true;
+  }
+  return payload;
+}
+
+async function resetAdminTaskTemplatesConfig() {
+  if (!sb) throw new Error('データベース未接続です');
+  const { error } = await sb
+    .from('app_meta')
+    .delete()
+    .eq('key', 'admin_task_templates');
+  if (error) throw error;
+  if (typeof db !== 'undefined' && db) {
+    db.adminTaskTemplatesCustom = null;
+    if (db._lazyLoaded) db._lazyLoaded.adminTaskTemplates = true;
+  }
+  return getDefaultAdminTaskTemplatesConfig();
+}
+
 function getAdminTaskTemplateByKey(key) {
-  return ADMIN_TASK_EVENT_TEMPLATES.find(t => t.key === key) || ADMIN_TASK_EVENT_TEMPLATES[0];
+  const list = getEffectiveAdminTaskTemplates();
+  return list.find(t => t.key === key) || list[0];
 }
 
 function inferAdminTaskTemplateKey(eventName) {
+  const list = getEffectiveAdminTaskTemplates();
   const s = String(eventName || '').toLowerCase();
-  if (!s) return 'regular_concert';
+  if (!s) return list.find(t => t.key === 'regular_concert')?.key || list[0]?.key || 'regular_concert';
   // 「部内コンクール」より先に「コンクール」が部分一致しないよう、最長一致キーワードのテンプレートを優先
   let bestKey = '';
   let bestKwLen = 0;
-  for (const tpl of ADMIN_TASK_EVENT_TEMPLATES) {
+  for (const tpl of list) {
     for (const kw of (tpl.keywords || [])) {
       const cleanKw = String(kw || '').toLowerCase().trim();
       if (cleanKw && s.includes(cleanKw) && cleanKw.length > bestKwLen) {
@@ -631,7 +797,7 @@ function inferAdminTaskTemplateKey(eventName) {
       }
     }
   }
-  return bestKey || 'regular_concert';
+  return bestKey || list.find(t => t.key === 'regular_concert')?.key || list[0]?.key || 'regular_concert';
 }
 
 function computeTemplateOffsetDate(baseDateStr, offsetDays) {
@@ -681,10 +847,11 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
   const autoAssignByRole = opts.autoAssignByRole !== false;
   const presetSubmission = opts.presetSubmission !== false;
   const activeMembers = Array.isArray(opts.activeMembers) ? opts.activeMembers : [];
+  const commonItems = getEffectiveAdminTaskCommonItems();
 
   const rawItems = [];
   if (includeCommon && tpl.dateMode === 'event') {
-    ADMIN_TASK_COMMON_ITEMS.forEach(item => {
+    commonItems.forEach(item => {
       rawItems.push({ ...item, is_common: true });
     });
   }
@@ -725,6 +892,15 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
 window.ADMIN_TASK_EVENT_TEMPLATES = ADMIN_TASK_EVENT_TEMPLATES;
 window.ADMIN_TASK_COMMON_ITEMS = ADMIN_TASK_COMMON_ITEMS;
 window.ADMIN_TASK_OWNER_ROLE_LABELS = ADMIN_TASK_OWNER_ROLE_LABELS;
+window.getDefaultAdminTaskTemplatesConfig = getDefaultAdminTaskTemplatesConfig;
+window.normalizeAdminTaskTemplatesConfig = normalizeAdminTaskTemplatesConfig;
+window.hasCustomAdminTaskTemplates = hasCustomAdminTaskTemplates;
+window.getEffectiveAdminTaskTemplatesConfig = getEffectiveAdminTaskTemplatesConfig;
+window.getEffectiveAdminTaskCommonItems = getEffectiveAdminTaskCommonItems;
+window.getEffectiveAdminTaskTemplates = getEffectiveAdminTaskTemplates;
+window.ensureAdminTaskTemplatesLoaded = ensureAdminTaskTemplatesLoaded;
+window.saveAdminTaskTemplatesConfig = saveAdminTaskTemplatesConfig;
+window.resetAdminTaskTemplatesConfig = resetAdminTaskTemplatesConfig;
 window.getAdminTaskTemplateByKey = getAdminTaskTemplateByKey;
 window.inferAdminTaskTemplateKey = inferAdminTaskTemplateKey;
 window.computeTemplateOffsetDate = computeTemplateOffsetDate;

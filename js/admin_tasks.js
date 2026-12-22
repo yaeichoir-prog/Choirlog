@@ -1803,22 +1803,29 @@ function getFiscalYearFromDateStr(dateStr) {
   return mo >= 4 ? y : y - 1;
 }
 
-function openAdminTaskTemplateModal(opts = {}) {
+async function openAdminTaskTemplateModal(opts = {}) {
   if (!canManageAdminTasks()) {
     showToast('事務タスクの作成権限がありません（顧問・部長・副部長のみ）', 'error');
     return;
   }
-  if (typeof buildAdminTaskTemplateItems !== 'function' || !Array.isArray(window.ADMIN_TASK_EVENT_TEMPLATES)) {
+  if (typeof buildAdminTaskTemplateItems !== 'function' || typeof getEffectiveAdminTaskTemplates !== 'function') {
     showToast('テンプレート定義の読み込みに失敗しました', 'error');
     return;
+  }
+  if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
+    await ensureAdminTaskTemplatesLoaded();
   }
 
   const events = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   const activeMembers = getActiveAssignableMembers();
-  const templates = window.ADMIN_TASK_EVENT_TEMPLATES;
+  const templates = getEffectiveAdminTaskTemplates();
+  const commonItems = typeof getEffectiveAdminTaskCommonItems === 'function'
+    ? getEffectiveAdminTaskCommonItems()
+    : (window.ADMIN_TASK_COMMON_ITEMS || []);
   const eventTemplates = templates.filter(t => t.group === 'event');
   const spotTemplates = templates.filter(t => t.group === 'spot');
   const dailyTemplates = templates.filter(t => t.group === 'daily');
+  const isCustomized = typeof hasCustomAdminTaskTemplates === 'function' && hasCustomAdminTaskTemplates();
 
   const initEventId = opts.eventId ? String(opts.eventId) : '';
   const initEv = initEventId ? events.find(e => e.id === initEventId) : null;
@@ -1852,17 +1859,23 @@ function openAdminTaskTemplateModal(opts = {}) {
           </select>
         </div>
         <div>
-          <label class="block text-[10px] font-extrabold text-slate-700 mb-1">📂 テンプレート種別 *</label>
+          <div class="flex items-center justify-between gap-2 mb-1">
+            <label class="block text-[10px] font-extrabold text-slate-700">📂 テンプレート種別 *${isCustomized ? ' <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">編集済</span>' : ''}</label>
+            <button type="button" id="tpl-edit-open-btn"
+              class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold transition shrink-0">
+              ✏️ テンプレ編集
+            </button>
+          </div>
           <select id="tpl-type-sel" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-indigo-200 text-xs font-bold">
-            <optgroup label="🎤 本番・行事（本番日から逆算）">
-              ${eventTemplates.map(t => `<option value="${esc(t.key)}" ${t.key === initTpl.key ? 'selected' : ''}>${esc(t.monthHint)}：${esc(t.label)}</option>`).join('')}
-            </optgroup>
-            <optgroup label="🎓 スポット（実施日から逆算）">
+            ${eventTemplates.length ? `<optgroup label="🎤 本番・行事（本番日から逆算）">
+              ${eventTemplates.map(t => `<option value="${esc(t.key)}" ${t.key === initTpl.key ? 'selected' : ''}>${t.monthHint ? `${esc(t.monthHint)}：` : ''}${esc(t.label)}</option>`).join('')}
+            </optgroup>` : ''}
+            ${spotTemplates.length ? `<optgroup label="🎓 スポット（実施日から逆算）">
               ${spotTemplates.map(t => `<option value="${esc(t.key)}" ${t.key === initTpl.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
-            </optgroup>
-            <optgroup label="📌 通年（期限なしチェックリスト）">
+            </optgroup>` : ''}
+            ${dailyTemplates.length ? `<optgroup label="📌 通年（期限なしチェックリスト）">
               ${dailyTemplates.map(t => `<option value="${esc(t.key)}" ${t.key === initTpl.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
-            </optgroup>
+            </optgroup>` : ''}
           </select>
         </div>
       </div>
@@ -1884,7 +1897,7 @@ function openAdminTaskTemplateModal(opts = {}) {
       <div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-1.5">
         <label id="tpl-opt-common-wrap" class="flex items-center gap-2 text-[11px] font-bold text-slate-800 cursor-pointer">
           <input id="tpl-opt-common" type="checkbox" ${initTpl.includeCommonDefault ? 'checked' : ''} class="rounded text-indigo-600">
-          <span>共通タスク（8件：曲決め・申込確認・伴奏調整・印刷・集合周知・前日連絡・録音・振り返り）を含める</span>
+          <span>共通タスク（${commonItems.length}件）を含める</span>
         </label>
         <label class="flex items-center gap-2 text-[11px] font-bold text-slate-800 cursor-pointer">
           <input id="tpl-opt-auto-assign" type="checkbox" checked class="rounded text-indigo-600">
@@ -2065,6 +2078,18 @@ function openAdminTaskTemplateModal(opts = {}) {
       renderPreviewRows();
     });
 
+    root.querySelector('#tpl-edit-open-btn')?.addEventListener('click', () => {
+      openAdminTaskTemplateEditorModal({
+        selectedKey: typeSel.value,
+        returnOpts: {
+          ...opts,
+          eventId: evSel.value || '',
+          baseDate: baseDateInp.value || '',
+          templateKey: typeSel.value
+        }
+      });
+    });
+
     rebuildItems();
 
     root.querySelector('#atask-tpl-form').addEventListener('submit', async e => {
@@ -2148,6 +2173,458 @@ function openAdminTaskTemplateModal(opts = {}) {
   }, { wide: true });
 }
 window.openAdminTaskTemplateModal = openAdminTaskTemplateModal;
+
+async function openAdminTaskTemplateEditorModal(opts = {}) {
+  if (!canManageAdminTasks()) {
+    showToast('テンプレートの編集権限がありません（顧問・部長・副部長のみ）', 'error');
+    return;
+  }
+  if (typeof getEffectiveAdminTaskTemplatesConfig !== 'function' || typeof saveAdminTaskTemplatesConfig !== 'function') {
+    showToast('テンプレート編集機能の読み込みに失敗しました', 'error');
+    return;
+  }
+  if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
+    await ensureAdminTaskTemplatesLoaded();
+  }
+
+  const draft = JSON.parse(JSON.stringify(getEffectiveAdminTaskTemplatesConfig()));
+  let selectedKey = opts.selectedKey || draft.templates[0]?.key || '__common__';
+  if (selectedKey !== '__common__' && !draft.templates.some(t => t.key === selectedKey)) {
+    selectedKey = draft.templates[0]?.key || '__common__';
+  }
+  const roleEntries = Object.entries(window.ADMIN_TASK_OWNER_ROLE_LABELS || {
+    advisor: '顧問',
+    leader: '部長・副部長',
+    conductor: '学指揮',
+    partLeader: 'パーリー',
+    member: '担当者'
+  });
+
+  openModal(`
+    <form id="atask-tpl-editor-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">✏️ 事務タスクテンプレート編集</h3>
+          <p class="text-[10px] font-bold text-slate-500 mt-0.5">共通タスク・イベント別テンプレートの項目や日数を部活に合わせて調整できます（顧問・部長・副部長）</p>
+        </div>
+        <button type="button" id="tpled-close-x" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 font-bold shrink-0">×</button>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <select id="tpled-target-sel" class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-indigo-200 text-xs font-bold"></select>
+        <button type="button" id="tpled-add-tpl-btn"
+          class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-extrabold shrink-0">
+          ＋ 新規テンプレ
+        </button>
+      </div>
+
+      <div id="tpled-meta-panel" class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2"></div>
+
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-[11px] font-extrabold text-slate-700">
+            📋 テンプレート項目（<span id="tpled-item-count">0</span>件）
+          </p>
+          <button type="button" id="tpled-add-item-btn"
+            class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
+            ＋ 項目を追加
+          </button>
+        </div>
+        <div id="tpled-items-list" class="space-y-2 max-h-[38vh] overflow-y-auto pr-0.5"></div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-100">
+        <button type="button" id="tpled-reset-btn"
+          class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
+          ↺ 初期設定に戻す
+        </button>
+        <div class="flex items-center gap-2 ml-auto">
+          <button type="button" id="tpled-cancel-btn"
+            class="px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
+            ${opts.returnOpts ? '戻る' : 'キャンセル'}
+          </button>
+          <button type="submit" id="tpled-save-btn"
+            class="px-4 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-sm">
+            💾 変更を保存
+          </button>
+        </div>
+      </div>
+    </form>
+  `, root => {
+    const targetSel = root.querySelector('#tpled-target-sel');
+    const metaPanel = root.querySelector('#tpled-meta-panel');
+    const itemsList = root.querySelector('#tpled-items-list');
+    const itemCountEl = root.querySelector('#tpled-item-count');
+    const saveBtn = root.querySelector('#tpled-save-btn');
+    const resetBtn = root.querySelector('#tpled-reset-btn');
+
+    const getActiveList = () => {
+      if (selectedKey === '__common__') return draft.common_items;
+      const tpl = draft.templates.find(t => t.key === selectedKey);
+      return tpl ? tpl.items : [];
+    };
+
+    const getActiveTpl = () => (
+      selectedKey === '__common__' ? null : (draft.templates.find(t => t.key === selectedKey) || null)
+    );
+
+    const renderTargetOptions = () => {
+      const eventTpls = draft.templates.filter(t => t.group === 'event');
+      const spotTpls = draft.templates.filter(t => t.group === 'spot');
+      const dailyTpls = draft.templates.filter(t => t.group === 'daily');
+      targetSel.innerHTML = `
+        <option value="__common__" ${selectedKey === '__common__' ? 'selected' : ''}>📌 共通タスク（全イベント共通：${draft.common_items.length}件）</option>
+        ${eventTpls.length ? `<optgroup label="🎤 本番・行事（本番日から逆算）">
+          ${eventTpls.map(t => `<option value="${esc(t.key)}" ${selectedKey === t.key ? 'selected' : ''}>${t.monthHint ? `${esc(t.monthHint)}：` : ''}${esc(t.label)}（${(t.items || []).length}件）</option>`).join('')}
+        </optgroup>` : ''}
+        ${spotTpls.length ? `<optgroup label="🎓 スポット（実施日から逆算）">
+          ${spotTpls.map(t => `<option value="${esc(t.key)}" ${selectedKey === t.key ? 'selected' : ''}>${esc(t.label)}（${(t.items || []).length}件）</option>`).join('')}
+        </optgroup>` : ''}
+        ${dailyTpls.length ? `<optgroup label="📌 通年（期限なしチェックリスト）">
+          ${dailyTpls.map(t => `<option value="${esc(t.key)}" ${selectedKey === t.key ? 'selected' : ''}>${esc(t.label)}（${(t.items || []).length}件）</option>`).join('')}
+        </optgroup>` : ''}
+      `;
+    };
+
+    const renderMetaPanel = () => {
+      const tpl = getActiveTpl();
+      if (!tpl) {
+        metaPanel.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p class="text-xs font-extrabold text-slate-800">📌 共通タスク（本番・行事テンプレートに共通追加される項目）</p>
+              <p class="text-[10px] text-slate-500 mt-0.5">曲決め・申込確認・印刷物など、すべての本番で共通して使う項目を編集できます。</p>
+            </div>
+          </div>
+        `;
+        return;
+      }
+      metaPanel.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-600 mb-0.5">テンプレート名 *</label>
+            <input type="text" id="tpled-meta-label" maxlength="60" value="${esc(tpl.label)}"
+              class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-600 mb-0.5">種別・日付計算</label>
+            <select id="tpled-meta-group" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              <option value="event" ${tpl.group === 'event' ? 'selected' : ''}>🎤 本番・行事（本番日から逆算）</option>
+              <option value="spot" ${tpl.group === 'spot' ? 'selected' : ''}>🎓 スポット（実施日から逆算）</option>
+              <option value="daily" ${tpl.group === 'daily' ? 'selected' : ''}>📌 通年（期限なしチェックリスト）</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-600 mb-0.5">時期目安（例：3月、随時）</label>
+            <input type="text" id="tpled-meta-month" maxlength="20" value="${esc(tpl.monthHint || '')}"
+              class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+          </div>
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-600 mb-0.5">カテゴリ</label>
+            <input type="text" id="tpled-meta-cat" list="tpled-cat-list" maxlength="30" value="${esc(tpl.category || '')}"
+              class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+            <datalist id="tpled-cat-list">
+              ${ADMIN_TASK_CATEGORY_PRESETS.map(c => `<option value="${esc(c)}"></option>`).join('')}
+            </datalist>
+          </div>
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-0.5">本番名からの自動判定キーワード（カンマ区切り）</label>
+          <input type="text" id="tpled-meta-kw" maxlength="160" value="${esc((tpl.keywords || []).join(', '))}"
+            placeholder="例：定期演奏会, 定演, リサイタル"
+            class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+        </div>
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+          ${tpl.dateMode === 'event' ? `
+            <label class="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+              <input type="checkbox" id="tpled-meta-common" ${tpl.includeCommonDefault ? 'checked' : ''} class="rounded text-indigo-600">
+              <span>作成時に共通タスクを初期ONにする</span>
+            </label>
+          ` : '<span class="text-[10px] text-slate-400">※ スポット・通年テンプレートは共通タスク対象外です</span>'}
+          ${draft.templates.length > 1 ? `
+            <button type="button" id="tpled-del-tpl-btn"
+              class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold ml-auto">
+              🗑 このテンプレートを削除
+            </button>
+          ` : ''}
+        </div>
+      `;
+
+      metaPanel.querySelector('#tpled-meta-label')?.addEventListener('input', e => {
+        tpl.label = e.target.value;
+        renderTargetOptions();
+      });
+      metaPanel.querySelector('#tpled-meta-group')?.addEventListener('change', e => {
+        const g = e.target.value;
+        tpl.group = g;
+        tpl.dateMode = g === 'daily' ? 'none' : (g === 'spot' ? 'lesson' : 'event');
+        if (tpl.dateMode !== 'event') tpl.includeCommonDefault = false;
+        renderTargetOptions();
+        renderMetaPanel();
+        renderItems();
+      });
+      metaPanel.querySelector('#tpled-meta-month')?.addEventListener('input', e => {
+        tpl.monthHint = e.target.value;
+        renderTargetOptions();
+      });
+      metaPanel.querySelector('#tpled-meta-cat')?.addEventListener('input', e => {
+        tpl.category = e.target.value;
+      });
+      metaPanel.querySelector('#tpled-meta-kw')?.addEventListener('input', e => {
+        tpl.keywords = e.target.value.split(/[,、，\n]+/).map(s => s.trim()).filter(Boolean);
+      });
+      metaPanel.querySelector('#tpled-meta-common')?.addEventListener('change', e => {
+        tpl.includeCommonDefault = e.target.checked;
+      });
+      metaPanel.querySelector('#tpled-del-tpl-btn')?.addEventListener('click', () => {
+        if (draft.templates.length <= 1) return;
+        if (!confirm(`テンプレート「${tpl.label}」を削除しますか？（保存するまで確定しません）`)) return;
+        const idx = draft.templates.findIndex(t => t.key === tpl.key);
+        if (idx >= 0) draft.templates.splice(idx, 1);
+        selectedKey = draft.templates[Math.max(0, idx - 1)]?.key || '__common__';
+        renderAll();
+      });
+    };
+
+    const renderItems = () => {
+      const list = getActiveList();
+      const tpl = getActiveTpl();
+      const isNoneDate = Boolean(tpl && tpl.dateMode === 'none');
+      if (itemCountEl) itemCountEl.textContent = String(list.length);
+
+      if (!list.length) {
+        itemsList.innerHTML = '<p class="text-[11px] text-slate-400 p-4 text-center rounded-2xl bg-slate-50 border border-dashed border-slate-200">項目がありません。「＋ 項目を追加」から追加してください。</p>';
+        return;
+      }
+
+      itemsList.innerHTML = list.map((it, idx) => {
+        const offsetVal = (it.offset_days === null || it.offset_days === undefined) ? '' : String(it.offset_days);
+        const offsetPreview = isNoneDate ? '期限なし' : formatTemplateOffsetLabel(it.offset_days);
+        return `
+          <div class="p-2.5 rounded-2xl bg-white border border-slate-200 space-y-2" data-ed-item="${idx}">
+            <div class="flex items-center gap-1.5">
+              <input type="text" data-ed-field="title" data-ed-idx="${idx}" maxlength="100" value="${esc(it.title || '')}"
+                placeholder="項目名（例：会場予約の確認）"
+                class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900">
+              <div class="flex items-center gap-0.5 shrink-0">
+                <button type="button" data-ed-move="${idx}" data-ed-dir="-1" ${idx === 0 ? 'disabled' : ''}
+                  class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-600 text-[11px] font-bold" title="上へ">↑</button>
+                <button type="button" data-ed-move="${idx}" data-ed-dir="1" ${idx === list.length - 1 ? 'disabled' : ''}
+                  class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-slate-600 text-[11px] font-bold" title="下へ">↓</button>
+                <button type="button" data-ed-del="${idx}"
+                  class="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold" title="削除">×</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              ${!isNoneDate ? `
+                <div class="flex items-center gap-1.5">
+                  <input type="number" data-ed-field="offset_days" data-ed-idx="${idx}" min="-365" max="180" step="1" value="${esc(offsetVal)}"
+                    placeholder="-14" style="width:5.5rem"
+                    class="px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                  <span data-ed-offset-lbl="${idx}" class="text-[10px] font-extrabold text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded whitespace-nowrap">${esc(offsetPreview)}</span>
+                </div>
+              ` : '<div class="flex items-center"><span class="text-[10px] font-bold text-slate-400">⏱️ 期限なし</span></div>'}
+              <div>
+                <select data-ed-field="owner_role" data-ed-idx="${idx}"
+                  class="w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700">
+                  ${roleEntries.map(([rk, rl]) => `<option value="${esc(rk)}" ${it.owner_role === rk ? 'selected' : ''}>👤 ${esc(rl)}</option>`).join('')}
+                </select>
+              </div>
+              <label class="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer px-1">
+                <input type="checkbox" data-ed-field="require_submission" data-ed-idx="${idx}" ${it.require_submission ? 'checked' : ''} class="rounded text-indigo-600">
+                <span>📝 提出必須（顧問確認）</span>
+              </label>
+            </div>
+
+            <input type="text" data-ed-field="note" data-ed-idx="${idx}" maxlength="200" value="${esc(it.note || '')}"
+              placeholder="メモ・補足（任意）"
+              class="w-full px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-700">
+
+            <div data-ed-prompt-wrap="${idx}" class="${it.require_submission ? '' : 'hidden'}">
+              <input type="text" data-ed-field="submission_prompt" data-ed-idx="${idx}" maxlength="160" value="${esc(it.submission_prompt || '')}"
+                placeholder="提出案内文（例：校正済みデータURLを報告してください）"
+                class="w-full px-2.5 py-1 rounded-lg bg-emerald-50/70 border border-emerald-200 text-[11px] text-emerald-900">
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      itemsList.querySelectorAll('[data-ed-field]').forEach(el => {
+        const idx = Number(el.dataset.edIdx);
+        const field = el.dataset.edField;
+        const evt = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+        el.addEventListener(evt, () => {
+          const item = list[idx];
+          if (!item) return;
+          if (field === 'offset_days') {
+            const raw = String(el.value || '').trim();
+            item.offset_days = raw === '' ? null : (Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : null);
+            const lbl = itemsList.querySelector(`[data-ed-offset-lbl="${idx}"]`);
+            if (lbl) lbl.textContent = formatTemplateOffsetLabel(item.offset_days);
+          } else if (field === 'require_submission') {
+            item.require_submission = Boolean(el.checked);
+            const wrap = itemsList.querySelector(`[data-ed-prompt-wrap="${idx}"]`);
+            if (wrap) wrap.classList.toggle('hidden', !item.require_submission);
+          } else {
+            item[field] = el.value;
+          }
+        });
+      });
+
+      itemsList.querySelectorAll('[data-ed-move]').forEach(btn => btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.edMove);
+        const dir = Number(btn.dataset.edDir);
+        const nextIdx = idx + dir;
+        if (nextIdx < 0 || nextIdx >= list.length) return;
+        const [moved] = list.splice(idx, 1);
+        list.splice(nextIdx, 0, moved);
+        renderItems();
+      }));
+
+      itemsList.querySelectorAll('[data-ed-del]').forEach(btn => btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.edDel);
+        if (idx < 0 || idx >= list.length) return;
+        list.splice(idx, 1);
+        renderTargetOptions();
+        renderItems();
+      }));
+    };
+
+    const renderAll = () => {
+      renderTargetOptions();
+      renderMetaPanel();
+      renderItems();
+    };
+
+    targetSel.addEventListener('change', () => {
+      selectedKey = targetSel.value;
+      renderMetaPanel();
+      renderItems();
+    });
+
+    root.querySelector('#tpled-add-tpl-btn')?.addEventListener('click', () => {
+      const newKey = `custom_${Date.now().toString(36)}`;
+      draft.templates.push({
+        key: newKey,
+        group: 'event',
+        monthHint: '随時',
+        label: '新しいテンプレート',
+        category: '合宿・行事',
+        dateMode: 'event',
+        includeCommonDefault: true,
+        keywords: [],
+        items: [{
+          key: `item_${Date.now().toString(36)}`,
+          title: '',
+          offset_days: -14,
+          owner_role: 'leader',
+          note: '',
+          require_submission: false,
+          submission_prompt: ''
+        }],
+        isCustom: true
+      });
+      selectedKey = newKey;
+      renderAll();
+      root.querySelector('#tpled-meta-label')?.focus();
+      root.querySelector('#tpled-meta-label')?.select();
+    });
+
+    root.querySelector('#tpled-add-item-btn')?.addEventListener('click', () => {
+      const list = getActiveList();
+      const tpl = getActiveTpl();
+      const isNoneDate = Boolean(tpl && tpl.dateMode === 'none');
+      list.push({
+        key: `item_${Date.now().toString(36)}_${list.length + 1}`,
+        title: '',
+        offset_days: isNoneDate ? null : -14,
+        owner_role: 'leader',
+        note: '',
+        require_submission: false,
+        submission_prompt: ''
+      });
+      renderTargetOptions();
+      renderItems();
+      itemsList.scrollTop = itemsList.scrollHeight;
+      const lastInput = itemsList.querySelector(`[data-ed-idx="${list.length - 1}"][data-ed-field="title"]`);
+      lastInput?.focus();
+    });
+
+    const handleBackOrClose = () => {
+      if (opts.returnOpts) {
+        const nextReturn = { ...opts.returnOpts };
+        if (selectedKey !== '__common__' && draft.templates.some(t => t.key === selectedKey)) {
+          nextReturn.templateKey = selectedKey;
+        }
+        openAdminTaskTemplateModal(nextReturn);
+      } else {
+        closeModal();
+      }
+    };
+
+    root.querySelector('#tpled-close-x')?.addEventListener('click', handleBackOrClose);
+    root.querySelector('#tpled-cancel-btn')?.addEventListener('click', handleBackOrClose);
+
+    resetBtn?.addEventListener('click', async () => {
+      if (!confirm('編集したテンプレートをすべて初期設定（デフォルト）に戻しますか？')) return;
+      resetBtn.disabled = true;
+      try {
+        await resetAdminTaskTemplatesConfig();
+        showToast('テンプレートを初期設定に戻しました', 'success');
+        if (opts.returnOpts) {
+          openAdminTaskTemplateModal({ ...opts.returnOpts, templateKey: undefined });
+        } else {
+          closeModal();
+        }
+      } catch (err) {
+        resetBtn.disabled = false;
+        showToast(`リセットエラー：${err?.message || err}`, 'error');
+      }
+    });
+
+    root.querySelector('#atask-tpl-editor-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      for (const tpl of draft.templates) {
+        if (!String(tpl.label || '').trim()) {
+          selectedKey = tpl.key;
+          renderAll();
+          showToast('テンプレート名を入力してください', 'error');
+          return;
+        }
+      }
+      const cleaned = normalizeAdminTaskTemplatesConfig(draft);
+      if (!cleaned.templates.length) {
+        showToast('テンプレートを1件以上残してください', 'error');
+        return;
+      }
+      saveBtn.disabled = true;
+      saveBtn.textContent = '保存中...';
+      try {
+        await saveAdminTaskTemplatesConfig(cleaned);
+        showToast('💾 事務タスクテンプレートを保存しました！', 'success');
+        if (opts.returnOpts) {
+          const nextReturn = { ...opts.returnOpts };
+          if (selectedKey !== '__common__' && cleaned.templates.some(t => t.key === selectedKey)) {
+            nextReturn.templateKey = selectedKey;
+          } else {
+            nextReturn.templateKey = cleaned.templates[0]?.key;
+          }
+          openAdminTaskTemplateModal(nextReturn);
+        } else {
+          closeModal();
+        }
+      } catch (err) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = '💾 変更を保存';
+        showToast(`保存エラー：${err?.message || err}`, 'error');
+      }
+    });
+
+    renderAll();
+  }, { wide: true });
+}
+window.openAdminTaskTemplateEditorModal = openAdminTaskTemplateEditorModal;
 
 function renderAdminTasksView() {
   const all = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);

@@ -113,8 +113,9 @@ const db = {
   driveGasUrl: '',
   driveGasToken: '',
   geminiConfigured: false,
-  _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false },
-  _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null },
+  adminTaskTemplatesCustom: null,
+  _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false },
+  _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null },
   _lazyRetryAfter: {}
 };
 
@@ -278,8 +279,9 @@ function resetSessionState() {
   db.instagramUrl = '';
   db.geminiConfigured = false;
   db.nightlyBatchStatus = null;
-  db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false };
-  db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null };
+  db.adminTaskTemplatesCustom = null;
+  db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
+  db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null };
   db._lazyRetryAfter = {};
 
   ui.tab = 'today';
@@ -1240,7 +1242,8 @@ async function loadAllData(options = {}) {
       db.competitionAttachments = [];
       db.postEventLinks = [];
       db.postAttachments = [];
-      db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false };
+      db.adminTaskTemplatesCustom = null;
+      db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
       db._lazyRetryAfter = {};
     }
 
@@ -1326,13 +1329,14 @@ const LAZY_TAB_GROUPS = {
   songs: ['postExtras'],
   library: ['voiceCatalog'],
   createExercise: ['voiceCatalog'],
-  createPart: ['voiceCatalog']
+  createPart: ['voiceCatalog'],
+  adminTasks: ['adminTaskTemplates']
 };
 
 async function loadLazyGroupOnce(group, force = false) {
   if (!sb || !group) return false;
-  if (!db._lazyLoaded) db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false };
-  if (!db._lazyInFlight) db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null };
+  if (!db._lazyLoaded) db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
+  if (!db._lazyInFlight) db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null };
   if (!db._lazyRetryAfter) db._lazyRetryAfter = {};
 
   if (!force && db._lazyLoaded[group]) return false;
@@ -1385,6 +1389,14 @@ async function loadLazyGroupOnce(group, force = false) {
           db.catalogFromDb = Boolean(catRes?.data && catRes.data.length);
           db.catalog = db.catalogFromDb ? catRes.data : DEFAULT_CATALOG.map(c => ({ ...c }));
         }
+      } else if (group === 'adminTaskTemplates') {
+        const { data, error } = await sb
+          .from('app_meta')
+          .select('key, value')
+          .eq('key', 'admin_task_templates')
+          .maybeSingle();
+        if (error) throw error;
+        db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
       }
       db._lazyLoaded[group] = true;
       delete db._lazyRetryAfter[group];

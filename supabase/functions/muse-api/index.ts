@@ -367,7 +367,7 @@ Deno.serve(async (req: Request) => {
         return await respondErr(403, "forbidden", "Missing required scope: context:read");
       }
 
-      const [songsRes, plansRes, tasksRes, tplMetaRes] = await Promise.all([
+      const [songsRes, plansRes, tasksRes, msRes, tplMetaRes] = await Promise.all([
         admin
           .from("songs")
           .select("id, title, composer, event_name, target_date")
@@ -382,10 +382,16 @@ Deno.serve(async (req: Request) => {
           .limit(5),
         admin
           .from("tasks")
-          .select("id, song_id, title, detail, measure, part, tags")
+          .select("id, song_id, title, detail, measure, part, tags, milestone_id")
           .eq("status", "open")
           .eq("review_status", "approved")
           .order("created_at", { ascending: false })
+          .limit(150),
+        admin
+          .from("milestones")
+          .select("id, song_id, title, due_date, done")
+          .eq("done", false)
+          .order("due_date", { ascending: true })
           .limit(100),
         admin
           .from("app_meta")
@@ -409,6 +415,7 @@ Deno.serve(async (req: Request) => {
         songs: songsRes.data || [],
         recent_diaries: recentDiaries,
         open_tasks: tasksRes.data || [],
+        open_milestones: msRes.data || [],
         categories: Array.from(VALID_CATEGORIES),
         admin_task_templates: tplMetaRes.data?.value ?? null,
       });
@@ -579,12 +586,118 @@ Deno.serve(async (req: Request) => {
         return await respondErr(400, "bad_request", "Invalid JSON body.");
       }
 
+      const { data: reqInfo } = await admin
+        .from("muse_requests")
+        .select("id, type, payload")
+        .eq("id", reqId)
+        .maybeSingle();
+      if (!reqInfo) {
+        return await respondErr(404, "not_found", "Request not found.");
+      }
+
       const nowIso = new Date().toISOString();
+      const resultPayload = (bodyObj.result && typeof bodyObj.result === "object"
+        ? bodyObj.result
+        : (Object.keys(bodyObj).length ? bodyObj : null)) as Record<string, unknown> | null;
+
+      // 種別別の安全な承認待ち下書き連携（本番確定データを直接上書きせず pending_review / pending へ格納）
+      let createdPendingTasks = 0;
+      let savedDraftSongs = 0;
+
+      if (reqInfo.type === "consolidate_tasks" && resultPayload) {
+        const rawTasks = Array.isArray(resultPayload.tasks) ? resultPayload.tasks : [];
+        const processedIds = new Set<string>(
+          Array.isArray(resultPayload.processed_post_ids)
+            ? resultPayload.processed_post_ids.map((x) => String(x || "").trim()).filter(Boolean)
+            : [],
+        );
+        const taskRows: Record<string, unknown>[] = [];
+        for (const item of rawTasks.slice(0, 80)) {
+          if (!item || typeof item !== "object") continue;
+          const t = item as Record<string, unknown>;
+          const songId = String(t.song_id || (reqInfo.payload as Record<string, unknown>)?.song_id || "").trim();
+          const title = String(t.title || "").trim().slice(0, 200);
+          if (!songId || !title) continue;
+          const srcIds = Array.isArray(t.source_post_ids)
+            ? t.source_post_ids.map((x) => String(x || "").trim()).filter(Boolean)
+            : [];
+          srcIds.forEach((id) => processedIds.add(id));
+          const mSort = Number.isFinite(Number(t.measure_sort)) ? Number(t.measure_sort) : 9999;
+          taskRows.push({
+            song_id: songId,
+            title,
+            detail: t.detail != null ? String(t.detail).trim().slice(0, 2000) || null : null,
+            part: t.part != null ? String(t.part).trim().slice(0, 60) || null : null,
+            measure: t.measure != null ? String(t.measure).trim().slice(0, 60) || null : null,
+            measure_sort: mSort,
+            tags: Array.isArray(t.tags) ? t.tags.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 6) : [],
+            source_post_ids: srcIds,
+            status: "open",
+            review_status: "pending_review",
+            created_by_mode: "muse",
+          });
+        }
+        if (taskRows.length > 0) {
+          const { data: insTasks } = await admin.from("tasks").insert(taskRows).select("id");
+          createdPendingTasks = (insTasks || []).length;
+        }
+        if (processedIds.size > 0) {
+          await admin
+            .from("memos")
+            .update({ is_processed_to_task: true })
+            .in("id", Array.from(processedIds).slice(0, 200))
+            .neq("scope", "personal")
+            .neq("scope", "advisor_only");
+        }
+      } else if (reqInfo.type === "suggest_milestones" && resultPayload) {
+        const draftEntries: Array<{ songId: string; proposals: unknown[]; summary: string }> = [];
+        if (Array.isArray(resultPayload.drafts)) {
+          for (const d of resultPayload.drafts) {
+            if (!d || typeof d !== "object") continue;
+            const rec = d as Record<string, unknown>;
+            const sid = String(rec.song_id || "").trim();
+            const props = Array.isArray(rec.proposals) ? rec.proposals : [];
+            if (sid && props.length > 0) {
+              draftEntries.push({
+                songId: sid,
+                proposals: props.slice(0, 8),
+                summary: String(rec.progress_summary || rec.summary || "").trim().slice(0, 600),
+              });
+            }
+          }
+        } else if (Array.isArray(resultPayload.proposals)) {
+          const sid = String(
+            resultPayload.song_id || (reqInfo.payload as Record<string, unknown>)?.song_id || "",
+          ).trim();
+          if (sid && resultPayload.proposals.length > 0) {
+            draftEntries.push({
+              songId: sid,
+              proposals: resultPayload.proposals.slice(0, 8),
+              summary: String(resultPayload.progress_summary || resultPayload.summary || "").trim().slice(0, 600),
+            });
+          }
+        }
+        for (const entry of draftEntries) {
+          const { error: dErr } = await admin.from("milestone_drafts").upsert(
+            {
+              song_id: entry.songId,
+              proposals: entry.proposals,
+              progress_summary: entry.summary,
+              status: "pending",
+              generated_at: nowIso,
+              updated_at: nowIso,
+            },
+            { onConflict: "song_id" },
+          );
+          if (!dErr) savedDraftSongs++;
+        }
+      }
+
       const { data: updated, error: updErr } = await admin
         .from("muse_requests")
         .update({
           status: "done",
-          result: bodyObj.result ?? (Object.keys(bodyObj).length ? bodyObj : null),
+          result: resultPayload,
           error: null,
           processed_at: nowIso,
           updated_at: nowIso,
@@ -599,7 +712,13 @@ Deno.serve(async (req: Request) => {
       if (!updated) {
         return await respondErr(404, "not_found", "Request not found.");
       }
-      return await respond(200, { request: updated });
+      return await respond(200, {
+        request: updated,
+        applied: {
+          created_pending_tasks: createdPendingTasks,
+          saved_milestone_draft_songs: savedDraftSongs,
+        },
+      });
     }
 
     // ------------------------------------------------------------------------

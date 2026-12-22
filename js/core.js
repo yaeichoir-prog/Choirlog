@@ -112,7 +112,6 @@ const db = {
   cohorts: [7, 8, 9, 10],
   driveGasUrl: '',
   driveGasToken: '',
-  geminiConfigured: false,
   adminTaskTemplatesCustom: null,
   annualPlans: {},
   calendarSyncItems: [],
@@ -280,7 +279,6 @@ function resetSessionState() {
   db.driveGasUrl = '';
   db.driveGasToken = '';
   db.instagramUrl = '';
-  db.geminiConfigured = false;
   db.nightlyBatchStatus = null;
   db.adminTaskTemplatesCustom = null;
   db.annualPlans = {};
@@ -1113,7 +1111,7 @@ async function loadAllData(options = {}) {
     // app_meta は肥大化しない設定キーのみピンポイント取得
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'drive_gas_token', 'gemini_ai_configured', 'instagram_url', 'nightly_batch_status', 'google_sync_config']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'drive_gas_token', 'instagram_url', 'nightly_batch_status', 'google_sync_config']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -1241,7 +1239,6 @@ async function loadAllData(options = {}) {
     db.driveGasUrl = '';
     db.driveGasToken = '';
     db.instagramUrl = '';
-    db.geminiConfigured = false;
     db.googleSyncConfig = null;
     if (!preserveHistory || forceFull) {
       db.annualPlans = {};
@@ -1266,7 +1263,6 @@ async function loadAllData(options = {}) {
     if (typeof metaMap.drive_gas_url === 'string') db.driveGasUrl = metaMap.drive_gas_url;
     if (typeof metaMap.drive_gas_token === 'string') db.driveGasToken = metaMap.drive_gas_token;
     if (typeof metaMap.instagram_url === 'string') db.instagramUrl = metaMap.instagram_url;
-    if (typeof metaMap.gemini_ai_configured === 'boolean') db.geminiConfigured = metaMap.gemini_ai_configured;
     if (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object') db.nightlyBatchStatus = metaMap.nightly_batch_status;
     if (metaMap.google_sync_config && typeof metaMap.google_sync_config === 'object') db.googleSyncConfig = metaMap.google_sync_config;
 
@@ -3048,88 +3044,48 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 
 // ----------------------------------------------------------------------------
-// Gemini API 共通クライアントガード（二重送信防止・クールダウン・短文ガード・日本語エラー変換）
+// Muse 連携キュー起票 共通クライアントヘルパー（二重送信防止・クールダウン付き）
 // ----------------------------------------------------------------------------
-const __geminiInFlight = new Set();
-const __geminiLastRunAt = new Map();
+const __museReqInFlight = new Set();
+const __museReqLastRunAt = new Map();
 
-function formatGeminiClientError(rawErr, allowManualFallback = true) {
-  const msg = String(rawErr?.message || rawErr || '').trim();
-  const suffix = allowManualFallback ? 'そのまま手動で入力・保存できます。' : '少し時間を置いてからお試しください。';
-  if (!msg) return `AI機能を一時的に利用できませんでした。${suffix}`;
-  // 既にサーバー側・クライアント側で日本語化された安全なメッセージはそのまま活かす
-  const looksEnglish = /[A-Za-z]{4,}/.test(msg) && !/[ぁ-んァ-ヶ一-龥]{4,}/.test(msg);
-  if (/429|quota|rate.?limit|RESOURCE_EXHAUSTED/i.test(msg)) {
-    return `AIの利用が集中しています。少し時間を置いてからお試しください。${allowManualFallback ? '（手動での入力・保存はそのまま行えます）' : ''}`;
-  }
-  if (/500|502|503|504|overloaded|unavailable/i.test(msg)) {
-    return `AIサービスが一時的に混雑しています。${suffix}`;
-  }
-  if (/Failed to fetch|NetworkError|Load failed|AbortError|timeout|FunctionsFetchError|FunctionsRelayError|FunctionsHttpError/i.test(msg)) {
-    return `通信エラーのためAI機能を利用できませんでした。${suffix}`;
-  }
-  if (looksEnglish || /Gemini API/i.test(msg) && /error|http|status/i.test(msg)) {
-    return `AI機能を一時的に利用できませんでした。${suffix}`;
-  }
-  return msg;
-}
-
-async function invokeGeminiAssist(body, opts = {}) {
-  const key = String(opts?.key || body?.mode || 'library_assist');
-  const cooldownMs = Number.isFinite(opts.cooldownMs) ? opts.cooldownMs : 4000;
-  const minInputLength = Number.isFinite(opts.minInputLength) ? opts.minInputLength : 0;
-  const allowManualFallback = opts.allowManualFallback !== false;
-
+async function enqueueMuseTaskRequest(type, { songId = '', eventIds = null, cooldownMs = 2500 } = {}) {
   if (!sb) {
-    return { ok: false, error: formatGeminiClientError('offline', allowManualFallback) };
+    return { ok: false, error: 'オフラインのためMuseへ依頼できませんでした。' };
   }
-  if (minInputLength > 0) {
-    const len = String(opts.inputText ?? '').trim().length;
-    if (len < minInputLength) {
-      return {
-        ok: false,
-        code: 'INPUT_TOO_SHORT',
-        error: `入力が短すぎます（${minInputLength}文字以上入力してからAI機能をお試しください）。`
-      };
-    }
-  }
-  if (__geminiInFlight.has(key)) {
-    return { ok: false, code: 'IN_FLIGHT', error: '現在AI処理を実行中です。完了までお待ちください。' };
+  const key = `${type}:${songId || (Array.isArray(eventIds) ? eventIds.join(',') : 'all')}`;
+  if (__museReqInFlight.has(key)) {
+    return { ok: false, code: 'IN_FLIGHT', error: '現在Muse依頼を送信中です。' };
   }
   const now = Date.now();
-  const prev = __geminiLastRunAt.get(key) || 0;
+  const prev = __museReqLastRunAt.get(key) || 0;
   if (cooldownMs > 0 && now - prev < cooldownMs) {
     const waitSec = Math.max(1, Math.ceil((cooldownMs - (now - prev)) / 1000));
-    return { ok: false, code: 'COOLDOWN', error: `連続実行を制限しています。あと${waitSec}秒ほどお待ちください。` };
+    return { ok: false, code: 'COOLDOWN', error: `連続送信を制限しています（あと${waitSec}秒お待ちください）。` };
   }
-
-  __geminiInFlight.add(key);
+  __museReqInFlight.add(key);
   try {
-    const { data, error } = await sb.functions.invoke('gemini-assist', { body });
+    const { data, error } = await sb.rpc('enqueue_muse_task_request', {
+      p_type: String(type || ''),
+      p_song_id: songId ? String(songId) : null,
+      p_event_ids: Array.isArray(eventIds) && eventIds.length ? eventIds.map(String) : null
+    });
     if (error) {
-      console.warn('[invokeGeminiAssist]', key, error);
-      return { ok: false, error: formatGeminiClientError(error, allowManualFallback) };
-    }
-    if (data?.skipped) {
-      return { ok: false, skipped: true, data, error: data.message || '現在処理を実行中です。' };
+      const msg = String(error.message || '');
+      if (/enqueue_muse_task_request|does not exist|schema cache/i.test(msg)) {
+        return { ok: false, error: 'Muse連携拡張SQL（migration_muse_unify_v20_59.sql）の適用が必要です。' };
+      }
+      return { ok: false, error: msg || 'Muse依頼の起票に失敗しました。' };
     }
     if (!data?.ok) {
-      return {
-        ok: false,
-        code: data?.code || '',
-        data,
-        error: data?.code === 'NO_API_KEY'
-          ? (data.error || 'Gemini APIキーが未設定です。')
-          : formatGeminiClientError(data?.error || '', allowManualFallback)
-      };
+      return { ok: false, code: data?.code || '', error: data?.error || 'Muse依頼を作成できませんでした。' };
     }
     return { ok: true, data };
   } catch (err) {
-    console.warn('[invokeGeminiAssist] catch', key, err);
-    return { ok: false, error: formatGeminiClientError(err, allowManualFallback) };
+    return { ok: false, error: err?.message || '通信エラーによりMuse依頼を送信できませんでした。' };
   } finally {
-    __geminiInFlight.delete(key);
-    __geminiLastRunAt.set(key, Date.now());
+    __museReqInFlight.delete(key);
+    __museReqLastRunAt.set(key, Date.now());
   }
 }
 /**
@@ -3179,68 +3135,6 @@ function getUpcomingBirthdayMembers(baseDateIso, withinDays = 7) {
     });
   }
   return res;
-}
-
-/**
- * Phase 2: ローカル File を AI送信用 Base64（data URLプレフィックス除去済）へ変換
- */
-function fileToBase64ForAi(file) {
-  return new Promise((resolve, reject) => {
-    if (!file) { reject(new Error('ファイルが選択されていません')); return; }
-    if (file.size > 10 * 1024 * 1024) {
-      reject(new Error('AI読み取りは10MB以下のPDF・画像に対応しています'));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const str = String(reader.result || '');
-      const idx = str.indexOf(',');
-      resolve(idx >= 0 ? str.slice(idx + 1) : str);
-    };
-    reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
-    reader.readAsDataURL(file);
-  });
-}
-
-/**
- * Phase 2: 添付ファイル（保存済Storage または 未保存ローカルFile）の AI文字起こし・要約下書き生成
- * （自動保存・自動公開は一切行わず、下書きテキストを返すのみ）
- */
-async function runAttachmentOcrDraft({ attachmentSource = '', attachmentId = '', file = null, purpose = 'judge_critique' }) {
-  if (typeof invokeGeminiAssist !== 'function') {
-    return { ok: false, error: 'AI呼び出し機能が読み込まれていません' };
-  }
-  const body = { mode: 'ocr_attachment', purpose };
-  if (attachmentId && attachmentSource) {
-    body.attachment_source = attachmentSource;
-    body.attachment_id = attachmentId;
-  } else if (file) {
-    const mime = typeof resolveAttachmentMime === 'function' ? resolveAttachmentMime(file) : (file.type || '');
-    if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(mime)) {
-      return { ok: false, error: 'PDF・JPEG・PNG・WebP形式のみAI読み取りに対応しています' };
-    }
-    try {
-      body.file_base64 = await fileToBase64ForAi(file);
-      body.mime_type = mime;
-      body.file_name = String(file.name || '').slice(0, 120);
-    } catch (err) {
-      return { ok: false, error: err?.message || 'ファイルの準備に失敗しました' };
-    }
-  } else {
-    return { ok: false, error: '読み取るファイルが指定されていません' };
-  }
-  const res = await invokeGeminiAssist(body, {
-    key: `ocr:${purpose}:${attachmentId || file?.name || 'local'}`,
-    cooldownMs: 3000,
-    allowManualFallback: true
-  });
-  if (!res.ok) return { ok: false, error: res.error || 'AI読み取りに失敗しました' };
-  return {
-    ok: true,
-    transcription: String(res.data?.transcription || '').trim(),
-    summary: String(res.data?.summary || '').trim(),
-    keywords: Array.isArray(res.data?.keywords) ? res.data.keywords : []
-  };
 }
 
 // ----------------------------------------------------------------------------

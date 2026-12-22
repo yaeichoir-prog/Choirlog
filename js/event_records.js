@@ -1092,24 +1092,11 @@ function openCompJudgeModal(eventId, existingId = '') {
 
       <div>
         <div class="flex items-center justify-between gap-2 mb-1">
-          <label class="block text-[10px] font-extrabold text-slate-600">講評テキスト（手入力・AI下書き確認後に保存）</label>
-          <span class="text-[9px] font-bold text-slate-400">※自動保存・自動公開されません</span>
+          <label class="block text-[10px] font-extrabold text-slate-600">講評テキスト</label>
+          <span class="text-[9px] font-bold text-slate-400">※公開範囲を選べます</span>
         </div>
-        <textarea id="cj-critique" rows="5" placeholder="講評用紙の書き起こし・要点メモ（下のスキャン添付から🤖AI読み取り下書きを作成できます）"
+        <textarea id="cj-critique" rows="5" placeholder="講評用紙の書き起こし・要点メモを入力"
           class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(existing?.critique_text || '')}</textarea>
-      </div>
-
-      <div id="cj-ocr-preview" class="hidden p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[10px] font-extrabold text-violet-950">🤖 AI読み取り下書き（確認・修正してから保存してください）</span>
-          <button type="button" id="cj-ocr-close" class="text-[10px] font-bold text-slate-500 hover:text-slate-700">閉じる</button>
-        </div>
-        <div id="cj-ocr-summary-box" class="text-[11px] text-violet-950 bg-white/90 border border-violet-200 rounded-xl p-2 whitespace-pre-wrap"></div>
-        <div id="cj-ocr-text-box" class="text-[11px] text-slate-800 bg-white border border-slate-200 rounded-xl p-2 max-h-36 overflow-y-auto whitespace-pre-wrap"></div>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" id="cj-ocr-apply-full" class="px-2.5 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">📝 文字起こしを講評欄へ反映</button>
-          <button type="button" id="cj-ocr-apply-sum" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-violet-50 border border-violet-300 text-violet-900 text-[10px] font-extrabold">✨ 要約を講評欄へ追記</button>
-        </div>
       </div>
 
       <div class="p-3 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-2">
@@ -1137,78 +1124,16 @@ function openCompJudgeModal(eventId, existingId = '') {
     </form>
   `, root => {
     const listEl = root.querySelector('#cj-files-list');
-    const ocrBox = root.querySelector('#cj-ocr-preview');
-    const ocrSumBox = root.querySelector('#cj-ocr-summary-box');
-    const ocrTxtBox = root.querySelector('#cj-ocr-text-box');
-    let lastOcrDraft = { transcription: '', summary: '', keywords: [] };
-
-    const showOcrPreview = (draft) => {
-      lastOcrDraft = draft;
-      if (!ocrBox) return;
-      const kwHtml = draft.keywords?.length ? `<div class="mt-1 text-[10px] text-violet-700 font-bold">キーワード: ${esc(draft.keywords.join(' / '))}</div>` : '';
-      if (ocrSumBox) {
-        ocrSumBox.innerHTML = `<div class="text-[10px] font-extrabold text-violet-800 mb-0.5">✨ 要約案</div><div>${esc(draft.summary || '（要約なし）')}</div>${kwHtml}`;
-      }
-      if (ocrTxtBox) {
-        ocrTxtBox.textContent = draft.transcription || '（テキストを読み取れませんでした）';
-      }
-      ocrBox.classList.remove('hidden');
-    };
-
-    const runJudgeOcr = async (btn, opts) => {
-      if (typeof runAttachmentOcrDraft !== 'function') return;
-      const orig = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '読取中…';
-      try {
-        const res = await runAttachmentOcrDraft({ ...opts, purpose: 'judge_critique' });
-        if (!res.ok) {
-          showToast(res.error || 'AI読み取りに失敗しました', 'warn');
-          return;
-        }
-        showOcrPreview(res);
-        showToast('🤖 AI読み取り下書きを作成しました。内容を確認してから反映・保存してください', 'success');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = orig;
-      }
-    };
-
-    root.querySelector('#cj-ocr-close')?.addEventListener('click', () => ocrBox?.classList.add('hidden'));
-    root.querySelector('#cj-ocr-apply-full')?.addEventListener('click', () => {
-      const ta = root.querySelector('#cj-critique');
-      if (!ta || !lastOcrDraft.transcription) return;
-      const cur = ta.value.trim();
-      ta.value = cur ? `${cur}\n\n${lastOcrDraft.transcription}` : lastOcrDraft.transcription;
-      ta.focus();
-      showToast('📝 文字起こし下書きを講評欄へ反映しました（確認後に保存してください）', 'info');
-    });
-    root.querySelector('#cj-ocr-apply-sum')?.addEventListener('click', () => {
-      const ta = root.querySelector('#cj-critique');
-      if (!ta || !lastOcrDraft.summary) return;
-      const cur = ta.value.trim();
-      const block = `【AI要約下書き】\n${lastOcrDraft.summary}`;
-      ta.value = cur ? `${cur}\n\n${block}` : block;
-      ta.focus();
-      showToast('✨ 要約下書きを講評欄へ追記しました（確認後に保存してください）', 'info');
-    });
 
     const drawFiles = () => {
       const kept = existingAtts.filter(a => keptAttIds.has(a.id));
       const items = [
-        ...kept.map(a => `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-sky-200 text-[11px]"><span class="truncate font-bold">📎 ${esc(a.file_name)}</span><div class="flex items-center gap-1.5 shrink-0"><button type="button" data-ocr-kept="${esc(a.id)}" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI読み取り</button><button type="button" data-rm-kept="${esc(a.id)}" class="text-[10px] font-extrabold text-rose-600">削除</button></div></div>`),
-        ...pendingFiles.map((f, i) => `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-emerald-200 text-[11px]"><span class="truncate font-bold">🆕 ${esc(f.name)}</span><div class="flex items-center gap-1.5 shrink-0"><button type="button" data-ocr-pend="${i}" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI読み取り</button><button type="button" data-rm-pend="${i}" class="text-[10px] font-extrabold text-rose-600">取消</button></div></div>`)
+        ...kept.map(a => `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-sky-200 text-[11px]"><span class="truncate font-bold">📎 ${esc(a.file_name)}</span><div class="flex items-center gap-1.5 shrink-0"><button type="button" data-rm-kept="${esc(a.id)}" class="text-[10px] font-extrabold text-rose-600">削除</button></div></div>`),
+        ...pendingFiles.map((f, i) => `<div class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-emerald-200 text-[11px]"><span class="truncate font-bold">🆕 ${esc(f.name)}</span><div class="flex items-center gap-1.5 shrink-0"><button type="button" data-rm-pend="${i}" class="text-[10px] font-extrabold text-rose-600">取消</button></div></div>`)
       ];
       listEl.innerHTML = items.length ? items.join('') : '<p class="text-[10px] text-slate-400">スキャン未添付</p>';
       listEl.querySelectorAll('[data-rm-kept]').forEach(b => b.addEventListener('click', () => { keptAttIds.delete(b.dataset.rmKept); drawFiles(); }));
       listEl.querySelectorAll('[data-rm-pend]').forEach(b => b.addEventListener('click', () => { pendingFiles.splice(Number(b.dataset.rmPend), 1); drawFiles(); }));
-      listEl.querySelectorAll('[data-ocr-kept]').forEach(b => b.addEventListener('click', () => {
-        runJudgeOcr(b, { attachmentSource: 'competition', attachmentId: b.dataset.ocrKept });
-      }));
-      listEl.querySelectorAll('[data-ocr-pend]').forEach(b => b.addEventListener('click', () => {
-        const f = pendingFiles[Number(b.dataset.ocrPend)];
-        if (f) runJudgeOcr(b, { file: f });
-      }));
     };
     drawFiles();
 
@@ -1447,13 +1372,21 @@ function openSeriesComparisonModal(eventId) {
       <section class="p-3 rounded-2xl bg-violet-50/60 border border-violet-200 space-y-2">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <p class="text-[11px] font-extrabold text-violet-950">🤖 AI過年度講評・傾向分析（下書き）</p>
-            <p class="text-[10px] text-violet-800/80">閲覧権限のある過年度データのみを横断分析します（自動保存されません）</p>
+            <p class="text-[11px] font-extrabold text-violet-950">📊 過年度講評・傾向まとめ ＆ Muse分析</p>
+            <p class="text-[10px] text-violet-800/80">閲覧権限のある過年度データから即時集計、またはMuseへ詳細分析を依頼できます</p>
           </div>
-          <button type="button" id="series-ai-analyze-btn"
-            class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold shadow-sm transition">
-            ✨ AIで傾向を分析
-          </button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="series-ai-analyze-btn"
+              class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold shadow-sm transition">
+              ⚡ 即時集計まとめ
+            </button>
+            ${(typeof canEditPartPlan === 'function' && canEditPartPlan()) ? `
+              <button type="button" id="series-muse-req-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-violet-50 border border-violet-300 text-violet-900 text-[11px] font-extrabold transition">
+                📨 Muse分析を依頼
+              </button>
+            ` : ''}
+          </div>
         </div>
         <div id="series-ai-result" class="hidden space-y-2 pt-1"></div>
       </section>
@@ -1498,56 +1431,102 @@ function openSeriesComparisonModal(eventId) {
     }));
 
     const btn = root.querySelector('#series-ai-analyze-btn');
+    const museBtn = root.querySelector('#series-muse-req-btn');
     const resBox = root.querySelector('#series-ai-result');
-    btn?.addEventListener('click', async () => {
-      if (typeof invokeGeminiAssist !== 'function') return;
-      btn.disabled = true;
-      btn.textContent = '分析中…';
+
+    museBtn?.addEventListener('click', async () => {
+      if (typeof enqueueMuseTaskRequest !== 'function') return;
+      museBtn.disabled = true;
+      museBtn.textContent = '送信中…';
       try {
-        const res = await invokeGeminiAssist({
-          mode: 'compare_series_events',
-          event_ids: seriesEvents.map(e => e.id)
-        }, { key: `cmp:${baseEv.id}`, cooldownMs: 5000, allowManualFallback: true });
-        if (!res.ok) {
-          showToast(res.error || 'AI分析に失敗しました', 'warn');
+        const r = await enqueueMuseTaskRequest('analyze_competition', {
+          eventIds: seriesEvents.map(e => e.id),
+          cooldownMs: 4000
+        });
+        if (!r.ok) {
+          showToast(r.error || 'Museへの分析依頼に失敗しました', 'warn');
           return;
         }
-        const a = res.data?.analysis || {};
-        const plainReport = [
-          `【${seriesTitle} 過年度傾向分析（AI下書き）】`,
-          a.overview ? `■ 全体傾向\n${a.overview}` : '',
-          a.score_trend_note ? `■ 点数・順位推移\n${a.score_trend_note}` : '',
-          a.strengths?.length ? `■ 評価されている強み\n${a.strengths.map(s => `・${s}`).join('\n')}` : '',
-          a.recurring_issues?.length ? `■ 繰り返し指摘される課題\n${a.recurring_issues.map(s => `・${s}`).join('\n')}` : '',
-          a.next_actions?.length ? `■ 次回に向けたアクション案\n${a.next_actions.map(s => `・${s}`).join('\n')}` : ''
-        ].filter(Boolean).join('\n\n');
-
-        if (resBox) {
-          resBox.innerHTML = `
-            <div class="p-3 rounded-xl bg-white border border-violet-200 space-y-2 text-xs text-slate-800">
-              ${a.overview ? `<p class="leading-relaxed whitespace-pre-wrap">${esc(a.overview)}</p>` : ''}
-              ${a.score_trend_note ? `<p class="text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">📈 ${esc(a.score_trend_note)}</p>` : ''}
-              ${a.strengths?.length ? `<div><p class="text-[10px] font-extrabold text-emerald-800 mb-0.5">✅ 強み・評価ポイント</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.strengths.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
-              ${a.recurring_issues?.length ? `<div><p class="text-[10px] font-extrabold text-rose-800 mb-0.5">⚠️ 繰り返しの課題</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.recurring_issues.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
-              ${a.next_actions?.length ? `<div><p class="text-[10px] font-extrabold text-indigo-800 mb-0.5">🎯 次回への提案</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.next_actions.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
-              <div class="pt-1 flex justify-end">
-                <button type="button" id="series-ai-copy-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📋 分析テキストをコピー</button>
-              </div>
-            </div>
-          `;
-          resBox.classList.remove('hidden');
-          resBox.querySelector('#series-ai-copy-btn')?.addEventListener('click', async () => {
-            try {
-              await navigator.clipboard.writeText(plainReport);
-              showToast('📋 分析テキストをコピーしました', 'success');
-            } catch (_) {
-              showToast('コピーに失敗しました', 'warn');
-            }
-          });
-        }
+        showToast(
+          r.data?.reused
+            ? '📨 すでに同じシリーズのMuse分析を依頼中です'
+            : '📨 Museに過年度傾向分析を依頼しました（完了すると顧問のMuse連携画面へ届きます）',
+          'success'
+        );
       } finally {
-        btn.disabled = false;
-        btn.textContent = '✨ AIで傾向を分析';
+        museBtn.disabled = false;
+        museBtn.textContent = '📨 Muse分析を依頼';
+      }
+    });
+
+    btn?.addEventListener('click', () => {
+      const awardLines = rows
+        .filter(r => r.rankText || r.jSum?.avgText)
+        .map(r => `${String(r.ev.date || '').slice(0, 4)}年: ${[r.rankText, r.jSum?.avgText ? `平均${r.jSum.avgText}` : ''].filter(Boolean).join(' / ')}`);
+
+      const allText = rows.map(r => [
+        r.rec?.summary || '',
+        ...r.judges.map(j => j.critique_text || '')
+      ].join('\n')).join('\n');
+
+      const topicDefs = [
+        { label: '発声・響き・共鳴', posRe: /(響き|共鳴|伸び|豊か|自然|柔らかい|美しい声)/, issueRe: /(喉|硬い|押す|浅い|高音|換声点|支え)/, action: '換声点前後の脱力と深いブレス支えを基礎発声で統一する' },
+        { label: '音程・ハーモニー', posRe: /(ハーモニー|和音|純正|透明|溶け合)/, issueRe: /(ピッチ|音程|ぶら下が|上ず|縦の和音|バランス)/, action: 'カデンツ・アカペラ和音練習でバス基準の純正な響きを揃える' },
+        { label: '言葉・ディクション', posRe: /(言葉|歌詞|明瞭|伝わる|丁寧な発音)/, issueRe: /(子音|母音|滑舌|聞き取り|語尾|発音)/, action: '子音の立ち上がりと母音の響き位置をパート横断で統一する' },
+        { label: 'リズム・アンサンブル', posRe: /(推進力|一体感|テンポ感|揃っ)/, issueRe: /(縦が|ずれ|重たく|遅れ|ブレス位置|アタック)/, action: 'フレーズ頭のアタックとブレスタイミングを録音で客観チェックする' },
+        { label: '表現・音楽づくり', posRe: /(表現|ドラマ|構成|ダイナミクス|説得力|感動)/, issueRe: /(単調|平坦|強弱|フレーズ感|対比|クライマックス)/, action: '曲全体のダイナミクス設計とフレーズの頂点を楽譜上で共有する' }
+      ];
+
+      const strengths = [];
+      const recurringIssues = [];
+      const nextActions = [];
+      topicDefs.forEach(tp => {
+        if (tp.posRe.test(allText)) strengths.push(`${tp.label}に関する好評価が見られます`);
+        if (tp.issueRe.test(allText)) {
+          recurringIssues.push(`${tp.label}に関する改善指摘が見られます`);
+          nextActions.push(tp.action);
+        }
+      });
+
+      const a = {
+        overview: `${seriesTitle}の全${rows.length}回分（講評公開${rows.reduce((s, r) => s + r.judges.length, 0)}件）を集計しました。`,
+        score_trend_note: awardLines.length ? awardLines.join(' → ') : '記録済みの賞・点数データはまだありません。',
+        strengths,
+        recurring_issues: recurringIssues,
+        next_actions: nextActions
+      };
+
+      const plainReport = [
+        `【${seriesTitle} 過年度傾向まとめ】`,
+        `■ 全体概要\n${a.overview}`,
+        `■ 結果・点数推移\n${a.score_trend_note}`,
+        a.strengths.length ? `■ 評価されている強み\n${a.strengths.map(s => `・${s}`).join('\n')}` : '',
+        a.recurring_issues.length ? `■ 指摘されている課題傾向\n${a.recurring_issues.map(s => `・${s}`).join('\n')}` : '',
+        a.next_actions.length ? `■ 次回に向けたアクション案\n${a.next_actions.map(s => `・${s}`).join('\n')}` : ''
+      ].filter(Boolean).join('\n\n');
+
+      if (resBox) {
+        resBox.innerHTML = `
+          <div class="p-3 rounded-xl bg-white border border-violet-200 space-y-2 text-xs text-slate-800">
+            <p class="leading-relaxed whitespace-pre-wrap">${esc(a.overview)}</p>
+            <p class="text-[11px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">📈 ${esc(a.score_trend_note)}</p>
+            ${a.strengths.length ? `<div><p class="text-[10px] font-extrabold text-emerald-800 mb-0.5">✅ 強み・評価キーワード</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.strengths.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+            ${a.recurring_issues.length ? `<div><p class="text-[10px] font-extrabold text-rose-800 mb-0.5">⚠️ 課題キーワード</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.recurring_issues.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+            ${a.next_actions.length ? `<div><p class="text-[10px] font-extrabold text-indigo-800 mb-0.5">🎯 次回への提案</p><ul class="list-disc pl-4 space-y-0.5 text-[11px]">${a.next_actions.map(s => `<li>${esc(s)}</li>`).join('')}</ul></div>` : ''}
+            <div class="pt-1 flex justify-end">
+              <button type="button" id="series-ai-copy-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📋 まとめテキストをコピー</button>
+            </div>
+          </div>
+        `;
+        resBox.classList.remove('hidden');
+        resBox.querySelector('#series-ai-copy-btn')?.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(plainReport);
+            showToast('📋 まとめテキストをコピーしました', 'success');
+          } catch (_) {
+            showToast('コピーに失敗しました', 'warn');
+          }
+        });
       }
     });
   }, { wide: true });

@@ -325,7 +325,6 @@ function getNavMenuGroups() {
         ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : []),
         ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード' }] : []),
-        ...(isAdvisor() ? [{ action: 'gemini', label: '🤖 Gemini AI 設定', badge: db.geminiConfigured ? 'ON' : '未設定', badgeTone: db.geminiConfigured ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先設定' }] : [])
       ]
     }
@@ -365,8 +364,6 @@ function handleNavMenuAction(tab, subTab, action) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } else if (action === 'drive') {
     openDriveSettingModal();
-  } else if (action === 'gemini') {
-    openGeminiSettingModal();
   } else if (action === 'passcodes') {
     openPasscodeSettingModal();
   } else if (action === 'roster') {
@@ -1137,169 +1134,6 @@ function openInstagramSettingModal() {
     root.querySelector('#ig-clear-btn')?.addEventListener('click', e => {
       if (!confirm('Instagramリンクをクリアしますか？')) return;
       saveUrl('', e.currentTarget);
-    });
-  });
-}
-
-/**
- * 🤖 Gemini AI 設定モーダル（顧問専用：APIキーはブラウザへ返らない public.app_secrets へ暗号通信保存）
- */
-function openGeminiSettingModal() {
-  if (!isAdvisor()) {
-    showToast('Gemini AI設定は顧問専用です', 'warn');
-    return;
-  }
-  let clearConfirmStep = false;
-
-  openModal(`
-    <div class="space-y-3">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-extrabold text-slate-900">🤖 Gemini AI 設定（顧問専用）</h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
-      </div>
-
-      <div class="p-3 rounded-2xl ${db.geminiConfigured ? 'bg-emerald-50 border-emerald-200 text-emerald-950' : 'bg-amber-50 border-amber-200 text-amber-950'} border space-y-1">
-        <p class="text-xs font-extrabold">
-          ${db.geminiConfigured ? '✅ Gemini APIキー登録済み（AI自動補完・タグ付け有効）' : '⚠️ Gemini APIキーが未登録です'}
-        </p>
-        <p class="text-[11px] opacity-90 leading-relaxed">
-          登録したキーは Supabase の非公開領域（<code>app_secrets</code>）に保存され、サーバー上の Edge Function から呼び出されます（生徒のブラウザや GitHub 上にキーは一切公開されません）。
-        </p>
-      </div>
-
-      <div class="space-y-1.5">
-        <div class="flex items-center justify-between">
-          <label for="gem-key-in" class="text-[11px] font-extrabold text-slate-700">
-            ${db.geminiConfigured ? '新しい Gemini API キー（更新する場合のみ入力）' : 'Gemini API キーを入力'}
-          </label>
-          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer"
-            class="text-[10px] font-extrabold text-indigo-600 hover:underline">
-            🔑 Google AI Studio で取得 ↗
-          </a>
-        </div>
-        <div class="relative">
-          <input id="gem-key-in" type="password" autocomplete="off" placeholder="AIzaSy..."
-            class="w-full pl-3 pr-10 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold">
-          <button type="button" id="gem-key-eye-btn"
-            class="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/70 text-xs">👁️</button>
-        </div>
-      </div>
-
-      <p id="gem-status-msg" class="hidden text-[11px] font-bold p-2.5 rounded-xl border"></p>
-
-      <div class="flex items-center gap-2 pt-1">
-        ${db.geminiConfigured ? `
-          <button type="button" id="gem-clear-btn"
-            class="px-3 py-2.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0">
-            キー削除
-          </button>
-        ` : ''}
-        ${db.geminiConfigured ? `
-          <button type="button" id="gem-ping-btn"
-            class="px-3 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold shrink-0">
-            接続テスト
-          </button>
-        ` : ''}
-        <button type="button" id="gem-save-btn"
-          class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-          💾 保存して有効化する
-        </button>
-      </div>
-    </div>
-  `, root => {
-    const inp = root.querySelector('#gem-key-in');
-    const msgEl = root.querySelector('#gem-status-msg');
-    const showMsg = (txt, ok) => {
-      if (!msgEl) return;
-      msgEl.textContent = txt;
-      msgEl.className = `text-[11px] font-bold p-2.5 rounded-xl border ${ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-700'}`;
-      msgEl.classList.remove('hidden');
-    };
-
-    root.querySelector('#gem-key-eye-btn')?.addEventListener('click', () => {
-      if (!inp) return;
-      inp.type = inp.type === 'password' ? 'text' : 'password';
-    });
-
-    root.querySelector('#gem-ping-btn')?.addEventListener('click', async e => {
-      if (!sb) return;
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '確認中...';
-      try {
-        const res = await invokeGeminiAssist({ mode: 'ping' }, { cooldownMs: 2000, allowManualFallback: false });
-        if (!res.ok) {
-          showMsg(res.error || '接続テストに失敗しました', false);
-        } else {
-          showMsg(`✅ ${res.data?.message || 'Gemini APIへの接続を確認しました！'}`, true);
-        }
-      } catch (err) {
-        showMsg(formatGeminiClientError(err, false), false);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '接続テスト';
-      }
-    });
-
-    root.querySelector('#gem-clear-btn')?.addEventListener('click', async e => {
-      if (!sb) return;
-      const btn = e.currentTarget;
-      if (!clearConfirmStep) {
-        clearConfirmStep = true;
-        btn.textContent = '本当に削除？';
-        btn.className = 'px-3 py-2.5 rounded-2xl bg-rose-600 text-white text-xs font-extrabold shrink-0';
-        return;
-      }
-      btn.disabled = true;
-      try {
-        const { data, error } = await sb.rpc('set_gemini_api_key', { p_api_key: '' });
-        if (error || !data?.ok) {
-          showMsg(error?.message || data?.error || '削除に失敗しました', false);
-          btn.disabled = false;
-          return;
-        }
-        db.geminiConfigured = false;
-        closeModal();
-        renderView();
-        showToast('Gemini APIキーを削除しました', 'info');
-      } catch (err) {
-        btn.disabled = false;
-        showMsg(`エラー：${err?.message || err}`, false);
-      }
-    });
-
-    root.querySelector('#gem-save-btn')?.addEventListener('click', async e => {
-      if (!sb) return;
-      const keyVal = inp?.value.trim() || '';
-      if (!keyVal) {
-        showMsg('Gemini APIキー（AIza...）を入力してください', false);
-        return;
-      }
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '保存・テスト中...';
-      try {
-        const { data, error } = await sb.rpc('set_gemini_api_key', { p_api_key: keyVal });
-        if (error || !data?.ok) {
-          showMsg(error?.message || data?.error || '保存に失敗しました', false);
-          return;
-        }
-        db.geminiConfigured = true;
-        const ping = await invokeGeminiAssist({ mode: 'ping' }, { cooldownMs: 0, allowManualFallback: false });
-        if (!ping.ok) {
-          showMsg(`キーは保存しましたが接続確認で警告がありました：${ping.error || 'キー文字列をご確認ください'}`, false);
-          renderView();
-          return;
-        }
-        closeModal();
-        renderView();
-        showToast('🤖 Gemini APIキーを保存し、接続を確認しました！', 'success');
-      } catch (err) {
-        showMsg(formatGeminiClientError(err, false), false);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '💾 保存して有効化する';
-      }
     });
   });
 }

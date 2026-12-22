@@ -798,18 +798,33 @@ function museRenderRequestsTab() {
   return `<div class="space-y-2">${list.map(r => {
     const meta = MUSE_STATUS_META[r.status] || { label: r.status, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
     const isTplReq = r.type === 'update_admin_task_template';
-    const count = isTplReq
-      ? (Array.isArray(r.payload?.task?.subtasks) ? r.payload.task.subtasks.length : 0)
-      : (Array.isArray(r.payload?.post_ids) ? r.payload.post_ids.length : 0);
-    const titleLabel = isTplReq
-      ? `🧩 テンプレ更新依頼：${r.payload?.task?.title || '事務タスク'}（工程 ${count}件）`
-      : `💭 つぶやき分類（対象 ${count}件）`;
+    let titleLabel = '';
+    if (isTplReq) {
+      const count = Array.isArray(r.payload?.task?.subtasks) ? r.payload.task.subtasks.length : 0;
+      titleLabel = `🧩 テンプレ更新依頼：${r.payload?.task?.title || '事務タスク'}（工程 ${count}件）`;
+    } else if (r.type === 'consolidate_tasks') {
+      const count = Array.isArray(r.payload?.post_ids) ? r.payload.post_ids.length : (Number(r.payload?.count) || 0);
+      titleLabel = `🧹 課題化・重複整理依頼（対象 ${count}件）`;
+    } else if (r.type === 'suggest_milestones') {
+      const sTitle = r.payload?.song_title || museSongTitle(r.payload?.song_id || '') || '対象曲';
+      const tCnt = Number(r.payload?.task_count) || (Array.isArray(r.payload?.tasks) ? r.payload.tasks.length : 0);
+      titleLabel = `🚩 マイルストーン提案依頼：${sTitle}（課題 ${tCnt}件）`;
+    } else if (r.type === 'analyze_competition') {
+      const eCnt = Array.isArray(r.payload?.event_ids) ? r.payload.event_ids.length : 0;
+      titleLabel = `📊 過年度大会・講評傾向分析（対象 ${eCnt}回）`;
+    } else {
+      const count = Array.isArray(r.payload?.post_ids) ? r.payload.post_ids.length : 0;
+      titleLabel = `💭 つぶやき分類（対象 ${count}件）`;
+    }
     const revStatus = isTplReq && r.status === 'done' && r.result ? String(r.result.review_status || 'pending_review') : '';
     const revBadge = revStatus === 'approved'
       ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">反映済</span>'
       : (revStatus === 'rejected'
           ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-extrabold">見送り</span>'
           : (revStatus ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">候補タブで確認待ち</span>' : ''));
+    const compSummary = (r.type === 'analyze_competition' && r.status === 'done' && r.result)
+      ? String(r.result.summary || r.result.overview || r.result.analysis?.overview || '').trim()
+      : '';
     return `
       <div class="p-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-1.5">
         <div class="flex items-center justify-between gap-2">
@@ -825,6 +840,7 @@ function museRenderRequestsTab() {
           ${r.processed_at ? `<span>完了: ${esc(museFormatDT(r.processed_at))}</span>` : ''}
           <span class="font-mono text-[9px] text-slate-400">ID: ${esc(r.id.slice(0, 8))}</span>
         </div>
+        ${compSummary ? `<div class="p-2.5 rounded-xl bg-violet-50/70 border border-violet-200 text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed">${esc(compSummary)}</div>` : ''}
         ${r.error ? `<p class="p-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-700 break-all">${esc(r.error)}</p>` : ''}
       </div>
     `;

@@ -1,4 +1,4 @@
-name: ChoirLog Nightly AI Review & Consolidate
+name: ChoirLog Nightly Muse Queue & Consolidate
 
 on:
   schedule:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       force_all:
-        description: '変化がない現役曲も含めて全曲見直す（true/false）'
+        description: '変化がない現役曲も含めて全曲のマイルストーン提案をMuse起票する（true/false）'
         required: false
         default: 'false'
         type: boolean
@@ -18,16 +18,15 @@ concurrency:
 jobs:
   consolidate:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Nightly consolidate tasks & draft milestones
+      - name: Enqueue nightly Muse review requests
         run: node scripts/consolidate-daily.mjs
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FORCE_ALL: ${{ inputs.force_all || 'false' }}

@@ -207,7 +207,7 @@ function tkDraftBannerHtml(song, edit) {
   return `
     <div class="p-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap">
-        <span class="text-xs font-extrabold text-indigo-950">🌙 夜間AIからのマイルストーン提案（${draft.proposals.length}案）</span>
+        <span class="text-xs font-extrabold text-indigo-950">🌙 Museからのマイルストーン提案（${draft.proposals.length}案）</span>
         ${when ? `<span class="text-[10px] font-bold text-indigo-700">${esc(when)} 作成</span>` : ''}
       </div>
       ${draft.progress_summary ? `<p class="text-[11px] text-slate-700 leading-relaxed">${esc(draft.progress_summary)}</p>` : ''}
@@ -225,13 +225,15 @@ function tkNightlyStatusHtml() {
   const isErr = st.status === 'error';
   const isWarn = st.status === 'partial' || st.status === 'skipped';
   const summaryParts = [];
+  if (Number(st.enqueuedClassify) > 0) summaryParts.push(`分類依頼${st.enqueuedClassify}`);
+  if (Number(st.enqueuedConsolidate) > 0) summaryParts.push(`課題整理依頼${st.enqueuedConsolidate}`);
+  if (Number(st.enqueuedMilestones) > 0) summaryParts.push(`MS提案依頼${st.enqueuedMilestones}曲`);
   if (Number(st.created) > 0) summaryParts.push(`課題+${st.created}`);
   if (Number(st.merged) > 0) summaryParts.push(`統合${st.merged}`);
-  if (Number(st.deduped) > 0) summaryParts.push(`重複整理${st.deduped}`);
   if (Number(st.draftedSongs) > 0) summaryParts.push(`提案${st.draftedSongs}曲`);
-  const detailText = summaryParts.length ? summaryParts.join('・') : (st.message || '変更なし');
+  const detailText = summaryParts.length ? summaryParts.join('・') : (st.message || '未処理なし');
   const cls = isErr ? 'text-rose-700' : (isWarn ? 'text-amber-800' : 'text-slate-400');
-  return `<p class="text-[10px] font-bold ${cls} truncate">🌙 夜間AI (${esc(when)})：${esc(detailText)}</p>`;
+  return `<p class="text-[10px] font-bold ${cls} truncate">🌙 夜間Muse (${esc(when)})：${esc(detailText)}</p>`;
 }
 
 // ---- 課題一覧 ----
@@ -264,9 +266,9 @@ function renderTasksList() {
         <div class="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-100">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
-            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 整理中…' : '🧹 まとめる'}</button>` : ''}
+            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : ''}
           </div>
-          ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 1 ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">🤖 AIマイルストーン提案 (${openTasks.length})</button>` : ''}
+          ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 1 ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">⚡ マイルストーン案 (${openTasks.length})</button>` : ''}
         </div>
         ${tkNightlyStatusHtml()}
       </div>
@@ -711,20 +713,24 @@ async function tkConsolidate() {
   TK.running = true;
   tkUpdateBadge();
   const btn = document.getElementById('tk-consolidate-btn');
-  if (btn) btn.textContent = '⏳ 整理中…';
+  if (btn) btn.textContent = '⏳ 送信中…';
   try {
-    const res = await invokeGeminiAssist({ mode: 'consolidate_tasks' }, { cooldownMs: 8000, allowManualFallback: true });
-    if (res.skipped) { showToast(res.error || '現在整理処理を実行中です', 'warn'); return; }
-    if (!res.ok) { showToast(res.error || 'AI整理を一時的に利用できませんでした。', res.code === 'COOLDOWN' ? 'warn' : 'error'); return; }
-    const data = res.data;
-    const parts = [`承認待ち追加${data.created || 0}件`, `統合${data.merged || 0}件`];
-    if (data.failed) parts.push(`失敗${data.failed}件（次回再試行）`);
-    if (data.remaining) parts.push(`残り${data.remaining}件`);
-    showToast(`🧹 整理完了（顧問承認待ちへ登録）：${parts.join('・')}`, data.failed ? 'warn' : 'success');
-    await refreshMilestonesAndTasks();
-    if (isAdvisor() && (data.created || 0) > 0) TK.view = 'review';
+    if (typeof enqueueMuseTaskRequest !== 'function') {
+      showToast('Muse連携ヘルパーが読み込まれていません', 'error');
+      return;
+    }
+    const res = await enqueueMuseTaskRequest('consolidate_tasks', { cooldownMs: 4000 });
+    if (!res.ok) {
+      showToast(res.error || 'Museへの整理依頼に失敗しました', res.code === 'EMPTY' || res.code === 'COOLDOWN' ? 'info' : 'error');
+      return;
+    }
+    if (res.data?.reused) {
+      showToast('📨 すでにMuseへ課題整理を依頼中です（処理完了後に顧問承認待ちへ届きます）', 'info');
+    } else {
+      showToast('📨 Museに未整理つぶやきの課題化を依頼しました！完了すると顧問承認待ちに届きます', 'success');
+    }
   } catch (err) {
-    showToast(formatGeminiClientError(err, true), 'error');
+    showToast(err?.message || 'Muse依頼の送信に失敗しました', 'error');
   } finally {
     TK.running = false;
     await tkFetchUnprocessed();
@@ -732,32 +738,73 @@ async function tkConsolidate() {
   }
 }
 
-async function tkSuggestMilestones() {
+function tkBuildLocalMilestoneProposals(song, pool) {
+  const unassigned = pool.filter(t => !t.milestone_id);
+  const targetPool = unassigned.length >= 1 ? unassigned : pool;
+  const used = new Set();
+  const proposals = [];
+
+  // 1. 分野タグ別（2件以上まとまる主要タグを優先）
+  const byTag = new Map();
+  targetPool.forEach(t => {
+    const primaryTag = (Array.isArray(t.tags) && t.tags[0]) ? t.tags[0] : '';
+    if (!primaryTag || primaryTag === 'その他') return;
+    if (!byTag.has(primaryTag)) byTag.set(primaryTag, []);
+    byTag.get(primaryTag).push(t);
+  });
+  const sortedTagEntries = [...byTag.entries()].sort((a, b) => b[1].length - a[1].length);
+  for (const [tag, list] of sortedTagEntries) {
+    const avail = list.filter(t => !used.has(t.id));
+    if (avail.length < 2) continue;
+    const picked = avail.slice(0, 6);
+    picked.forEach(t => used.add(t.id));
+    proposals.push({
+      title: `${tag}の重点課題を揃える`,
+      description: `「${tag}」に関わる未達成課題（${picked.length}件）を集中的に改善するマイルストーン`,
+      rationale: `共通分野（${tag}）でまとめると1回のパート練・合わせで効率よく確認できます`,
+      task_ids: picked.map(t => t.id)
+    });
+    if (proposals.length >= 2) break;
+  }
+
+  // 2. 小節区間別（残りの小節付き課題を近い区間でグループ化）
+  const remWithMeasure = targetPool
+    .filter(t => !used.has(t.id) && Number.isFinite(t.measure_sort) && t.measure_sort !== TK_NONE)
+    .sort((a, b) => a.measure_sort - b.measure_sort);
+  if (remWithMeasure.length >= 1) {
+    const chunk = remWithMeasure.slice(0, 6);
+    chunk.forEach(t => used.add(t.id));
+    const minM = chunk[0].measure_sort;
+    const maxM = chunk[chunk.length - 1].measure_sort;
+    const rangeLabel = minM === maxM ? `${minM}小節付近` : `${minM}〜${maxM}小節`;
+    proposals.push({
+      title: `${rangeLabel}の集中仕上げ`,
+      description: `${rangeLabel}に集まっている課題（${chunk.length}件）を通して仕上げる`,
+      rationale: '小節が近い課題をまとめて練習すると曲の流れの中で定着しやすくなります',
+      task_ids: chunk.map(t => t.id)
+    });
+  }
+
+  // 3. 残りの未割当課題まとめ
+  const rest = targetPool.filter(t => !used.has(t.id)).slice(0, 6);
+  if (rest.length >= 1 && proposals.length < 4) {
+    proposals.push({
+      title: unassigned.length ? `${song.title} 全体・表現の仕上げ` : `${song.title} 重点チェック項目`,
+      description: `残りの未達成課題（${rest.length}件）を確認・達成するマイルストーン`,
+      rationale: '未割当の課題を漏れなく練習計画に組み込むためのグループです',
+      task_ids: rest.map(t => t.id)
+    });
+  }
+
+  return proposals;
+}
+
+function tkSuggestMilestones() {
   const song = tkCurrentSong();
   const pool = tkApprovedTasks().filter(t => t.song_id === song?.id && t.status === 'open');
   if (!song || pool.length < 1) return;
-  const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
-  const btn = document.getElementById('tk-ai-btn');
-  if (btn) { btn.disabled = true; btn.textContent = '🤖 提案を作成中…'; }
-  try {
-    const res = await invokeGeminiAssist({
-      mode: 'suggest_milestones',
-      songTitle: song.title,
-      tasks: pool.map(t => ({
-        id: t.id,
-        title: t.title,
-        measure: t.measure,
-        tags: t.tags,
-        current_milestone: t.milestone_id ? (msTitleById.get(t.milestone_id) || '') : ''
-      }))
-    }, { cooldownMs: 5000, allowManualFallback: true });
-    if (!res.ok) { showToast(res.error || 'AI提案を一時的に利用できませんでした。手動でマイルストーンを作成できます。', res.code === 'COOLDOWN' ? 'warn' : 'error'); return; }
-    tkOpenProposalModal(song, res.data.proposals || []);
-  } catch (err) {
-    showToast(formatGeminiClientError(err, true), 'error');
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = `🤖 AIマイルストーン提案 (${pool.length})`; }
-  }
+  const proposals = tkBuildLocalMilestoneProposals(song, pool);
+  tkOpenProposalModal(song, proposals, { allowMuseEnqueue: true });
 }
 
 async function tkMarkDraftStatus(songId, status) {
@@ -788,7 +835,10 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
   const dueHint = nextEv ? `期日未入力は次の本番（${formatShortDate(nextEv.date)}）が自動設定されます。` : '期日は任意です。';
   openModal(`
     <div class="space-y-3">
-      <h3 class="text-sm font-extrabold text-slate-900">${opts.draft ? '🌙 夜間AIマイルストーン案' : '🤖 マイルストーン案'}（${esc(song.title)}）</h3>
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <h3 class="text-sm font-extrabold text-slate-900">${opts.draft ? '🌙 Museマイルストーン提案' : '⚡ マイルストーン自動グループ案'}（${esc(song.title)}）</h3>
+        ${opts.allowMuseEnqueue ? `<button type="button" id="tk-p-muse-req" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📨 Museに詳細提案を依頼</button>` : ''}
+      </div>
       ${opts.draft?.progress_summary ? `<p class="text-[11px] text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-xl px-2.5 py-2">${esc(opts.draft.progress_summary)}</p>` : ''}
       <p class="text-[11px] text-slate-500">未整理・未達成の課題からグルーピングしました。チェックを外した案は作成されません。${esc(dueHint)}</p>
       ${proposals.map((p, i) => `
@@ -808,6 +858,29 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
       <button type="button" id="tk-p-submit" class="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold">この案でマイルストーンを作成</button>
       <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
     </div>`, root => {
+    root.querySelector('#tk-p-muse-req')?.addEventListener('click', async e => {
+      const mBtn = e.currentTarget;
+      if (typeof enqueueMuseTaskRequest !== 'function') return;
+      mBtn.disabled = true;
+      mBtn.textContent = '送信中…';
+      try {
+        const r = await enqueueMuseTaskRequest('suggest_milestones', { songId: song.id, cooldownMs: 4000 });
+        if (!r.ok) {
+          showToast(r.error || 'Muse提案依頼に失敗しました', 'warn');
+          return;
+        }
+        showToast(
+          r.data?.reused
+            ? `📨 「${song.title}」は既にMuse提案を依頼中です`
+            : `📨 Museに「${song.title}」のマイルストーン提案を依頼しました（完了するとバナーに届きます）`,
+          'success'
+        );
+      } finally {
+        mBtn.disabled = false;
+        mBtn.textContent = '📨 Museに詳細提案を依頼';
+      }
+    });
+
     root.querySelector('#tk-p-submit').addEventListener('click', async e => {
       const btn = e.currentTarget;
       btn.disabled = true;

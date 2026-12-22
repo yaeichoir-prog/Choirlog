@@ -4,7 +4,7 @@
 // ============================================================================
 // 配置先：js/library.js
 // ・閲覧／検索／動画再生／タグ絞り込み：全員が利用可能
-// ・登録／仕分け／編集／削除／Gemini AI自動補完：顧問・ボイストレーナー・伴奏者・発声担当・学指揮（canEditExercise()）
+// ・登録／仕分け／編集／削除／ローカル自動補完：顧問・ボイストレーナー・伴奏者・発声担当・学指揮（canEditExercise()）
 // ============================================================================
 
 window.ChoirViews = window.ChoirViews || {};
@@ -549,11 +549,6 @@ function renderLibraryView(options = {}) {
                 🤸 発声作成へ
               </button>
             ` : ''}
-            ${(!isEmbedded && isAdvisor()) ? `
-              <button type="button" id="lib-open-gemini-cfg" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
-                🤖 AI設定
-              </button>
-            ` : ''}
             ${canManage ? `
               <button type="button" id="lib-add-btn" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">
                 ＋ 資料を登録
@@ -695,16 +690,16 @@ function openLibraryFormModal(existingItem) {
             class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
 
-        <!-- ✨ Gemini AI 自動説明補完＆自動タグ付けバー -->
+        <!-- ⚡ ローカル即時自動補完（カテゴリ・3軸タグ・ポイント提案） -->
         <div class="p-3 rounded-2xl bg-gradient-to-r from-indigo-50 via-violet-50 to-emerald-50 border border-indigo-200 space-y-2">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="min-w-0">
-              <p class="text-[11px] font-extrabold text-indigo-950">🤖 Gemini AI アシスト（説明の補修・補完 ＆ 自動タグ付け）</p>
-              <p class="text-[10px] text-slate-600">URL・タイトル・断片的なメモから、高校生にわかりやすい手順説明・意識ポイント・最適タグを自動生成します</p>
+              <p class="text-[11px] font-extrabold text-indigo-950">⚡ かんたん自動補完（カテゴリ・タグ・意識ポイント提案）</p>
+              <p class="text-[10px] text-slate-600">タイトル・URL・メモのキーワードから最適カテゴリ・3軸タグ・意識ポイントを待ち時間ゼロで自動提案します</p>
             </div>
             <button type="button" id="lf-ai-assist-btn"
               class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm shrink-0 transition">
-              ✨ AIで説明補完＆自動タグ付け
+              ⚡ 自動タグ＆ポイント補完
             </button>
           </div>
           <div id="lf-ai-status" class="hidden text-[11px] font-bold"></div>
@@ -845,7 +840,7 @@ function openLibraryFormModal(existingItem) {
     drawPaletteTags();
     freeTagsIn?.addEventListener('input', updateTagCountBadge);
 
-    // ✨ Gemini AI アシスト実行
+    // ⚡ ローカル辞書ルールによる即時補完（外部API不要・待ち時間0秒）
     const aiBtn = root.querySelector('#lf-ai-assist-btn');
     const aiStatus = root.querySelector('#lf-ai-status');
     const setAiStatus = (html, tone = 'info') => {
@@ -859,13 +854,9 @@ function openLibraryFormModal(existingItem) {
       aiStatus.className = `text-[11px] font-bold leading-relaxed ${clsMap[tone] || clsMap.info}`;
       aiStatus.innerHTML = html;
       aiStatus.classList.remove('hidden');
-      aiStatus.querySelector('#lf-open-gemini-modal-link')?.addEventListener('click', () => {
-        if (typeof openGeminiSettingModal === 'function') openGeminiSettingModal();
-      });
     };
 
-    aiBtn?.addEventListener('click', async () => {
-      if (!sb) return;
+    aiBtn?.addEventListener('click', () => {
       const titleEl = root.querySelector('#lf-title');
       const urlEl = root.querySelector('#lf-url');
       const summaryEl = root.querySelector('#lf-summary');
@@ -876,84 +867,99 @@ function openLibraryFormModal(existingItem) {
       const curUrl = urlEl?.value.trim() || '';
       const curSummary = summaryEl?.value.trim() || '';
       const curPoint = pointEl?.value.trim() || '';
+      const src = `${curTitle} ${curSummary} ${curPoint} ${curUrl}`;
 
-      const combinedInput = `${curTitle}${curUrl}${curSummary}${curPoint}`.trim();
-      if (!combinedInput || combinedInput.length < 2) {
-        showToast('先に「動画・資料URL」「タイトル」「ラフなメモ」のいずれかを2文字以上入力してください', 'warn');
-        setAiStatus('⚠️ URL・タイトル・簡単なメモのいずれかを入力してからボタンを押してください。', 'warn');
+      if (src.trim().length < 2) {
+        showToast('先に「タイトル」「メモ」「URL」のいずれかを入力してください', 'warn');
+        setAiStatus('⚠️ タイトルまたは簡単なメモを入力してからボタンを押してください。', 'warn');
         return;
       }
 
-      aiBtn.disabled = true;
-      aiBtn.textContent = '🤖 Gemini解析中...';
-      setAiStatus('⏳ Gemini AIがリンク先情報・内容を分析して説明文と最適タグを生成しています...', 'info');
+      const catRules = [
+        { id: 'breath',  re: /呼吸|ブレス|腹式|ロングトーン|息|横隔膜|肋骨|吸気|呼気|スー|ツァー/i, point: '肩や胸を力ませず、肋骨の横・背中側まで息を広げて一定スピードで吐き切る', summary: '息の流れと支えを整える基礎呼吸メニュー。吸う位置と吐くスピードを揃えて行う。' },
+        { id: 'core',    re: /筋トレ|体幹|プランク|腹筋|背筋|スクワット|インナーマッスル|クランチ/i, point: '腰を反らさずお腹の奥（丹田・横隔膜周り）で体を一直線に支える', summary: '発声の土台となる体幹・支えを作るトレーニング。呼吸を止めずにフォームを保つ。' },
+        { id: 'stretch', re: /ストレッチ|姿勢|脱力|柔軟|首|肩|肩甲骨|体操|リラックス|顎|舌根/i, point: '首・肩・顎の余計な力みを抜き、頭頂が自然に吊り上がる姿勢を作る', summary: '発声前に身体の緊張をほぐし、響きが通る自然な立ち姿勢を作るウォームアップ。' },
+        { id: 'voice',   re: /発声|共鳴|ハミング|リップロール|タングトリル|母音|高音|低音|換声点|ファルセット|裏声|地声|声帯|軟口蓋|あくび/i, point: '喉で押さず、軟口蓋を柔らかく保って鼻腔・頭声の響きへ自然につなげる', summary: '喉に負担をかけずに共鳴腔を広げ、音域全体で均一な響きを作る発声練習。' },
+        { id: 'solfege', re: /移動ド|ソルフェージュ|音程|ピッチ|音取り|スケール|音階|インターバル|跳躍|半音/i, point: '主音（ド）からの機能感と半音幅を耳で先にイメージしてから声を当てる', summary: '移動ド・音階感覚を養い、旋律や跳躍のピッチ精度を高めるソルフェージュ練習。' },
+        { id: 'harmony', re: /ハーモニー|ハモ|純正律|カデンツ|和音|コラール|3度|5度|倍音|バランス|アカペラ/i, point: '根音（バス）の響きを聴き、倍音の中に自分の音を溶け込ませる', summary: '各パートの縦の響きと純正な和音感覚を揃えるハーモニー練習。' },
+        { id: 'diction', re: /子音|滑舌|ディクション|言葉|発音|早口|母音統一|語頭|語尾|日本語|ラテン語|英語|ドイツ語/i, point: '子音は素早く立て、直後の母音の響き位置を全員で揃える', summary: '歌詞の明瞭さとレガートを両立させるための子音・母音コントロール練習。' }
+      ];
 
-      try {
-        const aiRes = await invokeGeminiAssist({
-          title: curTitle,
-          url: curUrl,
-          summary: curSummary,
-          point: curPoint,
-          tags: getCombinedFormTags(),
-          paletteTags: getAllPaletteTagNames()
-        }, { cooldownMs: 5000, minInputLength: 2, inputText: combinedInput, allowManualFallback: true });
+      const tagRules = [
+        { tag: 'ピッチ・音程',   re: /音程|ピッチ|移動ド|ソルフェ|音階|半音|跳躍/i },
+        { tag: 'ブレス持続',     re: /ブレス|呼吸|ロングトーン|息|吸気|呼気/i },
+        { tag: '支え・横隔膜',   re: /支え|横隔膜|腹式|体幹|プランク|筋トレ|丹田/i },
+        { tag: '喉締め解消',     re: /喉|脱力|あくび|リップロール|タングトリル|リラックス|舌根/i },
+        { tag: '高音・換声点',   re: /高音|換声点|パッサッジョ|頭声|裏声|ファルセット|ハイトーン/i },
+        { tag: '低音の響き',     re: /低音|胸声|チェスト|下声区/i },
+        { tag: '母音統一',       re: /母音|アエオ|イエアオウ|フォーム|口の開け方/i },
+        { tag: '子音・滑舌',     re: /子音|滑舌|ディクション|早口|言葉|発音/i },
+        { tag: 'レガート',       re: /レガート|フレーズ|なめらか|繋げ/i },
+        { tag: '倍音・共鳴',     re: /共鳴|倍音|ハミング|響き|鼻腔|軟口蓋/i },
+        { tag: '純正律・ハモり', re: /純正律|ハーモニー|ハモ|カデンツ|和音|コラール|3度|5度/i },
+        { tag: 'リズム・縦揃え', re: /リズム|テンポ|縦|拍感|アクセント|アタック/i },
+        { tag: '姿勢・脱力',     re: /姿勢|ストレッチ|柔軟|肩|首|体操|脱力/i },
+        { tag: '声量・遠達性',   re: /声量|遠達|フォルテ|ホール|遠くへ/i },
+        { tag: '初心者・1年生',  re: /基礎|入門|初心者|1年|基本/i },
+        { tag: 'ソプラノ・高声', re: /ソプラノ|女声|高声/i },
+        { tag: 'アルト・中声',   re: /アルト|メゾ|中声/i },
+        { tag: 'テノール',       re: /テノール|テナー/i },
+        { tag: 'バス・男声',     re: /バス|バリトン|男声/i },
+        { tag: 'アカペラ向け',   re: /アカペラ|無伴奏|純正/i },
+        { tag: 'ピアノ伴奏曲向け', re: /ピアノ|伴奏/i },
+        { tag: '導入ウォームアップ', re: /導入|ウォームアップ|最初|体操|ストレッチ|リップロール|ハミング/i },
+        { tag: '5分メニュー',    re: /[3-5]分|短時間|手軽|サクッと/i },
+        { tag: 'じっくり基礎',   re: /じっくり|基礎|10分|15分|徹底/i },
+        { tag: '本番前調整',     re: /本番|ステージ|直前|ホール/i },
+        { tag: '自主練おすすめ', re: /自主練|個人|自宅|一人|YouTube|動画/i },
+        { tag: 'ハード筋トレ',   re: /ハード|筋トレ|プランク|腹筋|サーキット/i }
+      ];
 
-        if (!aiRes.ok) {
-          if (aiRes.code === 'NO_API_KEY') {
-            const advisorLink = isAdvisor()
-              ? ' <button type="button" id="lf-open-gemini-modal-link" class="underline font-extrabold text-indigo-700">👉 ここからGemini APIキーを設定する</button>'
-              : '（顧問の先生に「🤖 Gemini AI 設定」からAPIキーの登録をお願いしてください）';
-            setAiStatus(`🔑 Gemini APIキーがまだ設定されていません。${advisorLink}`, 'warn');
-            showToast('Gemini APIキーが未設定です（手動で入力・保存できます）', 'warn');
-            return;
-          }
-          const msg = aiRes.error || 'AI補完を一時的に利用できませんでした。そのまま手動で入力・保存できます。';
-          setAiStatus(`⚠️ ${esc(msg)}`, 'warn');
-          showToast(msg, 'warn');
-          return;
-        }
-        const data = aiRes.data;
-
-        const res = data.result || {};
-        if (titleEl && !curTitle && res.suggestedTitle) {
-          titleEl.value = String(res.suggestedTitle).slice(0, 80);
-        }
-        if (Array.isArray(res.categories) && res.categories.length) {
-          const validCatIds = LIBRARY_CATEGORIES.map(c => c.id);
-          const pickedCats = res.categories.filter(c => validCatIds.includes(c));
-          if (pickedCats.length) {
-            selectedCats = pickedCats;
-            drawCats();
-          }
-        }
-        if (Array.isArray(res.tags) && res.tags.length) {
-          const mergedTags = [...new Set([...getCombinedFormTags(), ...res.tags.map(t => String(t || '').trim()).filter(Boolean)])].slice(0, 12);
-          selectedPaletteTags = mergedTags.filter(t => paletteSet.has(t));
-          const nextFree = mergedTags.filter(t => !paletteSet.has(t));
-          if (freeTagsIn) freeTagsIn.value = nextFree.join(' ');
-          drawPaletteTags();
-        }
-        if (minEl && !minEl.value && Number(res.defaultMin) > 0) {
-          minEl.value = String(res.defaultMin);
-        }
-        if (summaryEl && res.summary) {
-          summaryEl.value = String(res.summary);
-        }
-        if (pointEl && res.point) {
-          pointEl.value = String(res.point);
-        }
-
-        const metaHint = data.fetchedTitle ? `（参照：${esc(String(data.fetchedTitle).slice(0, 36))}）` : '';
-        setAiStatus(`✅ AIが説明文・ポイント・タグを自動補完しました！${metaHint} 内容を確認して保存してください。`, 'success');
-        showToast('✨ Gemini AIで説明とタグを自動補完しました！', 'success');
-      } catch (err) {
-        const msg = formatGeminiClientError(err, true);
-        setAiStatus(`⚠️ ${esc(msg)}`, 'warn');
-        showToast(msg, 'warn');
-      } finally {
-        aiBtn.disabled = false;
-        aiBtn.textContent = '✨ AIで説明補完＆自動タグ付け';
+      const matchedCats = catRules.filter(r => r.re.test(src));
+      if (matchedCats.length) {
+        selectedCats = matchedCats.map(r => r.id).slice(0, 3);
+        drawCats();
       }
+
+      const suggestedTags = tagRules.filter(r => r.re.test(src)).map(r => r.tag);
+      if (!suggestedTags.some(t => ['ソプラノ・高声', 'アルト・中声', 'テノール', 'バス・男声', '初心者・1年生'].includes(t))) {
+        suggestedTags.push('全体向け');
+      }
+      const mediaInfo = parseLibraryMediaUrl(curUrl);
+      if (mediaInfo.kind === 'video' && !suggestedTags.includes('自主練おすすめ')) {
+        suggestedTags.push('自主練おすすめ');
+      }
+
+      const mergedTags = [...new Set([...getCombinedFormTags(), ...suggestedTags])].slice(0, 12);
+      selectedPaletteTags = mergedTags.filter(t => paletteSet.has(t));
+      const nextFree = mergedTags.filter(t => !paletteSet.has(t));
+      if (freeTagsIn) freeTagsIn.value = nextFree.join(' ');
+      drawPaletteTags();
+
+      // 時間表記（例: 5分）が入力内にあれば目安時間を自動セット
+      if (minEl && !minEl.value) {
+        const minMatch = src.match(/([1-9]\d?)\s*分/);
+        if (minMatch && Number(minMatch[1]) <= 60) {
+          minEl.value = String(Number(minMatch[1]));
+        } else if (matchedCats.length) {
+          minEl.value = '5';
+        }
+      }
+
+      const primaryCat = matchedCats[0] || null;
+      if (titleEl && !curTitle) {
+        const firstLine = curSummary.split(/\r?\n/)[0].trim();
+        titleEl.value = (firstLine || (primaryCat ? getCategoryMeta(primaryCat.id).label.replace(/^[^\s]+\s*/, '') + 'メニュー' : mediaInfo.label.replace(/^[^\s]+\s*/, ''))).slice(0, 48);
+      }
+      if (summaryEl && !curSummary && primaryCat) {
+        summaryEl.value = primaryCat.summary;
+      }
+      if (pointEl && !curPoint && primaryCat) {
+        pointEl.value = primaryCat.point;
+      }
+
+      setAiStatus('✅ キーワードからカテゴリ・タグ・意識ポイントを自動補完しました！必要に応じて調整して保存してください。', 'success');
+      showToast('⚡ カテゴリ・タグ・意識ポイントを自動補完しました', 'success');
     });
 
     // 削除ボタン（confirm()不使用の2段階確認）
@@ -1104,10 +1110,6 @@ function bindLibraryEvents() {
   document.getElementById('lib-add-btn')?.addEventListener('click', () => {
     syncEmbeddedExerciseBeforeRender();
     openLibraryFormModal(null);
-  });
-
-  document.getElementById('lib-open-gemini-cfg')?.addEventListener('click', () => {
-    if (typeof openGeminiSettingModal === 'function') openGeminiSettingModal();
   });
 
   const libSearchIn = document.getElementById('lib-search-in');

@@ -393,43 +393,92 @@ function renderMemoEventBadgesHTML(m, eventTitleMap) {
 }
 
 /**
- * Phase 2: つぶやき内容・対象曲・練習日から関連本番AI候補を取得する共通ヘルパー
- * （自動選択・自動保存せず候補配列を返すのみ）
+ * つぶやき内容・対象曲・練習日から関連本番候補をローカルルールで即時算出する共通ヘルパー
+ * （外部API通信なし・自動選択/自動保存せず候補配列を返すのみ）
  */
 async function fetchAiEventSuggestionsForMemo({ text = '', songTitle = '', practiceDate = '', eventsList = [] }) {
-  if (typeof invokeGeminiAssist !== 'function') {
-    return { ok: false, error: 'AI呼び出し機能が読み込まれていません' };
-  }
   const songMap = new Map((db.songs || []).map(s => [String(s.id), String(s.title || '')]));
   const compSongsByEv = new Map();
   (db.competitionSongs || []).forEach(cs => {
     const k = String(cs.event_id || '');
     if (!k) return;
     if (!compSongsByEv.has(k)) compSongsByEv.set(k, []);
-    if (cs.song_title_snapshot) compSongsByEv.get(k).push(cs.song_title_snapshot);
+    if (cs.song_title_snapshot) compSongsByEv.get(k).push(String(cs.song_title_snapshot));
   });
-  const payloadEvents = (eventsList || []).slice(0, 30).map(ev => {
+
+  const norm = s => String(s || '').replace(/[\u3000\s]+/g, '').toLowerCase();
+  const normText = norm(text);
+  const normSong = norm(songTitle);
+  const baseMs = practiceDate ? Date.parse(`${String(practiceDate).slice(0, 10)}T00:00:00`) : NaN;
+
+  const scored = [];
+  for (const ev of (eventsList || [])) {
+    if (!ev || !ev.id) continue;
+    let score = 0;
+    const reasons = [];
+
     const evSongs = [
       ...((Array.isArray(ev.songIds) ? ev.songIds : []).map(id => songMap.get(String(id)) || '').filter(Boolean)),
       ...(compSongsByEv.get(String(ev.id)) || [])
     ];
-    return {
-      id: ev.id,
-      name: ev.name || '',
-      date: ev.date || '',
-      series_key: ev.seriesKey || '',
-      songs: [...new Set(evSongs)].slice(0, 10)
-    };
-  });
-  const res = await invokeGeminiAssist({
-    mode: 'suggest_memo_events',
-    text,
-    song_title: songTitle,
-    practice_date: practiceDate,
-    events: payloadEvents
-  }, { key: 'suggest_memo_events', cooldownMs: 2500, allowManualFallback: true });
-  if (!res.ok) return { ok: false, error: res.error || 'AI候補の取得に失敗しました' };
-  return { ok: true, suggestions: Array.isArray(res.data?.suggestions) ? res.data.suggestions : [] };
+    const uniqSongs = [...new Set(evSongs)];
+
+    // 1. 対象曲の一致
+    if (normSong && uniqSongs.some(st => {
+      const n = norm(st);
+      return n && (n === normSong || n.includes(normSong) || normSong.includes(n));
+    })) {
+      score += 60;
+      reasons.push('演奏曲が一致');
+    }
+
+    // 2. 本文中に本番名・シリーズ名・会場名・曲名が含まれるか
+    const evName = String(ev.name || '').trim();
+    const normEvName = norm(evName);
+    const shortTokens = evName
+      .split(/[\s　・／/()（）【】「」第回年度0-9０-９]+/)
+      .map(t => t.trim())
+      .filter(t => t.length >= 2);
+    if (normText && ((normEvName && normText.includes(normEvName)) || shortTokens.some(tok => normText.includes(norm(tok))))) {
+      score += 45;
+      reasons.push('本文キーワード一致');
+    } else if (normText && ev.venue && normText.includes(norm(ev.venue))) {
+      score += 30;
+      reasons.push('会場名が一致');
+    }
+
+    // 3. 練習日と本番日の近さ（当日〜90日後、または直近14日前まで）
+    if (!Number.isNaN(baseMs) && ev.date) {
+      const evMs = Date.parse(`${String(ev.date).slice(0, 10)}T00:00:00`);
+      if (!Number.isNaN(evMs)) {
+        const diffDays = Math.round((evMs - baseMs) / 86400000);
+        if (diffDays === 0) {
+          score += 55;
+          reasons.push('本番当日');
+        } else if (diffDays > 0 && diffDays <= 30) {
+          score += 32;
+          reasons.push(`${diffDays}日後の本番`);
+        } else if (diffDays > 30 && diffDays <= 90) {
+          score += 18;
+          reasons.push('直近シーズンの本番');
+        } else if (diffDays < 0 && diffDays >= -14) {
+          score += 26;
+          reasons.push(`直近(${Math.abs(diffDays)}日前)の振り返り`);
+        }
+      }
+    }
+
+    if (score >= 25) {
+      scored.push({
+        event_id: ev.id,
+        score,
+        reason: reasons.slice(0, 2).join('・') || '時期・内容が近い候補'
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  return { ok: true, suggestions: scored.slice(0, 4) };
 }
 
 /**
@@ -461,7 +510,7 @@ function openMemoEventLinkModal(memoId) {
       <div class="space-y-1.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <label for="memo-evlink-select" class="block text-[10px] font-extrabold text-slate-600">結びつける本番・大会（解除する場合は「未設定」）</label>
-          <button type="button" id="memo-evlink-ai-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">🤖 AI候補を提案</button>
+          <button type="button" id="memo-evlink-ai-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">⚡ 候補を自動提案</button>
         </div>
         <div id="memo-evlink-ai-box" class="hidden p-2 rounded-xl bg-violet-50/60 border border-violet-200 space-y-1"></div>
         <select id="memo-evlink-select" class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-300 text-xs font-bold">
@@ -499,7 +548,7 @@ function openMemoEventLinkModal(memoId) {
         }
         if (aiBox) {
           aiBox.innerHTML = `
-            <p class="text-[10px] font-extrabold text-violet-900">🤖 AI提案候補（タップで選択枠へ反映・保存ボタンで確定）</p>
+            <p class="text-[10px] font-extrabold text-violet-900">⚡ 自動提案候補（タップで選択枠へ反映・保存ボタンで確定）</p>
             <div class="flex flex-wrap gap-1.5">
               ${r.suggestions.map(sg => {
                 const ev = eventsList.find(e => String(e.id) === String(sg.event_id));
@@ -946,7 +995,7 @@ function renderRecordView() {
                 <div class="p-2.5 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-2">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <label for="rec-linked-event" class="text-[10px] font-extrabold text-amber-950">🎤 関連する本番・大会（大会記録にも連動）</label>
-                    <button type="button" id="rec-ai-suggest-ev-btn" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">🤖 AI候補を提案</button>
+                    <button type="button" id="rec-ai-suggest-ev-btn" class="px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">⚡ 候補を自動提案</button>
                   </div>
                   <div class="flex flex-wrap gap-1.5">
                     ${eventsForRec.slice(0, 8).map(ev => {
@@ -958,7 +1007,7 @@ function renderRecordView() {
                   ${Array.isArray(ui.recAiEventSuggestions) && ui.recAiEventSuggestions.length ? `
                     <div class="p-2 rounded-xl bg-violet-50/70 border border-violet-200 space-y-1">
                       <div class="flex items-center justify-between gap-2">
-                        <span class="text-[10px] font-extrabold text-violet-900">🤖 AI提案候補（タップで選択）</span>
+                        <span class="text-[10px] font-extrabold text-violet-900">⚡ 自動提案候補（タップで選択）</span>
                         <button type="button" id="rec-ai-ev-clear" class="text-[10px] font-bold text-slate-500">閉じる</button>
                       </div>
                       <div class="flex flex-wrap gap-1.5">
@@ -1030,25 +1079,10 @@ function renderRecordView() {
                       <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-[11px]">
                         <span class="font-bold text-slate-800 truncate">${String(f.type || '').includes('pdf') || /\.pdf$/i.test(f.name || '') ? '📄' : '🖼️'} ${esc(f.name || 'ファイル')} <span class="text-slate-400 font-normal">(${esc(formatBytesShort(f.size))})</span></span>
                         <div class="flex items-center gap-1.5 shrink-0">
-                          <button type="button" data-rec-doc-ocr="${idx}" class="rec-doc-ocr-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🤖 AI要約</button>
                           <button type="button" data-rec-doc-del="${idx}" class="rec-doc-del-btn text-[10px] font-extrabold text-rose-600">削除</button>
                         </div>
                       </div>
                     `).join('')}
-                  </div>
-                ` : ''}
-                ${ui.recDocOcrDraft ? `
-                  <div class="p-2.5 rounded-xl bg-violet-50/80 border border-violet-200 space-y-1.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-[10px] font-extrabold text-violet-950">🤖 添付ファイルのAI下書き（${esc(ui.recDocOcrDraft.fileName || '')}）</span>
-                      <button type="button" id="rec-doc-ocr-close" class="text-[10px] font-bold text-slate-500">閉じる</button>
-                    </div>
-                    ${ui.recDocOcrDraft.summary ? `<div class="text-[11px] text-violet-950 bg-white border border-violet-200 rounded-lg p-2 whitespace-pre-wrap"><span class="font-extrabold text-[10px] block text-violet-800">✨ 要約案</span>${esc(ui.recDocOcrDraft.summary)}</div>` : ''}
-                    ${ui.recDocOcrDraft.transcription ? `<div class="text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-2 max-h-28 overflow-y-auto whitespace-pre-wrap"><span class="font-extrabold text-[10px] block text-slate-500">📝 文字起こし下書き</span>${esc(ui.recDocOcrDraft.transcription)}</div>` : ''}
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      ${ui.recDocOcrDraft.summary ? `<button type="button" id="rec-doc-ocr-use-sum" class="px-2.5 py-1 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">✨ 要約を本文へ追記</button>` : ''}
-                      ${ui.recDocOcrDraft.transcription ? `<button type="button" id="rec-doc-ocr-use-full" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-50 border border-violet-300 text-violet-900 text-[10px] font-extrabold">📝 文字起こしを本文へ追記</button>` : ''}
-                    </div>
                   </div>
                 ` : ''}
               </div>
@@ -1210,7 +1244,7 @@ function bindRecordEvents() {
     const songTitle = pickedSongId ? ((db.songs || []).find(s => s.id === pickedSongId)?.title || '') : '';
     const eventsList = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
     if (!text && !songTitle) {
-      showToast('先に本文または対象曲を入力してからAI候補を提案してください', 'warn');
+      showToast('先に本文または対象曲を入力してから候補を提案してください', 'warn');
       return;
     }
     btn.disabled = true;
@@ -1228,11 +1262,11 @@ function bindRecordEvents() {
       if (!ui.recAiEventSuggestions.length) {
         showToast('関連性が高そうな本番候補は見つかりませんでした', 'info');
       } else {
-        showToast(`🤖 関連本番の候補を${ui.recAiEventSuggestions.length}件提案しました（タップで選択できます）`, 'success');
+        showToast(`⚡ 関連本番の候補を${ui.recAiEventSuggestions.length}件提案しました（タップで選択できます）`, 'success');
       }
     } finally {
       btn.disabled = false;
-      btn.textContent = '🤖 AI候補を提案';
+      btn.textContent = '⚡ 候補を自動提案';
     }
   });
 
@@ -1260,58 +1294,6 @@ function bindRecordEvents() {
     renderView();
     showToast('🎤 関連本番を選択しました（投稿ボタンで確定します）', 'info');
   }));
-
-  // Phase 2-1: 添付PDF・画像のAI要約/文字起こし下書き（自動投稿なし）
-  document.querySelectorAll('.rec-doc-ocr-btn').forEach(b => b.addEventListener('click', async () => {
-    syncRecordDraftFromDOM();
-    const idx = Number(b.dataset.recDocOcr);
-    const f = Array.isArray(ui.recPendingFiles) ? ui.recPendingFiles[idx] : null;
-    if (!f || typeof runAttachmentOcrDraft !== 'function') return;
-    const orig = b.textContent;
-    b.disabled = true;
-    b.textContent = '読取中…';
-    try {
-      const res = await runAttachmentOcrDraft({ file: f, purpose: 'memo_doc' });
-      if (!res.ok) { showToast(res.error || 'AI読み取りに失敗しました', 'warn'); return; }
-      ui.recDocOcrDraft = {
-        fileName: f.name || '',
-        summary: res.summary || '',
-        transcription: res.transcription || '',
-        keywords: res.keywords || []
-      };
-      renderView();
-      showToast('🤖 添付ファイルのAI下書きを作成しました。確認して本文へ追記できます', 'success');
-    } finally {
-      b.disabled = false;
-      b.textContent = orig;
-    }
-  }));
-
-  document.getElementById('rec-doc-ocr-close')?.addEventListener('click', () => {
-    syncRecordDraftFromDOM();
-    ui.recDocOcrDraft = null;
-    renderView();
-  });
-
-  document.getElementById('rec-doc-ocr-use-sum')?.addEventListener('click', () => {
-    syncRecordDraftFromDOM();
-    const s = String(ui.recDocOcrDraft?.summary || '').trim();
-    if (!s) return;
-    const cur = String(ui.recDraftRaw || '').trim();
-    ui.recDraftRaw = cur ? `${cur}\n\n${s}` : s;
-    renderView();
-    showToast('✨ 要約下書きを本文へ追記しました（確認してから投稿してください）', 'info');
-  });
-
-  document.getElementById('rec-doc-ocr-use-full')?.addEventListener('click', () => {
-    syncRecordDraftFromDOM();
-    const t = String(ui.recDocOcrDraft?.transcription || '').trim();
-    if (!t) return;
-    const cur = String(ui.recDraftRaw || '').trim();
-    ui.recDraftRaw = cur ? `${cur}\n\n${t}` : t;
-    renderView();
-    showToast('📝 文字起こし下書きを本文へ追記しました（確認してから投稿してください）', 'info');
-  });
 
   document.getElementById('rec-doc-files')?.addEventListener('change', e => {
     syncRecordDraftFromDOM();
@@ -1866,7 +1848,6 @@ function bindRecordEvents() {
       ui.recIsDedicatedEventMemo = false;
       ui.recPendingFiles = [];
       ui.recAiEventSuggestions = [];
-      ui.recDocOcrDraft = null;
       ui.recBlob = null;
       ui.recMime = '';
       revokeRecPreviewUrl();

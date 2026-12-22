@@ -1,15 +1,16 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-sync-token",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
 const AUTO_SYNC_COOLDOWN_MS = 15 * 60 * 1000; // 自動確認は15分クールダウン
 const LOCK_TTL_MS = 45 * 1000;
 const GAS_TIMEOUT_MS = 25 * 1000;
+const MAX_PUSH_EVENTS = 3000;
 
 const DEFAULT_SYNC_CONFIG = {
   classroomName: "R.8年度 合唱部",
@@ -20,6 +21,7 @@ const DEFAULT_SYNC_CONFIG = {
   syncRangePastDays: 90,
   syncRangeFutureDays: 370,
   bridgeConfigured: false,
+  syncMode: "",
   lastSyncedAt: "",
 };
 
@@ -28,6 +30,28 @@ function jsonResp(payload: Record<string, unknown>, status = 200) {
     status,
     headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
   });
+}
+
+/**
+ * SHA-256 ダイジェストを用いた定数時間トークン比較（長さ漏洩・タイミング攻撃を防止）
+ */
+async function verifySecretTokenConstantTime(expected: string, provided: string): Promise<boolean> {
+  const exp = String(expected || "").trim();
+  const prv = String(provided || "").trim();
+  if (exp.length < 12 || prv.length === 0) return false;
+  const enc = new TextEncoder();
+  const [h1, h2] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(exp)),
+    crypto.subtle.digest("SHA-256", enc.encode(prv)),
+  ]);
+  const a = new Uint8Array(h1);
+  const b = new Uint8Array(h2);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
 }
 
 function isAllowedGasBridgeUrl(rawUrl: string): boolean {
@@ -189,6 +213,36 @@ interface RawCalEvent {
   updatedAt?: string;
 }
 
+function sanitizeIncomingEvents(rawList: unknown): RawCalEvent[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: RawCalEvent[] = [];
+  const limit = Math.min(rawList.length, MAX_PUSH_EVENTS);
+  for (let i = 0; i < limit; i++) {
+    const item = rawList[i];
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const gcalEventId = String(r.gcalEventId || "").trim().slice(0, 300);
+    const targetDate = String(r.targetDate || "").trim();
+    if (!gcalEventId || !/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) continue;
+    const isAllDay = Boolean(r.isAllDay);
+    const startTime = String(r.startTime || "").trim();
+    const endTime = String(r.endTime || "").trim();
+    out.push({
+      gcalEventId,
+      targetDate,
+      title: String(r.title || "").trim().slice(0, 300),
+      description: String(r.description || "").trim().slice(0, 1000),
+      location: String(r.location || "").trim().slice(0, 300),
+      isAllDay,
+      isRecurring: Boolean(r.isRecurring),
+      startTime: /^\d{2}:\d{2}$/.test(startTime) ? startTime : "",
+      endTime: /^\d{2}:\d{2}$/.test(endTime) ? endTime : "",
+      updatedAt: String(r.updatedAt || "").trim().slice(0, 64),
+    });
+  }
+  return out;
+}
+
 function buildContentHash(ev: RawCalEvent, kind: string): string {
   return [
     ev.targetDate,
@@ -229,6 +283,344 @@ function buildChangeSummary(prev: Record<string, unknown>, next: {
   return diffs.join(" / ") || "カレンダー側で予定が更新されました";
 }
 
+async function applyCalendarEventsDiff(params: {
+  admin: SupabaseClient;
+  cfg: Record<string, unknown>;
+  syncMode: "pull" | "push";
+  trigger: string;
+  timeMin: string;
+  timeMax: string;
+  rawEvents: RawCalEvent[];
+  resolvedCal: { id?: string; name?: string };
+  resolvedCls: { id?: string; name?: string; calendarId?: string } | null;
+}) {
+  const { admin, cfg, syncMode, trigger, timeMin, timeMax, rawEvents, resolvedCal, resolvedCls } = params;
+  const nowIso = new Date().toISOString();
+
+  const calId = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
+  const calName = String(resolvedCal.name || cfg.calendarName || "");
+  const clsId = String(resolvedCls?.id || cfg.classroomId || "");
+  const clsName = String(resolvedCls?.name || cfg.classroomName || "");
+
+  // 既存データ取得（同期範囲内の calendar_sync_items / daily_plans / choir_events / venues）
+  const [syncRowsRes, plansRes, eventsRes, venuesRes] = await Promise.all([
+    admin
+      .from("calendar_sync_items")
+      .select("*")
+      .eq("calendar_id", calId)
+      .gte("target_date", timeMin)
+      .lte("target_date", timeMax),
+    admin
+      .from("daily_plans")
+      .select("*")
+      .gte("date", timeMin)
+      .lte("date", timeMax),
+    admin.from("choir_events").select("*"),
+    admin.from("venues").select("id, name"),
+  ]);
+
+  const prevSyncMap = new Map<string, Record<string, unknown>>();
+  (syncRowsRes.data || []).forEach((r: Record<string, unknown>) => {
+    prevSyncMap.set(String(r.id), r);
+  });
+
+  const planMap = new Map<string, Record<string, unknown>>();
+  (plansRes.data || []).forEach((p: Record<string, unknown>) => {
+    planMap.set(String(p.date).slice(0, 10), p);
+  });
+
+  const choirEvents: Record<string, unknown>[] = Array.isArray(eventsRes.data) ? [...eventsRes.data] : [];
+  const venues: { id: string; name: string }[] = Array.isArray(venuesRes.data) ? venuesRes.data : [];
+
+  const matchVenueId = (locText: string): string => {
+    const cleanLoc = normalizeNameKey(locText);
+    if (!cleanLoc) return "";
+    const exact = venues.find((v) => normalizeNameKey(v.name) === cleanLoc);
+    if (exact) return exact.id;
+    const partial = venues.find((v) => {
+      const vk = normalizeNameKey(v.name);
+      return vk.length >= 3 && (cleanLoc.includes(vk) || vk.includes(cleanLoc));
+    });
+    return partial ? partial.id : "";
+  };
+
+  const seenIds = new Set<string>();
+  const syncUpserts: Record<string, unknown>[] = [];
+  const planUpserts = new Map<string, Record<string, unknown>>();
+  const eventUpserts = new Map<string, Record<string, unknown>>();
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let unchangedCount = 0;
+  let deletedDetectedCount = 0;
+
+  for (const ev of rawEvents) {
+    if (!ev || !ev.gcalEventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(ev.targetDate || ""))) continue;
+    const itemId = `${calId}::${ev.gcalEventId}::${ev.targetDate}`;
+    if (seenIds.has(itemId)) continue;
+    seenIds.add(itemId);
+
+    const prev = prevSyncMap.get(itemId) || null;
+    const prevState = prev ? String(prev.sync_state || "synced") : "";
+
+    // ユーザーが明示的に「対象外(ignored)」または「連携解除(unlinked)」にした予定は勝手に再上書きしない
+    if (prevState === "ignored" || prevState === "unlinked") {
+      unchangedCount++;
+      continue;
+    }
+
+    const itemKind = classifyCalendarItem(ev.title, Boolean(ev.isAllDay));
+    const hash = buildContentHash(ev, itemKind);
+    const isNew = !prev;
+    const isChanged = Boolean(prev && (String(prev.content_hash || "") !== hash || prevState === "calendar_deleted"));
+
+    let linkedPlanDate: string | null = prev?.linked_plan_date ? String(prev.linked_plan_date).slice(0, 10) : null;
+    let linkedEventId = String(prev?.linked_event_id || "");
+    let changeSummary = String(prev?.change_summary || "");
+    let nextState = prevState || "synced";
+
+    if (isNew) {
+      nextState = "synced";
+      changeSummary = "";
+      addedCount++;
+    } else if (isChanged) {
+      nextState = "updated";
+      changeSummary = prevState === "calendar_deleted"
+        ? "カレンダーに予定が再登録（復活）されました"
+        : buildChangeSummary(prev!, {
+          summary: ev.title,
+          start_time: ev.startTime || "",
+          end_time: ev.endTime || "",
+          is_all_day: Boolean(ev.isAllDay),
+          location: ev.location || "",
+          item_kind: itemKind,
+        });
+      updatedCount++;
+    } else {
+      unchangedCount++;
+    }
+
+    // ChoirLog 本体テーブル（daily_plans / choir_events）への安全な非破壊反映
+    if (itemKind === "event") {
+      const matchedVenueId = matchVenueId(ev.location || "");
+      let targetEv = linkedEventId
+        ? choirEvents.find((x) => String(x.id) === linkedEventId) || null
+        : null;
+
+      if (!targetEv) {
+        const evKey = normalizeNameKey(ev.title);
+        targetEv = choirEvents.find((x) => {
+          if (String(x.date || "").slice(0, 10) !== ev.targetDate) return false;
+          const xk = normalizeNameKey(String(x.name || ""));
+          return xk === evKey || (xk.length >= 3 && evKey.length >= 3 && (xk.includes(evKey) || evKey.includes(xk)));
+        }) || null;
+      }
+
+      if (!targetEv) {
+        const newEvId = `ev_gcal_${ev.targetDate.replace(/-/g, "")}_${Math.random().toString(36).slice(2, 7)}`;
+        const newRow: Record<string, unknown> = {
+          id: newEvId,
+          name: ev.title || "本番・行事",
+          date: ev.targetDate,
+          venue: ev.location || "",
+          venue_id: matchedVenueId || null,
+          note: ev.description ? `[Googleカレンダー連携]\n${ev.description}` : "[Googleカレンダー連携]",
+          stages: [],
+          song_ids: [],
+          event_type: inferEventTypeFromName(ev.title),
+          updated_at: nowIso,
+        };
+        choirEvents.push(newRow);
+        eventUpserts.set(newEvId, newRow);
+        linkedEventId = newEvId;
+      } else {
+        linkedEventId = String(targetEv.id);
+        if (isChanged) {
+          const patched: Record<string, unknown> = {
+            ...targetEv,
+            name: ev.title || targetEv.name,
+            date: ev.targetDate,
+            venue: ev.location || targetEv.venue || "",
+            venue_id: matchedVenueId || targetEv.venue_id || null,
+            updated_at: nowIso,
+          };
+          Object.assign(targetEv, patched);
+          eventUpserts.set(linkedEventId, patched);
+        }
+      }
+    } else if (itemKind === "practice" || itemKind === "off") {
+      const existingPlan = planUpserts.get(ev.targetDate) || planMap.get(ev.targetDate) || null;
+      const defWin = getDefaultPracticeWindow(ev.targetDate);
+      const pStart = (!ev.isAllDay && ev.startTime) ? ev.startTime : defWin.start;
+      const pEnd = (!ev.isAllDay && ev.endTime) ? ev.endTime : defWin.end;
+      const matchedVenueId = matchVenueId(ev.location || "");
+      const calNote = `[Googleカレンダー連携] ${ev.title}${ev.location ? `（@${ev.location}）` : ""}`.trim();
+
+      if (!existingPlan) {
+        const newPlan: Record<string, unknown> = {
+          date: ev.targetDate,
+          status: "approved",
+          updated_by: "Googleカレンダー連携",
+          practice_start: pStart,
+          practice_end: pEnd,
+          goal: itemKind === "off"
+            ? normalizeOffPlanGoal(ev.title)
+            : (isGenericPracticeTitle(ev.title) ? "" : ev.title),
+          source_note: calNote,
+          timetable: [],
+          part_plans: {},
+          venue_id: matchedVenueId || null,
+          updated_at: nowIso,
+        };
+        planMap.set(ev.targetDate, newPlan);
+        planUpserts.set(ev.targetDate, newPlan);
+        linkedPlanDate = ev.targetDate;
+      } else {
+        linkedPlanDate = ev.targetDate;
+        if (isChanged) {
+          const hasManualTimetable = Array.isArray(existingPlan.timetable) && existingPlan.timetable.length > 0;
+          const prevGoal = String(existingPlan.goal || "");
+          const isAutoOffGoal = prevGoal.startsWith("🌿");
+
+          if (itemKind === "off") {
+            if (!hasManualTimetable) {
+              const patched = {
+                ...existingPlan,
+                goal: normalizeOffPlanGoal(ev.title),
+                source_note: calNote,
+                updated_at: nowIso,
+              };
+              planMap.set(ev.targetDate, patched);
+              planUpserts.set(ev.targetDate, patched);
+            } else {
+              changeSummary = `${changeSummary}（※既存の練習コマがあるため自動OFF上書きを保留しました）`;
+            }
+          } else {
+            const patched: Record<string, unknown> = {
+              ...existingPlan,
+              practice_start: (!ev.isAllDay && ev.startTime) ? ev.startTime : existingPlan.practice_start,
+              practice_end: (!ev.isAllDay && ev.endTime) ? ev.endTime : existingPlan.practice_end,
+              goal: (isAutoOffGoal || !prevGoal.trim())
+                ? (isGenericPracticeTitle(ev.title) ? "" : ev.title)
+                : prevGoal,
+              source_note: calNote,
+              venue_id: existingPlan.venue_id || matchedVenueId || null,
+              updated_at: nowIso,
+            };
+            planMap.set(ev.targetDate, patched);
+            planUpserts.set(ev.targetDate, patched);
+          }
+        }
+      }
+    }
+
+    if (isNew || isChanged || String(prev?.calendar_name || "") !== calName) {
+      syncUpserts.push({
+        id: itemId,
+        calendar_id: calId,
+        calendar_name: calName,
+        classroom_id: clsId,
+        classroom_name: clsName,
+        gcal_event_id: ev.gcalEventId,
+        target_date: ev.targetDate,
+        item_kind: itemKind,
+        summary: ev.title || "",
+        description: ev.description || "",
+        location: ev.location || "",
+        start_time: ev.startTime || "",
+        end_time: ev.endTime || "",
+        is_all_day: Boolean(ev.isAllDay),
+        gcal_updated_at: ev.updatedAt || "",
+        content_hash: hash,
+        sync_state: nextState,
+        change_summary: changeSummary,
+        prev_snapshot: isChanged && prev
+          ? {
+            summary: prev.summary,
+            start_time: prev.start_time,
+            end_time: prev.end_time,
+            is_all_day: prev.is_all_day,
+            location: prev.location,
+            item_kind: prev.item_kind,
+          }
+          : (prev?.prev_snapshot || {}),
+        linked_plan_date: linkedPlanDate,
+        linked_event_id: linkedEventId,
+        last_seen_at: nowIso,
+        updated_at: nowIso,
+      });
+    }
+  }
+
+  // カレンダー側で削除された予定を検知（勝手に消さず calendar_deleted にして確認可能にする）
+  for (const [id, prev] of prevSyncMap.entries()) {
+    if (seenIds.has(id)) continue;
+    const st = String(prev.sync_state || "synced");
+    if (st === "ignored" || st === "unlinked" || st === "calendar_deleted") continue;
+    deletedDetectedCount++;
+    syncUpserts.push({
+      ...prev,
+      sync_state: "calendar_deleted",
+      change_summary: "Googleカレンダー側で予定が削除されました（ChoirLog側の予定は保持されています）",
+      updated_at: nowIso,
+    });
+  }
+
+  // DB一括書き込み（チャンク分割）
+  const eventRows = [...eventUpserts.values()];
+  for (let i = 0; i < eventRows.length; i += 100) {
+    const { error } = await admin.from("choir_events").upsert(eventRows.slice(i, i + 100));
+    if (error) throw new Error(`本番予定の反映エラー: ${error.message}`);
+  }
+
+  const planRows = [...planUpserts.values()];
+  for (let i = 0; i < planRows.length; i += 150) {
+    const { error } = await admin.from("daily_plans").upsert(planRows.slice(i, i + 150));
+    if (error) throw new Error(`練習計画の反映エラー: ${error.message}`);
+  }
+
+  for (let i = 0; i < syncUpserts.length; i += 200) {
+    const { error } = await admin.from("calendar_sync_items").upsert(syncUpserts.slice(i, i + 200));
+    if (error) throw new Error(`同期履歴の保存エラー: ${error.message}`);
+  }
+
+  const summaryObj = {
+    added: addedCount,
+    updated: updatedCount,
+    deletedDetected: deletedDetectedCount,
+    unchanged: unchangedCount,
+    totalFetched: rawEvents.length,
+  };
+  const nextCfg = {
+    ...cfg,
+    classroomId: clsId || String(cfg.classroomId || ""),
+    classroomName: clsName || String(cfg.classroomName || ""),
+    calendarId: calId || String(cfg.calendarId || ""),
+    calendarName: calName || String(cfg.calendarName || ""),
+    bridgeConfigured: true,
+    syncMode,
+    lastSyncedAt: nowIso,
+    lastSyncSummary: summaryObj,
+  };
+  await admin.from("app_meta").upsert({
+    key: "google_sync_config",
+    value: nextCfg,
+    updated_at: nowIso,
+  });
+
+  return {
+    ok: true,
+    trigger,
+    syncMode,
+    config: nextCfg,
+    summary: summaryObj,
+    resolvedClassroom: resolvedCls,
+    resolvedCalendar: { id: calId, name: calName },
+    // 将来の双方向編集（ChoirLog → Googleカレンダー書き戻しキュー）予約フィールド
+    pendingCalendarEdits: [],
+  };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: CORS_HEADERS });
@@ -244,6 +636,142 @@ Deno.serve(async (req: Request) => {
     return jsonResp({ ok: false, error: "サーバー環境変数が未設定です" }, 500);
   }
 
+  let body: Record<string, unknown> = {};
+  try {
+    body = await req.json();
+  } catch (_) {
+    return jsonResp({ ok: false, error: "リクエストJSONが不正です" }, 400);
+  }
+
+  const mode = String(body.mode || "sync_calendar");
+  const admin = createClient(supabaseUrl, serviceRoleKey);
+
+  // 秘匿認証情報を app_secrets からサーバー内部でのみ取得（レスポンスやログには絶対に出さない）
+  const { data: secretRows } = await admin
+    .from("app_secrets")
+    .select("key, value")
+    .in("key", ["google_sync_bridge_url", "google_sync_bridge_token"]);
+
+  const secretMap: Record<string, string> = {};
+  (secretRows || []).forEach((r: { key: string; value: string }) => {
+    secretMap[r.key] = String(r.value || "").trim();
+  });
+  const bridgeUrl = secretMap["google_sync_bridge_url"] || "";
+  const bridgeToken = secretMap["google_sync_bridge_token"] || "";
+  const activeSyncMode: "pull" | "push" | "" = bridgeUrl ? "pull" : (bridgeToken ? "push" : "");
+
+  // ==========================================================================
+  // A. 学校GASからの直接Pushエンドポイント（push_ping / push_events）
+  //    シークレットトークン定数時間照合で認証（Webアプリ外部公開不要）
+  // ==========================================================================
+  if (mode === "push_ping" || mode === "push_events") {
+    if (!bridgeToken || bridgeToken.length < 12) {
+      return jsonResp({
+        ok: false,
+        code: "TOKEN_NOT_CONFIGURED",
+        error: "ChoirLog側でシークレットトークン（12文字以上）が未登録です。顧問アカウントの「⚙️ 連携設定」から秘匿保存してください。",
+      }, 401);
+    }
+    const providedToken = String(req.headers.get("x-sync-token") || body.token || "").trim();
+    const tokenValid = await verifySecretTokenConstantTime(bridgeToken, providedToken);
+    if (!tokenValid) {
+      return jsonResp({
+        ok: false,
+        code: "UNAUTHORIZED",
+        error: "シークレットトークンが一致しません。ChoirLog側の連携設定とGASの SYNC_SECRET_TOKEN が同じか確認してください。",
+      }, 401);
+    }
+
+    const { data: metaRow } = await admin
+      .from("app_meta")
+      .select("value")
+      .eq("key", "google_sync_config")
+      .maybeSingle();
+
+    const cfg: Record<string, unknown> = {
+      ...DEFAULT_SYNC_CONFIG,
+      ...((metaRow?.value && typeof metaRow.value === "object") ? metaRow.value : {}),
+      bridgeConfigured: true,
+      syncMode: activeSyncMode || "push",
+    };
+
+    if (mode === "push_ping") {
+      return jsonResp({
+        ok: true,
+        mode: "push_ping",
+        classroomName: String(cfg.classroomName || DEFAULT_SYNC_CONFIG.classroomName),
+        classroomId: String(cfg.classroomId || ""),
+        calendarName: String(cfg.calendarName || DEFAULT_SYNC_CONFIG.calendarName),
+        calendarId: String(cfg.calendarId || ""),
+        syncRangePastDays: Number(cfg.syncRangePastDays) || 90,
+        syncRangeFutureDays: Number(cfg.syncRangeFutureDays) || 370,
+        pendingCalendarEdits: [],
+      });
+    }
+
+    const timeMin = String(body.timeMin || "").trim();
+    const timeMax = String(body.timeMax || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(timeMin) || !/^\d{4}-\d{2}-\d{2}$/.test(timeMax) || timeMin > timeMax) {
+      return jsonResp({ ok: false, code: "INVALID_DATE_RANGE", error: "timeMin / timeMax の日付形式（YYYY-MM-DD）が不正です" }, 400);
+    }
+
+    const lockKey = "google_calendar_sync";
+    const lockNowIso = new Date().toISOString();
+    try {
+      const { data: existingLock } = await admin
+        .from("app_locks")
+        .select("lock_key, expires_at")
+        .eq("lock_key", lockKey)
+        .maybeSingle();
+      if (existingLock?.expires_at && Date.parse(existingLock.expires_at) > Date.now()) {
+        return jsonResp({ ok: true, skipped: true, reason: "in_progress" });
+      }
+      await admin.from("app_locks").upsert({
+        lock_key: lockKey,
+        locked_by: "gas_push",
+        locked_at: lockNowIso,
+        expires_at: new Date(Date.now() + LOCK_TTL_MS).toISOString(),
+      });
+    } catch (_) {}
+
+    try {
+      const rawEvents = sanitizeIncomingEvents(body.events);
+      const resolvedCal = (body.resolvedCalendar && typeof body.resolvedCalendar === "object")
+        ? body.resolvedCalendar as { id?: string; name?: string }
+        : { id: String(cfg.calendarId || ""), name: String(cfg.calendarName || "") };
+      const resolvedCls = (body.resolvedClassroom && typeof body.resolvedClassroom === "object")
+        ? body.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
+        : null;
+
+      const result = await applyCalendarEventsDiff({
+        admin,
+        cfg,
+        syncMode: activeSyncMode || "push",
+        trigger: "gas_push",
+        timeMin,
+        timeMax,
+        rawEvents,
+        resolvedCal,
+        resolvedCls,
+      });
+      return jsonResp(result);
+    } catch (err) {
+      console.error("[google-sync] push_events error:", (err as Error)?.message || "unknown");
+      return jsonResp({
+        ok: false,
+        code: "SYNC_EXCEPTION",
+        error: `カレンダーPush同期中にエラーが発生しました: ${(err as Error)?.message || "不明なエラー"}`,
+      }, 500);
+    } finally {
+      try {
+        await admin.from("app_locks").delete().eq("lock_key", lockKey);
+      } catch (_) {}
+    }
+  }
+
+  // ==========================================================================
+  // B. ChoirLog アプリ画面からのリクエスト（ログインJWT必須）
+  // ==========================================================================
   const authHeader = req.headers.get("Authorization") || "";
   if (!authHeader.startsWith("Bearer ")) {
     return jsonResp({ ok: false, error: "ログインが必要です" }, 401);
@@ -257,9 +785,7 @@ Deno.serve(async (req: Request) => {
     return jsonResp({ ok: false, error: "認証セッションが無効です。再ログインしてください。" }, 401);
   }
 
-  const admin = createClient(supabaseUrl, serviceRoleKey);
   const uid = userData.user.id;
-
   const { data: prof, error: profErr } = await admin
     .from("profiles")
     .select("id, nickname, role, sub_roles, member_status, is_approved, cohort")
@@ -282,45 +808,50 @@ Deno.serve(async (req: Request) => {
     subRoles.includes("vicePresident")
   );
 
-  let body: Record<string, unknown> = {};
-  try {
-    body = await req.json();
-  } catch (_) {
-    return jsonResp({ ok: false, error: "リクエストJSONが不正です" }, 400);
-  }
-
-  const mode = String(body.mode || "sync_calendar");
-
-  // 秘匿認証情報を app_secrets からサーバー内部でのみ取得（レスポンスやログには絶対に出さない）
-  const { data: secretRows } = await admin
-    .from("app_secrets")
-    .select("key, value")
-    .in("key", ["google_sync_bridge_url", "google_sync_bridge_token"]);
-
-  const secretMap: Record<string, string> = {};
-  (secretRows || []).forEach((r: { key: string; value: string }) => {
-    secretMap[r.key] = String(r.value || "").trim();
-  });
-  const bridgeUrl = secretMap["google_sync_bridge_url"] || "";
-  const bridgeToken = secretMap["google_sync_bridge_token"] || "";
-
-  if (!bridgeUrl) {
+  if (!activeSyncMode) {
     return jsonResp({
       ok: false,
       code: "NO_BRIDGE_CONFIGURED",
-      error: "Google連携ブリッジ（読み取り専用GAS）が未設定です。顧問アカウントで「Classroom・カレンダー連携設定」から接続を設定してください。",
+      error: "Google連携が未設定です。顧問アカウントで「⚙️ 連携設定」からシークレットトークン（または連携URL）を登録してください。",
     });
   }
+
+  const { data: metaRow } = await admin
+    .from("app_meta")
+    .select("value")
+    .eq("key", "google_sync_config")
+    .maybeSingle();
+
+  const cfg: Record<string, unknown> = {
+    ...DEFAULT_SYNC_CONFIG,
+    ...((metaRow?.value && typeof metaRow.value === "object") ? metaRow.value : {}),
+    bridgeConfigured: true,
+    syncMode: activeSyncMode,
+  };
 
   // 1. 接続テスト / リソース一覧取得（顧問・運営幹部のみ）
   if (mode === "ping") {
     if (!isStaffOrLeader) {
       return jsonResp({ ok: false, error: "接続テストの権限がありません" }, 403);
     }
+    if (activeSyncMode === "push") {
+      const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
+        ? cfg.lastSyncSummary as Record<string, unknown>
+        : {};
+      return jsonResp({
+        ok: true,
+        syncMode: "push",
+        lastSyncedAt: String(cfg.lastSyncedAt || ""),
+        calendarName: String(cfg.calendarName || ""),
+        classroomName: String(cfg.classroomName || ""),
+        totalFetched: Number(lastSum.totalFetched) || 0,
+      });
+    }
     const resp = await fetchBridgeJson(bridgeUrl, { action: "ping", token: bridgeToken });
     if (!resp.ok) return jsonResp({ ok: false, code: resp.code || "PING_FAILED", error: resp.error || "接続テストに失敗しました" });
     return jsonResp({
       ok: true,
+      syncMode: "pull",
       classroomApiEnabled: Boolean(resp.classroomApiEnabled),
       classroomCount: Number(resp.classroomCount) || 0,
       calendarCount: Number(resp.calendarCount) || 0,
@@ -331,6 +862,13 @@ Deno.serve(async (req: Request) => {
   if (mode === "list_resources") {
     if (!isStaffOrLeader && !isAdvisor) {
       return jsonResp({ ok: false, error: "一覧取得の権限がありません" }, 403);
+    }
+    if (activeSyncMode === "push") {
+      return jsonResp({
+        ok: false,
+        code: "PUSH_MODE_NO_PULL_LIST",
+        error: "学校GAS自動送信（Push）モードでは、カレンダー名を入力して保存すると学校GAS側が自動でカレンダーを特定して送信します。",
+      });
     }
     const resp = await fetchBridgeJson(bridgeUrl, { action: "listResources", token: bridgeToken });
     if (!resp.ok) {
@@ -355,17 +893,22 @@ Deno.serve(async (req: Request) => {
     return jsonResp({ ok: false, error: "手動同期は顧問または運営幹部のみ実行できます" }, 403);
   }
 
-  const { data: metaRow } = await admin
-    .from("app_meta")
-    .select("value")
-    .eq("key", "google_sync_config")
-    .maybeSingle();
-
-  const cfg = {
-    ...DEFAULT_SYNC_CONFIG,
-    ...((metaRow?.value && typeof metaRow.value === "object") ? metaRow.value : {}),
-    bridgeConfigured: true,
-  };
+  // Pushモード時は学校GASから定期送信されるため、アプリ側は最新のDB受信状態を返す
+  if (activeSyncMode === "push") {
+    if (trigger === "auto") {
+      return jsonResp({ ok: true, skipped: true, reason: "push_mode_passive", syncMode: "push" });
+    }
+    const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
+      ? cfg.lastSyncSummary as Record<string, unknown>
+      : {};
+    return jsonResp({
+      ok: true,
+      syncMode: "push",
+      passiveRefresh: true,
+      config: cfg,
+      summary: lastSum,
+    });
+  }
 
   if (trigger === "auto") {
     if (cfg.autoSyncOnOpen === false) {
@@ -377,7 +920,6 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // 多重同時実行ロック（app_locks が存在する場合のみ利用）
   const lockKey = "google_calendar_sync";
   const nowIso = new Date().toISOString();
   try {
@@ -403,7 +945,6 @@ Deno.serve(async (req: Request) => {
     let timeMin = offsetIsoDate(todayIso, -(Number(cfg.syncRangePastDays) || 90));
     let timeMax = offsetIsoDate(todayIso, Number(cfg.syncRangeFutureDays) || 370);
 
-    // 年度指定がある場合は該当年度（4/1〜翌3/31）全体を確実にカバーする
     if (reqFy >= 2000 && reqFy <= 2100) {
       const fyStart = `${reqFy}-04-01`;
       const fyEnd = `${reqFy + 1}-03-31`;
@@ -432,335 +973,24 @@ Deno.serve(async (req: Request) => {
 
     const resolvedCal = (gasResp.resolvedCalendar && typeof gasResp.resolvedCalendar === "object")
       ? gasResp.resolvedCalendar as { id?: string; name?: string }
-      : { id: cfg.calendarId, name: cfg.calendarName };
+      : { id: String(cfg.calendarId || ""), name: String(cfg.calendarName || "") };
     const resolvedCls = (gasResp.resolvedClassroom && typeof gasResp.resolvedClassroom === "object")
       ? gasResp.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
       : null;
+    const rawEvents = sanitizeIncomingEvents(gasResp.events);
 
-    const calId = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
-    const calName = String(resolvedCal.name || cfg.calendarName || "");
-    const clsId = String(resolvedCls?.id || cfg.classroomId || "");
-    const clsName = String(resolvedCls?.name || cfg.classroomName || "");
-
-    const rawEvents: RawCalEvent[] = Array.isArray(gasResp.events) ? gasResp.events as RawCalEvent[] : [];
-
-    // 既存データ取得（同期範囲内の calendar_sync_items / daily_plans / choir_events / venues）
-    const [syncRowsRes, plansRes, eventsRes, venuesRes] = await Promise.all([
-      admin
-        .from("calendar_sync_items")
-        .select("*")
-        .eq("calendar_id", calId)
-        .gte("target_date", timeMin)
-        .lte("target_date", timeMax),
-      admin
-        .from("daily_plans")
-        .select("*")
-        .gte("date", timeMin)
-        .lte("date", timeMax),
-      admin.from("choir_events").select("*"),
-      admin.from("venues").select("id, name"),
-    ]);
-
-    const prevSyncMap = new Map<string, Record<string, unknown>>();
-    (syncRowsRes.data || []).forEach((r: Record<string, unknown>) => {
-      prevSyncMap.set(String(r.id), r);
-    });
-
-    const planMap = new Map<string, Record<string, unknown>>();
-    (plansRes.data || []).forEach((p: Record<string, unknown>) => {
-      planMap.set(String(p.date).slice(0, 10), p);
-    });
-
-    const choirEvents: Record<string, unknown>[] = Array.isArray(eventsRes.data) ? [...eventsRes.data] : [];
-    const venues: { id: string; name: string }[] = Array.isArray(venuesRes.data) ? venuesRes.data : [];
-
-    const matchVenueId = (locText: string): string => {
-      const cleanLoc = normalizeNameKey(locText);
-      if (!cleanLoc) return "";
-      const exact = venues.find((v) => normalizeNameKey(v.name) === cleanLoc);
-      if (exact) return exact.id;
-      const partial = venues.find((v) => {
-        const vk = normalizeNameKey(v.name);
-        return vk.length >= 3 && (cleanLoc.includes(vk) || vk.includes(cleanLoc));
-      });
-      return partial ? partial.id : "";
-    };
-
-    const seenIds = new Set<string>();
-    const syncUpserts: Record<string, unknown>[] = [];
-    const planUpserts = new Map<string, Record<string, unknown>>();
-    const eventUpserts = new Map<string, Record<string, unknown>>();
-
-    let addedCount = 0;
-    let updatedCount = 0;
-    let unchangedCount = 0;
-    let deletedDetectedCount = 0;
-
-    for (const ev of rawEvents) {
-      if (!ev || !ev.gcalEventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(ev.targetDate || ""))) continue;
-      const itemId = `${calId}::${ev.gcalEventId}::${ev.targetDate}`;
-      if (seenIds.has(itemId)) continue;
-      seenIds.add(itemId);
-
-      const prev = prevSyncMap.get(itemId) || null;
-      const prevState = prev ? String(prev.sync_state || "synced") : "";
-
-      // ユーザーが明示的に「対象外(ignored)」または「連携解除(unlinked)」にした予定は勝手に再上書きしない
-      if (prevState === "ignored" || prevState === "unlinked") {
-        unchangedCount++;
-        continue;
-      }
-
-      // 手動で種別変更済みの場合はその種別を尊重しつつ、未設定時は自動判定
-      const autoKind = classifyCalendarItem(ev.title, Boolean(ev.isAllDay));
-      const itemKind = autoKind;
-      const hash = buildContentHash(ev, itemKind);
-      const isNew = !prev;
-      const isChanged = Boolean(prev && (String(prev.content_hash || "") !== hash || prevState === "calendar_deleted"));
-
-      let linkedPlanDate: string | null = prev?.linked_plan_date ? String(prev.linked_plan_date).slice(0, 10) : null;
-      let linkedEventId = String(prev?.linked_event_id || "");
-      let changeSummary = String(prev?.change_summary || "");
-      let nextState = prevState || "synced";
-
-      if (isNew) {
-        nextState = "synced";
-        changeSummary = "";
-        addedCount++;
-      } else if (isChanged) {
-        nextState = "updated";
-        changeSummary = prevState === "calendar_deleted"
-          ? "カレンダーに予定が再登録（復活）されました"
-          : buildChangeSummary(prev!, {
-            summary: ev.title,
-            start_time: ev.startTime || "",
-            end_time: ev.endTime || "",
-            is_all_day: Boolean(ev.isAllDay),
-            location: ev.location || "",
-            item_kind: itemKind,
-          });
-        updatedCount++;
-      } else {
-        unchangedCount++;
-      }
-
-      // ChoirLog 本体テーブル（daily_plans / choir_events）への安全な非破壊反映
-      if (itemKind === "event") {
-        const matchedVenueId = matchVenueId(ev.location || "");
-        let targetEv = linkedEventId
-          ? choirEvents.find((x) => String(x.id) === linkedEventId) || null
-          : null;
-
-        // 初回でも同日・同名（または包含名）の既存本番があれば重複作成せず自動リンク
-        if (!targetEv) {
-          const evKey = normalizeNameKey(ev.title);
-          targetEv = choirEvents.find((x) => {
-            if (String(x.date || "").slice(0, 10) !== ev.targetDate) return false;
-            const xk = normalizeNameKey(String(x.name || ""));
-            return xk === evKey || (xk.length >= 3 && evKey.length >= 3 && (xk.includes(evKey) || evKey.includes(xk)));
-          }) || null;
-        }
-
-        if (!targetEv) {
-          const newEvId = `ev_gcal_${ev.targetDate.replace(/-/g, "")}_${Math.random().toString(36).slice(2, 7)}`;
-          const newRow: Record<string, unknown> = {
-            id: newEvId,
-            name: ev.title || "本番・行事",
-            date: ev.targetDate,
-            venue: ev.location || "",
-            venue_id: matchedVenueId || null,
-            note: ev.description ? `[Googleカレンダー連携]\n${ev.description}` : "[Googleカレンダー連携]",
-            stages: [],
-            song_ids: [],
-            event_type: inferEventTypeFromName(ev.title),
-            updated_at: nowIso,
-          };
-          choirEvents.push(newRow);
-          eventUpserts.set(newEvId, newRow);
-          linkedEventId = newEvId;
-        } else {
-          linkedEventId = String(targetEv.id);
-          if (isChanged) {
-            const patched: Record<string, unknown> = {
-              ...targetEv,
-              name: ev.title || targetEv.name,
-              date: ev.targetDate,
-              venue: ev.location || targetEv.venue || "",
-              venue_id: matchedVenueId || targetEv.venue_id || null,
-              updated_at: nowIso,
-            };
-            Object.assign(targetEv, patched);
-            eventUpserts.set(linkedEventId, patched);
-          }
-        }
-      } else if (itemKind === "practice" || itemKind === "off") {
-        const existingPlan = planUpserts.get(ev.targetDate) || planMap.get(ev.targetDate) || null;
-        const defWin = getDefaultPracticeWindow(ev.targetDate);
-        const pStart = (!ev.isAllDay && ev.startTime) ? ev.startTime : defWin.start;
-        const pEnd = (!ev.isAllDay && ev.endTime) ? ev.endTime : defWin.end;
-        const matchedVenueId = matchVenueId(ev.location || "");
-        const calNote = `[Googleカレンダー連携] ${ev.title}${ev.location ? `（@${ev.location}）` : ""}`.trim();
-
-        if (!existingPlan) {
-          const newPlan: Record<string, unknown> = {
-            date: ev.targetDate,
-            status: "approved",
-            updated_by: "Googleカレンダー連携",
-            practice_start: pStart,
-            practice_end: pEnd,
-            goal: itemKind === "off"
-              ? normalizeOffPlanGoal(ev.title)
-              : (isGenericPracticeTitle(ev.title) ? "" : ev.title),
-            source_note: calNote,
-            timetable: [],
-            part_plans: {},
-            venue_id: matchedVenueId || null,
-            updated_at: nowIso,
-          };
-          planMap.set(ev.targetDate, newPlan);
-          planUpserts.set(ev.targetDate, newPlan);
-          linkedPlanDate = ev.targetDate;
-        } else {
-          linkedPlanDate = ev.targetDate;
-          if (isChanged) {
-            const hasManualTimetable = Array.isArray(existingPlan.timetable) && existingPlan.timetable.length > 0;
-            const prevGoal = String(existingPlan.goal || "");
-            const isAutoOffGoal = prevGoal.startsWith("🌿");
-
-            if (itemKind === "off") {
-              if (!hasManualTimetable) {
-                const patched = {
-                  ...existingPlan,
-                  goal: normalizeOffPlanGoal(ev.title),
-                  source_note: calNote,
-                  updated_at: nowIso,
-                };
-                planMap.set(ev.targetDate, patched);
-                planUpserts.set(ev.targetDate, patched);
-              } else {
-                changeSummary = `${changeSummary}（※既存の練習コマがあるため自動OFF上書きを保留しました）`;
-              }
-            } else {
-              const patched: Record<string, unknown> = {
-                ...existingPlan,
-                practice_start: (!ev.isAllDay && ev.startTime) ? ev.startTime : existingPlan.practice_start,
-                practice_end: (!ev.isAllDay && ev.endTime) ? ev.endTime : existingPlan.practice_end,
-                goal: (isAutoOffGoal || !prevGoal.trim())
-                  ? (isGenericPracticeTitle(ev.title) ? "" : ev.title)
-                  : prevGoal,
-                source_note: calNote,
-                venue_id: existingPlan.venue_id || matchedVenueId || null,
-                updated_at: nowIso,
-              };
-              planMap.set(ev.targetDate, patched);
-              planUpserts.set(ev.targetDate, patched);
-            }
-          }
-        }
-      }
-
-      if (isNew || isChanged || String(prev?.calendar_name || "") !== calName) {
-        syncUpserts.push({
-          id: itemId,
-          calendar_id: calId,
-          calendar_name: calName,
-          classroom_id: clsId,
-          classroom_name: clsName,
-          gcal_event_id: ev.gcalEventId,
-          target_date: ev.targetDate,
-          item_kind: itemKind,
-          summary: ev.title || "",
-          description: ev.description || "",
-          location: ev.location || "",
-          start_time: ev.startTime || "",
-          end_time: ev.endTime || "",
-          is_all_day: Boolean(ev.isAllDay),
-          gcal_updated_at: ev.updatedAt || "",
-          content_hash: hash,
-          sync_state: nextState,
-          change_summary: changeSummary,
-          prev_snapshot: isChanged && prev
-            ? {
-              summary: prev.summary,
-              start_time: prev.start_time,
-              end_time: prev.end_time,
-              is_all_day: prev.is_all_day,
-              location: prev.location,
-              item_kind: prev.item_kind,
-            }
-            : (prev?.prev_snapshot || {}),
-          linked_plan_date: linkedPlanDate,
-          linked_event_id: linkedEventId,
-          last_seen_at: nowIso,
-          updated_at: nowIso,
-        });
-      }
-    }
-
-    // カレンダー側で削除された予定を検知（勝手に消さず calendar_deleted にして確認可能にする）
-    for (const [id, prev] of prevSyncMap.entries()) {
-      if (seenIds.has(id)) continue;
-      const st = String(prev.sync_state || "synced");
-      if (st === "ignored" || st === "unlinked" || st === "calendar_deleted") continue;
-      deletedDetectedCount++;
-      syncUpserts.push({
-        ...prev,
-        sync_state: "calendar_deleted",
-        change_summary: "Googleカレンダー側で予定が削除されました（ChoirLog側の予定は保持されています）",
-        updated_at: nowIso,
-      });
-    }
-
-    // DB一括書き込み（チャンク分割）
-    const eventRows = [...eventUpserts.values()];
-    for (let i = 0; i < eventRows.length; i += 100) {
-      const { error } = await admin.from("choir_events").upsert(eventRows.slice(i, i + 100));
-      if (error) throw new Error(`本番予定の反映エラー: ${error.message}`);
-    }
-
-    const planRows = [...planUpserts.values()];
-    for (let i = 0; i < planRows.length; i += 150) {
-      const { error } = await admin.from("daily_plans").upsert(planRows.slice(i, i + 150));
-      if (error) throw new Error(`練習計画の反映エラー: ${error.message}`);
-    }
-
-    for (let i = 0; i < syncUpserts.length; i += 200) {
-      const { error } = await admin.from("calendar_sync_items").upsert(syncUpserts.slice(i, i + 200));
-      if (error) throw new Error(`同期履歴の保存エラー: ${error.message}`);
-    }
-
-    // 解決された Classroom ID / Calendar ID と最終同期サマリーを app_meta へ記録
-    const summaryObj = {
-      added: addedCount,
-      updated: updatedCount,
-      deletedDetected: deletedDetectedCount,
-      unchanged: unchangedCount,
-      totalFetched: rawEvents.length,
-    };
-    const nextCfg = {
-      ...cfg,
-      classroomId: clsId || cfg.classroomId || "",
-      classroomName: clsName || cfg.classroomName || "",
-      calendarId: calId || cfg.calendarId || "",
-      calendarName: calName || cfg.calendarName || "",
-      bridgeConfigured: true,
-      lastSyncedAt: nowIso,
-      lastSyncSummary: summaryObj,
-    };
-    await admin.from("app_meta").upsert({
-      key: "google_sync_config",
-      value: nextCfg,
-      updated_at: nowIso,
-    });
-
-    return jsonResp({
-      ok: true,
+    const result = await applyCalendarEventsDiff({
+      admin,
+      cfg,
+      syncMode: "pull",
       trigger,
-      config: nextCfg,
-      summary: summaryObj,
-      resolvedClassroom: resolvedCls,
-      resolvedCalendar: { id: calId, name: calName },
+      timeMin,
+      timeMax,
+      rawEvents,
+      resolvedCal,
+      resolvedCls,
     });
+    return jsonResp(result);
   } catch (err) {
     console.error("[google-sync] sync error:", (err as Error)?.message || "unknown");
     return jsonResp({

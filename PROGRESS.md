@@ -253,3 +253,5 @@
 - 次: 上記 v20.57（年間指導計画・Googleカレンダー連携）のDB先行マイグレーション適用・`google-sync` デプロイ・フロント反映と実機確認。
 - 反映・確認済(2026-12-22 v20.57.1): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `migration_annual_plan_gcal.sql` 先行適用＆検証・`google-sync` デプロイ後、`origin/main` へ push（`ca37158`）し、公開URLで年間指導計画・本番6件/活動集計連動・連携設定/Edge疎通・管理職提出用A4 PDF生成・モバイル390px表示をエラー0件で確認（初回ガイド重複表示も `annual_plan.js?v=20.57.1` で修正）。
 - 次: 顧問Googleアカウントで読み取り専用GAS（`docs/google_classroom_calendar_gas.gs`）をウェブアプリとしてデプロイし、ChoirLog「📅 Classroom・カレンダー連携設定」へURL/トークンを登録して実カレンダー予定の取込を実機確認。
+- 完了・反映済(2026-12-22 v20.58): 教育委員会Workspace制限（Webアプリ全員公開・外部共有不可）に対応するため、学校GAS定期送信（Push）モード（URL不要・トークン定数時間照合 `push_ping`/`push_events`、`pushCalendarToChoirLog`/`setupAutoSyncTrigger15Min`：`docs/migration_gcal_push_mode.sql`, `supabase/functions/google-sync/index.ts`, `docs/google_classroom_calendar_gas.gs`, `js/annual_plan.js`, `index.html`, `sw.js`）を本番DB・`google-sync`・GitHub Pagesへ反映。
+- 次: ①学校GASへ最新 `docs/google_classroom_calendar_gas.gs` とトークンを設定して初回取込＆15分トリガー登録を確認、②**Gemini API廃止・Muse完全一本化（＋即時補助のローカルルール化）**の設計・実装へ進む。

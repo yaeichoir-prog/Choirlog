@@ -1,30 +1,189 @@
 /**
- * ChoirLog Google Classroom & Googleカレンダー 読み取り専用連携ブリッジ GAS
+ * ChoirLog Google Classroom & Googleカレンダー 連携スクリプト（学校アカウントPush方式 / Webアプリ方式 両対応）
  *
- * 【重要：安全設計】
- *  - 本スクリプトは「読み取り専用（Courses.list / CalendarApp.get*）」のみを行います。
- *  - Google Classroom への投稿・課題作成や、Googleカレンダー予定の書き換え・削除は一切行いません。
- *  - 発行されたウェブアプリURLと SYNC_SECRET_TOKEN は ChoirLog の顧問専用設定から
- *    Supabase の非公開領域（app_secrets）に秘匿保存され、画面やログには一切出力されません。
+ * 【学校アカウント（教育委員会 Google Workspace 等）でのセットアップ手順（推奨・Webアプリ公開不要）】
+ *  1. 顧問の学校 Google アカウントで https://script.google.com/ を開く
+ *  2. （任意）左メニュー「サービス（＋）」から「Google Classroom API」を追加
+ *  3. 本ファイル全文を貼り付け、下の SYNC_SECRET_TOKEN に任意の合言葉（12文字以上のランダム英数字）を設定して保存（Ctrl+S）
+ *  4. ChoirLog の「📆 年間指導計画」→「⚙️ 連携設定」を開き、「🏫 学校アカウント用（GAS定期送信）」で
+ *     同じ SYNC_SECRET_TOKEN を入力して「🔑 認証情報を秘匿保存」を押す
+ *  5. GAS画面上部の関数選択で「pushCalendarToChoirLog」を選んで「▶ 実行」を押し、初回同期を確認
+ *  6. 続けて関数選択で「setupAutoSyncTrigger15Min」を選んで「▶ 実行」を1回押すと、15分おきの自動同期が有効になります
  *
- * 【セットアップ手順（約2分）】
- *  1. 顧問の Google アカウント（Classroom / カレンダーを閲覧できるアカウント）で
- *     https://script.google.com/ を開き、「新しいプロジェクト」を作成
- *  2. 左メニュー「サービス（＋）」から「Google Classroom API」を選んで「追加」
- *     （※未追加のままでも Googleカレンダー連携は動作します）
- *  3. 本ファイル全文を貼り付け、下の SYNC_SECRET_TOKEN に任意の合言葉（ランダム英数字16文字以上推奨）を設定
- *  4. 右上「デプロイ」→「新しいデプロイ」→ 種類：「ウェブアプリ」
- *     - 次のユーザーとして実行：「自分」
- *     - アクセスできるユーザー：「全員」（※SYNC_SECRET_TOKEN で認証保護されます）
- *  5. 発行されたウェブアプリURL（https://script.google.com/macros/s/.../exec）と
- *     SYNC_SECRET_TOKEN を ChoirLog の「📅 Classroom・カレンダー連携設定」に登録
+ * 【安全設計】
+ *  - カレンダーの予定（日時・件名・場所・説明）と Classroom 名のみを読み取ります。
+ *  - 生徒名簿・成績・Classroom投稿などの個人情報は一切読み取らず外部送信もしません。
+ *  - Webアプリとして「全員に公開」する必要がないため、外部から学校GASへのアクセス窓口はゼロです。
  */
 
-// 必須推奨：不正アクセス防止用のシークレットトークン（ChoirLog側の認証トークン欄と同じ文字列を設定）
+// ① 必須：ChoirLog「⚙️ 連携設定」に登録したものと同じシークレットトークン（12文字以上の英数字）
 const SYNC_SECRET_TOKEN = '';
+
+// ② ChoirLog 連携先エンドポイント（変更不要）
+const CHOIRLOG_SYNC_ENDPOINT = 'https://hcqthvfcmbhyrhqacqwx.supabase.co/functions/v1/google-sync';
+
+// ③ 対象 Classroom 名・Googleカレンダー名の初期値（ChoirLog側の連携設定で変更した場合はそちらが優先されます）
+const DEFAULT_CLASSROOM_NAME = 'R.8年度 合唱部';
+const DEFAULT_CALENDAR_NAME = 'R.8年度　合唱部 2026';
+const DEFAULT_CALENDAR_ID = '';
 
 const TZ = 'Asia/Tokyo';
 const MAX_FETCH_DAYS = 800;
+
+function getSyncSecretToken_() {
+  const fromConst = String(SYNC_SECRET_TOKEN || '').trim();
+  if (fromConst) return fromConst;
+  try {
+    return String(PropertiesService.getScriptProperties().getProperty('SYNC_SECRET_TOKEN') || '').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+/**
+ * 【メイン関数】学校アカウントのGoogleカレンダー予定をChoirLogへ差分送信する
+ * 手動実行 および 定期トリガー（15分おき等）から呼び出されます
+ */
+function pushCalendarToChoirLog() {
+  const token = getSyncSecretToken_();
+  if (!token || token.length < 12) {
+    throw new Error('SYNC_SECRET_TOKEN に12文字以上のシークレットトークンを設定し、ChoirLog側の「⚙️ 連携設定」にも同じ文字列を秘匿保存してください。');
+  }
+
+  // 1. ChoirLog側の連携設定（対象カレンダー名・取得範囲）を確認＆トークン認証チェック
+  const pingRes = UrlFetchApp.fetch(CHOIRLOG_SYNC_ENDPOINT, {
+    method: 'post',
+    contentType: 'application/json; charset=utf-8',
+    headers: { 'x-sync-token': token },
+    payload: JSON.stringify({ mode: 'push_ping' }),
+    muteHttpExceptions: true
+  });
+
+  const pingStatus = pingRes.getResponseCode();
+  let pingData = {};
+  try {
+    pingData = JSON.parse(pingRes.getContentText() || '{}');
+  } catch (_) {
+    throw new Error('ChoirLogサーバーからJSON応答を取得できませんでした（HTTP ' + pingStatus + '）');
+  }
+
+  if (pingStatus !== 200 || !pingData.ok) {
+    throw new Error('ChoirLog認証エラー（HTTP ' + pingStatus + '）: ' + (pingData.error || 'シークレットトークンを確認してください'));
+  }
+
+  const targetClsName = String(pingData.classroomName || DEFAULT_CLASSROOM_NAME).trim();
+  const targetClsId = String(pingData.classroomId || '').trim();
+  const targetCalName = String(pingData.calendarName || DEFAULT_CALENDAR_NAME).trim();
+  const targetCalId = String(pingData.calendarId || DEFAULT_CALENDAR_ID).trim();
+  const pastDays = Math.min(365, Math.max(7, Number(pingData.syncRangePastDays) || 90));
+  const futureDays = Math.min(400, Math.max(30, Number(pingData.syncRangeFutureDays) || 370));
+
+  // 2. Classroom（任意）と対象Googleカレンダーを特定
+  const clsInfo = listClassroomsReadOnly_();
+  const matchedCourse = resolveClassroom_(clsInfo.courses, targetClsId, targetClsName);
+  const cal = resolveCalendar_(targetCalId, targetCalName, matchedCourse);
+
+  if (!cal) {
+    throw new Error('Googleカレンダー「' + (targetCalName || targetCalId) + '」が見つかりません。カレンダー名またはChoirLog側の連携設定を確認してください。');
+  }
+
+  // 3. 取得期間（当年度 4/1〜翌3/31 を完全にカバーしつつ MAX_FETCH_DAYS 以内）を算出
+  const todayIso = fmtDateJst_(new Date());
+  const y = Number(todayIso.slice(0, 4));
+  const m = Number(todayIso.slice(5, 7));
+  const fy = m <= 3 ? y - 1 : y;
+  const fyStart = fy + '-04-01';
+  const fyEnd = (fy + 1) + '-03-31';
+
+  let timeMin = addDaysJst_(todayIso, -pastDays);
+  let timeMax = addDaysJst_(todayIso, futureDays);
+  if (fyStart < timeMin) timeMin = fyStart;
+  if (fyEnd > timeMax) timeMax = fyEnd;
+
+  const events = fetchCalendarEventsExpanded_(cal, timeMin, timeMax);
+
+  // 4. ChoirLog Edge Function へ予定リストをPush送信
+  const pushPayload = {
+    mode: 'push_events',
+    timeMin: timeMin,
+    timeMax: timeMax,
+    classroomApiEnabled: clsInfo.enabled,
+    resolvedClassroom: matchedCourse
+      ? { id: matchedCourse.id, name: matchedCourse.name, calendarId: matchedCourse.calendarId || '' }
+      : null,
+    resolvedCalendar: {
+      id: String(cal.getId() || ''),
+      name: String(cal.getName() || '')
+    },
+    events: events
+  };
+
+  const pushRes = UrlFetchApp.fetch(CHOIRLOG_SYNC_ENDPOINT, {
+    method: 'post',
+    contentType: 'application/json; charset=utf-8',
+    headers: { 'x-sync-token': token },
+    payload: JSON.stringify(pushPayload),
+    muteHttpExceptions: true
+  });
+
+  const pushStatus = pushRes.getResponseCode();
+  let pushData = {};
+  try {
+    pushData = JSON.parse(pushRes.getContentText() || '{}');
+  } catch (_) {
+    throw new Error('予定送信時の応答解析に失敗しました（HTTP ' + pushStatus + '）');
+  }
+
+  if (pushStatus !== 200 || !pushData.ok) {
+    throw new Error('予定送信エラー（HTTP ' + pushStatus + '）: ' + (pushData.error || '不明なエラー'));
+  }
+
+  if (pushData.skipped) {
+    Logger.log('⏳ 同時実行中のためスキップしました（reason: ' + pushData.reason + '）');
+    return;
+  }
+
+  const sum = pushData.summary || {};
+  Logger.log(
+    '✅ ChoirLogへの予定送信が完了しました！ カレンダー「' + cal.getName() + '」 ' +
+    '期間: ' + timeMin + '〜' + timeMax + ' / ' +
+    '取得: ' + (sum.totalFetched || 0) + '件（新規: ' + (sum.added || 0) + ' / 更新: ' + (sum.updated || 0) + ' / 削除検知: ' + (sum.deletedDetected || 0) + ' / 変更なし: ' + (sum.unchanged || 0) + '）'
+  );
+}
+
+/**
+ * 【初回1回だけ実行】15分おきの自動同期トリガーを設定する（重複トリガーは自動整理）
+ */
+function setupAutoSyncTrigger15Min() {
+  const triggers = ScriptApp.getProjectTriggers() || [];
+  let removed = 0;
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'pushCalendarToChoirLog') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed++;
+    }
+  }
+  ScriptApp.newTrigger('pushCalendarToChoirLog')
+    .timeBased()
+    .everyMinutes(15)
+    .create();
+  Logger.log('✅ 15分おきの自動同期トリガー（pushCalendarToChoirLog）を設定しました！（旧トリガー削除: ' + removed + '件）');
+}
+
+/**
+ * 自動同期トリガーを停止したい場合に実行
+ */
+function removeAutoSyncTriggers() {
+  const triggers = ScriptApp.getProjectTriggers() || [];
+  let removed = 0;
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'pushCalendarToChoirLog') {
+      ScriptApp.deleteTrigger(triggers[i]);
+      removed++;
+    }
+  }
+  Logger.log('🛑 自動同期トリガーを解除しました（削除: ' + removed + '件）');
+}
 
 function jsonOutput_(obj) {
   return ContentService
@@ -36,8 +195,8 @@ function jsonOutput_(obj) {
  * タイミング攻撃を防ぐ定数時間トークン比較
  */
 function verifyToken_(provided) {
-  const expected = String(SYNC_SECRET_TOKEN || '').trim();
-  if (!expected) return true; // 空文字の場合は後方互換でスキップ（設定推奨）
+  const expected = getSyncSecretToken_();
+  if (!expected) return true;
   const a = String(provided || '').trim();
   if (a.length !== expected.length) return false;
   let diff = 0;
@@ -49,7 +208,6 @@ function verifyToken_(provided) {
 
 /**
  * 全角・半角スペースや前後空白の揺れを正規化して比較用キーを作る
- * 例: "R.8年度　合唱部 2026" と "R.8年度 合唱部 2026" を同一候補として照合可能にする
  */
 function normalizeNameKey_(name) {
   return String(name || '')
@@ -59,7 +217,7 @@ function normalizeNameKey_(name) {
 }
 
 /**
- * Classroom 一覧を読み取り専用で取得（投稿・変更系APIは一切呼ばない）
+ * Classroom 一覧を読み取り専用で取得（投稿・生徒名簿・変更系APIは一切呼ばない）
  */
 function listClassroomsReadOnly_() {
   if (typeof Classroom === 'undefined' || !Classroom.Courses) {
@@ -227,7 +385,6 @@ function fetchCalendarEventsExpanded_(cal, timeMinIso, timeMaxIso) {
 
     if (isAllDay) {
       const sIso = fmtDateJst_(ev.getAllDayStartDate());
-      // Googleカレンダーの終日予定終了日は翌日00:00（排他）なので1日戻す
       const exclEndIso = fmtDateJst_(ev.getAllDayEndDate());
       let lastDayIso = addDaysJst_(exclEndIso, -1);
       if (lastDayIso < sIso) lastDayIso = sIso;
@@ -258,7 +415,6 @@ function fetchCalendarEventsExpanded_(cal, timeMinIso, timeMaxIso) {
       let eDateIso = fmtDateJst_(et);
       const sTime = fmtTimeJst_(st);
       const eTime = fmtTimeJst_(et);
-      // 終了時刻ちょうど 00:00 の場合は前日扱い
       if (eDateIso > sDateIso && eTime === '00:00') {
         eDateIso = addDaysJst_(eDateIso, -1);
       }
@@ -305,6 +461,9 @@ function fetchCalendarEventsExpanded_(cal, timeMinIso, timeMaxIso) {
   return items;
 }
 
+/**
+ * 後方互換：Webアプリ（Pull方式）としてデプロイした場合のエンドポイント
+ */
 function doPost(e) {
   try {
     const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';

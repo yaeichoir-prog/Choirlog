@@ -18,6 +18,7 @@ const DEFAULT_GOOGLE_SYNC_CONFIG = {
   syncRangePastDays: 90,
   syncRangeFutureDays: 370,
   bridgeConfigured: false,
+  syncMode: '',
   lastSyncedAt: '',
   lastSyncSummary: {}
 };
@@ -92,7 +93,8 @@ function getGoogleSyncConfig() {
     calendarName: String(raw.calendarName ?? DEFAULT_GOOGLE_SYNC_CONFIG.calendarName),
     calendarId: String(raw.calendarId ?? ''),
     autoSyncOnOpen: raw.autoSyncOnOpen !== false,
-    bridgeConfigured: Boolean(raw.bridgeConfigured)
+    bridgeConfigured: Boolean(raw.bridgeConfigured),
+    syncMode: String(raw.syncMode ?? '')
   };
 }
 
@@ -522,11 +524,23 @@ async function runGoogleCalendarSync(options = {}) {
     }
 
     if (!silent) {
-      showToast(
-        `📅 カレンダー取込完了：新規${sum.added || 0}件 / 変更${sum.updated || 0}件 / 削除検知${sum.deletedDetected || 0}件（計${sum.totalFetched || 0}件確認）`,
-        (Number(sum.deletedDetected) || 0) > 0 ? 'warn' : 'success'
-      );
-    } else if (hasDiff) {
+      if (data.passiveRefresh) {
+        const lastStr = data.config?.lastSyncedAt
+          ? new Date(data.config.lastSyncedAt).toLocaleString('ja-JP')
+          : '';
+        showToast(
+          lastStr
+            ? `📅 学校GASの最新送信データを反映しました（最終受信: ${lastStr} / 計${sum.totalFetched || 0}件）`
+            : '⏳ トークン登録済みです。学校GASで pushCalendarToChoirLog を実行すると予定が取り込まれます',
+          lastStr ? 'success' : 'info'
+        );
+      } else {
+        showToast(
+          `📅 カレンダー取込完了：新規${sum.added || 0}件 / 変更${sum.updated || 0}件 / 削除検知${sum.deletedDetected || 0}件（計${sum.totalFetched || 0}件確認）`,
+          (Number(sum.deletedDetected) || 0) > 0 ? 'warn' : 'success'
+        );
+      }
+    } else if (hasDiff && !data.passiveRefresh) {
       showToast(
         `📅 Googleカレンダー更新を反映しました（新規${sum.added || 0}・変更${sum.updated || 0}${sum.deletedDetected ? `・削除確認待ち${sum.deletedDetected}` : ''}）`,
         sum.deletedDetected ? 'warn' : 'info'
@@ -552,7 +566,7 @@ window.runGoogleCalendarSync = runGoogleCalendarSync;
 
 function maybeAutoCheckGoogleCalendarSync() {
   const cfg = getGoogleSyncConfig();
-  if (!cfg.bridgeConfigured || cfg.autoSyncOnOpen === false) return;
+  if (!cfg.bridgeConfigured || cfg.syncMode === 'push' || cfg.autoSyncOnOpen === false) return;
   runGoogleCalendarSync({ trigger: 'auto', silent: true, fiscalYear: getSelectedAnnualFiscalYear() });
 }
 window.maybeAutoCheckGoogleCalendarSync = maybeAutoCheckGoogleCalendarSync;
@@ -567,6 +581,9 @@ function openGoogleSyncSettingModal() {
   }
   const cfg = getGoogleSyncConfig();
   const advisorMode = isAdvisor();
+  const isPushConfigured = cfg.bridgeConfigured && cfg.syncMode === 'push';
+  const isPullConfigured = cfg.bridgeConfigured && cfg.syncMode === 'pull';
+  let authMode = isPullConfigured ? 'pull' : 'push';
   let fetchedCourses = [];
   let fetchedCalendars = [];
   let clearCredConfirm = false;
@@ -585,12 +602,14 @@ function openGoogleSyncSettingModal() {
       <div class="p-3 rounded-2xl border ${cfg.bridgeConfigured ? 'bg-emerald-50 border-emerald-200 text-emerald-950' : 'bg-amber-50 border-amber-200 text-amber-950'} space-y-1">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <p class="text-xs font-extrabold">
-            ${cfg.bridgeConfigured ? '✅ Google読み取り連携ブリッジ設定済み（秘匿保護中）' : '⚠️ Google読み取り連携ブリッジが未登録です'}
+            ${cfg.bridgeConfigured
+              ? (isPushConfigured ? '✅ 学校GAS 自動送信（Pushモード）設定済み（秘匿保護中）' : '✅ Google読み取り連携ブリッジ設定済み（秘匿保護中）')
+              : '⚠️ Google連携の認証トークンが未登録です'}
           </p>
-          ${cfg.lastSyncedAt ? `<span class="text-[10px] font-bold opacity-80">最終確認: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}</span>` : ''}
+          ${cfg.lastSyncedAt ? `<span class="text-[10px] font-bold opacity-80">最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}</span>` : ''}
         </div>
         <p class="text-[11px] opacity-90 leading-relaxed">
-          認証URL・トークンは Supabase の非公開領域（<code>app_secrets</code>）に保管され、画面やコンソールログには一切表示されません。
+          認証トークン・URLは Supabase の非公開領域（<code>app_secrets</code>）に保管され、画面やコンソールログには一切表示されません。
         </p>
       </div>
 
@@ -598,12 +617,14 @@ function openGoogleSyncSettingModal() {
       <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <p class="text-xs font-extrabold text-slate-900">① 連携する Classroom と Googleカレンダー</p>
-          ${cfg.bridgeConfigured ? `
+          ${isPullConfigured ? `
             <button type="button" id="gsync-fetch-list-btn"
               class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
               🔍 Googleから一覧を取得して選ぶ
             </button>
-          ` : ''}
+          ` : `
+            <span class="text-[10px] font-bold text-indigo-700">※学校GAS側でこの名前を自動照合します</span>
+          `}
         </div>
 
         <div id="gsync-picker-area" class="hidden space-y-2.5 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
@@ -654,32 +675,43 @@ function openGoogleSyncSettingModal() {
       ${advisorMode ? `
         <div class="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
-            <p class="text-xs font-extrabold text-slate-900">② Google接続ブリッジ認証（顧問専用・秘匿保管）</p>
+            <p class="text-xs font-extrabold text-slate-900">② Google接続認証（顧問専用・秘匿保管）</p>
             <button type="button" id="gsync-toggle-guide" class="text-[10px] font-extrabold text-indigo-600 hover:underline">セットアップ手順 ▼</button>
           </div>
 
+          <div class="inline-flex flex-wrap bg-slate-100 p-1 rounded-xl gap-1">
+            <button type="button" data-gsync-mode="push"
+              class="gsync-mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold ${authMode === 'push' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">
+              🏫 学校アカウント用（GAS定期送信・URL不要）
+            </button>
+            <button type="button" data-gsync-mode="pull"
+              class="gsync-mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold ${authMode === 'pull' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">
+              🌐 WebアプリURL方式
+            </button>
+          </div>
+
           <div id="gsync-guide-box" class="hidden p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 space-y-1 leading-relaxed">
-            <p class="font-extrabold text-slate-900">📖 読み取り専用GASブリッジの設定手順（初回のみ・約2分）</p>
-            <p>1. 顧問のGoogleアカウントで <code>script.google.com</code> を開き、リポジトリ内の <code>docs/google_classroom_calendar_gas.gs</code> を貼り付けます。</p>
-            <p>2. 左の「サービス(＋)」で <b>Google Classroom API</b> を追加し、コード先頭の <code>SYNC_SECRET_TOKEN</code> に任意の合言葉を設定します。</p>
-            <p>3. 「デプロイ → 新しいデプロイ → ウェブアプリ（実行: 自分 / アクセス: 全員）」で発行されたURLとトークンを下に入力して秘匿保存します。</p>
+            <p class="font-extrabold text-slate-900">📖 学校アカウント（教育委員会Workspace等）での設定手順（Webアプリ公開不要）</p>
+            <p>1. 下のシークレットトークン欄に<b>12文字以上の任意の合言葉（英数字）</b>を入力し、「🔑 認証情報を秘匿保存」を押します。</p>
+            <p>2. 学校アカウントのGASに最新の <code>docs/google_classroom_calendar_gas.gs</code> を貼り付け、先頭の <code>SYNC_SECRET_TOKEN</code> に同じ文字列を設定します。</p>
+            <p>3. GAS上部で <code>pushCalendarToChoirLog</code> を「▶ 実行」すると予定が取り込まれます。続けて <code>setupAutoSyncTrigger15Min</code> を1回実行すると15分おきに自動同期されます。</p>
           </div>
 
           <div class="grid grid-cols-1 gap-2">
-            <div>
+            <div id="gsync-url-wrap" class="${authMode === 'push' ? 'hidden' : ''}">
               <label for="gsync-secret-url" class="block text-[10px] font-extrabold text-slate-700 mb-1">
-                ${cfg.bridgeConfigured ? '新しい読み取り用GAS URL（更新する場合のみ入力・現在の値は非表示）' : '読み取り用GAS ウェブアプリURL'}
+                ${isPullConfigured ? '新しい読み取り用GAS URL（更新する場合のみ入力・現在の値は非表示）' : '読み取り用GAS ウェブアプリURL'}
               </label>
               <input id="gsync-secret-url" type="password" autocomplete="off"
-                placeholder="${cfg.bridgeConfigured ? '登録済み（変更時のみ https://script.google.com/macros/s/.../exec を入力）' : 'https://script.google.com/macros/s/.../exec'}"
+                placeholder="${isPullConfigured ? '登録済み（変更時のみ https://script.google.com/macros/s/.../exec を入力）' : 'https://script.google.com/macros/s/.../exec'}"
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono">
             </div>
             <div>
               <label for="gsync-secret-token" class="block text-[10px] font-extrabold text-slate-700 mb-1">
-                ${cfg.bridgeConfigured ? '新しいシークレットトークン（更新する場合のみ入力）' : 'シークレットトークン（GAS側の SYNC_SECRET_TOKEN）'}
+                ${cfg.bridgeConfigured ? '新しいシークレットトークン（12文字以上・更新する場合のみ入力）' : 'シークレットトークン（12文字以上・GAS側の SYNC_SECRET_TOKEN と同じ文字列）'}
               </label>
               <input id="gsync-secret-token" type="password" autocomplete="off"
-                placeholder="${cfg.bridgeConfigured ? '登録済み（変更時のみ入力）' : '任意のトークン文字列'}"
+                placeholder="${cfg.bridgeConfigured ? '登録済み（変更時のみ12文字以上で入力）' : '12文字以上のランダム英数字（例: ChoirLogSync2026...）'}"
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono">
             </div>
           </div>
@@ -692,7 +724,7 @@ function openGoogleSyncSettingModal() {
             ${cfg.bridgeConfigured ? `
               <button type="button" id="gsync-ping-btn"
                 class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">
-                📡 接続テスト
+                📡 接続・状態テスト
               </button>
               <button type="button" id="gsync-clear-secret-btn"
                 class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
@@ -713,7 +745,7 @@ function openGoogleSyncSettingModal() {
         ${cfg.bridgeConfigured ? `
           <button type="button" id="gsync-save-and-run-btn"
             class="flex-1 py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-            🔄 保存して今すぐ予定を取込
+            ${isPushConfigured ? '🔄 保存して最新受信を確認' : '🔄 保存して今すぐ予定を取込'}
           </button>
         ` : ''}
       </div>
@@ -731,13 +763,34 @@ function openGoogleSyncSettingModal() {
       root.querySelector('#gsync-guide-box')?.classList.toggle('hidden');
     });
 
+    root.querySelectorAll('.gsync-mode-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        authMode = b.dataset.gsyncMode === 'pull' ? 'pull' : 'push';
+        root.querySelectorAll('.gsync-mode-btn').forEach(x => {
+          const active = (x.dataset.gsyncMode || 'push') === authMode;
+          x.className = `gsync-mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold ${active ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}`;
+        });
+        root.querySelector('#gsync-url-wrap')?.classList.toggle('hidden', authMode === 'push');
+      });
+    });
+
     // 顧問専用：秘匿認証情報の保存
     root.querySelector('#gsync-save-secret-btn')?.addEventListener('click', async e => {
       if (!sb) return;
       const btn = e.currentTarget;
-      const urlVal = (root.querySelector('#gsync-secret-url')?.value || '').trim();
+      const urlVal = authMode === 'push'
+        ? '__PUSH_MODE__'
+        : (root.querySelector('#gsync-secret-url')?.value || '').trim();
       const tokVal = (root.querySelector('#gsync-secret-token')?.value || '').trim();
-      if (!urlVal && !tokVal) {
+      if (authMode === 'push' && !tokVal && !isPushConfigured) {
+        showMsg('12文字以上のシークレットトークンを入力してください', false);
+        return;
+      }
+      if (authMode === 'push' && tokVal && tokVal.length < 12) {
+        showMsg('セキュリティ保護のため、シークレットトークンは12文字以上で入力してください', false);
+        return;
+      }
+      if (authMode === 'pull' && !urlVal && !tokVal) {
         showMsg('更新するGAS URLまたはシークレットトークンを入力してください', false);
         return;
       }
@@ -750,7 +803,7 @@ function openGoogleSyncSettingModal() {
           p_clear: false
         });
         if (error || !data?.ok) {
-          showMsg(error?.message || data?.error || '認証情報の保存に失敗しました（先に migration_annual_plan_gcal.sql を適用してください）', false);
+          showMsg(error?.message || data?.error || '認証情報の保存に失敗しました（先に migration_gcal_push_mode.sql を適用してください）', false);
           return;
         }
         // 入力欄から即座にクリアし画面に残さない
@@ -758,7 +811,11 @@ function openGoogleSyncSettingModal() {
         const tIn = root.querySelector('#gsync-secret-token');
         if (uIn) uIn.value = '';
         if (tIn) tIn.value = '';
-        db.googleSyncConfig = { ...getGoogleSyncConfig(), bridgeConfigured: true };
+        db.googleSyncConfig = {
+          ...getGoogleSyncConfig(),
+          bridgeConfigured: true,
+          syncMode: String(data.syncMode || authMode)
+        };
         showToast('🔑 Google連携の認証情報を秘匿領域へ保存しました', 'success');
         openGoogleSyncSettingModal();
       } catch (err) {
@@ -789,7 +846,7 @@ function openGoogleSyncSettingModal() {
           btn.disabled = false;
           return;
         }
-        db.googleSyncConfig = { ...getGoogleSyncConfig(), bridgeConfigured: false };
+        db.googleSyncConfig = { ...getGoogleSyncConfig(), bridgeConfigured: false, syncMode: '' };
         showToast('認証情報を削除しました', 'info');
         openGoogleSyncSettingModal();
       } catch (err) {
@@ -807,6 +864,12 @@ function openGoogleSyncSettingModal() {
         const { data, error } = await sb.functions.invoke('google-sync', { body: { mode: 'ping' } });
         if (error || !data?.ok) {
           showMsg(data?.error || error?.message || '接続テストに失敗しました', false);
+        } else if (data.syncMode === 'push') {
+          if (data.lastSyncedAt) {
+            showMsg(`✅ 学校GAS連携（Pushモード）稼働中！最終受信: ${new Date(data.lastSyncedAt).toLocaleString('ja-JP')}（カレンダー「${data.calendarName || '設定済'}」取得 ${data.totalFetched || 0}件）`, true);
+          } else {
+            showMsg('✅ シークレットトークン登録済みです！学校GASに同じ SYNC_SECRET_TOKEN を設定して pushCalendarToChoirLog を実行してください。', true);
+          }
         } else {
           const clsMsg = data.classroomApiEnabled
             ? `Classroom ${data.classroomCount}件`
@@ -817,7 +880,7 @@ function openGoogleSyncSettingModal() {
         showMsg(`通信エラー：${err?.message || err}`, false);
       } finally {
         btn.disabled = false;
-        btn.textContent = '📡 接続テスト';
+        btn.textContent = '📡 接続・状態テスト';
       }
     });
 
@@ -1741,11 +1804,11 @@ function renderAnnualPlanView() {
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-xs font-extrabold text-slate-900">📅 Google Classroom・カレンダー連携</span>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${cfg.bridgeConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">
-                ${cfg.bridgeConfigured ? '連携ON（読み取り専用）' : '接続未登録'}
+                ${cfg.bridgeConfigured ? (cfg.syncMode === 'push' ? '連携ON（学校GAS自動送信）' : '連携ON（読み取り専用）') : '接続未登録'}
               </span>
             </div>
             <p class="text-[11px] text-slate-600 mt-0.5 break-words">
-              Classroom: <b>${esc(cfg.classroomName || '未設定')}</b> ／ カレンダー: <b>${esc(cfg.calendarName || '未設定')}</b>
+              Classroom: <b>${esc(cfg.classroomName || '未設定')}</b> ／ カレンダー: <b>${esc(cfg.calendarName || '未設定')}</b>${cfg.lastSyncedAt ? ` <span class="text-[10px] text-slate-400">（最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}）</span>` : ''}
             </p>
           </div>
 
@@ -1753,7 +1816,7 @@ function renderAnnualPlanView() {
             ${canEdit ? `
               <button type="button" id="ap-sync-now-btn"
                 class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
-                🔄 カレンダー予定を取込
+                ${cfg.syncMode === 'push' ? '🔄 最新受信を更新' : '🔄 カレンダー予定を取込'}
               </button>
               <button type="button" id="ap-open-sync-cfg-btn"
                 class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">

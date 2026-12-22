@@ -236,7 +236,9 @@ DECLARE
   v_url text := btrim(COALESCE(p_bridge_url, ''));
   v_tok text := btrim(COALESCE(p_bridge_token, ''));
   v_existing_url text := '';
+  v_existing_tok text := '';
   v_configured boolean := false;
+  v_sync_mode text := '';
   v_meta jsonb;
 BEGIN
   IF v_uid IS NULL OR NOT (public.is_active_approved_member() AND public.is_advisor()) THEN
@@ -247,8 +249,13 @@ BEGIN
     DELETE FROM public.app_secrets
     WHERE key IN ('google_sync_bridge_url', 'google_sync_bridge_token');
     v_configured := false;
+    v_sync_mode := '';
   ELSE
-    IF v_url <> '' THEN
+    IF v_url = '__PUSH_MODE__' THEN
+      DELETE FROM public.app_secrets
+      WHERE key = 'google_sync_bridge_url';
+      v_url := '';
+    ELSIF v_url <> '' THEN
       IF v_url !~* '^https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec(\?.*)?$' THEN
         RETURN jsonb_build_object(
           'ok', false,
@@ -263,6 +270,12 @@ BEGIN
     END IF;
 
     IF v_tok <> '' THEN
+      IF char_length(v_tok) < 12 THEN
+        RETURN jsonb_build_object(
+          'ok', false,
+          'error', 'セキュリティ保護のため、シークレットトークンは12文字以上で設定してください'
+        );
+      END IF;
       INSERT INTO public.app_secrets (key, value, updated_at)
       VALUES ('google_sync_bridge_token', v_tok, now())
       ON CONFLICT (key) DO UPDATE
@@ -274,10 +287,19 @@ BEGIN
     FROM public.app_secrets
     WHERE key = 'google_sync_bridge_url';
 
-    IF btrim(COALESCE(v_existing_url, '')) = '' THEN
-      RETURN jsonb_build_object('ok', false, 'error', '連携用GASウェブアプリURLを入力してください');
+    SELECT COALESCE(value, '') INTO v_existing_tok
+    FROM public.app_secrets
+    WHERE key = 'google_sync_bridge_token';
+
+    IF btrim(COALESCE(v_existing_url, '')) <> '' THEN
+      v_configured := true;
+      v_sync_mode := 'pull';
+    ELSIF btrim(COALESCE(v_existing_tok, '')) <> '' THEN
+      v_configured := true;
+      v_sync_mode := 'push';
+    ELSE
+      RETURN jsonb_build_object('ok', false, 'error', 'シークレットトークン（12文字以上）を入力してください');
     END IF;
-    v_configured := true;
   END IF;
 
   SELECT COALESCE(value, '{}'::jsonb) INTO v_meta
@@ -296,7 +318,10 @@ BEGIN
     );
   END IF;
 
-  v_meta := v_meta || jsonb_build_object('bridgeConfigured', v_configured);
+  v_meta := v_meta || jsonb_build_object(
+    'bridgeConfigured', v_configured,
+    'syncMode', v_sync_mode
+  );
 
   INSERT INTO public.app_meta (key, value, updated_at)
   VALUES ('google_sync_config', v_meta, now())
@@ -305,7 +330,7 @@ BEGIN
         updated_at = now();
 
   -- 認証情報（URL・トークン）はレスポンスに一切含めない
-  RETURN jsonb_build_object('ok', true, 'bridgeConfigured', v_configured);
+  RETURN jsonb_build_object('ok', true, 'bridgeConfigured', v_configured, 'syncMode', v_sync_mode);
 END;
 $function$;
 
@@ -324,7 +349,10 @@ AS $function$
 DECLARE
   v_uid uuid := auth.uid();
   v_prev jsonb;
+  v_has_url boolean := false;
+  v_has_tok boolean := false;
   v_has_secret boolean := false;
+  v_sync_mode text := '';
   v_past integer;
   v_future integer;
   v_next jsonb;
@@ -352,7 +380,20 @@ BEGIN
     SELECT 1 FROM public.app_secrets
     WHERE key = 'google_sync_bridge_url'
       AND btrim(value) <> ''
-  ) INTO v_has_secret;
+  ) INTO v_has_url;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.app_secrets
+    WHERE key = 'google_sync_bridge_token'
+      AND btrim(value) <> ''
+  ) INTO v_has_tok;
+
+  v_has_secret := (v_has_url OR v_has_tok);
+  v_sync_mode := CASE
+    WHEN v_has_url THEN 'pull'
+    WHEN v_has_tok THEN 'push'
+    ELSE ''
+  END;
 
   v_past := LEAST(730, GREATEST(7, COALESCE((p_config ->> 'syncRangePastDays')::integer, (v_prev ->> 'syncRangePastDays')::integer, 90)));
   v_future := LEAST(730, GREATEST(30, COALESCE((p_config ->> 'syncRangeFutureDays')::integer, (v_prev ->> 'syncRangeFutureDays')::integer, 370)));
@@ -365,7 +406,8 @@ BEGIN
     'autoSyncOnOpen', COALESCE((p_config ->> 'autoSyncOnOpen')::boolean, (v_prev ->> 'autoSyncOnOpen')::boolean, true),
     'syncRangePastDays', v_past,
     'syncRangeFutureDays', v_future,
-    'bridgeConfigured', v_has_secret
+    'bridgeConfigured', v_has_secret,
+    'syncMode', v_sync_mode
   );
 
   INSERT INTO public.app_meta (key, value, updated_at)

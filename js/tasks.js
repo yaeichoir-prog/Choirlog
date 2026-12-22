@@ -98,46 +98,46 @@ function tkTagChip(t) {
   return `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(t)}</span>`;
 }
 
-function tkSourceHtml(t) {
-  const ids = Array.isArray(t.source_post_ids) ? t.source_post_ids : [];
-  if (!ids.length) return '';
-  const open = TK.openSrc.has(t.id);
-  let body = '';
-  if (open) {
-    body = `<ul class="mt-1.5 space-y-1">${ids.map(id => {
-      const m = tkMemo(id);
-      if (m === undefined || (m === null && !TK.memoCache.has(id))) return '<li class="text-[10px] text-slate-400">読み込み中…</li>';
-      if (!m) return '<li class="text-[10px] text-slate-400">（閲覧できない、または削除されたつぶやき）</li>';
-      const when = m.created_at ? new Date(m.created_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-      return `<li class="text-[11px] text-slate-700 bg-white px-2 py-1 rounded-xl border border-slate-200 break-words">
-        <span class="text-[10px] font-extrabold text-slate-500">${esc(when)} ${esc(m.author_name || '')}</span><br>${esc(m.raw_text || m.summary || '')}</li>`;
-    }).join('')}</ul>`;
-  }
-  return `<div class="pl-0.5"><button type="button" data-tk="src" data-id="${esc(t.id)}" class="text-[10px] font-extrabold text-indigo-700">${open ? '▼' : '▶'} 元のつぶやき（${ids.length}件）</button>${body}</div>`;
+function tkSourceListItemsHtml(ids) {
+  return ids.map(id => {
+    const m = tkMemo(id);
+    if (m === undefined || (m === null && !TK.memoCache.has(id))) return '<li class="text-[11px] text-slate-400">読み込み中…</li>';
+    if (!m) return '<li class="text-[11px] text-slate-400">（閲覧できない、または削除されたつぶやき）</li>';
+    const when = m.created_at ? new Date(m.created_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    const author = typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || '');
+    return `<li class="text-xs text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 break-words">
+      <span class="text-[10px] font-extrabold text-slate-400">${esc(when)} ${esc(author)}</span>
+      <p class="mt-0.5 whitespace-pre-wrap leading-relaxed">${esc(m.raw_text || m.summary || '')}</p>
+    </li>`;
+  }).join('');
 }
 
 function tkCardHtml(t, opts = {}) {
   const edit = tkCanEdit();
   const done = t.status === 'done';
   const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
+  const srcCnt = Array.isArray(t.source_post_ids) ? t.source_post_ids.length : 0;
+  const subMeta = [
+    (Array.isArray(t.tags) && t.tags.length) ? t.tags.join('・') : '',
+    (ms && opts.showMs !== false) ? `🚩 ${ms.title}` : '',
+    t.detail ? '📝 詳細あり' : '',
+    srcCnt ? `💭 元${srcCnt}件` : ''
+  ].filter(Boolean).join(' ／ ');
+
   return `
-    <div class="p-3 rounded-2xl border ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-white border-slate-200'} space-y-1.5">
-      <div class="flex items-start gap-2">
+    <div class="px-3 py-2.5 rounded-2xl border transition ${done ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}">
+      <div class="flex items-start gap-2.5">
         ${edit && opts.select !== false ? `<input type="checkbox" data-tk="sel" data-id="${esc(t.id)}" class="mt-1 w-4 h-4 shrink-0" ${TK.selected.has(t.id) ? 'checked' : ''}>` : ''}
         <button type="button" data-tk="done" data-id="${esc(t.id)}" ${edit ? '' : 'disabled'}
           class="w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
-            ${(t.tags || []).map(tkTagChip).join('')}
-            ${ms && opts.showMs !== false ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-extrabold">🚩 ${esc(ms.title)}</span>` : ''}
+        <button type="button" data-tk="open" data-id="${esc(t.id)}" class="min-w-0 flex-1 flex items-start justify-between gap-2 text-left">
+          <div class="min-w-0 flex-1">
+            <p class="text-xs font-extrabold text-slate-900 leading-snug break-words ${done ? 'line-through text-slate-500' : ''}">${t.measure ? `<span class="text-indigo-700 mr-1">${esc(t.measure)}小節</span>` : ''}${esc(t.title)}</p>
+            ${subMeta ? `<p class="text-[10px] font-bold text-slate-400 truncate mt-0.5">${esc(subMeta)}</p>` : ''}
           </div>
-          <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
-          ${t.detail ? `<p class="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(t.detail)}</p>` : ''}
-        </div>
-        ${opts.unlink && edit ? `<button type="button" data-tk="unlink" data-id="${esc(t.id)}" class="text-[10px] font-extrabold text-rose-500 shrink-0">紐づけ解除</button>` : ''}
+          <span class="text-xs font-extrabold text-slate-300 shrink-0 mt-0.5">›</span>
+        </button>
       </div>
-      ${tkSourceHtml(t)}
     </div>`;
 }
 
@@ -174,7 +174,7 @@ function tkListHtml(tasks, selectable = true) {
 
 function tkSegBtn(attr, val, cur, label) {
   const on = val === cur;
-  return `<button type="button" data-tk="${attr}" data-val="${val}" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold ${on ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${label}</button>`;
+  return `<button type="button" data-tk="${attr}" data-val="${val}" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-navy-900 text-white border-navy-900' : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'}">${label}</button>`;
 }
 
 function tkDraftForSong(songId) {
@@ -224,19 +224,14 @@ function tkNightlyStatusHtml() {
   const when = new Date(st.ran_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const isErr = st.status === 'error';
   const isWarn = st.status === 'partial' || st.status === 'skipped';
-  const tone = isErr
-    ? 'bg-rose-50 border-rose-200 text-rose-800'
-    : (isWarn ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-600');
   const summaryParts = [];
   if (Number(st.created) > 0) summaryParts.push(`課題+${st.created}`);
   if (Number(st.merged) > 0) summaryParts.push(`統合${st.merged}`);
   if (Number(st.deduped) > 0) summaryParts.push(`重複整理${st.deduped}`);
   if (Number(st.draftedSongs) > 0) summaryParts.push(`提案${st.draftedSongs}曲`);
   const detailText = summaryParts.length ? summaryParts.join('・') : (st.message || '変更なし');
-  return `<div class="px-2.5 py-1.5 rounded-xl border text-[10px] font-bold flex items-center justify-between gap-2 flex-wrap ${tone}">
-    <span>🌙 夜間AI最終実行：${esc(when)}</span>
-    <span>${esc(detailText)}</span>
-  </div>`;
+  const cls = isErr ? 'text-rose-700' : (isWarn ? 'text-amber-800' : 'text-slate-400');
+  return `<p class="text-[10px] font-bold ${cls} truncate">🌙 夜間AI (${esc(when)})：${esc(detailText)}</p>`;
 }
 
 // ---- 課題一覧 ----
@@ -249,35 +244,34 @@ function renderTasksList() {
   const pendingCnt = isAdvisor() ? tkPendingReviewTasks().length : 0;
   const sel = [...TK.selected].filter(id => all.some(t => t.id === id));
   return `
-    <div class="space-y-3 ${sel.length ? 'pb-24' : ''}">
+    <div class="space-y-2.5 ${sel.length ? 'pb-24' : ''}">
       ${tkHeaderHtml()}
       ${pendingCnt > 0 ? `
-        <div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap shadow-sm">
-          <div class="min-w-0">
-            <p class="text-xs font-extrabold text-amber-950">🤖 AI仕分けの顧問承認待ちが ${pendingCnt}件 あります</p>
-            <p class="text-[10px] text-amber-900">承認するまで部員側の課題一覧には表示されません</p>
-          </div>
-          <button type="button" data-tk="view" data-val="review" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shrink-0">確認して承認 ›</button>
+        <div class="px-3 py-2 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 shadow-sm">
+          <span class="text-xs font-extrabold text-amber-950 truncate">🤖 顧問承認待ち ${pendingCnt}件</span>
+          <button type="button" data-tk="view" data-val="review" class="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shrink-0">確認 ›</button>
         </div>
       ` : ''}
-      <div class="bg-white rounded-3xl border border-slate-200 p-3 space-y-2.5 shadow-sm">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <span id="tk-badge" class="px-2.5 py-1 rounded-xl bg-amber-100 text-amber-900 text-[11px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
-          ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[11px] font-extrabold">${TK.running ? '⏳ 整理中…' : '🧹 今すぐまとめる'}</button>` : ''}
+      <div class="bg-white rounded-3xl border border-slate-200 p-3 space-y-2 shadow-sm">
+        ${tkSongSelectHtml()}
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" style="scrollbar-width:none">
+          ${tkSegBtn('status', 'open', TK.status, '未完了')}${tkSegBtn('status', 'done', TK.status, '完了済み')}
+          <span class="w-px h-4 bg-slate-200 shrink-0 mx-1"></span>
+          ${tkSegBtn('assign', 'unassigned', TK.assign, '未割当のみ')}${tkSegBtn('assign', 'all', TK.assign, 'すべて')}
+          <span class="w-px h-4 bg-slate-200 shrink-0 mx-1"></span>
+          ${tkSegBtn('sort', 'measure', TK.sort, '小節順')}${tkSegBtn('sort', 'tag', TK.sort, '分野別')}
+        </div>
+        <div class="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
+            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 整理中…' : '🧹 まとめる'}</button>` : ''}
+          </div>
+          ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 1 ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">🤖 AIマイルストーン提案 (${openTasks.length})</button>` : ''}
         </div>
         ${tkNightlyStatusHtml()}
-        ${tkSongSelectHtml()}
-        <div class="flex items-center gap-1.5 flex-wrap">
-          ${tkSegBtn('sort', 'measure', TK.sort, '小節数順')}${tkSegBtn('sort', 'tag', TK.sort, '分野別')}
-          <span class="w-px h-5 bg-slate-200 mx-1"></span>
-          ${tkSegBtn('assign', 'unassigned', TK.assign, '未割当のみ')}${tkSegBtn('assign', 'all', TK.assign, 'すべて')}
-          <span class="w-px h-5 bg-slate-200 mx-1"></span>
-          ${tkSegBtn('status', 'open', TK.status, '未完了')}${tkSegBtn('status', 'done', TK.status, '完了済み')}
-        </div>
-        ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 1 ? '' : 'disabled'} class="w-full py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-extrabold">🤖 AIにマイルストーン案を提案させる（未達成 ${openTasks.length}件対象）</button>` : ''}
       </div>
       ${tkDraftBannerHtml(song, edit)}
-      <div id="tk-list" class="space-y-2">${tkListHtml(shown)}</div>
+      <div id="tk-list" class="space-y-1.5">${tkListHtml(shown)}</div>
     </div>
     ${sel.length ? `<div class="fixed left-0 right-0 bottom-16 md:bottom-4 z-30 px-3"><div class="max-w-xl mx-auto flex items-center justify-between gap-2 bg-navy-900 text-white rounded-2xl px-4 py-2.5 shadow-xl">
       <span class="text-xs font-extrabold">${sel.length}件選択中</span>
@@ -300,16 +294,13 @@ function tkProgressBar(p) {
 function tkCompactTaskRow(t, edit) {
   const done = t.status === 'done';
   return `
-    <div class="flex items-start gap-2 px-2.5 py-1.5 rounded-xl border ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-white border-slate-200/90'}">
+    <div class="flex items-start gap-2 px-2.5 py-1.5 rounded-xl border transition ${done ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-white border-slate-200/90 hover:border-indigo-300'}">
       <button type="button" data-tk="done" data-id="${esc(t.id)}" ${edit ? '' : 'disabled'}
         class="w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-1 flex-wrap">
-          ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
-          ${(t.tags || []).map(tkTagChip).join('')}
-        </div>
-        <p class="text-[11px] font-bold text-slate-900 mt-0.5 break-words ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
-      </div>
+      <button type="button" data-tk="open" data-id="${esc(t.id)}" class="min-w-0 flex-1 flex items-start justify-between gap-2 text-left">
+        <p class="text-[11px] font-bold text-slate-900 leading-snug break-words ${done ? 'line-through text-slate-500' : ''}">${t.measure ? `<span class="text-indigo-700 font-extrabold mr-1">${esc(t.measure)}小節</span>` : ''}${esc(t.title)}</p>
+        <span class="text-[11px] font-extrabold text-slate-300 shrink-0">›</span>
+      </button>
     </div>`;
 }
 
@@ -405,41 +396,41 @@ function renderPendingReviewList() {
   const pending = tkPendingReviewTasks().slice().sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   const songMap = new Map((db.songs || []).map(s => [s.id, s.title || '']));
   return `
-    <div class="space-y-3">
+    <div class="space-y-2.5">
       ${tkHeaderHtml()}
-      <section class="bg-white rounded-3xl border border-amber-300 p-4 space-y-2.5 shadow-sm">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">🤖 AI課題仕分け・顧問承認待ち（${pending.length}件）</h3>
-            <p class="text-[10px] text-slate-500 mt-0.5">夜間AI・手動整理で生成された課題候補です。承認すると部員全員の課題一覧へ公開されます。</p>
-          </div>
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" data-jump-tab="muse" class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🤖 Muse候補も見る ›</button>
-            ${pending.length ? `<button type="button" data-tk="approveall" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm">✅ すべて承認 (${pending.length}件)</button>` : ''}
-          </div>
+      <section class="bg-white rounded-3xl border border-amber-300 p-3.5 flex items-center justify-between gap-2 flex-wrap shadow-sm">
+        <div class="flex items-center gap-2">
+          <h3 class="text-sm font-extrabold text-slate-900">🤖 顧問承認待ち</h3>
+          <span class="text-xs font-bold text-slate-400">${pending.length}件</span>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" data-jump-tab="muse" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🤖 Muse候補 ›</button>
+          ${pending.length ? `<button type="button" data-tk="approveall" class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm">✅ すべて承認 (${pending.length})</button>` : ''}
         </div>
       </section>
       ${pending.length ? `
         <div class="space-y-2">
           ${pending.map(t => {
             const st = songMap.get(t.song_id) || '（曲未設定）';
+            const srcCnt = Array.isArray(t.source_post_ids) ? t.source_post_ids.length : 0;
+            const subMeta = [
+              (Array.isArray(t.tags) && t.tags.length) ? t.tags.join('・') : '',
+              t.detail ? '📝 詳細あり' : '',
+              srcCnt ? `💭 元${srcCnt}件` : ''
+            ].filter(Boolean).join(' ／ ');
             return `
-              <article class="p-3.5 rounded-3xl bg-white border border-amber-200 shadow-sm space-y-2">
-                <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold">⏳ 承認待ち</span>
-                    <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">🎼 ${esc(st)}</span>
-                    ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
-                    ${(t.tags || []).map(tkTagChip).join('')}
+              <article class="p-3 rounded-2xl bg-white border border-amber-200 shadow-sm space-y-2">
+                <button type="button" data-tk="open" data-id="${esc(t.id)}" class="w-full text-left space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-extrabold text-indigo-900 truncate">🎼 ${esc(st)}${t.measure ? ` ・ ${esc(t.measure)}小節` : ''}</span>
+                    <span class="text-[10px] font-bold text-slate-400 shrink-0">${t.created_by_mode === 'cron' ? '🌙 夜間AI' : '🧹 手動'} ›</span>
                   </div>
-                  <span class="text-[10px] text-slate-400">${t.created_by_mode === 'cron' ? '🌙 夜間AI' : '🧹 手動整理'}</span>
-                </div>
-                <p class="text-xs font-extrabold text-slate-900 break-words">${esc(t.title)}</p>
-                ${t.detail ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words">${esc(t.detail)}</p>` : ''}
-                ${tkSourceHtml(t)}
+                  <p class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(t.title)}</p>
+                  ${subMeta ? `<p class="text-[10px] font-bold text-slate-400 truncate">${esc(subMeta)}</p>` : ''}
+                </button>
                 <div class="flex items-center gap-2 pt-1.5 border-t border-slate-100">
-                  <button type="button" data-tk="approve" data-id="${esc(t.id)}" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">✅ 承認して公開</button>
-                  <button type="button" data-tk="reject" data-id="${esc(t.id)}" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
+                  <button type="button" data-tk="approve" data-id="${esc(t.id)}" class="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">✅ 承認して公開</button>
+                  <button type="button" data-tk="reject" data-id="${esc(t.id)}" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
                 </div>
               </article>
             `;
@@ -447,6 +438,172 @@ function renderPendingReviewList() {
         </div>
       ` : '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">顧問承認待ちのAI課題候補はありません</div>'}
     </div>`;
+}
+
+/**
+ * 課題詳細・元つぶやき・操作モーダル（第2階層）
+ */
+function tkOpenTaskDetailModal(taskId) {
+  const renderDetail = () => {
+    const t = (db.tasks || []).find(x => x.id === taskId);
+    if (!t) { closeModal(); return; }
+    const isPending = t.review_status === 'pending_review';
+    if (isPending && !isAdvisor()) { closeModal(); return; }
+
+    const edit = tkCanEdit();
+    const done = t.status === 'done';
+    const song = (db.songs || []).find(s => s.id === t.song_id);
+    const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
+    const songMilestones = (db.milestones || []).filter(m => m.song_id === t.song_id && m.status !== 'archived');
+    const srcIds = Array.isArray(t.source_post_ids) ? t.source_post_ids : [];
+
+    openModal(`
+      <div class="space-y-3.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${isPending
+                ? '<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold">⏳ 顧問承認待ち</span>'
+                : (done
+                  ? '<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">✅ 完了済</span>'
+                  : '<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">📌 未完了</span>')}
+              ${song ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">🎼 ${esc(song.title)}</span>` : ''}
+              ${t.measure ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+            </div>
+            <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(t.title)}</h3>
+          </div>
+          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+        </div>
+
+        ${t.detail ? `
+          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <p class="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed break-words">${esc(t.detail)}</p>
+          </div>
+        ` : ''}
+
+        ${(Array.isArray(t.tags) && t.tags.length) ? `
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-slate-400">分野:</span>
+            ${t.tags.map(tkTagChip).join('')}
+          </div>
+        ` : ''}
+
+        ${!isPending ? `
+          <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-[11px] font-extrabold text-emerald-950">🚩 マイルストーン</span>
+              ${ms ? `
+                <button type="button" id="tkd-jump-ms" class="text-[11px] font-extrabold text-emerald-800 hover:underline">
+                  ${esc(ms.title)}${ms.due_date ? `（${esc(formatShortDate(ms.due_date))}）` : ''} ›
+                </button>
+              ` : '<span class="text-[11px] font-bold text-slate-400">未割当</span>'}
+            </div>
+            ${edit ? `
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <select id="tkd-ms-sel" class="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                  <option value="">（未割当）</option>
+                  ${songMilestones.map(m => `<option value="${esc(m.id)}" ${t.milestone_id === m.id ? 'selected' : ''}>${esc(m.title)}${m.status === 'completed' ? ' [達成済]' : ''}</option>`).join('')}
+                </select>
+                <button type="button" id="tkd-ms-apply" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">保存</button>
+                <button type="button" id="tkd-ms-new" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">＋ 新規作成</button>
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
+
+        ${srcIds.length ? `
+          <div class="space-y-1.5">
+            <p class="text-[11px] font-extrabold text-slate-500">💭 元のつぶやき（${srcIds.length}件）</p>
+            <ul id="tkd-src-list" class="space-y-1.5">${tkSourceListItemsHtml(srcIds)}</ul>
+          </div>
+        ` : ''}
+
+        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 flex-wrap">
+          ${isPending && isAdvisor() ? `
+            <button type="button" id="tkd-approve" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ 承認して公開</button>
+            <button type="button" id="tkd-reject" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">✕ 却下</button>
+          ` : `
+            ${edit ? `
+              <button type="button" id="tkd-toggle-done" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${done ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
+                ${done ? '↩️ 未完了に戻す' : '✅ 完了にする'}
+              </button>
+            ` : '<span></span>'}
+            <button type="button" data-close-modal="1" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+          `}
+        </div>
+      </div>
+    `, root => {
+      if (srcIds.length) {
+        tkEnsureMemos(srcIds).then(() => {
+          const listEl = root.querySelector('#tkd-src-list');
+          if (listEl) listEl.innerHTML = tkSourceListItemsHtml(srcIds);
+        });
+      }
+      root.querySelector('#tkd-jump-ms')?.addEventListener('click', () => {
+        if (!ms) return;
+        TK.songId = t.song_id;
+        TK.view = 'milestones';
+        TK.msId = ms.id;
+        closeModal();
+        tkRerender();
+      });
+      root.querySelector('#tkd-ms-apply')?.addEventListener('click', async e => {
+        const btn = e.currentTarget;
+        const nextMsId = root.querySelector('#tkd-ms-sel').value || null;
+        btn.disabled = true;
+        if (await tkAssign([t.id], nextMsId)) {
+          rebuildSongMilestones();
+          tkRerender();
+          renderDetail();
+          showToast(nextMsId ? '🚩 マイルストーンを更新しました' : '紐づけを解除しました', 'success');
+        } else {
+          btn.disabled = false;
+        }
+      });
+      root.querySelector('#tkd-ms-new')?.addEventListener('click', () => {
+        TK.songId = t.song_id;
+        TK.selected.clear();
+        TK.selected.add(t.id);
+        closeModal();
+        tkOpenMakeMilestoneModal();
+      });
+      root.querySelector('#tkd-toggle-done')?.addEventListener('click', async e => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        if (await tkUpdateTask(t.id, { status: done ? 'open' : 'done' })) {
+          closeModal();
+          tkRerender();
+        } else {
+          btn.disabled = false;
+        }
+      });
+      root.querySelector('#tkd-approve')?.addEventListener('click', async e => {
+        if (!isAdvisor()) return;
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const nowIso = new Date().toISOString();
+        if (await tkUpdateTask(t.id, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso })) {
+          closeModal();
+          showToast('✅ AI仕分け課題を承認して公開しました', 'success');
+          tkRerender();
+        } else {
+          btn.disabled = false;
+        }
+      });
+      root.querySelector('#tkd-reject')?.addEventListener('click', async e => {
+        if (!isAdvisor() || !sb) return;
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const { error } = await sb.from('tasks').delete().eq('id', t.id);
+        if (error) { showToast(error.message, 'error'); btn.disabled = false; return; }
+        db.tasks = (db.tasks || []).filter(x => x.id !== t.id);
+        closeModal();
+        showToast('✕ AI課題候補を却下しました', 'info');
+        tkRerender();
+      });
+    });
+  };
+  renderDetail();
 }
 
 function renderTasksView() {
@@ -599,7 +756,7 @@ async function tkSuggestMilestones() {
   } catch (err) {
     showToast(formatGeminiClientError(err, true), 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = `🤖 AIにマイルストーン案を提案させる（未達成 ${pool.length}件対象）`; }
+    if (btn) { btn.disabled = false; btn.textContent = `🤖 AIマイルストーン提案 (${pool.length})`; }
   }
 }
 
@@ -719,6 +876,7 @@ function bindTasksView() {
     else if (act === 'draftdismiss') {
       if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('夜間提案を見送りました', 'info'); }
     }
+    else if (act === 'open') { tkOpenTaskDetailModal(id); }
     else if (act === 'src') {
       if (TK.openSrc.has(id)) TK.openSrc.delete(id); else TK.openSrc.add(id);
       tkRerender();

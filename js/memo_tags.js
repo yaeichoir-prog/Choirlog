@@ -86,8 +86,8 @@ function memoEditBtnHTML(m) {
 /** 一覧上部：横スクロールのタグ絞り込みチップ */
 function memoTagFilterBarHTML() {
   const f = ui.memoTagFilter || [];
-  const chip = (label, val, on) => `<button type="button" data-memo-tag="${esc(val)}" class="shrink-0 px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-600 border-slate-200'}">${esc(label)}</button>`;
-  return `<div class="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1" style="scrollbar-width:none">${chip('すべて', '__all__', !f.length)}${MEMO_TAGS.map(t => chip(t, t, f.includes(t))).join('')}</div>`;
+  const chip = (label, val, on) => `<button type="button" data-memo-tag="${esc(val)}" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'}">${esc(label)}</button>`;
+  return `<div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5 -mx-1 px-1" style="scrollbar-width:none">${chip('すべて', '__all__', !f.length)}${MEMO_TAGS.map(t => chip(t, t, f.includes(t))).join('')}</div>`;
 }
 
 const MEMO_EMPTY_FILTER_HTML = '<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">該当するつぶやきがありません</div>';
@@ -227,10 +227,12 @@ document.addEventListener('click', e => {
   const tagBtn = e.target.closest?.('[data-memo-tag]');
   if (tagBtn) {
     e.stopPropagation();
+    const inModal = Boolean(tagBtn.closest('#modal-overlay'));
     const t = tagBtn.dataset.memoTag;
     const cur = ui.memoTagFilter || [];
     ui.memoTagFilter = t === '__all__' ? [] : (cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t]);
     ui.voicesVisibleLimit = 40;
+    if (inModal && typeof closeModal === 'function') closeModal();
     if (typeof rerenderSongSubtabOrFull === 'function' && ui.tab === 'songs') rerenderSongSubtabOrFull();
     else renderView();
     return;
@@ -238,6 +240,8 @@ document.addEventListener('click', e => {
   const editBtn = e.target.closest?.('[data-edit-memo]');
   if (editBtn) {
     e.stopPropagation();
-    openMemoEditModal(editBtn.dataset.editMemo);
+    const id = editBtn.dataset.editMemo;
+    if (editBtn.closest('#modal-overlay') && typeof closeModal === 'function') closeModal();
+    openMemoEditModal(id);
   }
 });

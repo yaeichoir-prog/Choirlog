@@ -274,6 +274,206 @@ function openStageHistoryEditorModal(existingEv = null) {
   }, { wide: true });
 }
 
+/**
+ * 過去ステージ詳細モーダル（第2階層：曲目・振り返り・関連日誌・各種導線）
+ */
+function openStageHistoryDetailModal(eventId) {
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const ev = allEvents.find(x => x && x.id === eventId);
+  if (!ev) return;
+
+  const canEdit = canManageStageHistory();
+  const fy = getEventFiscalYear(ev.date);
+  const useStg = typeof hasEventStages === 'function' && hasEventStages(ev);
+  const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
+  const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
+  const manualSongs = getManualSongsNormalized(ev);
+  const adminTasks = Array.isArray(db.adminTasks) ? db.adminTasks : [];
+  const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
+  const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+  const evDate = String(ev.date || '').slice(0, 10);
+  const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+  const vName = vObj?.name || ev.venue || '';
+  const mapUrl = vObj?.map_url && /^https?:\/\//i.test(String(vObj.map_url).trim()) ? String(vObj.map_url).trim() : '';
+  const recHref = safeHttpUrl(ev.recordingUrl);
+
+  openModal(`
+    <div class="space-y-3.5">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0 space-y-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${fy ? `<span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold">${esc(fy)}年度</span>` : ''}
+            <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">📅 ${esc(formatJPDate(ev.date))}</span>
+            ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
+          </div>
+          <h3 class="text-base font-extrabold text-slate-900 leading-snug break-words">🎤 ${esc(ev.name)}</h3>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${canEdit ? `
+            <button type="button" id="shd-edit-btn"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-800 text-[11px] font-extrabold">
+              ✏️ 編集
+            </button>
+          ` : ''}
+          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+        </div>
+      </div>
+
+      ${(vName || ev.conductor || ev.accompanist) ? `
+        <div class="flex items-center gap-x-2.5 gap-y-1 flex-wrap text-xs font-bold text-slate-600">
+          ${vName ? (
+            vObj
+              ? `<button type="button" data-jump-venue="${esc(vObj.id)}" class="shd-venue-jump inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 ${esc(vName)} ›</button>`
+                + (mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold transition">🗺️ 地図 ↗</a>` : '')
+              : `<span>📍 ${esc(vName)}</span>`
+          ) : ''}
+          ${ev.conductor ? `<span>🎼 指揮：${esc(ev.conductor)}</span>` : ''}
+          ${ev.accompanist ? `<span>🎹 伴奏：${esc(ev.accompanist)}</span>` : ''}
+        </div>
+      ` : ''}
+
+      ${useStg ? `
+        <div class="space-y-2">
+          ${stagesWithSongs.map(st => `
+            <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <p class="text-[11px] font-extrabold text-indigo-900">🗂️ ${esc(st.label)}${st.title ? `：${esc(st.title)}` : ''}</p>
+              <div class="space-y-1">
+                ${st.songs.map((s, idx) => `
+                  <button type="button" data-shd-song="${esc(s.id)}"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+                    <span class="text-xs font-extrabold text-slate-800 truncate">${idx + 1}. ${esc(s.title)}${s.composer && s.composer !== '未設定' ? ` <span class="text-[10px] font-bold text-slate-400">/ ${esc(s.composer)}</span>` : ''}</span>
+                    <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">履歴 ›</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      ` : (evSongs.length ? `
+        <div class="space-y-1">
+          <p class="text-[11px] font-extrabold text-slate-500">🎵 演奏曲目</p>
+          ${evSongs.map((s, idx) => `
+            <button type="button" data-shd-song="${esc(s.id)}"
+              class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+              <span class="text-xs font-extrabold text-slate-800 truncate">${idx + 1}. ${esc(s.title)}${s.composer && s.composer !== '未設定' ? ` <span class="text-[10px] font-bold text-slate-400">/ ${esc(s.composer)}</span>` : ''}</span>
+              <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">履歴 ›</span>
+            </button>
+          `).join('')}
+        </div>
+      ` : '')}
+
+      ${manualSongs.length ? `
+        <div class="p-2.5 rounded-2xl bg-indigo-50/50 border border-indigo-100 space-y-1">
+          <p class="text-[10px] font-extrabold text-indigo-900">🎵 演奏曲目記録</p>
+          ${manualSongs.map((ms, idx) => `
+            <div class="flex items-center gap-1.5 text-xs flex-wrap">
+              <span class="text-[10px] font-extrabold text-indigo-500">${idx + 1}.</span>
+              ${ms.stage ? `<span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">${esc(ms.stage)}</span>` : ''}
+              <span class="font-extrabold text-slate-800">${esc(ms.title)}</span>
+              ${ms.composer ? `<span class="text-[10px] font-bold text-slate-500">/ ${esc(ms.composer)}</span>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      ${ev.reflection ? `
+        <div class="p-3 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-1">
+          <p class="text-[10px] font-extrabold text-amber-900">📝 振り返り・引き継ぎメモ</p>
+          <p class="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed break-words">${esc(ev.reflection)}</p>
+        </div>
+      ` : ''}
+
+      ${ev.note ? `<p class="text-xs text-slate-500 whitespace-pre-wrap break-words">ℹ️ ${esc(ev.note)}</p>` : ''}
+
+      ${linkedDiaries.length ? `
+        <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+          <p class="text-[10px] font-extrabold text-slate-600">📖 関連する練習日誌（${linkedDiaries.length}件）</p>
+          <div class="space-y-1">
+            ${linkedDiaries.slice(0, 5).map(dp => {
+              const pd = String(dp.date || '').slice(0, 10);
+              const isSameDay = pd === evDate;
+              const excerpt = String(dp.actual_log || dp.goal || '').trim().replace(/\s+/g, ' ').slice(0, 56);
+              return `
+                <button type="button" data-shd-diary="${esc(pd)}"
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+                  <div class="min-w-0 flex items-center gap-1.5">
+                    <span class="text-[10px] font-extrabold text-slate-600 shrink-0">${esc(formatShortDate(pd))}</span>
+                    ${isSameDay ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">当日</span>' : ''}
+                    <span class="text-[11px] font-bold text-slate-700 truncate">${esc(excerpt || '日誌を見る')}</span>
+                  </div>
+                  <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ›</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-200">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${recHref ? `
+            <a href="${esc(recHref)}" target="_blank" rel="noopener noreferrer"
+              class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">
+              🎧 録音・動画を開く ↗
+            </a>
+          ` : ''}
+          ${linkedTasks.length ? `
+            <button type="button" id="shd-jump-tasks"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-amber-50 border border-slate-200 text-slate-700 text-[11px] font-extrabold">
+              📋 関連事務タスク (${linkedTasks.length}件) ›
+            </button>
+          ` : ''}
+          ${evDate ? `
+            <button type="button" data-shd-diary="${esc(evDate)}"
+              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-800 text-[11px] font-extrabold">
+              📖 当日の練習日誌 ›
+            </button>
+          ` : ''}
+        </div>
+        <button type="button" data-close-modal="1" class="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+      </div>
+    </div>
+  `, root => {
+    root.querySelector('#shd-edit-btn')?.addEventListener('click', () => {
+      closeModal();
+      openStageHistoryEditorModal(ev);
+    });
+    root.querySelectorAll('.shd-venue-jump').forEach(btn => {
+      btn.addEventListener('click', () => closeModal());
+    });
+    root.querySelectorAll('[data-shd-song]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.shdSong;
+        if (!sid) return;
+        closeModal();
+        if (typeof openSongDetailTab === 'function') {
+          openSongDetailTab(sid);
+          return;
+        }
+        ui.selectedSongId = sid;
+        ui.tab = 'songs';
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+    root.querySelector('#shd-jump-tasks')?.addEventListener('click', () => {
+      closeModal();
+      ui.adminTaskTab = 'past';
+      ui.adminTaskPastOnlyDone = false;
+      ui.tab = 'adminTasks';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+    root.querySelectorAll('[data-shd-diary]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const d = btn.dataset.shdDiary;
+        closeModal();
+        if (d && typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
+      });
+    });
+  }, { wide: true });
+}
+
 function renderStageHistoryView() {
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   const pastEvents = allEvents.filter(ev => ev?.date && daysUntil(ev.date) < 0).reverse();
@@ -319,191 +519,97 @@ function renderStageHistoryView() {
   const adminTasks = Array.isArray(db.adminTasks) ? db.adminTasks : [];
 
   return `
-    <div class="space-y-3">
-      <!-- ヘッダー -->
-      <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm space-y-2">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-base font-extrabold">🏛️ 過去のステージ履歴</h2>
-            <p class="text-[11px] text-indigo-200 mt-0.5">
-              終了した本番・演奏会・コンクールの記録を年度別に振り返り（全${pastEvents.length}件）
-            </p>
+    <div class="space-y-3 animate-fade pb-6">
+      <!-- ヘッダー・検索・年度フィルタ一体パネル -->
+      <section class="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5 shadow-sm">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-extrabold text-slate-900">🏛️ 過去のステージ履歴</h2>
+            <span class="text-xs font-bold text-slate-400">${pastEvents.length}件</span>
           </div>
           ${canEdit ? `
             <button type="button" id="sh-add-btn"
-              class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm shrink-0 transition">
+              class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0 transition">
               ＋ 過去ステージ追記
             </button>
           ` : ''}
         </div>
+        <div class="flex flex-wrap gap-2">
+          <input id="sh-kw" type="search" value="${esc(ui.stageHistoryKw || '')}"
+            placeholder="🔍 本番名・曲名・会場・賞・指揮者で検索..."
+            class="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <select id="sh-fy-f" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="all">📅 全年度 (${pastEvents.length})</option>
+            ${fiscalYears.map(y => `<option value="${esc(y)}" ${String(fyFilter) === String(y) ? 'selected' : ''}>${esc(y)}年度</option>`).join('')}
+          </select>
+        </div>
       </section>
 
-      <!-- 検索・年度フィルタ -->
-      <section class="p-3 rounded-2xl bg-white border border-slate-200 flex flex-wrap gap-1.5">
-        <input id="sh-kw" type="search" value="${esc(ui.stageHistoryKw || '')}"
-          placeholder="🔍 本番名・曲名・会場・賞・指揮者・振り返りを検索..."
-          class="flex-1 min-w-[180px] px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-        <select id="sh-fy-f" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-          <option value="all">📅 全年度 (${pastEvents.length})</option>
-          ${fiscalYears.map(y => `<option value="${esc(y)}" ${String(fyFilter) === String(y) ? 'selected' : ''}>${esc(y)}年度</option>`).join('')}
-        </select>
-      </section>
-
-      <!-- 年度別タイムライン -->
+      <!-- 年度別コンパクトカード一覧 -->
       ${filtered.length ? [...grouped.entries()].map(([fy, evs]) => `
-        <section class="space-y-2.5">
+        <section class="space-y-2">
           <div class="flex items-center gap-2 px-1">
             <span class="px-2.5 py-0.5 rounded-xl bg-navy-900 text-white text-[11px] font-extrabold">${esc(fy)}年度</span>
             <span class="text-[11px] font-bold text-slate-400">${evs.length}ステージ</span>
           </div>
 
-          ${evs.map(ev => {
-            const useStg = typeof hasEventStages === 'function' && hasEventStages(ev);
-            const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
-            const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
-            const manualSongs = getManualSongsNormalized(ev);
-            const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
-            const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
-            const evDate = String(ev.date || '').slice(0, 10);
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+            ${evs.map(ev => {
+              const useStg = typeof hasEventStages === 'function' && hasEventStages(ev);
+              const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
+              const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
+              const manualSongs = getManualSongsNormalized(ev);
+              const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
+              const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+              const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+              const vName = vObj?.name || ev.venue || '';
 
-            return `
-              <article class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0 space-y-1">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">📅 ${esc(formatJPDate(ev.date))}</span>
-                      ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
+              const subMeta = [
+                vName ? `📍 ${vName}` : '',
+                ev.conductor ? `指揮: ${ev.conductor}` : '',
+                ev.accompanist ? `伴奏: ${ev.accompanist}` : ''
+              ].filter(Boolean).join(' ・ ');
+
+              const songTitles = [...new Set([
+                ...(useStg ? stagesWithSongs.flatMap(st => st.songs.map(s => s.title)) : evSongs.map(s => s.title)),
+                ...manualSongs.map(ms => ms.title)
+              ].map(t => String(t || '').trim()).filter(Boolean))];
+              const songPreview = songTitles.length
+                ? `🎵 ${songTitles.slice(0, 2).join('、')}${songTitles.length > 2 ? ` ほか${songTitles.length - 2}曲` : ''}`
+                : '';
+
+              const footerItems = [
+                ev.reflection ? '📝 振り返り' : '',
+                safeHttpUrl(ev.recordingUrl) ? '🎧 音源・動画' : '',
+                linkedDiaries.length ? `📖 日誌 ${linkedDiaries.length}` : '',
+                linkedTasks.length ? `📋 タスク ${linkedTasks.length}` : ''
+              ].filter(Boolean);
+
+              return `
+                <article data-sh-detail="${esc(ev.id)}"
+                  class="sh-card cursor-pointer p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 shadow-sm space-y-1.5 transition">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <span class="text-[11px] font-bold text-slate-400">${esc(formatJPDate(ev.date))}</span>
+                      ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
                     </div>
-                    <h3 class="text-base font-extrabold text-slate-900 break-words">🎤 ${esc(ev.name)}</h3>
-                    <div class="flex items-center gap-x-2.5 gap-y-1 flex-wrap text-[11px] font-bold text-slate-600">
-                      ${(() => {
-                        const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-                        const vName = vObj?.name || ev.venue || '';
-                        if (!vName) return '';
-                        const mapUrl = vObj?.map_url && /^https?:\/\//i.test(String(vObj.map_url).trim()) ? String(vObj.map_url).trim() : '';
-                        if (vObj) {
-                          return `<button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 ${esc(vName)} ›</button>`
-                            + (mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">🗺️ Googleマップ ↗</a>` : '');
-                        }
-                        return `<span>📍 ${esc(vName)}</span>`;
-                      })()}
-                      ${ev.conductor ? `<span>🎼 指揮：${esc(ev.conductor)}</span>` : ''}
-                      ${ev.accompanist ? `<span>🎹 伴奏：${esc(ev.accompanist)}</span>` : ''}
-                    </div>
+                    <span class="text-xs font-extrabold text-slate-400 shrink-0">›</span>
                   </div>
-                  ${canEdit ? `
-                    <button type="button" data-sh-edit="${esc(ev.id)}"
-                      class="sh-edit-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-800 text-[10px] font-extrabold shrink-0">
-                      ✏️ 編集
-                    </button>
+
+                  <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(ev.name)}</h3>
+
+                  ${subMeta ? `<p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>` : ''}
+                  ${songPreview ? `<p class="text-xs text-slate-600 truncate">${esc(songPreview)}</p>` : ''}
+
+                  ${footerItems.length ? `
+                    <div class="flex items-center gap-2.5 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-400">
+                      ${footerItems.map(item => `<span>${esc(item)}</span>`).join('')}
+                    </div>
                   ` : ''}
-                </div>
-
-                <!-- 演奏曲目（システム登録曲） -->
-                ${useStg ? `
-                  <div class="space-y-2">
-                    ${stagesWithSongs.map(st => `
-                      <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-                        <p class="text-[11px] font-extrabold text-indigo-900">🗂️ ${esc(st.label)}${st.title ? `：${esc(st.title)}` : ''}</p>
-                        <div class="space-y-1">
-                          ${st.songs.map((s, idx) => `
-                            <button type="button" data-sh-open-song="${esc(s.id)}"
-                              class="sh-open-song-btn w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
-                              <span class="text-xs font-extrabold text-slate-800 truncate">${idx + 1}. ${esc(s.title)}${s.composer && s.composer !== '未設定' ? ` <span class="text-[10px] font-bold text-slate-400">/ ${esc(s.composer)}</span>` : ''}</span>
-                              <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">履歴 ›</span>
-                            </button>
-                          `).join('')}
-                        </div>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : (evSongs.length ? `
-                  <div class="space-y-1">
-                    ${evSongs.map((s, idx) => `
-                      <button type="button" data-sh-open-song="${esc(s.id)}"
-                        class="sh-open-song-btn w-full px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
-                        <span class="text-xs font-extrabold text-slate-800 truncate">${idx + 1}. ${esc(s.title)}${s.composer && s.composer !== '未設定' ? ` <span class="text-[10px] font-bold text-slate-400">/ ${esc(s.composer)}</span>` : ''}</span>
-                        <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">履歴 ›</span>
-                      </button>
-                    `).join('')}
-                  </div>
-                ` : '')}
-
-                <!-- 手動記録の演奏曲目 -->
-                ${manualSongs.length ? `
-                  <div class="p-2.5 rounded-2xl bg-indigo-50/50 border border-indigo-100 space-y-1">
-                    <p class="text-[10px] font-extrabold text-indigo-900">🎵 演奏曲目記録</p>
-                    ${manualSongs.map((ms, idx) => `
-                      <div class="flex items-center gap-1.5 text-xs">
-                        <span class="text-[10px] font-extrabold text-indigo-500">${idx + 1}.</span>
-                        ${ms.stage ? `<span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">${esc(ms.stage)}</span>` : ''}
-                        <span class="font-extrabold text-slate-800">${esc(ms.title)}</span>
-                        ${ms.composer ? `<span class="text-[10px] font-bold text-slate-500">/ ${esc(ms.composer)}</span>` : ''}
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : ''}
-
-                <!-- 振り返り・備考 -->
-                ${ev.reflection ? `
-                  <div class="p-3 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-1">
-                    <p class="text-[10px] font-extrabold text-amber-900">📝 振り返り・引き継ぎメモ</p>
-                    <p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words">${esc(ev.reflection)}</p>
-                  </div>
-                ` : ''}
-                ${ev.note ? `<p class="text-[11px] text-slate-500 whitespace-pre-wrap break-words">ℹ️ ${esc(ev.note)}</p>` : ''}
-
-                <!-- 関連する練習日誌 -->
-                ${linkedDiaries.length ? `
-                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-                    <p class="text-[10px] font-extrabold text-slate-600">📖 関連する練習日誌（${linkedDiaries.length}件）</p>
-                    <div class="space-y-1">
-                      ${linkedDiaries.slice(0, 3).map(dp => {
-                        const pd = String(dp.date || '').slice(0, 10);
-                        const isSameDay = pd === evDate;
-                        const excerpt = String(dp.actual_log || dp.goal || '').trim().replace(/\s+/g, ' ').slice(0, 56);
-                        return `
-                          <button type="button" data-sh-open-diary="${esc(pd)}"
-                            class="sh-open-diary-btn w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
-                            <div class="min-w-0 flex items-center gap-1.5">
-                              <span class="text-[10px] font-extrabold text-slate-600 shrink-0">${esc(formatShortDate(pd))}</span>
-                              ${isSameDay ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">当日</span>' : ''}
-                              <span class="text-[11px] font-bold text-slate-700 truncate">${esc(excerpt || '日誌を見る')}</span>
-                            </div>
-                            <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ›</span>
-                          </button>
-                        `;
-                      }).join('')}
-                    </div>
-                  </div>
-                ` : ''}
-
-                <!-- フッターリンク（録音URL・関連事務タスク・当日日誌） -->
-                ${(safeHttpUrl(ev.recordingUrl) || linkedTasks.length || evDate) ? `
-                  <div class="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
-                    ${safeHttpUrl(ev.recordingUrl) ? `
-                      <a href="${esc(safeHttpUrl(ev.recordingUrl))}" target="_blank" rel="noopener noreferrer"
-                        class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
-                        🎧 録音・動画を開く ↗
-                      </a>
-                    ` : ''}
-                    ${linkedTasks.length ? `
-                      <button type="button" data-sh-jump-tasks="${esc(ev.id)}"
-                        class="sh-jump-tasks-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-amber-50 border border-slate-200 text-slate-700 text-[10px] font-extrabold">
-                        📋 関連事務タスク (${linkedTasks.length}件) を見る ›
-                      </button>
-                    ` : ''}
-                    ${evDate ? `
-                      <button type="button" data-sh-open-diary="${esc(evDate)}"
-                        class="sh-open-diary-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-800 text-[10px] font-extrabold">
-                        📖 当日の練習日誌を開く ›
-                      </button>
-                    ` : ''}
-                  </div>
-                ` : ''}
-              </article>
-            `;
-          }).join('')}
+                </article>
+              `;
+            }).join('')}
+          </div>
         </section>
       `).join('') : `
         <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
@@ -529,37 +635,12 @@ function bindStageHistoryView() {
     renderView();
   });
 
-  document.querySelectorAll('.sh-edit-btn').forEach(btn => btn.addEventListener('click', () => {
-    const id = btn.dataset.shEdit;
-    const ev = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).find(x => x.id === id);
-    if (ev) openStageHistoryEditorModal(ev);
-  }));
-
-  document.querySelectorAll('.sh-open-song-btn').forEach(btn => btn.addEventListener('click', () => {
-    const sid = btn.dataset.shOpenSong;
-    if (!sid) return;
-    if (typeof openSongDetailTab === 'function') {
-      openSongDetailTab(sid);
-      return;
-    }
-    ui.selectedSongId = sid;
-    ui.tab = 'songs';
-    renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }));
-
-  document.querySelectorAll('.sh-jump-tasks-btn').forEach(btn => btn.addEventListener('click', () => {
-    ui.adminTaskTab = 'past';
-    ui.adminTaskPastOnlyDone = false;
-    ui.tab = 'adminTasks';
-    renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }));
-
-  document.querySelectorAll('.sh-open-diary-btn').forEach(btn => btn.addEventListener('click', () => {
-    const d = btn.dataset.shOpenDiary;
-    if (d && typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
-  }));
+  document.querySelectorAll('.sh-card[data-sh-detail]').forEach(card => {
+    card.addEventListener('click', e => {
+      if (e.target.closest('button, a, input, select')) return;
+      openStageHistoryDetailModal(card.dataset.shDetail);
+    });
+  });
 }
 
 window.ChoirViews.stageHistory = {

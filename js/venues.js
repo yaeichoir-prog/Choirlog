@@ -201,34 +201,43 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
         const meta = venueTypeMeta(v.venue_type);
         const stats = getVenueLinkedStats(v.id, statsMap);
         const active = selected && selected.id === v.id;
+        const subMeta = [
+          meta.label,
+          v.capacity ? `${v.capacity}名` : '',
+          v.piano_info ? `🎹 ${v.piano_info}` : ''
+        ].filter(Boolean).join(' ・ ');
+        const countItems = [
+          stats.events.length ? `🎤 本番 ${stats.events.length}` : '',
+          stats.venueRecords.length ? `🏛️ 音響 ${stats.venueRecords.length}` : '',
+          stats.plans.length ? `📅 練習 ${stats.plans.length}` : '',
+          stats.memos.length ? `💭 ${stats.memos.length}` : ''
+        ].filter(Boolean);
+        const mapHref = safeHttpUrl(v.map_url);
+
         return `
-          <article data-ven-select="${esc(v.id)}" class="ven-card cursor-pointer p-3.5 rounded-3xl bg-white border transition ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-2">
+          <article data-ven-select="${esc(v.id)}" class="ven-card cursor-pointer p-3.5 rounded-2xl bg-white border transition ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-1.5">
             <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
-                  ${v.capacity ? `<span class="text-[10px] font-bold text-slate-500">👥 ${esc(String(v.capacity))}名</span>` : ''}
+              <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</h3>
+              <span class="text-xs font-extrabold ${active ? 'text-indigo-600' : 'text-slate-400'} shrink-0">${active ? '表示中' : '›'}</span>
+            </div>
+
+            <p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>
+
+            ${(v.access_info || v.address) ? `<p class="text-xs text-slate-600 truncate">${esc(v.access_info || v.address)}</p>` : ''}
+
+            ${(countItems.length || mapHref) ? `
+              <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-400">
+                <div class="flex items-center gap-2 flex-wrap">
+                  ${countItems.map(c => `<span>${esc(c)}</span>`).join('')}
                 </div>
-                <h3 class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(v.name)}</h3>
+                ${mapHref ? `
+                  <a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer"
+                    class="ven-card-map-link inline-flex items-center gap-0.5 text-indigo-600 hover:underline font-extrabold shrink-0">
+                    📍 地図 ↗
+                  </a>
+                ` : ''}
               </div>
-              <span class="text-xs font-extrabold text-indigo-600 shrink-0">${active ? '表示中' : '詳細 ›'}</span>
-            </div>
-            ${v.address || v.access_info ? `<p class="text-[11px] text-slate-600 line-clamp-2 break-words">🗺️ ${esc(v.access_info || v.address)}</p>` : ''}
-            ${v.piano_info ? `<p class="text-[11px] font-bold text-indigo-800 truncate">🎹 ${esc(v.piano_info)}</p>` : ''}
-            <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-extrabold text-slate-500">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span>🎤 本番 ${stats.events.length}</span>
-                ${stats.venueRecords.length ? `<span>🏛️ 音響記録 ${stats.venueRecords.length}</span>` : ''}
-                <span>📅 練習 ${stats.plans.length}</span>
-                <span>💭 つぶやき ${stats.memos.length}</span>
-              </div>
-              ${safeHttpUrl(v.map_url) ? `
-                <a href="${esc(safeHttpUrl(v.map_url))}" target="_blank" rel="noopener noreferrer"
-                  class="ven-card-map-link inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold shrink-0">
-                  📍 Googleマップ ↗
-                </a>
-              ` : ''}
-            </div>
+            ` : ''}
           </article>
         `;
       }).join('') : `
@@ -532,8 +541,8 @@ function renderVenueDetailHTML(v) {
 function renderVenueBottomSheetHTML(v) {
   if (!v) return '';
   return `
-    <div id="ven-sheet-backdrop" class="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4 animate-fade">
-      <div class="w-full md:max-w-2xl max-h-[85vh] bg-white rounded-t-3xl md:rounded-3xl shadow-2xl overflow-y-auto overscroll-contain">
+    <div id="ven-sheet-backdrop" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
+      <div class="w-full md:max-w-2xl max-h-[85vh] bg-white rounded-t-3xl md:rounded-3xl shadow-2xl overflow-y-auto overscroll-contain pb-6 animate-fade" style="overflow-x:hidden">
         <div class="sticky top-0 z-20 bg-white/95 backdrop-blur px-4 pt-2.5 pb-2 border-b border-slate-100 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
             <span class="md:hidden w-8 h-1 rounded-full bg-slate-300 shrink-0"></span>
@@ -569,20 +578,20 @@ window.ChoirViews.venues = {
     const canEdit = canManageVenues();
 
     return `
-      <div class="space-y-3.5 animate-fade pb-6">
+      <div class="space-y-3 animate-fade pb-6">
         <section class="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div>
-              <h2 class="text-sm font-extrabold text-slate-900">📍 会場データベース（${all.length}件）</h2>
-              <p class="text-[10px] text-slate-500 mt-0.5">本番ホール・練習施設の設備・響き・アクセス・予約情報を一元管理（タップで詳細シート表示）</p>
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-extrabold text-slate-900">📍 会場データベース</h2>
+              <span class="text-xs font-bold text-slate-400">${all.length}件</span>
             </div>
-            ${canEdit ? `<button type="button" id="ven-add-btn" class="px-3 py-2 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">＋ 会場を登録</button>` : ''}
+            ${canEdit ? `<button type="button" id="ven-add-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">＋ 会場を登録</button>` : ''}
           </div>
           <div class="flex items-center gap-2 flex-wrap">
-            <input id="ven-search-in" type="text" value="${esc(ui.venueSearch || '')}" placeholder="🔍 会場名・最寄駅・ピアノ・設備・予約メモで検索..."
-              class="flex-1 min-w-[180px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <input id="ven-search-in" type="text" value="${esc(ui.venueSearch || '')}" placeholder="🔍 会場名・最寄駅・ピアノ・設備で検索..."
+              class="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
           </div>
-          <div class="flex items-center gap-1.5 flex-wrap">
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             ${[
               { id: '', label: `すべて (${all.length})` },
               { id: 'event', label: '🎤 本番会場' },
@@ -590,7 +599,7 @@ window.ChoirViews.venues = {
               { id: 'both', label: '🏛️ 両方' }
             ].map(ch => `
               <button type="button" data-ven-type="${ch.id}"
-                class="ven-type-chip px-3 py-1.5 rounded-full text-[11px] font-extrabold border ${tf === ch.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-600 border-slate-200'}">
+                class="ven-type-chip shrink-0 px-3 py-1 rounded-full text-[11px] font-extrabold border transition ${tf === ch.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'}">
                 ${esc(ch.label)}
               </button>
             `).join('')}
@@ -600,10 +609,10 @@ window.ChoirViews.venues = {
         <div id="ven-cards-list-wrap">
           ${renderVenueCardsGridHTML(filtered, selected, all, canEdit, buildAllVenueLinkedStatsMap())}
         </div>
+      </div>
 
-        <div id="ven-detail-sheet-wrap">
-          ${selected ? renderVenueBottomSheetHTML(selected) : ''}
-        </div>
+      <div id="ven-detail-sheet-wrap">
+        ${selected ? renderVenueBottomSheetHTML(selected) : ''}
       </div>
     `;
   },

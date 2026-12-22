@@ -853,29 +853,12 @@ function renderRepertoireMediaBoxHTML(item) {
   `;
 }
 
-function renderRepertoireResultsSectionHTML() {
-  const allItems = getSongDatabaseList();
-  const filtered = filterAndSortRepertoire(allItems);
-  const canEditRep = typeof canEditSongDatabase === 'function' ? canEditSongDatabase() : isAdvisor();
-  const canAdoptSong = canEditPartPlan();
-  const hasAnyFilter = Boolean(
-    (ui.repUsage && ui.repUsage !== 'all') ||
-    (ui.repVoicing && ui.repVoicing !== 'all') ||
-    (ui.repAccomp && ui.repAccomp !== 'all') ||
-    ui.repComposer ||
-    ui.repOnlySheet ||
-    ui.repOnlyPracticeAudio ||
-    ui.repOnlyRefAudio ||
-    (ui.repQuery && ui.repQuery.trim())
-  );
-
-  // O(1) ルックアップMapを1回だけ構築（147カード×曲数の二重ループを排除）
+function buildRepertoireLookupContext() {
   const activePool = typeof getActiveSongs === 'function' ? getActiveSongs() : [];
   const archivedPool = typeof getArchivedSongs === 'function' ? getArchivedSongs() : (db.songs || []).filter(s => s.active === false);
   const activeLookup = buildSongTitleLookupMap(activePool);
   const archivedLookup = buildSongTitleLookupMap(archivedPool);
 
-  // 楽曲DB ⇔ 大会記録（competition_songs）逆引きMapを1回だけ構築
   const eventsById = new Map((db.events || []).map(ev => [String(ev.id), ev]));
   const visibleRecByEventId = new Map(
     (db.competitionRecords || [])
@@ -942,7 +925,7 @@ function renderRepertoireResultsSectionHTML() {
       });
     }
   });
-  const getCompHistoryForRepItem = item => {
+  const getCompHistory = item => {
     const merged = [];
     const seen = new Set();
     const pushAll = list => (list || []).forEach(x => {
@@ -958,166 +941,283 @@ function renderRepertoireResultsSectionHTML() {
     return merged.sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
   };
 
-  // 段階的DOM描画（初期48件に抑えてスマホでのキー入力・スクロールを高速化）
-  let limit = Math.max(48, Number(ui.repVisibleLimit) || 48);
-  if (ui.playingRepId) {
-    const playIdx = filtered.findIndex(it => ui.playingRepId === it.id || ui.playingRepId.startsWith(`${it.id}__`));
-    if (playIdx >= limit) limit = playIdx + 12;
-  }
+  return { activeLookup, archivedLookup, getCompHistory };
+}
+
+function openRepertoireDetailModal(itemId) {
+  const it = getSongDatabaseList().find(x => x.id === itemId);
+  if (!it) return;
+  const canEditRep = typeof canEditSongDatabase === 'function' ? canEditSongDatabase() : isAdvisor();
+  const canAdoptSong = canEditPartPlan();
+  const { activeLookup, archivedLookup, getCompHistory } = buildRepertoireLookupContext();
+  const practiceSong = findPracticeSongFromLookup(it, activeLookup);
+  const archivedSong = !practiceSong ? findPracticeSongFromLookup(it, archivedLookup) : null;
+  const hist = getCompHistory(it);
+  const uBadge = getUsageBadgeMeta(it.usage);
+  const vText = String(it.voicing || '').trim();
+  const accompLabel = it.accompaniment === 'piano' ? 'ピアノ伴奏' : (it.accompaniment === 'acapella' ? '無伴奏' : '');
+  const pracAudio = String(it.practiceAudio || '').trim();
+  const folderHref = safeHttpUrl(it.folderUrl);
+  const refs = getRepertoireAllReferences(it);
+
+  const buildModalHTML = () => {
+    const metaParts = [
+      vText,
+      accompLabel && !vText.includes('ピアノ') ? accompLabel : '',
+      it.duration ? `⏱ ${it.duration}` : ''
+    ].filter(Boolean);
+
+    return `
+      <div class="space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${it.usage ? `<span class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${uBadge.cls}">${esc(uBadge.label)}</span>` : ''}
+              ${practiceSong ? `<span class="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">練習中</span>` : (archivedSong ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-extrabold">過去練習曲</span>` : '')}
+              ${metaParts.length ? `<span class="text-[11px] font-bold text-slate-500">${esc(metaParts.join(' ・ '))}</span>` : ''}
+            </div>
+            <h2 class="text-base font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</h2>
+            ${it.composer ? `
+              <p class="text-xs text-slate-500">
+                作曲：<button type="button" data-rep-modal-comp="${esc(it.composer)}" class="font-extrabold text-indigo-700 hover:underline">${esc(it.composer)}</button>
+              </p>
+            ` : '<p class="text-xs text-slate-400">作曲者未記載</p>'}
+          </div>
+          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+        </div>
+
+        ${(folderHref || it.sheetStatus === 'available' || it.sheetStatus === 'none' || pracAudio || refs.length) ? `
+          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <p class="text-[11px] font-extrabold text-slate-700">📁 楽譜・音源</p>
+            ${(folderHref || it.sheetStatus === 'available' || it.sheetStatus === 'none' || pracAudio) ? `
+              <div class="flex items-center gap-2 flex-wrap">
+                ${folderHref ? `
+                  <a href="${esc(folderHref)}" target="_blank" rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-extrabold transition">
+                    📁 楽譜・音源フォルダを開く ↗
+                  </a>
+                ` : (it.sheetStatus === 'available' ? `
+                  <span class="text-xs font-bold text-emerald-800">📄 楽譜あり（部室・所蔵）</span>
+                ` : (it.sheetStatus === 'none' ? `
+                  <span class="text-xs font-bold text-slate-500">楽譜なし</span>
+                ` : ''))}
+                ${pracAudio ? `
+                  <span class="text-xs font-bold text-slate-700">🎧 音取り音源：${esc(pracAudio)}</span>
+                ` : ''}
+              </div>
+            ` : ''}
+            ${renderRepertoireMediaBoxHTML(it)}
+          </div>
+        ` : ''}
+
+        ${it.note ? `
+          <div class="space-y-1">
+            <p class="text-[11px] font-extrabold text-slate-700">📝 備考・選曲メモ</p>
+            <p class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(it.note)}</p>
+          </div>
+        ` : ''}
+
+        ${hist.length ? `
+          <div class="space-y-1.5">
+            <p class="text-[11px] font-extrabold text-slate-700">🏆 過去の演奏本番・大会記録（${hist.length}件）</p>
+            <div class="space-y-1">
+              ${hist.map(h => `
+                <button type="button" data-rep-open-event="${esc(h.eventId)}"
+                  class="rep-modal-ev-btn w-full px-3 py-2 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+                  <span class="text-xs font-bold text-slate-800 truncate">
+                    <span class="text-slate-500 mr-1">${esc(formatShortDate(h.eventDate))}</span>${esc(h.eventName)}${h.categoryLabel ? ` [${esc(h.categoryLabel)}]` : ''}
+                  </span>
+                  <span class="flex items-center gap-1.5 shrink-0">
+                    ${h.rankText ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(h.rankText)}</span>` : ''}
+                    <span class="text-xs font-extrabold text-indigo-600">›</span>
+                  </span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="pt-3 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            ${canEditRep ? `
+              <button type="button" id="rep-modal-edit-btn"
+                class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+                ✏️ 編集
+              </button>
+            ` : ''}
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            ${practiceSong ? `
+              <button type="button" id="rep-modal-open-song-btn" data-song-id="${esc(practiceSong.id)}"
+                class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">
+                🎼 練習・課題ページへ ›
+              </button>
+            ` : ''}
+            ${archivedSong ? `
+              <button type="button" id="rep-modal-open-song-btn" data-song-id="${esc(archivedSong.id)}"
+                class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-xs font-extrabold transition">
+                🗂️ 過去練習履歴を見る ›
+              </button>
+            ` : ''}
+            ${(!practiceSong && canAdoptSong) ? `
+              <button type="button" id="rep-modal-adopt-btn"
+                class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                ＋ ${archivedSong ? '新規の練習曲に採用' : '練習中の曲に採用'}
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const bindModalBody = body => {
+    body.querySelectorAll('[data-close-modal="1"]').forEach(btn => btn.addEventListener('click', () => {
+      ui.playingRepId = '';
+      closeModal();
+    }));
+    body.querySelectorAll('.rep-play-btn').forEach(btn => btn.addEventListener('click', () => {
+      const key = btn.dataset.repPlay;
+      ui.playingRepId = ui.playingRepId === key ? '' : key;
+      body.innerHTML = buildModalHTML();
+      bindModalBody(body);
+    }));
+    body.querySelector('[data-rep-modal-comp]')?.addEventListener('click', e => {
+      const comp = e.currentTarget.dataset.repModalComp || '';
+      ui.playingRepId = '';
+      ui.repComposer = comp;
+      ui.repVisibleLimit = 48;
+      closeModal();
+      renderView();
+    });
+    body.querySelectorAll('.rep-modal-ev-btn').forEach(btn => btn.addEventListener('click', () => {
+      ui.playingRepId = '';
+      closeModal();
+    }));
+    body.querySelector('#rep-modal-edit-btn')?.addEventListener('click', () => {
+      ui.playingRepId = '';
+      openRepertoireFormModal(it);
+    });
+    body.querySelector('#rep-modal-open-song-btn')?.addEventListener('click', e => {
+      const sid = e.currentTarget.dataset.songId || '';
+      ui.playingRepId = '';
+      closeModal();
+      if (typeof openSongDetailTab === 'function') {
+        openSongDetailTab(sid);
+      } else {
+        ui.selectedSongId = sid;
+        ui.tab = 'songs';
+        renderView();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+    body.querySelector('#rep-modal-adopt-btn')?.addEventListener('click', () => {
+      if (!canEditPartPlan() || typeof openSongFormModal !== 'function') return;
+      ui.playingRepId = '';
+      const prefill = inferSongPrefillFromRepertoire(it);
+      openSongFormModal(null, savedSong => {
+        if (savedSong) {
+          ui.selectedSongId = savedSong.id;
+          ui.tab = 'songs';
+          renderView();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }, prefill);
+    });
+  };
+
+  ui.playingRepId = '';
+  openModal(buildModalHTML(), bindModalBody);
+}
+
+function renderRepertoireResultsSectionHTML() {
+  const allItems = getSongDatabaseList();
+  const filtered = filterAndSortRepertoire(allItems);
+  const hasAnyFilter = Boolean(
+    (ui.repUsage && ui.repUsage !== 'all') ||
+    (ui.repVoicing && ui.repVoicing !== 'all') ||
+    (ui.repAccomp && ui.repAccomp !== 'all') ||
+    ui.repComposer ||
+    ui.repOnlySheet ||
+    ui.repOnlyPracticeAudio ||
+    ui.repOnlyRefAudio ||
+    (ui.repQuery && ui.repQuery.trim())
+  );
+
+  const { activeLookup, archivedLookup, getCompHistory } = buildRepertoireLookupContext();
+
+  const limit = Math.max(48, Number(ui.repVisibleLimit) || 48);
   const shownItems = filtered.slice(0, limit);
   const remainCount = Math.max(0, filtered.length - shownItems.length);
 
   return `
     <div class="flex items-center justify-between gap-2 px-1 flex-wrap">
-      <p class="text-[11px] font-extrabold text-slate-500">
-        該当：${filtered.length}曲${filtered.length !== allItems.length ? ` / 全${allItems.length}曲` : ''}${remainCount > 0 ? `（先頭${shownItems.length}曲を表示中）` : ''}
-        ${ui.repComposer ? ` <span class="text-indigo-700">（作曲者：${esc(ui.repComposer)}）</span>` : ''}
+      <p class="text-[11px] font-bold text-slate-500">
+        ${filtered.length}曲${filtered.length !== allItems.length ? ` / 全${allItems.length}曲` : ''}${remainCount > 0 ? `（先頭${shownItems.length}曲）` : ''}
+        ${ui.repComposer ? ` <span class="font-extrabold text-indigo-700">・${esc(ui.repComposer)}</span>` : ''}
       </p>
       ${hasAnyFilter ? `
         <button type="button" id="rep-reset-filters" class="text-[11px] font-extrabold text-indigo-600 hover:text-indigo-800 underline">
-          絞り込みをすべて解除
+          条件をリセット
         </button>
       ` : ''}
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 items-start">
       ${shownItems.length ? shownItems.map(it => {
-        const uBadge = getUsageBadgeMeta(it.usage);
         const vText = String(it.voicing || '').trim();
-        const hasPiano = it.accompaniment === 'piano';
-        const pracAudio = String(it.practiceAudio || '').trim();
+        const accompShort = it.accompaniment === 'piano' && !vText.includes('ピアノ') ? 'ピアノ' : (it.accompaniment === 'acapella' ? '無伴奏' : '');
+        const voicingDisplay = [vText, accompShort].filter(Boolean).join('・');
         const practiceSong = findPracticeSongFromLookup(it, activeLookup);
         const archivedSong = !practiceSong ? findPracticeSongFromLookup(it, archivedLookup) : null;
-        const isPlayingThis = Boolean(ui.playingRepId && (ui.playingRepId === it.id || ui.playingRepId.startsWith(`${it.id}__`)));
+        const hasSheet = hasRepertoireSheet(it);
+        const hasPrac = hasRepertoirePracticeAudio(it);
+        const hasRef = getRepertoireAllReferences(it).length > 0;
+        const histCount = getCompHistory(it).length;
+        const subMeta = [
+          it.composer || '作曲者未記載',
+          voicingDisplay,
+          it.duration || ''
+        ].filter(Boolean).join(' ・ ');
+
+        const usageRaw = String(it.usage || '').trim();
+        const isRecommended = usageRaw === 'コンクール〇';
+        const usageTone = isRecommended
+          ? 'bg-amber-50 text-amber-900 border border-amber-200'
+          : 'bg-slate-100 text-slate-600';
 
         return `
-          <article class="${isPlayingThis ? 'md:col-span-2 xl:col-span-2 ' : ''}p-4 rounded-3xl bg-white border ${it.usage === 'コンクール〇' ? 'border-amber-300 shadow-sm' : 'border-slate-200 shadow-sm'} space-y-2.5 flex flex-col justify-between">
-            <div class="space-y-2.5">
-              <!-- 上段バッジ群 ＋ 編集ボタン -->
-              <div class="flex items-start justify-between gap-2">
-                <div class="flex items-center gap-1 flex-wrap">
-                  <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${uBadge.cls}">${esc(uBadge.label)}</span>
-                  ${vText ? `<span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${hasPiano ? 'bg-sky-50 text-sky-900 border-sky-200' : 'bg-violet-50 text-violet-900 border-violet-200'}">${hasPiano ? '🎹' : '🎤'} ${esc(vText)}</span>` : ''}
-                  ${it.duration ? `<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">⏱ ${esc(it.duration)}</span>` : ''}
-                  ${practiceSong ? `
-                    <button type="button" data-rep-open-active="${esc(practiceSong.id)}"
-                      class="rep-open-active-btn px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shadow-sm transition">
-                      ✅ 練習中 ›
-                    </button>
-                  ` : (archivedSong ? `
-                    <button type="button" data-rep-open-active="${esc(archivedSong.id)}"
-                      class="rep-open-active-btn px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[10px] font-extrabold transition">
-                      🗂️ 過去練習履歴 ›
-                    </button>
-                  ` : '')}
-                </div>
-                ${canEditRep ? `
-                  <button type="button" data-rep-edit="${esc(it.id)}"
-                    class="rep-edit-btn px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold shrink-0">
-                    ✏️ 編集
-                  </button>
-                ` : ''}
+          <article data-rep-detail="${esc(it.id)}"
+            class="rep-card cursor-pointer p-3.5 rounded-2xl bg-white border ${isRecommended ? 'border-amber-300' : 'border-slate-200'} hover:border-indigo-300 shadow-sm transition space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</h3>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${practiceSong ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">練習中</span>` : (archivedSong ? `<span class="text-[10px] font-bold text-amber-700">過去曲</span>` : '')}
+                <span class="text-xs font-extrabold text-slate-400">›</span>
               </div>
-
-              <!-- 曲名・作曲者 -->
-              <div>
-                <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</h3>
-                ${it.composer ? `
-                  <div class="mt-0.5 flex items-center gap-1">
-                    <span class="text-[11px] text-slate-400">作曲：</span>
-                    <button type="button" data-rep-comp="${esc(it.composer)}"
-                      class="rep-comp-chip text-[11px] font-extrabold text-indigo-700 hover:underline text-left">
-                      ${esc(it.composer)}
-                    </button>
-                  </div>
-                ` : '<p class="text-[11px] text-slate-400 mt-0.5">作曲者未記載</p>'}
-              </div>
-
-              <!-- 楽譜・音取り音源ステータス＆Driveフォルダボタン -->
-              ${(safeHttpUrl(it.folderUrl) || it.sheetStatus === 'available' || it.sheetStatus === 'none' || pracAudio) ? `
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  ${safeHttpUrl(it.folderUrl) ? `
-                    <a href="${esc(safeHttpUrl(it.folderUrl))}" target="_blank" rel="noopener noreferrer"
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold transition">
-                      📁 楽譜・音源フォルダを開く ↗
-                    </a>
-                  ` : (it.sheetStatus === 'available' ? `
-                    <span class="px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">📄 楽譜あり（部室・所蔵）</span>
-                  ` : (it.sheetStatus === 'none' ? `
-                    <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-500 text-[10px] font-bold">楽譜なし</span>
-                  ` : ''))}
-                  ${pracAudio ? `
-                    <span class="px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
-                      🎧 音取り音源：${esc(pracAudio)}
-                    </span>
-                  ` : ''}
-                </div>
-              ` : ''}
-
-              <!-- 備考（演奏実績・人数・選曲メモ） -->
-              ${it.note ? `
-                <p class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(it.note)}</p>
-              ` : ''}
-
-              <!-- 参考音源（YouTubeインライン試聴・秒数指定対応） -->
-              ${renderRepertoireMediaBoxHTML(it)}
-
-              <!-- 過去の演奏本番・大会記録 逆引き -->
-              ${(() => {
-                const hist = getCompHistoryForRepItem(it);
-                if (!hist.length) return '';
-                return `
-                  <div class="p-2.5 rounded-2xl bg-amber-50/60 border border-amber-200/80 space-y-1.5">
-                    <p class="text-[10px] font-extrabold text-amber-950">🏆 過去の演奏本番・大会記録（${hist.length}件）</p>
-                    <div class="space-y-1">
-                      ${hist.slice(0, 4).map(h => `
-                        <button type="button" data-rep-open-event="${esc(h.eventId)}"
-                          class="w-full px-2 py-1 rounded-xl bg-white hover:bg-amber-50 border border-amber-200 text-left flex items-center justify-between gap-1.5 transition">
-                          <span class="text-[10px] font-extrabold text-slate-800 truncate">
-                            <span class="text-indigo-700">${esc(formatShortDate(h.eventDate))}</span> ${esc(h.eventName)}${h.categoryLabel ? ` [${esc(h.categoryLabel)}]` : ''}
-                          </span>
-                          <span class="flex items-center gap-1 shrink-0">
-                            ${h.rankText ? `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold">${esc(h.rankText)}</span>` : ''}
-                            <span class="text-[10px] font-extrabold text-indigo-600">›</span>
-                          </span>
-                        </button>
-                      `).join('')}
-                    </div>
-                  </div>
-                `;
-              })()}
             </div>
 
-            <!-- カード下部アクション（練習中の曲への採用／過去履歴への移動） -->
-            ${(practiceSong || archivedSong || canAdoptSong) ? `
-              <div class="pt-2 border-t border-slate-100 flex items-center justify-end gap-1.5 flex-wrap">
-                ${practiceSong ? `
-                  <button type="button" data-rep-open-active="${esc(practiceSong.id)}"
-                    class="rep-open-active-btn px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">
-                    🎼 この曲の練習・課題ページへ ›
-                  </button>
-                ` : ''}
-                ${archivedSong ? `
-                  <button type="button" data-rep-open-active="${esc(archivedSong.id)}"
-                    class="rep-open-active-btn px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold transition">
-                    🗂️ 過去の目標・つぶやき履歴を見る ›
-                  </button>
-                ` : ''}
-                ${(!practiceSong && canAdoptSong) ? `
-                  <button type="button" data-rep-adopt="${esc(it.id)}"
-                    class="rep-adopt-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold transition">
-                    ＋ ${archivedSong ? '新規の練習曲に採用' : '練習中の曲に採用'}
-                  </button>
-                ` : ''}
+            <p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>
+
+            ${(usageRaw || hasSheet || hasPrac || hasRef || histCount > 0) ? `
+              <div class="pt-1 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div>
+                  ${usageRaw ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${usageTone}">${esc(usageRaw)}</span>` : ''}
+                </div>
+                <div class="flex items-center gap-2 text-[10px] font-bold text-slate-400 shrink-0">
+                  ${hasSheet ? '<span title="楽譜あり">📁 楽譜</span>' : ''}
+                  ${hasPrac ? '<span title="音取り音源あり">🎧 音取り</span>' : ''}
+                  ${hasRef ? '<span title="参考音源あり">▶️ 音源</span>' : ''}
+                  ${histCount > 0 ? `<span class="text-amber-700" title="過去本番実績">🏆 ${histCount}</span>` : ''}
+                </div>
               </div>
             ` : ''}
           </article>
         `;
       }).join('') : `
-        <div class="md:col-span-2 xl:col-span-3 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
-          <p class="text-2xl">🗄️</p>
+        <div class="md:col-span-2 xl:col-span-3 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
           <p class="text-xs font-extrabold text-slate-700">条件に一致する楽曲が見つかりませんでした</p>
-          <p class="text-[11px] text-slate-500">キーワードや用途・編成フィルターを解除して探してみてください</p>
+          <p class="text-[11px] text-slate-500">キーワードや絞り込み条件を解除して探してみてください</p>
         </div>
       `}
     </div>
@@ -1126,7 +1226,7 @@ function renderRepertoireResultsSectionHTML() {
       <div class="flex items-center justify-center gap-2 pt-1 flex-wrap">
         <button type="button" id="rep-show-more-btn"
           class="px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-extrabold shadow-sm transition">
-          ▼ さらに表示する（残り${remainCount}曲）
+          さらに表示（残り${remainCount}曲）
         </button>
         ${remainCount > 60 ? `
           <button type="button" id="rep-show-all-btn"
@@ -1147,18 +1247,11 @@ function renderRepertoireView() {
   const accompF = ui.repAccomp || 'all';
   const sortMode = ui.repSort || 'default';
 
-  const driveCount = allItems.filter(x => Boolean(x.folderUrl)).length;
-  const sheetAnyCount = allItems.filter(hasRepertoireSheet).length;
-  const pracCount = allItems.filter(hasRepertoirePracticeAudio).length;
-  const refCount = allItems.filter(x => getRepertoireAllReferences(x).length > 0).length;
-
-  // 用途フィルターごとの該当件数
   const usageCounts = {};
   REPERTOIRE_USAGE_FILTERS.forEach(uf => {
     usageCounts[uf.id] = allItems.filter(it => matchRepertoireUsageFilter(it, uf.id)).length;
   });
 
-  // 登録数の多い作曲者トップ10
   const compCounts = new Map();
   allItems.forEach(it => {
     const c = String(it.composer || '').trim();
@@ -1168,97 +1261,84 @@ function renderRepertoireView() {
     .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja'))
     .slice(0, 10);
 
+  const advChips = [];
+  if (voicingF !== 'all') {
+    const vl = REPERTOIRE_VOICING_FILTERS.find(x => x.id === voicingF)?.label || voicingF;
+    advChips.push(vl);
+  }
+  if (accompF !== 'all') {
+    const al = REPERTOIRE_ACCOMP_FILTERS.find(x => x.id === accompF)?.label || accompF;
+    advChips.push(al);
+  }
+  if (ui.repComposer) advChips.push(`作曲:${ui.repComposer}`);
+  if (ui.repOnlySheet) advChips.push('楽譜あり');
+  if (ui.repOnlyPracticeAudio) advChips.push('音取りあり');
+  if (ui.repOnlyRefAudio) advChips.push('参考音源あり');
+  const advCount = advChips.length;
+  const isDrawerOpen = Boolean(ui.repFilterDrawerOpen);
+
   return `
-    <div class="space-y-3.5 animate-fade">
-      <!-- ヘッダーバナー -->
-      <section class="p-4 md:p-5 rounded-3xl bg-gradient-to-br from-navy-900 via-indigo-950 to-violet-950 text-white shadow-md space-y-3">
-        <div class="flex items-start justify-between gap-2 flex-wrap">
-          <div class="space-y-0.5">
-            <p class="text-[10px] font-bold text-indigo-200">合唱部デジタル書庫・選曲レパートリーDB（全員閲覧・試聴OK）</p>
-            <h2 class="text-base md:text-lg font-extrabold">🗄️ 楽曲データベース（全${allItems.length}曲）</h2>
-            <p class="text-[11px] text-indigo-100/90">
-              📁 Driveフォルダ ${driveCount}曲（楽譜所蔵計 ${sheetAnyCount}曲） ／ 🎧 音取り音源 ${pracCount}曲 ／ ▶️ 参考音源 ${refCount}曲
-            </p>
+    <div class="space-y-3 animate-fade">
+      <!-- ヘッダー ＆ 検索・フィルター統合カード -->
+      <section class="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5 shadow-sm">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-extrabold text-slate-900">🗄️ 楽曲データベース</h2>
+            <span class="text-xs font-bold text-slate-400">全${allItems.length}曲</span>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="rep-export-csv-btn"
-              class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold transition">
-              📤 CSV出力
-            </button>
             <button type="button" data-jump-tab="songs"
-              class="jump-tab-btn px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold transition">
-              🎼 練習中の曲へ ›
+              class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
+              🎼 練習中の曲
             </button>
+            <button type="button" id="rep-export-csv-btn"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
+              📤 CSV
+            </button>
+            ${canEditRep ? `
+              <button type="button" id="rep-import-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
+                📥 取込
+              </button>
+              <button type="button" id="rep-add-btn"
+                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                ＋ 登録
+              </button>
+            ` : ''}
           </div>
         </div>
 
-        ${canEditRep ? `
-          <div class="flex items-center gap-2 flex-wrap pt-1 border-t border-white/10">
-            <button type="button" id="rep-add-btn"
-              class="px-3.5 py-2 rounded-2xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold shadow-sm transition">
-              ＋ 新しい楽曲を書庫へ登録
-            </button>
-            <button type="button" id="rep-import-btn"
-              class="px-3 py-2 rounded-2xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold transition">
-              📥 CSV・スプレッドシート一括取込
-            </button>
-            <span class="text-[10px] font-bold text-amber-200/90">※追加・編集・一括取込は顧問・ボイストレーナー・伴奏者が操作可能です</span>
-          </div>
-        ` : ''}
-      </section>
-
-      <!-- 検索・主要チップ ＋ 詳細フィルタードロワー -->
-      ${(() => {
-        const advChips = [];
-        if (voicingF !== 'all') {
-          const vl = REPERTOIRE_VOICING_FILTERS.find(x => x.id === voicingF)?.label || voicingF;
-          advChips.push(vl);
-        }
-        if (accompF !== 'all') {
-          const al = REPERTOIRE_ACCOMP_FILTERS.find(x => x.id === accompF)?.label || accompF;
-          advChips.push(al);
-        }
-        if (ui.repComposer) advChips.push(`作曲:${ui.repComposer}`);
-        if (ui.repOnlySheet) advChips.push('📁楽譜');
-        if (ui.repOnlyPracticeAudio) advChips.push('🎧音取り');
-        if (ui.repOnlyRefAudio) advChips.push('▶️参考音源');
-        const advCount = advChips.length;
-        const isDrawerOpen = Boolean(ui.repFilterDrawerOpen);
-
-        return `
-      <section class="bg-white rounded-3xl border border-slate-200 p-3.5 md:p-4 space-y-2.5 shadow-sm">
-        <!-- キーワード検索 ＋ 並び替え ＋ 詳細条件開閉ボタン -->
         <div class="grid grid-cols-1 md:grid-cols-[1fr_190px_auto] gap-2">
           <div class="relative">
             <input id="rep-search-in" type="text" value="${esc(ui.repQuery || '')}"
-              placeholder="🔍 曲名・作曲者・組曲名・備考（学校名・大会名など）で検索…"
-              class="w-full pl-3.5 pr-9 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              placeholder="🔍 曲名・作曲者・備考で検索..."
+              class="w-full pl-3.5 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
             <button type="button" id="rep-clear-q"
               class="${ui.repQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">×</button>
           </div>
           <div class="flex items-center gap-1.5 md:contents">
-            <select id="rep-sort-sel" class="flex-1 px-3 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-700">
-              <option value="default" ${sortMode === 'default' ? 'selected' : ''}>📋 書庫の登録順</option>
-              <option value="title" ${sortMode === 'title' ? 'selected' : ''}>🔤 曲名順（五十音・ABC）</option>
-              <option value="composer" ${sortMode === 'composer' ? 'selected' : ''}>🎼 作曲者順</option>
-              <option value="dur_asc" ${sortMode === 'dur_asc' ? 'selected' : ''}>⏱ 演奏時間が短い順</option>
-              <option value="dur_desc" ${sortMode === 'dur_desc' ? 'selected' : ''}>⏱ 演奏時間が長い順</option>
+            <select id="rep-sort-sel" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-700">
+              <option value="default" ${sortMode === 'default' ? 'selected' : ''}>登録順</option>
+              <option value="title" ${sortMode === 'title' ? 'selected' : ''}>曲名順</option>
+              <option value="composer" ${sortMode === 'composer' ? 'selected' : ''}>作曲者順</option>
+              <option value="dur_asc" ${sortMode === 'dur_asc' ? 'selected' : ''}>短い順</option>
+              <option value="dur_desc" ${sortMode === 'dur_desc' ? 'selected' : ''}>長い順</option>
             </select>
             <button type="button" id="rep-toggle-adv-drawer" aria-expanded="${isDrawerOpen ? 'true' : 'false'}"
-              class="px-3 py-2 rounded-2xl border text-[11px] font-extrabold shrink-0 transition ${advCount > 0 ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : (isDrawerOpen ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200')}">
-              🔍 絞り込み条件${advCount > 0 ? ` (${advCount}件適用中)` : ''} ${isDrawerOpen ? '▲' : '▼'}
+              class="px-3 py-2 rounded-xl border text-[11px] font-extrabold shrink-0 transition ${advCount > 0 ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : (isDrawerOpen ? 'bg-slate-800 text-white border-slate-800' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200')}">
+              絞り込み${advCount > 0 ? ` (${advCount})` : ''} ${isDrawerOpen ? '▲' : '▼'}
             </button>
           </div>
         </div>
 
-        <!-- 常時表示：主要用途チップ（横スクロール対応で縦幅を圧迫しない） -->
+        <!-- 用途フィルター（横スクロール・単一トーン） -->
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           ${REPERTOIRE_USAGE_FILTERS.map(uf => {
             const cnt = usageCounts[uf.id] || 0;
             const active = usageF === uf.id;
             return `
               <button type="button" data-rep-usage="${uf.id}"
-                class="rep-usage-btn shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${active ? 'bg-navy-900 text-white border-navy-900 shadow-sm' : `bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200 ${cnt === 0 ? 'opacity-50' : ''}`}">
+                class="rep-usage-btn shrink-0 px-3 py-1 rounded-full text-[11px] font-extrabold border transition ${active ? 'bg-navy-900 text-white border-navy-900' : `bg-white hover:bg-slate-50 text-slate-600 border-slate-200 ${cnt === 0 ? 'opacity-50' : ''}`}">
                 ${esc(uf.label)} (${cnt})
               </button>
             `;
@@ -1271,18 +1351,18 @@ function renderRepertoireView() {
               <span>適用中:</span>
               ${advChips.map(c => `<span class="px-2 py-0.5 rounded-full bg-white border border-indigo-200">${esc(c)}</span>`).join('')}
             </div>
-            <button type="button" class="rep-clear-adv-filters-btn text-[10px] font-extrabold text-rose-600 hover:underline shrink-0">条件を解除</button>
+            <button type="button" class="rep-clear-adv-filters-btn text-[10px] font-extrabold text-rose-600 hover:underline shrink-0">解除</button>
           </div>
         ` : ''}
 
-        <!-- 詳細条件ドロワー（編成・伴奏・素材有無・作曲者） -->
+        <!-- 詳細条件ドロワー -->
         <div id="rep-adv-filter-drawer" class="${isDrawerOpen ? 'pt-2.5 border-t border-slate-100 space-y-2.5' : 'hidden'}">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1 flex-wrap">
               <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">編成:</span>
               ${REPERTOIRE_VOICING_FILTERS.map(vf => `
                 <button type="button" data-rep-voicing="${esc(vf.id)}"
-                  class="rep-voicing-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${voicingF === vf.id ? 'bg-violet-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-violet-50 text-slate-600'}">
+                  class="rep-voicing-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${voicingF === vf.id ? 'bg-navy-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
                   ${esc(vf.label)}
                 </button>
               `).join('')}
@@ -1290,7 +1370,7 @@ function renderRepertoireView() {
               <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">伴奏:</span>
               ${REPERTOIRE_ACCOMP_FILTERS.map(af => `
                 <button type="button" data-rep-accomp="${esc(af.id)}"
-                  class="rep-accomp-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${accompF === af.id ? 'bg-sky-600 text-white shadow-sm' : 'bg-slate-100 hover:bg-sky-50 text-slate-600'}">
+                  class="rep-accomp-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${accompF === af.id ? 'bg-navy-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
                   ${esc(af.label)}
                 </button>
               `).join('')}
@@ -1298,15 +1378,15 @@ function renderRepertoireView() {
 
             <div class="flex items-center gap-1.5 flex-wrap">
               <button type="button" id="rep-tog-sheet"
-                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlySheet ? 'bg-amber-400 text-navy-950 border-amber-500 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
-                📁 楽譜ありのみ
+                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlySheet ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-600 border-slate-200'}">
+                📁 楽譜あり
               </button>
               <button type="button" id="rep-tog-prac"
-                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyPracticeAudio ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
+                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyPracticeAudio ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-600 border-slate-200'}">
                 🎧 音取りあり
               </button>
               <button type="button" id="rep-tog-ref"
-                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyRefAudio ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200'}">
+                class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition ${ui.repOnlyRefAudio ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-600 border-slate-200'}">
                 ▶️ 参考音源あり
               </button>
               ${advCount > 0 ? `<button type="button" class="rep-clear-adv-filters-btn px-2 py-1 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-extrabold">リセット</button>` : ''}
@@ -1315,7 +1395,7 @@ function renderRepertoireView() {
 
           ${topComposers.length ? `
             <div id="rep-top-composers" class="flex items-center gap-1 flex-wrap pt-2 border-t border-slate-100">
-              <span class="text-[10px] font-bold text-slate-400">🎼 作曲者：</span>
+              <span class="text-[10px] font-bold text-slate-400">作曲者：</span>
               ${topComposers.map(([comp, cnt]) => {
                 const active = ui.repComposer === comp;
                 return `
@@ -1329,11 +1409,9 @@ function renderRepertoireView() {
           ` : ''}
         </div>
       </section>
-        `;
-      })()}
 
       <!-- 検索結果一覧 -->
-      <div id="rep-results-wrap" class="space-y-3">
+      <div id="rep-results-wrap" class="space-y-2.5">
         ${renderRepertoireResultsSectionHTML()}
       </div>
     </div>
@@ -1996,6 +2074,12 @@ function bindRepertoireResultsEvents(scopeRoot) {
     if (target.closest('#rep-show-all-btn')) {
       ui.repVisibleLimit = 9999;
       scopeRoot.innerHTML = renderRepertoireResultsSectionHTML();
+      return;
+    }
+
+    const detailCard = target.closest('[data-rep-detail]');
+    if (detailCard && !target.closest('a, button')) {
+      openRepertoireDetailModal(detailCard.dataset.repDetail);
       return;
     }
 

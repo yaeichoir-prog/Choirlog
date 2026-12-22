@@ -255,68 +255,135 @@ function getNavMenuGroups() {
     ? (db.tasks || []).filter(t => t && t.review_status === 'pending_review').length
     : 0;
 
+  const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
+  const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan() || canManageEvents());
+  const canAnySettings = Boolean(canManageMemberRoles() || canEditIg || isAdvisor());
+
   return [
     {
-      id: 'view',
-      label: '👀 確認する',
+      id: 'daily',
+      label: '🎵 練習・日常',
+      defaultCollapsed: false,
       items: [
         { tab: 'today', label: '🏠 今日の練習計画' },
-        { tab: 'events', label: '🎤 本番・ステージ予定' },
+        { tab: 'record', label: '✏️ つぶやく・録音' },
+        { tab: 'voices', label: '💭 みんなのつぶやき' },
+        { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
-        { tab: 'tasks', label: '✅ 課題・マイルストーン整理', badge: pendingAiTaskCount ? `承認待${pendingAiTaskCount}` : '', badgeTone: 'amber' },
-        { tab: 'adminTasks', label: '📋 事務タスク', badge: myOpenAdminTaskCount ? `自分${myOpenAdminTaskCount}` : '', badgeTone: 'amber' },
-        { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' }
+        { tab: 'events', label: '🎤 本番・ステージ予定' }
       ]
     },
     {
-      id: 'search',
-      label: '🔍 調べる',
+      id: 'tasksContact',
+      label: '📋 タスク・連絡',
+      defaultCollapsed: false,
       items: [
-        { tab: 'voices', label: '💭 みんなのつぶやき' },
-        { tab: 'stageHistory', label: '🏛️ 過去ステージ履歴', badge: pastStageCount ? `${pastStageCount}` : '', badgeTone: 'indigo' },
-        { tab: 'repertoire', label: '🗄️ 楽曲データベース（書庫）' },
+        { tab: 'tasks', label: '✅ 課題整理', badge: pendingAiTaskCount ? `承認待${pendingAiTaskCount}` : '', badgeTone: 'amber' },
+        { tab: 'adminTasks', label: '📋 事務タスク', badge: myOpenAdminTaskCount ? `自分${myOpenAdminTaskCount}` : '', badgeTone: 'amber' },
+        { tab: 'absence', label: '🗓️ 欠席・遅刻連絡', badge: todayAbsCount ? `今日${todayAbsCount}` : '' },
+        { tab: 'advisorBox', label: isAdvisor() ? '💬 顧問BOX' : '💬 顧問へ相談', badge: unrepliedAdvCount ? `未返信${unrepliedAdvCount}` : '', badgeTone: 'amber' }
+      ]
+    },
+    {
+      id: 'archive',
+      label: '🗄️ 書庫・検索',
+      defaultCollapsed: true,
+      items: [
+        { tab: 'repertoire', label: '🗄️ 楽曲データベース' },
+        { tab: 'library', label: '📚 発声・参考資料' },
         { tab: 'venues', label: '📍 会場データベース' },
-        { tab: 'library', label: '📚 発声・参考資料ライブラリ' },
+        { tab: 'stageHistory', label: '🏛️ 過去ステージ履歴', badge: pastStageCount ? `${pastStageCount}` : '', badgeTone: 'indigo' },
         { tab: 'diary', subTab: 'search', label: '🔎 過去の日誌・課題検索' }
       ]
     },
     {
-      id: 'send',
-      label: '📨 送る・連絡する',
+      id: 'create',
+      label: '📝 予定・メニュー作成',
+      defaultCollapsed: true,
+      hidden: !canAnyCreate,
       items: [
-        { tab: 'record', label: '✏️ つぶやく・録音する' },
-        { tab: 'absence', label: '🗓️ 欠席・遅刻を連絡する', badge: todayAbsCount ? `今日${todayAbsCount}` : '' },
-        { tab: 'advisorBox', label: isAdvisor() ? '💬 顧問BOX（相談一覧）' : '💬 顧問へ個別相談する', badge: unrepliedAdvCount ? `未返信${unrepliedAdvCount}` : '', badgeTone: 'amber' },
-        ...(db.instagramUrl || (typeof canEditInstagramLink === 'function' && canEditInstagramLink())
-          ? [{ action: 'instagram', label: '📷 公式Instagram ↗', badge: db.instagramUrl ? '' : '未設定', badgeTone: 'amber' }]
-          : []),
-        { action: 'tutorial', label: '📖 使い方ガイド' }
+        ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 練習予定を作る' }] : []),
+        ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 発声メニューを作る' }] : []),
+        ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
+        ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番予定の作成・管理' }] : [])
       ]
     },
     {
-      id: 'admin',
-      label: '🛠️ 運営・作成メニュー',
-      hidden: !(canManageEvents() || canEditPlan() || canEditPartPlan() || canEditExercise() || canManageMemberRoles() || (typeof canEditInstagramLink === 'function' && canEditInstagramLink())),
+      id: 'settings',
+      label: '⚙️ 部活管理・設定',
+      defaultCollapsed: true,
+      hidden: !canAnySettings,
       items: [
-        ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番の予定作成・管理' }] : []),
-        ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 練習予定を作る（今日〜数日先）' }] : []),
-        ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 発声を作る（今日〜数日先）' }] : []),
-        ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
-        ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退管理' }] : []),
-        ...((typeof canEditInstagramLink === 'function' && canEditInstagramLink()) ? [{ action: 'instagramSetting', label: '📷 Instagramリンク編集', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
-        ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・候補レビュー' }] : []),
-        ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード管理' }] : []),
+        ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退' }] : []),
+        ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : []),
+        ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
+        ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード' }] : []),
         ...(isAdvisor() ? [{ action: 'gemini', label: '🤖 Gemini AI 設定', badge: db.geminiConfigured ? 'ON' : '未設定', badgeTone: db.geminiConfigured ? 'indigo' : 'amber' }] : []),
-        ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先（録音・予定表）設定' }] : [])
+        ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先設定' }] : [])
       ]
     }
-  ].filter(g => !g.hidden);
+  ].filter(g => !g.hidden && g.items.length > 0);
+}
+
+function getNavUtilityItems() {
+  const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
+  return [
+    ...(db.instagramUrl || canEditIg
+      ? [{ action: 'instagram', label: '📷 Instagram ↗', badge: db.instagramUrl ? '' : '未設定', badgeTone: 'amber' }]
+      : []),
+    { action: 'tutorial', label: '📖 使い方ガイド' }
+  ];
+}
+
+function isNavGroupCollapsed(group, stateMap, hasActive) {
+  if (stateMap && typeof stateMap[group.id] === 'boolean') return stateMap[group.id];
+  return hasActive ? false : Boolean(group.defaultCollapsed);
+}
+
+function getGroupCollapsedSummary(group) {
+  const alertItem = (group.items || []).find(it => it.badge && (!it.badgeTone || it.badgeTone === 'amber'));
+  if (!alertItem) return null;
+  const count = (group.items || []).filter(it => it.badge && (!it.badgeTone || it.badgeTone === 'amber')).length;
+  return {
+    text: count > 1 ? `${alertItem.badge} 他` : alertItem.badge,
+    tone: alertItem.badgeTone || 'rose'
+  };
+}
+
+function handleNavMenuAction(tab, subTab, action) {
+  if (tab) {
+    if (subTab) ui.diarySubTab = subTab;
+    ui.tab = tab;
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } else if (action === 'drive') {
+    openDriveSettingModal();
+  } else if (action === 'gemini') {
+    openGeminiSettingModal();
+  } else if (action === 'passcodes') {
+    openPasscodeSettingModal();
+  } else if (action === 'roster') {
+    openMemberRosterModal();
+  } else if (action === 'tutorial') {
+    if (typeof openTutorialModal === 'function') openTutorialModal();
+  } else if (action === 'instagram') {
+    if (db.instagramUrl) {
+      window.open(db.instagramUrl, '_blank', 'noopener,noreferrer');
+    } else if (typeof canEditInstagramLink === 'function' && canEditInstagramLink()) {
+      openInstagramSettingModal();
+    } else {
+      showToast('Instagramリンクはまだ設定されていません', 'info');
+    }
+  } else if (action === 'instagramSetting') {
+    openInstagramSettingModal();
+  }
 }
 
 function renderDesktopSidebar() {
   const aside = document.getElementById('desktop-sidebar');
   if (!aside) return;
   const groups = getNavMenuGroups();
+  const utilItems = getNavUtilityItems();
   if (!ui.deskCollapsedGroups) ui.deskCollapsedGroups = {};
   const roleLabel = typeof getFullRoleLabel === 'function' ? getFullRoleLabel(profile) : getRoleLabel(profile?.role);
   const subMeta = (!isNonSingingStaffProfile() && (profile?.cohort || profile?.part))
@@ -337,16 +404,20 @@ function renderDesktopSidebar() {
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-2.5 py-3 space-y-2.5 no-scrollbar">
+    <div class="flex-1 overflow-y-auto px-2.5 py-3 space-y-2 no-scrollbar">
       ${groups.map(g => {
-        const collapsed = Boolean(ui.deskCollapsedGroups[g.id]);
         const hasActive = g.items.some(isNavItemActive);
+        const collapsed = isNavGroupCollapsed(g, ui.deskCollapsedGroups, hasActive);
+        const sumBadge = collapsed ? getGroupCollapsedSummary(g) : null;
         return `
           <div class="rounded-2xl bg-white/[0.03] border ${hasActive && collapsed ? 'border-indigo-500/50' : 'border-white/10'} p-1.5">
             <button type="button" data-desk-grp="${esc(g.id)}"
-              class="desk-grp-btn w-full px-2 py-1.5 rounded-xl flex items-center justify-between text-[11px] font-extrabold text-slate-300 hover:text-white hover:bg-white/5 tracking-wide transition">
-              <span>${esc(g.label)}</span>
-              <span class="text-[10px] text-slate-400">${collapsed ? '▶' : '▼'}</span>
+              class="desk-grp-btn w-full px-2 py-1.5 rounded-xl flex items-center justify-between gap-1.5 text-[11px] font-extrabold text-slate-300 hover:text-white hover:bg-white/5 tracking-wide transition">
+              <span class="truncate">${esc(g.label)}</span>
+              <span class="flex items-center gap-1.5 shrink-0">
+                ${sumBadge ? `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold ${sumBadge.tone === 'amber' ? 'bg-amber-400 text-navy-950' : 'bg-rose-500 text-white'}">${esc(sumBadge.text)}</span>` : ''}
+                <span class="text-[10px] text-slate-400">${collapsed ? '▶' : '▼'}</span>
+              </span>
             </button>
             ${collapsed ? '' : `
               <div class="mt-1 space-y-0.5">
@@ -368,6 +439,16 @@ function renderDesktopSidebar() {
           </div>
         `;
       }).join('')}
+      ${utilItems.length ? `
+        <div class="pt-1 grid ${utilItems.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5">
+          ${utilItems.map(it => `
+            <button type="button" data-sact="${esc(it.action)}"
+              class="sitem-btn px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-extrabold text-slate-300 hover:text-white flex items-center justify-center gap-1 transition truncate">
+              <span class="truncate">${esc(it.label)}</span>
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
     </div>
 
     <div class="p-3 border-t border-white/10 bg-navy-900/70 space-y-2">
@@ -395,40 +476,18 @@ function renderDesktopSidebar() {
 
   aside.querySelectorAll('.desk-grp-btn').forEach(b => b.addEventListener('click', () => {
     const gid = b.dataset.deskGrp;
-    ui.deskCollapsedGroups[gid] = !ui.deskCollapsedGroups[gid];
+    const grp = groups.find(x => x.id === gid);
+    const hasActive = grp ? grp.items.some(isNavItemActive) : false;
+    const curCollapsed = grp ? isNavGroupCollapsed(grp, ui.deskCollapsedGroups, hasActive) : Boolean(ui.deskCollapsedGroups[gid]);
+    ui.deskCollapsedGroups[gid] = !curCollapsed;
     ui._lastSidebarSig = '';
     renderDesktopSidebar();
-  if (typeof window.updateFloatingRecBar === 'function') {
-    window.updateFloatingRecBar();
-  }
+    if (typeof window.updateFloatingRecBar === 'function') {
+      window.updateFloatingRecBar();
+    }
   }));
   aside.querySelectorAll('.sitem-btn').forEach(b => b.addEventListener('click', () => {
-    if (b.dataset.stab) {
-      if (b.dataset.ssub) ui.diarySubTab = b.dataset.ssub;
-      ui.tab = b.dataset.stab;
-      renderView();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (b.dataset.sact === 'drive') {
-      openDriveSettingModal();
-    } else if (b.dataset.sact === 'gemini') {
-      openGeminiSettingModal();
-    } else if (b.dataset.sact === 'passcodes') {
-      openPasscodeSettingModal();
-    } else if (b.dataset.sact === 'roster') {
-      openMemberRosterModal();
-    } else if (b.dataset.sact === 'tutorial') {
-      if (typeof openTutorialModal === 'function') openTutorialModal();
-    } else if (b.dataset.sact === 'instagram') {
-      if (db.instagramUrl) {
-        window.open(db.instagramUrl, '_blank', 'noopener,noreferrer');
-      } else if (typeof canEditInstagramLink === 'function' && canEditInstagramLink()) {
-        openInstagramSettingModal();
-      } else {
-        showToast('Instagramリンクはまだ設定されていません', 'info');
-      }
-    } else if (b.dataset.sact === 'instagramSetting') {
-      openInstagramSettingModal();
-    }
+    handleNavMenuAction(b.dataset.stab || '', b.dataset.ssub || '', b.dataset.sact || '');
   }));
   aside.querySelector('#desk-profile-btn')?.addEventListener('click', openProfileModal);
   aside.querySelector('#desk-logout-btn')?.addEventListener('click', async () => {
@@ -453,76 +512,69 @@ function openDrawer() {
   }
 
   const groups = getNavMenuGroups();
-
-  if (!ui.drawerOpenGroup) {
-    const hit = groups.find(g => g.items.some(isNavItemActive));
-    ui.drawerOpenGroup = hit ? hit.id : 'view';
-  }
+  const utilItems = getNavUtilityItems();
+  if (!ui.drawerCollapsedGroups) ui.drawerCollapsedGroups = {};
 
   const drawGroups = () => {
-    body.innerHTML = groups.map(g => {
-      const isOpen = ui.drawerOpenGroup === g.id;
-      return `
-        <div class="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50/70">
-          <button type="button" data-dgrp="${esc(g.id)}" class="dgrp-btn w-full px-3 py-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800 bg-white">
-            <span>${esc(g.label)}</span>
-            <span class="text-[10px] text-slate-400">${isOpen ? '▲' : '▼'}</span>
-          </button>
-          ${isOpen ? `
-            <div class="p-1.5 space-y-1">
-              ${g.items.map(it => {
-                const active = isNavItemActive(it);
-                const badgeCls = it.badgeTone === 'amber'
-                  ? 'bg-amber-400 text-navy-950'
-                  : (it.badgeTone === 'indigo'
-                      ? (active ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800')
-                      : (active ? 'bg-rose-500 text-white' : 'bg-rose-100 text-rose-800'));
-                return `
-                  <button type="button" ${it.tab ? `data-dtab="${esc(it.tab)}"` : `data-dact="${esc(it.action)}"`} ${it.subTab ? `data-dsub="${esc(it.subTab)}"` : ''}
-                    class="ditem-btn w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold flex items-center justify-between gap-2 ${active ? 'bg-indigo-600 text-white' : 'hover:bg-white text-slate-700'}">
-                    <span class="truncate">${esc(it.label)}</span>
-                    ${it.badge ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0 ${badgeCls}">${esc(it.badge)}</span>` : ''}
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          ` : ''}
+    body.innerHTML = `
+      ${groups.map(g => {
+        const hasActive = g.items.some(isNavItemActive);
+        const collapsed = isNavGroupCollapsed(g, ui.drawerCollapsedGroups, hasActive);
+        const sumBadge = collapsed ? getGroupCollapsedSummary(g) : null;
+        return `
+          <div class="rounded-2xl border ${hasActive && collapsed ? 'border-indigo-400' : 'border-slate-200'} overflow-hidden bg-slate-50/70">
+            <button type="button" data-dgrp="${esc(g.id)}" class="dgrp-btn w-full px-3 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-slate-800 bg-white">
+              <span class="truncate">${esc(g.label)}</span>
+              <span class="flex items-center gap-1.5 shrink-0">
+                ${sumBadge ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${sumBadge.tone === 'amber' ? 'bg-amber-400 text-navy-950' : 'bg-rose-500 text-white'}">${esc(sumBadge.text)}</span>` : ''}
+                <span class="text-[10px] text-slate-400">${collapsed ? '▼' : '▲'}</span>
+              </span>
+            </button>
+            ${collapsed ? '' : `
+              <div class="p-1.5 space-y-1">
+                ${g.items.map(it => {
+                  const active = isNavItemActive(it);
+                  const badgeCls = it.badgeTone === 'amber'
+                    ? 'bg-amber-400 text-navy-950'
+                    : (it.badgeTone === 'indigo'
+                        ? (active ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800')
+                        : (active ? 'bg-rose-500 text-white' : 'bg-rose-100 text-rose-800'));
+                  return `
+                    <button type="button" ${it.tab ? `data-dtab="${esc(it.tab)}"` : `data-dact="${esc(it.action)}"`} ${it.subTab ? `data-dsub="${esc(it.subTab)}"` : ''}
+                      class="ditem-btn w-full px-3 py-2 rounded-xl text-left text-xs font-extrabold flex items-center justify-between gap-2 ${active ? 'bg-indigo-600 text-white' : 'hover:bg-white text-slate-700'}">
+                      <span class="truncate">${esc(it.label)}</span>
+                      ${it.badge ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold shrink-0 ${badgeCls}">${esc(it.badge)}</span>` : ''}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            `}
+          </div>
+        `;
+      }).join('')}
+      ${utilItems.length ? `
+        <div class="pt-1 grid ${utilItems.length > 1 ? 'grid-cols-2' : 'grid-cols-1'} gap-1.5">
+          ${utilItems.map(it => `
+            <button type="button" data-dact="${esc(it.action)}"
+              class="ditem-btn px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700 flex items-center justify-center gap-1 truncate">
+              <span class="truncate">${esc(it.label)}</span>
+            </button>
+          `).join('')}
         </div>
-      `;
-    }).join('');
+      ` : ''}
+    `;
 
     body.querySelectorAll('.dgrp-btn').forEach(b => b.addEventListener('click', () => {
-      ui.drawerOpenGroup = ui.drawerOpenGroup === b.dataset.dgrp ? '' : b.dataset.dgrp;
+      const gid = b.dataset.dgrp;
+      const grp = groups.find(x => x.id === gid);
+      const hasActive = grp ? grp.items.some(isNavItemActive) : false;
+      const curCollapsed = grp ? isNavGroupCollapsed(grp, ui.drawerCollapsedGroups, hasActive) : Boolean(ui.drawerCollapsedGroups[gid]);
+      ui.drawerCollapsedGroups[gid] = !curCollapsed;
       drawGroups();
     }));
     body.querySelectorAll('.ditem-btn').forEach(b => b.addEventListener('click', () => {
       closeDrawer();
-      if (b.dataset.dtab) {
-        if (b.dataset.dsub) ui.diarySubTab = b.dataset.dsub;
-        ui.tab = b.dataset.dtab;
-        renderView();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (b.dataset.dact === 'drive') {
-        openDriveSettingModal();
-      } else if (b.dataset.dact === 'gemini') {
-        openGeminiSettingModal();
-      } else if (b.dataset.dact === 'passcodes') {
-        openPasscodeSettingModal();
-      } else if (b.dataset.dact === 'roster') {
-        openMemberRosterModal();
-      } else if (b.dataset.dact === 'tutorial') {
-        if (typeof openTutorialModal === 'function') openTutorialModal();
-      } else if (b.dataset.dact === 'instagram') {
-        if (db.instagramUrl) {
-          window.open(db.instagramUrl, '_blank', 'noopener,noreferrer');
-        } else if (typeof canEditInstagramLink === 'function' && canEditInstagramLink()) {
-          openInstagramSettingModal();
-        } else {
-          showToast('Instagramリンクはまだ設定されていません', 'info');
-        }
-      } else if (b.dataset.dact === 'instagramSetting') {
-        openInstagramSettingModal();
-      }
+      handleNavMenuAction(b.dataset.dtab || '', b.dataset.dsub || '', b.dataset.dact || '');
     }));
   };
 

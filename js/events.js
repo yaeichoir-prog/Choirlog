@@ -130,14 +130,16 @@ function canDeleteEventScheduleFile(f) {
   if (!f.uploadedByUid && profile?.nickname && f.uploadedBy) return f.uploadedBy === profile.nickname;
   return false;
 }
+window.canDeleteEventScheduleFile = canDeleteEventScheduleFile;
 
 function renderEventScheduleSectionHTML(ev, isPast = false) {
   const files = Array.isArray(ev?.scheduleFiles) ? ev.scheduleFiles : [];
   const url = String(ev?.scheduleUrl || '').trim();
   const canUpload = Boolean(profile?.is_approved && !isPast);
-  if (!files.length && !url && !canUpload) return '';
+  const hasRich = typeof renderRichEventDayScheduleHTML === 'function';
+  if (!hasRich && !files.length && !url && !canUpload) return '';
 
-  return `
+  const richTopHtml = hasRich ? renderRichEventDayScheduleHTML(ev, isPast) : `
     <div class="pt-2 border-t border-slate-100 space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <p class="text-[10px] font-extrabold text-slate-500">📅 当日予定表・配布資料${files.length ? `（${files.length}件）` : ''}</p>
@@ -154,8 +156,13 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
           🔗 外部の予定表リンクを開く ↗
         </a>
       ` : ''}
-      ${files.length ? `
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    </div>
+  `;
+
+  return `
+    ${richTopHtml}
+    ${files.length ? `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           ${files.map(f => {
             const isImg = isScheduleImageFile(f);
             const canDel = canDeleteEventScheduleFile(f);
@@ -203,9 +210,8 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
               </div>
             `;
           }).join('')}
-        </div>
-      ` : ''}
-    </div>
+      </div>
+    ` : ''}
   `;
 }
 
@@ -394,6 +400,10 @@ function renderEventsView() {
     `;
   };
 
+  const gcalImportedCount = canManageEvents() && typeof isGcalImportedEvent === 'function'
+    ? events.filter(isGcalImportedEvent).length
+    : 0;
+
   return `
     <div class="space-y-3.5 animate-fade">
       <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
@@ -402,9 +412,16 @@ function renderEventsView() {
           <h2 class="text-base font-extrabold mt-0.5">🎤 本番・ステージ予定（今後 ${upcoming.length}件）</h2>
         </div>
         ${canManageEvents() ? `
-          <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">
-            🎤 本番の予定作成・管理
-          </button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${gcalImportedCount > 0 ? `
+              <button type="button" id="ev-open-gcal-cleanup-btn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-[11px] font-extrabold transition">
+                🧹 カレンダー取込を整理（${gcalImportedCount}件）
+              </button>
+            ` : ''}
+            <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">
+              🎤 本番の予定作成・管理
+            </button>
+          </div>
         ` : ''}
       </section>
 
@@ -562,6 +579,34 @@ function bindEventsEvents() {
       redirectToAdminTasks: true
     });
   }));
+
+  document.querySelectorAll('.ev-open-day-builder-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evOpenDayBuilder;
+    if (eid && typeof openEventDayScheduleBuilderModal === 'function') {
+      openEventDayScheduleBuilderModal(eid);
+    }
+  }));
+
+  document.querySelectorAll('.ev-print-day-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evPrintDay;
+    const targetEv = getEventsList().find(x => String(x.id) === String(eid));
+    if (targetEv && typeof printEventDayScheduleSheet === 'function') {
+      printEventDayScheduleSheet(targetEv);
+    }
+  }));
+
+  document.querySelectorAll('.ev-toggle-tl-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evToggleTl;
+    if (!eid) return;
+    if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
+    const cur = ui.openEventTimelineIds[eid] !== false;
+    ui.openEventTimelineIds[eid] = !cur;
+    renderView();
+  }));
+
+  document.getElementById('ev-open-gcal-cleanup-btn')?.addEventListener('click', () => {
+    if (typeof openGcalEventsCleanupModal === 'function') openGcalEventsCleanupModal();
+  });
 
   document.getElementById('toggle-past-ev-btn')?.addEventListener('click', () => {
     const past = getEventsList().filter(ev => daysUntil(ev.date) < 0);
@@ -1101,13 +1146,21 @@ function renderManageEventsView() {
 
       <!-- 登録済みの本番一覧 -->
       <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-        <h3 class="text-xs font-extrabold text-slate-900">📅 登録済みの本番一覧（${events.length}件）</h3>
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <h3 class="text-xs font-extrabold text-slate-900">📅 登録済みの本番一覧（${events.length}件）</h3>
+          ${typeof isGcalImportedEvent === 'function' && events.some(isGcalImportedEvent) ? `
+            <button type="button" id="mg-open-gcal-cleanup-btn" class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">
+              🧹 カレンダー取込を整理
+            </button>
+          ` : ''}
+        </div>
         <div class="space-y-2.5">
           ${events.length ? events.map(ev => {
             const cd = countdownBadge(daysUntil(ev.date));
             const useStg = hasEventStages(ev);
             const stgList = useStg ? getEventStagesWithSongs(ev) : [];
             const evSongs = getEventSongs(ev);
+            const fromGcal = typeof isGcalImportedEvent === 'function' && isGcalImportedEvent(ev);
             return `
               <article class="p-3.5 rounded-2xl border ${editingEv?.id === ev.id ? 'bg-amber-50/70 border-amber-400' : 'bg-slate-50 border-slate-200'} space-y-2">
                 <div class="flex items-start justify-between gap-2">
@@ -1115,6 +1168,7 @@ function renderManageEventsView() {
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
                       <span class="text-[10px] font-bold text-slate-500">${esc(formatJPDate(ev.date))}</span>
+                      ${fromGcal ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">📅 カレンダー取込</span>' : ''}
                       ${useStg ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${stgList.length}ステージ制</span>` : ''}
                     </div>
                     <p class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(ev.name)}</p>
@@ -1126,7 +1180,8 @@ function renderManageEventsView() {
                     })()}
                     ${ev.note ? `<p class="text-[10px] text-slate-500 break-words">📝 ${esc(ev.note)}</p>` : ''}
                   </div>
-                  <div class="flex items-center gap-1 shrink-0">
+                  <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                    <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn px-2 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🗓️ 当日予定</button>
                     <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[10px] font-extrabold">編集・構成</button>
                     <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
                   </div>
@@ -1161,6 +1216,10 @@ function renderManageEventsView() {
 
 function bindManageEventsEvents() {
   if (!canManageEvents()) return;
+
+  document.getElementById('mg-open-gcal-cleanup-btn')?.addEventListener('click', () => {
+    if (typeof openGcalEventsCleanupModal === 'function') openGcalEventsCleanupModal();
+  });
 
   document.getElementById('cancel-edit-ev-btn')?.addEventListener('click', () => {
     ui.editingEventId = '';
@@ -1605,6 +1664,7 @@ function bindManageEventsEvents() {
       songIds,
       scheduleFiles: Array.isArray(draft.scheduleFiles) ? draft.scheduleFiles : [],
       scheduleUrl: safeHttpUrl(draft.scheduleUrl),
+      daySchedule: prevEventObj?.daySchedule || {},
       result: draft.result || '',
       conductor: draft.conductor || '',
       accompanist: draft.accompanist || '',
@@ -1685,6 +1745,13 @@ function bindManageEventsEvents() {
     }
   });
 
+  document.querySelectorAll('.mg-day-ev-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.mgDayEv;
+    if (eid && typeof openEventDayScheduleBuilderModal === 'function') {
+      openEventDayScheduleBuilderModal(eid);
+    }
+  }));
+
   document.querySelectorAll('.edit-ev-btn').forEach(b => b.addEventListener('click', () => {
     ui.editingEventId = b.dataset.editEv;
     ui.evDraft = null;
@@ -1725,6 +1792,9 @@ function bindManageEventsEvents() {
     }
     b.disabled = true;
     try {
+      if (typeof markGcalSyncItemsIgnoredForEvents === 'function') {
+        await markGcalSyncItemsIgnoredForEvents([target]);
+      }
       if (typeof mutateEventInSupabase === 'function') {
         await mutateEventInSupabase(list => list.filter(ev => ev.id !== id));
       } else {

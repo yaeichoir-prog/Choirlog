@@ -89,6 +89,60 @@ function isAdminTaskLinkedToEvent(raw, eventId) {
   if (!target || !raw) return false;
   return getAdminTaskEventIds(raw).includes(target);
 }
+
+function isDayScheduleRelatedTaskItem(task, sub = null) {
+  const evIds = getAdminTaskEventIds(task);
+  if (!evIds.length) return false;
+  const hay = sub
+    ? [sub.title, sub.description, sub.submission_prompt].filter(Boolean).join(' ')
+    : [task?.title, task?.description, task?.submission_prompt].filter(Boolean).join(' ');
+  return /(スケジュール|予定表|当日予定|しおり|集合|動線|経路|乗換|ルート|アクセス|行程|タイムテーブル|持ち物|移動手段)/i.test(hay);
+}
+
+function launchDayScheduleFromAdminTask(task, sub = null) {
+  if (!task || typeof openEventDayScheduleBuilderModal !== 'function') return;
+  const evIds = getAdminTaskEventIds(task);
+  if (!evIds.length) {
+    showToast('このタスクには本番日程が紐づいていません', 'warn');
+    return;
+  }
+  if (evIds.length === 1) {
+    openEventDayScheduleBuilderModal(evIds[0], { taskId: task.id, subtaskId: sub?.id || '' });
+    return;
+  }
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const targets = evIds.map(id => allEvents.find(e => String(e.id) === String(id))).filter(Boolean);
+  if (targets.length <= 1) {
+    openEventDayScheduleBuilderModal(targets[0]?.id || evIds[0], { taskId: task.id, subtaskId: sub?.id || '' });
+    return;
+  }
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">🗓️ どの本番の当日予定を作成・編集しますか？</h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+      <div class="space-y-2">
+        ${targets.map(ev => `
+          <button type="button" data-pick-ds-ev="${esc(ev.id)}"
+            class="pick-ds-ev-btn w-full p-3 rounded-2xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-left flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-extrabold text-slate-900">${esc(ev.name)}</p>
+              <p class="text-[11px] font-bold text-slate-500">${esc(formatJPDate(ev.date))}${ev.venue ? ` ／ 📍${esc(ev.venue)}` : ''}</p>
+            </div>
+            <span class="text-xs font-extrabold text-indigo-600 shrink-0">作成・編集 ›</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `, root => {
+    root.querySelectorAll('.pick-ds-ev-btn').forEach(b => b.addEventListener('click', () => {
+      const eid = b.dataset.pickDsEv;
+      closeModal();
+      if (eid) openEventDayScheduleBuilderModal(eid, { taskId: task.id, subtaskId: sub?.id || '' });
+    }));
+  });
+}
 window.isAdminTaskLinkedToEvent = isAdminTaskLinkedToEvent;
 
 function normalizeAdminTask(raw) {
@@ -1092,6 +1146,15 @@ function openAdminTaskSubmitModal(task, sub = null) {
           📌 提出の案内：${esc(promptText)}
         </div>
       ` : ''}
+      ${getAdminTaskEventIds(task).length > 0 && typeof openEventDayScheduleBuilderModal === 'function' ? `
+        <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] font-extrabold text-indigo-950">🗓️ アプリ上で本番の集合時刻・逆算スケジュール・経路を作れます</span>
+          <button type="button" id="at-subm-open-day-builder"
+            class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">
+            🗓️ 当日予定・経路をつくる ›
+          </button>
+        </div>
+      ` : ''}
       <div>
         <label class="block text-[10px] font-extrabold text-slate-700 mb-1">
           報告・提出コメント ${reqSub ? '<span class="text-rose-600">（コメントかURLのどちらかを入力）</span>' : '（任意）'}
@@ -1110,6 +1173,10 @@ function openAdminTaskSubmitModal(task, sub = null) {
       </button>
     </form>
   `, root => {
+    root.querySelector('#at-subm-open-day-builder')?.addEventListener('click', () => {
+      closeModal();
+      launchDayScheduleFromAdminTask(task, sub);
+    });
     root.querySelector('#atask-submit-form')?.addEventListener('submit', async e => {
       e.preventDefault();
       const note = (root.querySelector('#at-subm-note')?.value || '').trim();
@@ -1366,7 +1433,13 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
               ${formatAssigneeSummaryHTML(asgIds, myUid)}
             </div>
 
-            <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <div class="flex items-center gap-1 shrink-0 ml-auto flex-wrap justify-end">
+              ${!isPastMode && isDayScheduleRelatedTaskItem(t, isSub ? st : null) ? `
+                <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${isSub ? esc(st.id) : ''}"
+                  class="atask-daybuilder-btn px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shadow-sm">
+                  🗓️ 当日予定・経路をつくる
+                </button>
+              ` : ''}
               ${canToggle && !isPastMode ? `
                 <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${isSub ? esc(st.id) : ''}"
                   class="atask-submit-btn px-2 py-0.5 rounded-lg ${isDone ? 'bg-slate-50 hover:bg-sky-50 border border-slate-200 text-slate-700' : (reqSub ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-slate-50 hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[10px] font-extrabold">
@@ -1462,12 +1535,20 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
               <div class="flex items-center gap-1 flex-wrap">
                 ${formatAssigneeSummaryHTML(stAsgIds, myUid)}
               </div>
-              ${stCanToggle && !isPastMode ? `
-                <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
-                  class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold shrink-0">
-                  ${st.done ? ((st.submission_note || st.submission_url) ? '📝 提出編集' : '📝 報告追記') : (st.require_submission ? '📨 提出して完了' : '📝 報告')}
-                </button>
-              ` : ''}
+              <div class="flex items-center gap-1 flex-wrap">
+                ${!isPastMode && isDayScheduleRelatedTaskItem(t, st) ? `
+                  <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${esc(st.id)}"
+                    class="atask-daybuilder-btn px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[9px] font-extrabold shrink-0">
+                    🗓️ 当日予定・経路をつくる
+                  </button>
+                ` : ''}
+                ${stCanToggle && !isPastMode ? `
+                  <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
+                    class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold shrink-0">
+                    ${st.done ? ((st.submission_note || st.submission_url) ? '📝 提出編集' : '📝 報告追記') : (st.require_submission ? '📨 提出して完了' : '📝 報告')}
+                  </button>
+                ` : ''}
+              </div>
             </div>
             ${cleanNote ? `<p class="text-[10px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(cleanNote)}</p>` : ''}
             ${(!st.done && st.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(st.submission_prompt)}</p>` : ''}
@@ -1577,12 +1658,20 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
             ${(!isDone && t.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(t.submission_prompt)}</p>` : ''}
             ${renderSubmissionBoxHTML(t, false)}
             ${isDone && t.completed_at ? `<p class="text-[10px] font-bold text-emerald-700">✅ ${esc(t.completed_by ? resolveMemberDisplayName(t.completed_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(t.completed_at))}）</p>` : ''}
-            ${canToggle && !isPastMode ? `
-              <div class="pt-0.5">
-                <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub=""
-                  class="atask-submit-btn px-2.5 py-1 rounded-xl ${isDone ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900' : (t.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm' : 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900')} text-[10px] font-extrabold">
-                  ${isDone ? ((t.submission_note || t.submission_url) ? '📝 提出内容を編集' : '📝 報告・URLを追記') : (t.require_submission ? '📨 提出して完了' : '📝 報告を添えて完了')}
-                </button>
+            ${!isPastMode && (canToggle || isDayScheduleRelatedTaskItem(t, null)) ? `
+              <div class="pt-0.5 flex items-center gap-1.5 flex-wrap">
+                ${isDayScheduleRelatedTaskItem(t, null) ? `
+                  <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub=""
+                    class="atask-daybuilder-btn px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shadow-sm">
+                    🗓️ 当日予定・経路をつくる
+                  </button>
+                ` : ''}
+                ${canToggle ? `
+                  <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub=""
+                    class="atask-submit-btn px-2.5 py-1 rounded-xl ${isDone ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900' : (t.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm' : 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900')} text-[10px] font-extrabold">
+                    ${isDone ? ((t.submission_note || t.submission_url) ? '📝 提出内容を編集' : '📝 報告・URLを追記') : (t.require_submission ? '📨 提出して完了' : '📝 報告を添えて完了')}
+                  </button>
+                ` : ''}
               </div>
             ` : ''}
             ${renderVerificationBarHTML(t, null)}
@@ -4187,6 +4276,16 @@ function bindAdminTasksListActions(scopeEl) {
   }));
 
   // 提出フォームモーダル起動（親タスク・サブタスク共通）
+  scopeEl.querySelectorAll('.atask-daybuilder-btn').forEach(btn => btn.addEventListener('click', () => {
+    const taskId = btn.dataset.ataskDaybuilder;
+    const subId = btn.dataset.daybuilderSub || '';
+    const raw = (db.adminTasks || []).find(x => x.id === taskId);
+    const t = normalizeAdminTask(raw);
+    if (!t) return;
+    const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+    launchDayScheduleFromAdminTask(t, sub);
+  }));
+
   scopeEl.querySelectorAll('.atask-submit-btn').forEach(btn => btn.addEventListener('click', () => {
     const taskId = btn.dataset.ataskSubmit;
     const subId = btn.dataset.submitSub || '';

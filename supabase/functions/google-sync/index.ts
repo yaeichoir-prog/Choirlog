@@ -12,12 +12,22 @@ const LOCK_TTL_MS = 45 * 1000;
 const GAS_TIMEOUT_MS = 25 * 1000;
 const MAX_PUSH_EVENTS = 3000;
 
+const DEFAULT_EXCLUDE_KEYWORDS =
+  "通知,課題,提出,締切,締め切り,アンケート,申込,申し込み,集金,回収,調査票,リマインド";
+
 const DEFAULT_SYNC_CONFIG = {
   classroomName: "R.8年度 合唱部",
   classroomId: "",
   calendarName: "R.8年度　合唱部 2026",
   calendarId: "",
   autoSyncOnOpen: true,
+  ignorePastEvents: true,
+  autoCreateChoirEvents: false,
+  allowClassroomCalendarFallback: false,
+  treatEmptyCalendarDaysAsOff: true,
+  enablePushBackToCalendar: true,
+  defaultOriginPlace: "",
+  excludeKeywords: DEFAULT_EXCLUDE_KEYWORDS,
   syncRangePastDays: 90,
   syncRangeFutureDays: 370,
   bridgeConfigured: false,
@@ -146,7 +156,35 @@ function getDefaultPracticeWindow(dateIso: string): { start: string; end: string
 }
 
 function normalizeNameKey(s: string): string {
-  return String(s || "").replace(/[\u3000\s]+/g, " ").trim().toLowerCase();
+  return String(s || "")
+    .normalize("NFKC")
+    .replace(/[\u3000\s]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function parseExcludeKeywordList(raw: unknown): string[] {
+  const src = typeof raw === "string" ? raw : DEFAULT_EXCLUDE_KEYWORDS;
+  return src
+    .split(/[,、\n\r;；]+/)
+    .map((w) => normalizeNameKey(w))
+    .filter((w) => w.length > 0)
+    .slice(0, 60);
+}
+
+function matchesExcludeKeywords(title: string, description: string, keywords: string[]): boolean {
+  const normTitle = normalizeNameKey(title);
+  const normDesc = normalizeNameKey(description);
+  if (!normTitle && !normDesc) return false;
+  // Classroom自動生成の課題・質問投稿プレフィックスや課題リンク予定を除外
+  if (/^(課題|質問|資料)\s*[:：]/.test(String(title || "").trim())) return true;
+  if (normDesc.includes("classroom.google.com") && /(課題|提出|期限|締切|締め切り|アンケート)/.test(normTitle + " " + normDesc)) {
+    return true;
+  }
+  for (const kw of keywords) {
+    if (kw && normTitle.includes(kw)) return true;
+  }
+  return false;
 }
 
 function inferEventTypeFromName(name: string): "competition" | "festival" | "concert" {
@@ -168,15 +206,30 @@ function classifyCalendarItem(title: string, isAllDay: boolean): "practice" | "e
     return "off";
   }
 
-  // 2. 事務締切・提出のみ（練習でも本番でもない参考予定）
-  if (isAllDay && /(締切|締め切り|提出|集金|回収|調査票)/.test(t) && !/(練習|部活|本番|大会|コンクール|演奏会|合唱祭)/.test(t)) {
+  // 2. 説明会・会議・事務連絡・通知・提出締切など（本番でも通常練習でもない予定は「その他」に分類）
+  if (
+    /(締切|締め切り|提出|集金|回収|調査票|アンケート|申込|申し込み|通知|リマインド)/.test(t) &&
+    !/(練習|リハーサル|リハ\b)/.test(t)
+  ) {
+    return "other";
+  }
+  if (
+    /(説明会|保護者会|懇談会|懇親会|面談|総会|抽選会|代表者会議|顧問会議|ガイダンス|オリエンテーション|写真撮影|卒アル|卒業アルバム|採寸|部登録|大掃除|部室掃除)/.test(t) &&
+    !/(練習|リハーサル|リハ\b|合奏|合唱練|パート練)/.test(t)
+  ) {
+    return "other";
+  }
+  if (
+    (isAllDay || !/(練習|リハーサル|リハ\b|合奏|合唱練|パート練|朝練|午後練)/.test(t)) &&
+    /(会議|ミーティング|係会|打合せ|打ち合わせ|見学会|部活見学|体験入部|仮入部|連絡|確認|配布|案内|お知らせ|パンフ|原稿|チケット|シフト|回答)/.test(t)
+  ) {
     return "other";
   }
 
-  // 3. 本番・ステージ行事判定（「〜練習」「〜リハ」「〜会議」は練習扱いに残す）
+  // 3. 本番・ステージ行事判定（「〜説明会」「〜抽選会」「〜練習」「〜リハ」「〜連絡」等は本番から除外）
   if (
-    /(コンクール|コンテスト|合唱祭|定期演奏会|定演|演奏会|コンサート|本番|大会|フェスティバル|音楽祭|文化祭|発表会|新入生歓迎|壮行会|訪問演奏|依頼演奏|予選|本選|アンサンブルコンテスト)/i.test(t) &&
-    !/(練習|リハーサル|リハ\b|合わせ|対策|会議|ミーティング|係会|打合せ|打ち合わせ|準備日)/.test(t)
+    /(コンクール|コンテスト|合唱祭|定期演奏会|定演|演奏会|コンサート|本番|大会|フェスティバル|音楽祭|文化祭|発表会|新入生歓迎(?:演奏|コンサート|ステージ|ライブ|発表)?|壮行会|訪問演奏|依頼演奏|予選|本選|アンサンブルコンテスト)/i.test(t) &&
+    !/(説明会|説明|保護者会|懇談会|懇親会|面談|総会|抽選会|ガイダンス|オリエンテーション|見学会|部活見学|体験入部|仮入部|部登録|写真撮影|卒アル|卒業アルバム|採寸|大掃除|部室掃除|搬入|搬出|設営|撤収|衣装合わせ|ゲネプロ|ステリハ|場当たり|練習|リハーサル|リハ\b|合わせ|対策|会議|ミーティング|係会|打合せ|打ち合わせ|準備|連絡|通知|課題|提出|締切|締め切り|アンケート|申込|申し込み|集金|回収|調査票|確認|配布|案内|お知らせ|パンフ|原稿|チケット|シフト|録音|音源|動画|振返り|振り返り|反省会|打上げ|打ち上げ)/i.test(t)
   ) {
     return "event";
   }
@@ -197,7 +250,122 @@ function normalizeOffPlanGoal(rawTitle: string): string {
 
 function isGenericPracticeTitle(title: string): boolean {
   const clean = String(title || "").replace(/[\u3000\s]+/g, "").trim();
-  return /^(部活|部活動|合唱部|合唱練習|練習|通常練習|放課後練習|全体練習|朝練|午後練)$/.test(clean);
+  return /^(部活|部活動|合唱部|合唱練習|練習|通常練習|放課後練習|全体練習|朝練|午前練|午後練|一日練|1日練)$/.test(clean);
+}
+
+function pad2Time(h: number, m: number): string {
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function extractTimeWindowFromText(text: string): { start: string; end: string } | null {
+  const norm = String(text || "").normalize("NFKC");
+  const colonMatch = norm.match(/\b([01]?\d|2[0-3]):([0-5]\d)\s*[〜~～\-ー−]\s*([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (colonMatch) {
+    const sh = Number(colonMatch[1]);
+    const sm = Number(colonMatch[2]);
+    const eh = Number(colonMatch[3]);
+    const em = Number(colonMatch[4]);
+    if (eh * 60 + em > sh * 60 + sm) {
+      return { start: pad2Time(sh, sm), end: pad2Time(eh, em) };
+    }
+  }
+  const jpMatch = norm.match(/([01]?\d|2[0-3])時(?:(半)|([0-5]?\d)分?)?\s*[〜~～\-ー−]\s*([01]?\d|2[0-3])時(?:(半)|([0-5]?\d)分?)?/);
+  if (jpMatch) {
+    const sh = Number(jpMatch[1]);
+    const sm = jpMatch[2] ? 30 : (jpMatch[3] ? Number(jpMatch[3]) : 0);
+    const eh = Number(jpMatch[4]);
+    const em = jpMatch[5] ? 30 : (jpMatch[6] ? Number(jpMatch[6]) : 0);
+    if (eh * 60 + em > sh * 60 + sm) {
+      return { start: pad2Time(sh, sm), end: pad2Time(eh, em) };
+    }
+  }
+  if (/7限/.test(norm)) return { start: "16:35", end: "18:00" };
+  if (/6限/.test(norm)) return { start: "15:35", end: "17:00" };
+  if (/(午前練|AM練)/i.test(norm)) return { start: "09:00", end: "12:00" };
+  if (/(午後練|PM練)/i.test(norm)) return { start: "13:00", end: "16:00" };
+  if (/(一日練|1日練|終日練)/.test(norm)) return { start: "09:00", end: "16:00" };
+  return null;
+}
+
+function resolvePracticeWindowForCalEvent(
+  ev: RawCalEvent,
+  defWin: { start: string; end: string },
+): { start: string; end: string } {
+  if (!ev.isAllDay && ev.startTime && ev.endTime && ev.endTime > ev.startTime) {
+    return { start: ev.startTime, end: ev.endTime };
+  }
+  const fromTitle = extractTimeWindowFromText(ev.title) ||
+    extractTimeWindowFromText(String(ev.description || "").split(/\r?\n/)[0] || "");
+  if (fromTitle) return fromTitle;
+  return defWin;
+}
+
+async function fetchPendingCalendarOutbox(
+  admin: SupabaseClient,
+  cfg: Record<string, unknown>,
+): Promise<Record<string, unknown>[]> {
+  if (cfg.enablePushBackToCalendar === false) return [];
+  try {
+    const { data, error } = await admin
+      .from("calendar_outbox")
+      .select("*")
+      .eq("status", "pending")
+      .order("target_date", { ascending: true })
+      .limit(60);
+    if (error || !Array.isArray(data)) return [];
+    return data;
+  } catch (_) {
+    return [];
+  }
+}
+
+async function processAppliedCalendarEdits(params: {
+  admin: SupabaseClient;
+  calId: string;
+  appliedRaw: unknown;
+}): Promise<{ appliedCount: number; justPushedMap: Map<string, { entityKind: string; entityId: string }> }> {
+  const { admin, calId, appliedRaw } = params;
+  const justPushedMap = new Map<string, { entityKind: string; entityId: string }>();
+  if (!Array.isArray(appliedRaw) || appliedRaw.length === 0) {
+    return { appliedCount: 0, justPushedMap };
+  }
+  const okIds: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const item of appliedRaw.slice(0, 80)) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const outboxId = String(r.id || r.outboxId || "").trim();
+    if (!outboxId) continue;
+    if (r.ok) {
+      okIds.push(outboxId);
+      const gcalEventId = String(r.gcalEventId || "").trim();
+      const targetDate = String(r.targetDate || "").trim();
+      const entityKind = String(r.entityKind || "");
+      const entityId = String(r.entityId || "");
+      if (gcalEventId && /^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+        justPushedMap.set(`${calId}::${gcalEventId}::${targetDate}`, { entityKind, entityId });
+      }
+    } else {
+      try {
+        await admin
+          .from("calendar_outbox")
+          .update({
+            status: "failed",
+            error_message: String(r.error || "Googleカレンダー更新失敗").slice(0, 300),
+            updated_at: nowIso,
+          })
+          .eq("id", outboxId);
+      } catch (_) {}
+    }
+  }
+
+  if (okIds.length > 0) {
+    try {
+      await admin.from("calendar_outbox").delete().in("id", okIds);
+    } catch (_) {}
+  }
+  return { appliedCount: okIds.length, justPushedMap };
 }
 
 interface RawCalEvent {
@@ -293,8 +461,10 @@ async function applyCalendarEventsDiff(params: {
   rawEvents: RawCalEvent[];
   resolvedCal: { id?: string; name?: string };
   resolvedCls: { id?: string; name?: string; calendarId?: string } | null;
+  justPushedMap?: Map<string, { entityKind: string; entityId: string }>;
+  appliedOutboxCount?: number;
 }) {
-  const { admin, cfg, syncMode, trigger, timeMin, timeMax, rawEvents, resolvedCal, resolvedCls } = params;
+  const { admin, cfg, syncMode, trigger, timeMin, timeMax, rawEvents, resolvedCal, resolvedCls, justPushedMap, appliedOutboxCount } = params;
   const nowIso = new Date().toISOString();
 
   const calId = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
@@ -347,12 +517,52 @@ async function applyCalendarEventsDiff(params: {
   const seenIds = new Set<string>();
   const syncUpserts: Record<string, unknown>[] = [];
   const planUpserts = new Map<string, Record<string, unknown>>();
+  const planDeletes = new Set<string>();
   const eventUpserts = new Map<string, Record<string, unknown>>();
 
   let addedCount = 0;
   let updatedCount = 0;
   let unchangedCount = 0;
   let deletedDetectedCount = 0;
+  let skippedPastCount = 0;
+  let skippedFilteredCount = 0;
+
+  const todayIso = getTodayJstIso();
+  const ignorePastEvents = cfg.ignorePastEvents !== false;
+  const autoCreateChoirEvents = Boolean(cfg.autoCreateChoirEvents);
+  const excludeList = parseExcludeKeywordList(cfg.excludeKeywords);
+
+  // 同日に複数の部活練習コマ（例：午前練＋午後練）がある場合、全体の開始〜終了時間とメモを統合する
+  const practiceDayAgg = new Map<string, { start: string; end: string; notes: string[]; goals: string[]; location: string }>();
+  for (const ev of rawEvents) {
+    if (!ev || !ev.gcalEventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(ev.targetDate || ""))) continue;
+    const itemId = `${calId}::${ev.gcalEventId}::${ev.targetDate}`;
+    const prev = prevSyncMap.get(itemId);
+    const prevState = prev ? String(prev.sync_state || "synced") : "";
+    if (prevState === "ignored" || prevState === "unlinked") continue;
+    if (ignorePastEvents && ev.targetDate < todayIso) continue;
+    if (matchesExcludeKeywords(ev.title, ev.description, excludeList)) continue;
+    const kind = classifyCalendarItem(ev.title, Boolean(ev.isAllDay));
+    if (kind !== "practice") continue;
+    const win = resolvePracticeWindowForCalEvent(ev, getDefaultPracticeWindow(ev.targetDate));
+    const cur = practiceDayAgg.get(ev.targetDate);
+    const segLabel = `${(!ev.isAllDay && ev.startTime && ev.endTime) ? `${ev.startTime}-${ev.endTime} ` : ""}${ev.title}${ev.location ? `（@${ev.location}）` : ""}`.trim();
+    if (!cur) {
+      practiceDayAgg.set(ev.targetDate, {
+        start: win.start,
+        end: win.end,
+        notes: segLabel ? [segLabel] : [],
+        goals: isGenericPracticeTitle(ev.title) ? [] : [ev.title],
+        location: ev.location || "",
+      });
+    } else {
+      if (win.start < cur.start) cur.start = win.start;
+      if (win.end > cur.end) cur.end = win.end;
+      if (segLabel && !cur.notes.includes(segLabel)) cur.notes.push(segLabel);
+      if (!isGenericPracticeTitle(ev.title) && !cur.goals.includes(ev.title)) cur.goals.push(ev.title);
+      if (!cur.location && ev.location) cur.location = ev.location;
+    }
+  }
 
   for (const ev of rawEvents) {
     if (!ev || !ev.gcalEventId || !/^\d{4}-\d{2}-\d{2}$/.test(String(ev.targetDate || ""))) continue;
@@ -369,17 +579,47 @@ async function applyCalendarEventsDiff(params: {
       continue;
     }
 
+    // 過去日の予定ガード（標準ON：今日より前の古い予定・通知は新規取込も再生成もしない）
+    if (ignorePastEvents && ev.targetDate < todayIso) {
+      if (!prev) skippedPastCount++;
+      else unchangedCount++;
+      continue;
+    }
+
+    // 除外キーワード・Classroom課題/通知ガード（本番にも練習にも混入させない）
+    if (matchesExcludeKeywords(ev.title, ev.description, excludeList)) {
+      skippedFilteredCount++;
+      if (prev && !String(prev.linked_event_id || "").trim()) {
+        syncUpserts.push({
+          ...prev,
+          sync_state: "ignored",
+          change_summary: "通知・除外キーワード該当のため対象外",
+          last_seen_at: nowIso,
+          updated_at: nowIso,
+        });
+      }
+      continue;
+    }
+
     const itemKind = classifyCalendarItem(ev.title, Boolean(ev.isAllDay));
     const hash = buildContentHash(ev, itemKind);
+    const pushedMeta = justPushedMap?.get(itemId) || null;
     const isNew = !prev;
-    const isChanged = Boolean(prev && (String(prev.content_hash || "") !== hash || prevState === "calendar_deleted"));
+    const isChanged = !pushedMeta && Boolean(prev && (String(prev.content_hash || "") !== hash || prevState === "calendar_deleted"));
 
     let linkedPlanDate: string | null = prev?.linked_plan_date ? String(prev.linked_plan_date).slice(0, 10) : null;
     let linkedEventId = String(prev?.linked_event_id || "");
-    let changeSummary = String(prev?.change_summary || "");
-    let nextState = prevState || "synced";
+    if (pushedMeta) {
+      if (pushedMeta.entityKind === "plan") linkedPlanDate = pushedMeta.entityId;
+      if (pushedMeta.entityKind === "event") linkedEventId = pushedMeta.entityId;
+    }
+    const hadPrevLinkedEvent = Boolean(prev && linkedEventId && !pushedMeta);
+    let changeSummary = pushedMeta ? "" : String(prev?.change_summary || "");
+    let nextState = pushedMeta ? "synced" : (prevState || "synced");
 
-    if (isNew) {
+    if (pushedMeta) {
+      unchangedCount++;
+    } else if (isNew) {
       nextState = "synced";
       changeSummary = "";
       addedCount++;
@@ -407,6 +647,19 @@ async function applyCalendarEventsDiff(params: {
         ? choirEvents.find((x) => String(x.id) === linkedEventId) || null
         : null;
 
+      // 以前ChoirLogの本番に紐づいていたが本番側から削除されている場合：再作成せず自動で対象外(ignored)にロック
+      if (hadPrevLinkedEvent && !targetEv) {
+        syncUpserts.push({
+          ...prev!,
+          sync_state: "ignored",
+          linked_event_id: "",
+          change_summary: "本番予定から削除済（自動再取込ブロック）",
+          last_seen_at: nowIso,
+          updated_at: nowIso,
+        });
+        continue;
+      }
+
       if (!targetEv) {
         const evKey = normalizeNameKey(ev.title);
         targetEv = choirEvents.find((x) => {
@@ -417,25 +670,33 @@ async function applyCalendarEventsDiff(params: {
       }
 
       if (!targetEv) {
-        const newEvId = `ev_gcal_${ev.targetDate.replace(/-/g, "")}_${Math.random().toString(36).slice(2, 7)}`;
-        const newRow: Record<string, unknown> = {
-          id: newEvId,
-          name: ev.title || "本番・行事",
-          date: ev.targetDate,
-          venue: ev.location || "",
-          venue_id: matchedVenueId || null,
-          note: ev.description ? `[Googleカレンダー連携]\n${ev.description}` : "[Googleカレンダー連携]",
-          stages: [],
-          song_ids: [],
-          event_type: inferEventTypeFromName(ev.title),
-          updated_at: nowIso,
-        };
-        choirEvents.push(newRow);
-        eventUpserts.set(newEvId, newRow);
-        linkedEventId = newEvId;
+        // autoCreateChoirEvents が明示ONのときだけ本番予定へ自動作成（標準OFFでは勝手に本番予定を汚さない）
+        if (autoCreateChoirEvents) {
+          const newEvId = `ev_gcal_${ev.targetDate.replace(/-/g, "")}_${Math.random().toString(36).slice(2, 7)}`;
+          const newRow: Record<string, unknown> = {
+            id: newEvId,
+            name: ev.title || "本番・行事",
+            date: ev.targetDate,
+            venue: ev.location || "",
+            venue_id: matchedVenueId || null,
+            note: ev.description ? `[Googleカレンダー連携]\n${ev.description}` : "[Googleカレンダー連携]",
+            stages: [],
+            song_ids: [],
+            event_type: inferEventTypeFromName(ev.title),
+            updated_at: nowIso,
+          };
+          choirEvents.push(newRow);
+          eventUpserts.set(newEvId, newRow);
+          linkedEventId = newEvId;
+        } else {
+          linkedEventId = "";
+        }
       } else {
         linkedEventId = String(targetEv.id);
-        if (isChanged) {
+        // Googleカレンダー自動作成イベントのみ変更追従（手動作成された本番名は勝手に書き換えない）
+        const isGcalCreatedTarget = linkedEventId.startsWith("ev_gcal_") ||
+          String(targetEv.note || "").includes("[Googleカレンダー連携]");
+        if (isChanged && isGcalCreatedTarget) {
           const patched: Record<string, unknown> = {
             ...targetEv,
             name: ev.title || targetEv.name,
@@ -448,13 +709,20 @@ async function applyCalendarEventsDiff(params: {
           eventUpserts.set(linkedEventId, patched);
         }
       }
-    } else if (itemKind === "practice" || itemKind === "off") {
+    } else if (!pushedMeta && (itemKind === "practice" || itemKind === "off")) {
       const existingPlan = planUpserts.get(ev.targetDate) || planMap.get(ev.targetDate) || null;
-      const defWin = getDefaultPracticeWindow(ev.targetDate);
-      const pStart = (!ev.isAllDay && ev.startTime) ? ev.startTime : defWin.start;
-      const pEnd = (!ev.isAllDay && ev.endTime) ? ev.endTime : defWin.end;
-      const matchedVenueId = matchVenueId(ev.location || "");
-      const calNote = `[Googleカレンダー連携] ${ev.title}${ev.location ? `（@${ev.location}）` : ""}`.trim();
+      const dayAgg = itemKind === "practice" ? practiceDayAgg.get(ev.targetDate) : null;
+      const singleWin = resolvePracticeWindowForCalEvent(ev, getDefaultPracticeWindow(ev.targetDate));
+      const pStart = dayAgg ? dayAgg.start : singleWin.start;
+      const pEnd = dayAgg ? dayAgg.end : singleWin.end;
+      const locForVenue = (dayAgg ? dayAgg.location : ev.location) || "";
+      const matchedVenueId = matchVenueId(locForVenue);
+      const calNote = dayAgg && dayAgg.notes.length > 0
+        ? `[Googleカレンダー連携] ${dayAgg.notes.join(" ／ ")}`
+        : `[Googleカレンダー連携] ${ev.title}${ev.location ? `（@${ev.location}）` : ""}`.trim();
+      const autoGoalText = dayAgg
+        ? dayAgg.goals.join(" ／ ")
+        : (isGenericPracticeTitle(ev.title) ? "" : ev.title);
 
       if (!existingPlan) {
         const newPlan: Record<string, unknown> = {
@@ -465,7 +733,7 @@ async function applyCalendarEventsDiff(params: {
           practice_end: pEnd,
           goal: itemKind === "off"
             ? normalizeOffPlanGoal(ev.title)
-            : (isGenericPracticeTitle(ev.title) ? "" : ev.title),
+            : autoGoalText,
           source_note: calNote,
           timetable: [],
           part_plans: {},
@@ -474,10 +742,17 @@ async function applyCalendarEventsDiff(params: {
         };
         planMap.set(ev.targetDate, newPlan);
         planUpserts.set(ev.targetDate, newPlan);
+        planDeletes.delete(ev.targetDate);
         linkedPlanDate = ev.targetDate;
       } else {
         linkedPlanDate = ev.targetDate;
-        if (isChanged) {
+        const isAutoManagedPlan = String(existingPlan.updated_by || "") === "Googleカレンダー連携";
+        const autoWindowDrifted = isAutoManagedPlan && itemKind === "practice" && (
+          String(existingPlan.practice_start || "") !== pStart ||
+          String(existingPlan.practice_end || "") !== pEnd ||
+          String(existingPlan.source_note || "") !== calNote
+        );
+        if (isNew || isChanged || autoWindowDrifted) {
           const hasManualTimetable = Array.isArray(existingPlan.timetable) && existingPlan.timetable.length > 0;
           const prevGoal = String(existingPlan.goal || "");
           const isAutoOffGoal = prevGoal.startsWith("🌿");
@@ -496,14 +771,20 @@ async function applyCalendarEventsDiff(params: {
               changeSummary = `${changeSummary}（※既存の練習コマがあるため自動OFF上書きを保留しました）`;
             }
           } else {
+            const shouldApplyCalWindow = (!ev.isAllDay && Boolean(ev.startTime && ev.endTime)) ||
+              Boolean(extractTimeWindowFromText(ev.title)) ||
+              isAutoManagedPlan ||
+              isAutoOffGoal;
             const patched: Record<string, unknown> = {
               ...existingPlan,
-              practice_start: (!ev.isAllDay && ev.startTime) ? ev.startTime : existingPlan.practice_start,
-              practice_end: (!ev.isAllDay && ev.endTime) ? ev.endTime : existingPlan.practice_end,
-              goal: (isAutoOffGoal || !prevGoal.trim())
-                ? (isGenericPracticeTitle(ev.title) ? "" : ev.title)
+              practice_start: shouldApplyCalWindow ? pStart : (existingPlan.practice_start || pStart),
+              practice_end: shouldApplyCalWindow ? pEnd : (existingPlan.practice_end || pEnd),
+              goal: (isAutoOffGoal || (!prevGoal.trim() && autoGoalText))
+                ? autoGoalText
                 : prevGoal,
-              source_note: calNote,
+              source_note: (!String(existingPlan.source_note || "").trim() || String(existingPlan.source_note || "").startsWith("[Googleカレンダー連携]"))
+                ? calNote
+                : existingPlan.source_note,
               venue_id: existingPlan.venue_id || matchedVenueId || null,
               updated_at: nowIso,
             };
@@ -512,9 +793,11 @@ async function applyCalendarEventsDiff(params: {
           }
         }
       }
+    } else if (pushedMeta && (itemKind === "practice" || itemKind === "off")) {
+      linkedPlanDate = ev.targetDate;
     }
 
-    if (isNew || isChanged || String(prev?.calendar_name || "") !== calName) {
+    if (pushedMeta || isNew || isChanged || String(prev?.calendar_name || "") !== calName) {
       syncUpserts.push({
         id: itemId,
         calendar_id: calId,
@@ -552,11 +835,36 @@ async function applyCalendarEventsDiff(params: {
     }
   }
 
-  // カレンダー側で削除された予定を検知（勝手に消さず calendar_deleted にして確認可能にする）
+  // カレンダー側で削除された予定を検知（未編集の自動生成練習枠は自動で休みへ戻し、本番や手動編集枠は保持して確認可能にする）
   for (const [id, prev] of prevSyncMap.entries()) {
     if (seenIds.has(id)) continue;
     const st = String(prev.sync_state || "synced");
     if (st === "ignored" || st === "unlinked" || st === "calendar_deleted") continue;
+    const prevDate = String(prev.target_date || "").slice(0, 10);
+    if (ignorePastEvents && prevDate < todayIso) continue;
+
+    if (String(prev.item_kind || "") === "practice" && !practiceDayAgg.has(prevDate)) {
+      const dp = planUpserts.get(prevDate) || planMap.get(prevDate) || null;
+      const hasUserEdits = dp && (
+        String(dp.updated_by || "") !== "Googleカレンダー連携" ||
+        (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+        String(dp.actual_log || "").trim() !== "" ||
+        (dp.part_plans && typeof dp.part_plans === "object" && Object.values(dp.part_plans as Record<string, unknown>).some((v) => String(v || "").trim() !== ""))
+      );
+      if (dp && !hasUserEdits) {
+        planDeletes.add(prevDate);
+        planUpserts.delete(prevDate);
+        syncUpserts.push({
+          ...prev,
+          sync_state: "calendar_deleted",
+          linked_plan_date: null,
+          change_summary: "カレンダーの練習削除に合わせて練習なし（休み）へ自動反映しました",
+          updated_at: nowIso,
+        });
+        continue;
+      }
+    }
+
     deletedDetectedCount++;
     syncUpserts.push({
       ...prev,
@@ -564,6 +872,13 @@ async function applyCalendarEventsDiff(params: {
       change_summary: "Googleカレンダー側で予定が削除されました（ChoirLog側の予定は保持されています）",
       updated_at: nowIso,
     });
+  }
+
+  if (planDeletes.size > 0) {
+    const delDates = [...planDeletes];
+    for (let i = 0; i < delDates.length; i += 100) {
+      await admin.from("daily_plans").delete().in("date", delDates.slice(i, i + 100));
+    }
   }
 
   // DB一括書き込み（チャンク分割）
@@ -589,14 +904,22 @@ async function applyCalendarEventsDiff(params: {
     updated: updatedCount,
     deletedDetected: deletedDetectedCount,
     unchanged: unchangedCount,
+    skippedPast: skippedPastCount,
+    skippedFiltered: skippedFilteredCount,
+    pushedToCalendar: Number(appliedOutboxCount) || 0,
     totalFetched: rawEvents.length,
   };
   const nextCfg = {
     ...cfg,
-    classroomId: clsId || String(cfg.classroomId || ""),
-    classroomName: clsName || String(cfg.classroomName || ""),
-    calendarId: calId || String(cfg.calendarId || ""),
-    calendarName: calName || String(cfg.calendarName || ""),
+    classroomId: String(cfg.classroomId || ""),
+    classroomName: String(cfg.classroomName || clsName || ""),
+    calendarId: String(cfg.calendarId || ""),
+    calendarName: String(cfg.calendarName || calName || ""),
+    resolvedCalendarId: calId,
+    resolvedCalendarName: calName,
+    resolvedClassroomName: clsName,
+    syncedRangeMin: timeMin,
+    syncedRangeMax: timeMax,
     bridgeConfigured: true,
     syncMode,
     lastSyncedAt: nowIso,
@@ -695,7 +1018,52 @@ Deno.serve(async (req: Request) => {
       syncMode: activeSyncMode || "push",
     };
 
+    if (mode === "push_ping" || mode === "push_events") {
+      // 学校GASから送られたカレンダー・Classroom一覧を非公開領域（app_secrets）へ保存（顧問のプルダウン選択用）
+      const hasCalCatalog = Array.isArray(body.availableCalendars);
+      const hasClsCatalog = Array.isArray(body.availableClassrooms);
+      if (hasCalCatalog || hasClsCatalog) {
+        try {
+          const cleanCals = (hasCalCatalog ? (body.availableCalendars as unknown[]) : [])
+            .slice(0, 120)
+            .map((c) => {
+              const r = (c && typeof c === "object") ? c as Record<string, unknown> : {};
+              return {
+                id: String(r.id || "").trim().slice(0, 200),
+                name: String(r.name || "").trim().slice(0, 200),
+                timeZone: String(r.timeZone || "Asia/Tokyo").trim().slice(0, 64),
+              };
+            })
+            .filter((c) => c.id && c.name);
+          const cleanCourses = (hasClsCatalog ? (body.availableClassrooms as unknown[]) : [])
+            .slice(0, 120)
+            .map((c) => {
+              const r = (c && typeof c === "object") ? c as Record<string, unknown> : {};
+              return {
+                id: String(r.id || "").trim().slice(0, 120),
+                name: String(r.name || "").trim().slice(0, 200),
+                section: String(r.section || "").trim().slice(0, 120),
+                calendarId: String(r.calendarId || "").trim().slice(0, 200),
+              };
+            })
+            .filter((c) => c.id && c.name);
+          await admin.from("app_secrets").upsert({
+            key: "google_sync_resource_catalog",
+            value: JSON.stringify({
+              updatedAt: new Date().toISOString(),
+              classroomApiEnabled: Boolean(body.classroomApiEnabled),
+              calendars: cleanCals,
+              courses: cleanCourses,
+            }),
+            updated_at: new Date().toISOString(),
+          });
+        } catch (_) {}
+      }
+    }
+
     if (mode === "push_ping") {
+      const ignorePast = cfg.ignorePastEvents !== false;
+      const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
       return jsonResp({
         ok: true,
         mode: "push_ping",
@@ -703,9 +1071,12 @@ Deno.serve(async (req: Request) => {
         classroomId: String(cfg.classroomId || ""),
         calendarName: String(cfg.calendarName || DEFAULT_SYNC_CONFIG.calendarName),
         calendarId: String(cfg.calendarId || ""),
-        syncRangePastDays: Number(cfg.syncRangePastDays) || 90,
+        ignorePastEvents: ignorePast,
+        allowClassroomCalendarFallback: Boolean(cfg.allowClassroomCalendarFallback),
+        enablePushBackToCalendar: cfg.enablePushBackToCalendar !== false,
+        syncRangePastDays: ignorePast ? 0 : (Number(cfg.syncRangePastDays) || 90),
         syncRangeFutureDays: Number(cfg.syncRangeFutureDays) || 370,
-        pendingCalendarEdits: [],
+        pendingCalendarEdits: pendingEdits,
       });
     }
 
@@ -743,6 +1114,13 @@ Deno.serve(async (req: Request) => {
         ? body.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
         : null;
 
+      const calIdForApplied = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
+      const appliedInfo = await processAppliedCalendarEdits({
+        admin,
+        calId: calIdForApplied,
+        appliedRaw: body.appliedEdits,
+      });
+
       const result = await applyCalendarEventsDiff({
         admin,
         cfg,
@@ -753,6 +1131,8 @@ Deno.serve(async (req: Request) => {
         rawEvents,
         resolvedCal,
         resolvedCls,
+        justPushedMap: appliedInfo.justPushedMap,
+        appliedOutboxCount: appliedInfo.appliedCount,
       });
       return jsonResp(result);
     } catch (err) {
@@ -864,10 +1244,39 @@ Deno.serve(async (req: Request) => {
       return jsonResp({ ok: false, error: "一覧取得の権限がありません" }, 403);
     }
     if (activeSyncMode === "push") {
+      if (!isAdvisor) {
+        return jsonResp({
+          ok: false,
+          code: "ADVISOR_ONLY",
+          error: "学校アカウントのGoogleカレンダー一覧表示は顧問アカウント専用です。",
+        }, 403);
+      }
+      const { data: catRow } = await admin
+        .from("app_secrets")
+        .select("value")
+        .eq("key", "google_sync_resource_catalog")
+        .maybeSingle();
+      let parsedCat: Record<string, unknown> | null = null;
+      try {
+        parsedCat = catRow?.value ? JSON.parse(String(catRow.value)) : null;
+      } catch (_) {
+        parsedCat = null;
+      }
+      if (!parsedCat || (!Array.isArray(parsedCat.calendars) && !Array.isArray(parsedCat.courses))) {
+        return jsonResp({
+          ok: false,
+          code: "PUSH_CATALOG_EMPTY",
+          error: "まだ学校GASからカレンダー一覧が届いていません。学校GASスクリプトを最新版に更新して pushCalendarToChoirLog を1回実行すると一覧から選択できます。",
+        });
+      }
       return jsonResp({
-        ok: false,
-        code: "PUSH_MODE_NO_PULL_LIST",
-        error: "学校GAS自動送信（Push）モードでは、カレンダー名を入力して保存すると学校GAS側が自動でカレンダーを特定して送信します。",
+        ok: true,
+        syncMode: "push",
+        catalogUpdatedAt: String(parsedCat.updatedAt || ""),
+        classroomApiEnabled: Boolean(parsedCat.classroomApiEnabled),
+        classroomNote: parsedCat.classroomApiEnabled ? "" : "Classroom API未有効（Googleカレンダー一覧から直接選択できます）",
+        courses: Array.isArray(parsedCat.courses) ? parsedCat.courses : [],
+        calendars: Array.isArray(parsedCat.calendars) ? parsedCat.calendars : [],
       });
     }
     const resp = await fetchBridgeJson(bridgeUrl, { action: "listResources", token: bridgeToken });
@@ -901,10 +1310,12 @@ Deno.serve(async (req: Request) => {
     const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
       ? cfg.lastSyncSummary as Record<string, unknown>
       : {};
+    const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
     return jsonResp({
       ok: true,
       syncMode: "push",
       passiveRefresh: true,
+      pendingOutboxCount: pendingEdits.length,
       config: cfg,
       summary: lastSum,
     });
@@ -942,16 +1353,20 @@ Deno.serve(async (req: Request) => {
   try {
     const todayIso = getTodayJstIso();
     const reqFy = Number(body.fiscalYear) || 0;
-    let timeMin = offsetIsoDate(todayIso, -(Number(cfg.syncRangePastDays) || 90));
+    const ignorePast = cfg.ignorePastEvents !== false;
+    let timeMin = ignorePast
+      ? todayIso
+      : offsetIsoDate(todayIso, -(Number(cfg.syncRangePastDays) || 90));
     let timeMax = offsetIsoDate(todayIso, Number(cfg.syncRangeFutureDays) || 370);
 
     if (reqFy >= 2000 && reqFy <= 2100) {
       const fyStart = `${reqFy}-04-01`;
       const fyEnd = `${reqFy + 1}-03-31`;
-      if (fyStart < timeMin) timeMin = fyStart;
+      if (!ignorePast && fyStart < timeMin) timeMin = fyStart;
       if (fyEnd > timeMax) timeMax = fyEnd;
     }
 
+    const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
     const gasResp = await fetchBridgeJson(bridgeUrl, {
       action: "fetchEvents",
       token: bridgeToken,
@@ -959,6 +1374,8 @@ Deno.serve(async (req: Request) => {
       classroomName: cfg.classroomName || "",
       calendarId: cfg.calendarId || "",
       calendarName: cfg.calendarName || "",
+      allowClassroomCalendarFallback: Boolean(cfg.allowClassroomCalendarFallback),
+      pendingCalendarEdits: pendingEdits,
       timeMin,
       timeMax,
     });
@@ -978,6 +1395,12 @@ Deno.serve(async (req: Request) => {
       ? gasResp.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
       : null;
     const rawEvents = sanitizeIncomingEvents(gasResp.events);
+    const calIdForApplied = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
+    const appliedInfo = await processAppliedCalendarEdits({
+      admin,
+      calId: calIdForApplied,
+      appliedRaw: gasResp.appliedEdits,
+    });
 
     const result = await applyCalendarEventsDiff({
       admin,
@@ -989,6 +1412,8 @@ Deno.serve(async (req: Request) => {
       rawEvents,
       resolvedCal,
       resolvedCls,
+      justPushedMap: appliedInfo.justPushedMap,
+      appliedOutboxCount: appliedInfo.appliedCount,
     });
     return jsonResp(result);
   } catch (err) {

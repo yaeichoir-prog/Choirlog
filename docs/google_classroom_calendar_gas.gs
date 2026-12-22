@@ -50,12 +50,20 @@ function pushCalendarToChoirLog() {
     throw new Error('SYNC_SECRET_TOKEN に12文字以上のシークレットトークンを設定し、ChoirLog側の「⚙️ 連携設定」にも同じ文字列を秘匿保存してください。');
   }
 
-  // 1. ChoirLog側の連携設定（対象カレンダー名・取得範囲）を確認＆トークン認証チェック
+  // 1. Classroom（任意）とカレンダー一覧を読み取り、push_ping へ同梱（ChoirLog側のプルダウン選択用）
+  const clsInfo = listClassroomsReadOnly_();
+  const availableCalendars = listCalendarsReadOnly_();
+
   const pingRes = UrlFetchApp.fetch(CHOIRLOG_SYNC_ENDPOINT, {
     method: 'post',
     contentType: 'application/json; charset=utf-8',
     headers: { 'x-sync-token': token },
-    payload: JSON.stringify({ mode: 'push_ping' }),
+    payload: JSON.stringify({
+      mode: 'push_ping',
+      classroomApiEnabled: clsInfo.enabled,
+      availableClassrooms: clsInfo.courses,
+      availableCalendars: availableCalendars
+    }),
     muteHttpExceptions: true
   });
 
@@ -75,19 +83,31 @@ function pushCalendarToChoirLog() {
   const targetClsId = String(pingData.classroomId || '').trim();
   const targetCalName = String(pingData.calendarName || DEFAULT_CALENDAR_NAME).trim();
   const targetCalId = String(pingData.calendarId || DEFAULT_CALENDAR_ID).trim();
-  const pastDays = Math.min(365, Math.max(7, Number(pingData.syncRangePastDays) || 90));
+  const ignorePast = pingData.ignorePastEvents !== false;
+  const allowClsFallback = Boolean(pingData.allowClassroomCalendarFallback);
+  const pastDays = ignorePast ? 0 : Math.min(365, Math.max(0, Number(pingData.syncRangePastDays) || 90));
   const futureDays = Math.min(400, Math.max(30, Number(pingData.syncRangeFutureDays) || 370));
 
-  // 2. Classroom（任意）と対象Googleカレンダーを特定
-  const clsInfo = listClassroomsReadOnly_();
+  // 2. 対象Googleカレンダーを特定（不一致時に別カレンダーやClassroom課題通知カレンダーへ誤爆しない）
   const matchedCourse = resolveClassroom_(clsInfo.courses, targetClsId, targetClsName);
-  const cal = resolveCalendar_(targetCalId, targetCalName, matchedCourse);
+  const cal = resolveCalendar_(targetCalId, targetCalName, matchedCourse, allowClsFallback);
 
   if (!cal) {
-    throw new Error('Googleカレンダー「' + (targetCalName || targetCalId) + '」が見つかりません。カレンダー名またはChoirLog側の連携設定を確認してください。');
+    const calNames = availableCalendars.map(function(c) { return '「' + c.name + '」'; }).slice(0, 15).join(', ');
+    throw new Error(
+      'Googleカレンダー「' + (targetCalName || targetCalId) + '」が見つかりません。' +
+      'ChoirLogの「⚙️ 連携設定」→「🔍 Googleから一覧を取得して選ぶ」から選択できます。' +
+      (calNames ? '（検出されたカレンダー: ' + calNames + '）' : '')
+    );
   }
 
-  // 3. 取得期間（当年度 4/1〜翌3/31 を完全にカバーしつつ MAX_FETCH_DAYS 以内）を算出
+  // 3. ChoirLog側で承認・保存された予定変更キュー（双方向書き戻し）を先にGoogleカレンダーへ反映
+  const pendingEdits = Array.isArray(pingData.pendingCalendarEdits) ? pingData.pendingCalendarEdits : [];
+  const appliedEdits = pendingEdits.length > 0
+    ? applyPendingEditsToGoogleCalendar_(cal, pendingEdits)
+    : [];
+
+  // 4. 取得期間（ignorePast=true の標準設定では今日以降のみ取得し、過去通知の混入を防ぐ）
   const todayIso = fmtDateJst_(new Date());
   const y = Number(todayIso.slice(0, 4));
   const m = Number(todayIso.slice(5, 7));
@@ -95,19 +115,20 @@ function pushCalendarToChoirLog() {
   const fyStart = fy + '-04-01';
   const fyEnd = (fy + 1) + '-03-31';
 
-  let timeMin = addDaysJst_(todayIso, -pastDays);
+  let timeMin = ignorePast ? todayIso : addDaysJst_(todayIso, -pastDays);
   let timeMax = addDaysJst_(todayIso, futureDays);
-  if (fyStart < timeMin) timeMin = fyStart;
+  if (!ignorePast && fyStart < timeMin) timeMin = fyStart;
   if (fyEnd > timeMax) timeMax = fyEnd;
 
   const events = fetchCalendarEventsExpanded_(cal, timeMin, timeMax);
 
-  // 4. ChoirLog Edge Function へ予定リストをPush送信
+  // 5. ChoirLog Edge Function へ書き戻し結果＋最新予定リストをPush送信
   const pushPayload = {
     mode: 'push_events',
     timeMin: timeMin,
     timeMax: timeMax,
     classroomApiEnabled: clsInfo.enabled,
+    appliedEdits: appliedEdits,
     resolvedClassroom: matchedCourse
       ? { id: matchedCourse.id, name: matchedCourse.name, calendarId: matchedCourse.calendarId || '' }
       : null,
@@ -145,8 +166,9 @@ function pushCalendarToChoirLog() {
 
   const sum = pushData.summary || {};
   Logger.log(
-    '✅ ChoirLogへの予定送信が完了しました！ カレンダー「' + cal.getName() + '」 ' +
+    '✅ ChoirLog双方向同期が完了しました！ カレンダー「' + cal.getName() + '」 ' +
     '期間: ' + timeMin + '〜' + timeMax + ' / ' +
+    'カレンダー書込: ' + (sum.pushedToCalendar || 0) + '件 / ' +
     '取得: ' + (sum.totalFetched || 0) + '件（新規: ' + (sum.added || 0) + ' / 更新: ' + (sum.updated || 0) + ' / 削除検知: ' + (sum.deletedDetected || 0) + ' / 変更なし: ' + (sum.unchanged || 0) + '）'
   );
 }
@@ -207,13 +229,44 @@ function verifyToken_(provided) {
 }
 
 /**
- * 全角・半角スペースや前後空白の揺れを正規化して比較用キーを作る
+ * 【確認用】自分のGoogleアカウントで見えているカレンダー名とIDをログに表示する
+ */
+function listMyGoogleCalendars() {
+  const list = listCalendarsReadOnly_();
+  for (let i = 0; i < list.length; i++) {
+    Logger.log((i + 1) + '. 名前: ' + list[i].name + '  |  ID: ' + list[i].id);
+  }
+  Logger.log('合計 ' + list.length + ' 件のカレンダーが見つかりました。');
+}
+
+/**
+ * 全角英数記号・全角半角スペースの揺れを吸収して比較用キーを作る
  */
 function normalizeNameKey_(name) {
-  return String(name || '')
+  const s = String(name || '');
+  const half = s.replace(/[！-～]/g, function(ch) {
+    return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+  });
+  return half
     .replace(/[\u3000\s]+/g, ' ')
     .trim()
     .toLowerCase();
+}
+
+function stripAllSpaces_(s) {
+  return normalizeNameKey_(s).replace(/[\s・._\-]+/g, '');
+}
+
+function extractYearTokens_(normStr) {
+  const tokens = [];
+  const west = normStr.match(/20\d{2}/g) || [];
+  for (let i = 0; i < west.length; i++) tokens.push(west[i]);
+  const reiwa = normStr.match(/(?:r\.?|令和)\s*(\d{1,2})/g) || [];
+  for (let j = 0; j < reiwa.length; j++) {
+    const num = reiwa[j].replace(/\D+/g, '');
+    if (num) tokens.push('r' + num);
+  }
+  return tokens;
 }
 
 /**
@@ -274,11 +327,12 @@ function listCalendarsReadOnly_() {
 }
 
 /**
- * 指定された ID または 名前（空白揺れ吸収）から Classroom を特定する
+ * 指定された ID または 名前（空白・全角半角揺れ吸収・過年度誤マッチ防止）から Classroom を特定する
  */
 function resolveClassroom_(courses, classroomId, classroomName) {
   const targetId = String(classroomId || '').trim();
   const targetKey = normalizeNameKey_(classroomName);
+  const targetTight = stripAllSpaces_(classroomName);
   if (targetId) {
     for (let i = 0; i < courses.length; i++) {
       if (courses[i].id === targetId) return courses[i];
@@ -286,20 +340,31 @@ function resolveClassroom_(courses, classroomId, classroomName) {
   }
   if (targetKey) {
     for (let i = 0; i < courses.length; i++) {
-      if (normalizeNameKey_(courses[i].name) === targetKey) return courses[i];
+      if (normalizeNameKey_(courses[i].name) === targetKey || stripAllSpaces_(courses[i].name) === targetTight) {
+        return courses[i];
+      }
     }
+    const reqYears = extractYearTokens_(targetKey);
     for (let i = 0; i < courses.length; i++) {
       const k = normalizeNameKey_(courses[i].name);
-      if (k && (k.indexOf(targetKey) !== -1 || targetKey.indexOf(k) !== -1)) return courses[i];
+      const kt = stripAllSpaces_(courses[i].name);
+      if (!kt || kt.indexOf(targetTight) === -1) continue;
+      if (reqYears.length > 0) {
+        const candYears = extractYearTokens_(k);
+        if (candYears.length > 0 && !reqYears.some(function(y) { return candYears.indexOf(y) !== -1; })) continue;
+      }
+      return courses[i];
     }
   }
   return null;
 }
 
 /**
- * 指定された calendarId / Classroom連携calendarId / calendarName から対象カレンダーを特定する
+ * 指定された calendarId / calendarName から対象カレンダーを安全に特定する
+ *  - 逆方向の部分一致（短い過去カレンダー名「合唱部」などへの誤爆）を行わない
+ *  - 名前不一致時に勝手に Classroom 課題通知カレンダーへフォールバックしない（明示許可時のみ）
  */
-function resolveCalendar_(calendarId, calendarName, matchedCourse) {
+function resolveCalendar_(calendarId, calendarName, matchedCourse, allowClassroomFallback) {
   const explicitId = String(calendarId || '').trim();
   if (explicitId) {
     const byId = CalendarApp.getCalendarById(explicitId);
@@ -307,21 +372,38 @@ function resolveCalendar_(calendarId, calendarName, matchedCourse) {
   }
 
   const targetCalKey = normalizeNameKey_(calendarName);
+  const targetTight = stripAllSpaces_(calendarName);
   if (targetCalKey) {
     const exactList = CalendarApp.getCalendarsByName(String(calendarName || '').trim()) || [];
     if (exactList.length > 0) return exactList[0];
 
     const all = CalendarApp.getAllCalendars() || [];
+    // 1. 全角・半角・空白揺れを吸収した一致
     for (let i = 0; i < all.length; i++) {
-      if (normalizeNameKey_(all[i].getName()) === targetCalKey) return all[i];
+      const nm = all[i].getName();
+      if (normalizeNameKey_(nm) === targetCalKey || (targetTight && stripAllSpaces_(nm) === targetTight)) {
+        return all[i];
+      }
     }
-    for (let i = 0; i < all.length; i++) {
-      const k = normalizeNameKey_(all[i].getName());
-      if (k && (k.indexOf(targetCalKey) !== -1 || targetCalKey.indexOf(k) !== -1)) return all[i];
+    // 2. カレンダー名が入力キーワードを含む前方/部分一致（別年度のカレンダーは除外）
+    if (targetTight.length >= 2) {
+      const reqYears = extractYearTokens_(targetCalKey);
+      for (let i = 0; i < all.length; i++) {
+        const nm = all[i].getName();
+        const k = normalizeNameKey_(nm);
+        const kt = stripAllSpaces_(nm);
+        if (!kt || kt.indexOf(targetTight) === -1) continue;
+        if (reqYears.length > 0) {
+          const candYears = extractYearTokens_(k);
+          if (candYears.length > 0 && !reqYears.some(function(y) { return candYears.indexOf(y) !== -1; })) continue;
+        }
+        return all[i];
+      }
     }
   }
 
-  if (matchedCourse && matchedCourse.calendarId) {
+  // Classroom自動生成カレンダー（課題・通知カレンダー）は明示許可またはカレンダー名空欄時のみ利用
+  if ((allowClassroomFallback || (!explicitId && !targetCalKey)) && matchedCourse && matchedCourse.calendarId) {
     const byCourseCal = CalendarApp.getCalendarById(matchedCourse.calendarId);
     if (byCourseCal) return byCourseCal;
   }
@@ -352,6 +434,135 @@ function addDaysJst_(isoDate, offsetDays) {
   const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + offsetDays, 12, 0, 0);
   return fmtDateJst_(dt);
+}
+
+function buildDateTimeJst_(isoDate, hmStr) {
+  const dm = String(isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const tm = String(hmStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!dm || !tm) return null;
+  return new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), Number(tm[1]), Number(tm[2]), 0, 0);
+}
+
+/**
+ * ChoirLog側で承認・確定された変更キューをGoogleカレンダーへ書き戻す
+ * （繰り返し予定の場合は getEventsForDay の単日インスタンスのみ更新し、他の週を壊さない）
+ */
+function applyPendingEditsToGoogleCalendar_(cal, pendingList) {
+  const results = [];
+  const cap = Math.min(pendingList.length, 45);
+
+  for (let i = 0; i < cap; i++) {
+    const ed = pendingList[i];
+    if (!ed || !ed.id) continue;
+    const outboxId = String(ed.id);
+    const entityKind = String(ed.entity_kind || '');
+    const entityId = String(ed.entity_id || '');
+    const action = String(ed.action || 'upsert');
+    const targetDate = String(ed.target_date || '').slice(0, 10);
+    const title = String(ed.title || '部活予定').trim() || '部活予定';
+    const description = String(ed.description || '').trim();
+    const location = String(ed.location || '').trim();
+    const isAllDay = Boolean(ed.is_all_day);
+    const startTime = String(ed.start_time || '').trim();
+    const endTime = String(ed.end_time || '').trim();
+    const prevGcalId = String(ed.gcal_event_id || '').trim();
+
+    try {
+      const dayStart = parseIsoDateJst_(targetDate, false);
+      if (!dayStart) {
+        results.push({ id: outboxId, ok: false, error: '日付形式が不正です: ' + targetDate });
+        continue;
+      }
+
+      // 1. 既存イベントインスタンスを当日分から安全に検索（繰り返し予定のマスター誤変更を防止）
+      let hitEv = null;
+      const dayEvents = cal.getEventsForDay(dayStart) || [];
+      if (prevGcalId) {
+        for (let j = 0; j < dayEvents.length; j++) {
+          if (String(dayEvents[j].getId() || '') === prevGcalId) {
+            hitEv = dayEvents[j];
+            break;
+          }
+        }
+      }
+      if (!hitEv && prevGcalId && entityKind === 'event') {
+        try {
+          const byId = cal.getEventById(prevGcalId);
+          if (byId && !byId.isRecurringEvent()) hitEv = byId;
+        } catch (_) {}
+      }
+      // gcalEventId未紐付けでも同日に同種イベントが1件だけある場合は重複作成を避けて更新
+      if (!hitEv && entityKind === 'plan' && dayEvents.length === 1) {
+        const candTitle = String(dayEvents[0].getTitle() || '').trim();
+        if (/^(部活|部活動|合唱部|合唱練習|練習|通常練習|放課後練習|午前練|午後練|練習休み)/.test(candTitle)) {
+          hitEv = dayEvents[0];
+        }
+      }
+
+      if (action === 'delete') {
+        if (hitEv) hitEv.deleteEvent();
+        results.push({
+          id: outboxId,
+          entityKind: entityKind,
+          entityId: entityId,
+          targetDate: targetDate,
+          gcalEventId: '',
+          ok: true
+        });
+        continue;
+      }
+
+      if (isAllDay) {
+        if (hitEv) {
+          hitEv.setTitle(title);
+          hitEv.setDescription(description);
+          if (location) hitEv.setLocation(location);
+          hitEv.setAllDayDate(dayStart);
+        } else {
+          const opts = { description: description };
+          if (location) opts.location = location;
+          hitEv = cal.createAllDayEvent(title, dayStart, opts);
+        }
+      } else {
+        const stDt = buildDateTimeJst_(targetDate, startTime || '15:35');
+        const edDt = buildDateTimeJst_(targetDate, endTime || '17:00');
+        if (!stDt || !edDt || edDt <= stDt) {
+          results.push({ id: outboxId, ok: false, error: '開始・終了時刻が不正です' });
+          continue;
+        }
+        if (hitEv) {
+          hitEv.setTitle(title);
+          hitEv.setDescription(description);
+          hitEv.setLocation(location);
+          hitEv.setTime(stDt, edDt);
+        } else {
+          hitEv = cal.createEvent(title, stDt, edDt, {
+            description: description,
+            location: location
+          });
+        }
+      }
+
+      results.push({
+        id: outboxId,
+        entityKind: entityKind,
+        entityId: entityId,
+        targetDate: targetDate,
+        gcalEventId: String(hitEv.getId() || ''),
+        ok: true
+      });
+    } catch (err) {
+      results.push({
+        id: outboxId,
+        entityKind: entityKind,
+        entityId: entityId,
+        targetDate: targetDate,
+        ok: false,
+        error: String((err && err.message) ? err.message : err).slice(0, 250)
+      });
+    }
+  }
+  return results;
 }
 
 /**
@@ -509,7 +720,8 @@ function doPost(e) {
       const cal = resolveCalendar_(
         body.calendarId || '',
         body.calendarName || '',
-        matchedCourse
+        matchedCourse,
+        Boolean(body.allowClassroomCalendarFallback)
       );
 
       if (!cal) {
@@ -522,6 +734,11 @@ function doPost(e) {
         });
       }
 
+      const pendingEdits = Array.isArray(body.pendingCalendarEdits) ? body.pendingCalendarEdits : [];
+      const appliedEdits = pendingEdits.length > 0
+        ? applyPendingEditsToGoogleCalendar_(cal, pendingEdits)
+        : [];
+
       const events = fetchCalendarEventsExpanded_(
         cal,
         String(body.timeMin || ''),
@@ -531,6 +748,7 @@ function doPost(e) {
       return jsonOutput_({
         ok: true,
         classroomApiEnabled: clsInfo.enabled,
+        appliedEdits: appliedEdits,
         resolvedClassroom: matchedCourse
           ? { id: matchedCourse.id, name: matchedCourse.name, calendarId: matchedCourse.calendarId || '' }
           : null,

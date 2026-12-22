@@ -9,12 +9,25 @@ window.ChoirViews = window.ChoirViews || {};
 
 const FISCAL_MONTHS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3];
 
+const DEFAULT_EXCLUDE_KEYWORDS_TEXT = '通知,課題,提出,締切,締め切り,アンケート,申込,申し込み,集金,回収,調査票,リマインド';
+
 const DEFAULT_GOOGLE_SYNC_CONFIG = {
   classroomName: 'R.8年度 合唱部',
   classroomId: '',
   calendarName: 'R.8年度　合唱部 2026',
   calendarId: '',
   autoSyncOnOpen: true,
+  ignorePastEvents: true,
+  autoCreateChoirEvents: false,
+  allowClassroomCalendarFallback: false,
+  treatEmptyCalendarDaysAsOff: true,
+  enablePushBackToCalendar: true,
+  defaultOriginPlace: '',
+  excludeKeywords: DEFAULT_EXCLUDE_KEYWORDS_TEXT,
+  resolvedCalendarName: '',
+  resolvedCalendarId: '',
+  syncedRangeMin: '',
+  syncedRangeMax: '',
   syncRangePastDays: 90,
   syncRangeFutureDays: 370,
   bridgeConfigured: false,
@@ -93,10 +106,261 @@ function getGoogleSyncConfig() {
     calendarName: String(raw.calendarName ?? DEFAULT_GOOGLE_SYNC_CONFIG.calendarName),
     calendarId: String(raw.calendarId ?? ''),
     autoSyncOnOpen: raw.autoSyncOnOpen !== false,
+    ignorePastEvents: raw.ignorePastEvents !== false,
+    autoCreateChoirEvents: Boolean(raw.autoCreateChoirEvents),
+    allowClassroomCalendarFallback: Boolean(raw.allowClassroomCalendarFallback),
+    treatEmptyCalendarDaysAsOff: raw.treatEmptyCalendarDaysAsOff !== false,
+    enablePushBackToCalendar: raw.enablePushBackToCalendar !== false,
+    defaultOriginPlace: String(raw.defaultOriginPlace ?? ''),
+    excludeKeywords: String(raw.excludeKeywords ?? DEFAULT_EXCLUDE_KEYWORDS_TEXT),
+    resolvedCalendarName: String(raw.resolvedCalendarName ?? ''),
+    resolvedCalendarId: String(raw.resolvedCalendarId ?? ''),
+    syncedRangeMin: String(raw.syncedRangeMin ?? ''),
+    syncedRangeMax: String(raw.syncedRangeMax ?? ''),
     bridgeConfigured: Boolean(raw.bridgeConfigured),
     syncMode: String(raw.syncMode ?? '')
   };
 }
+
+function isGcalImportedEvent(ev) {
+  if (!ev) return false;
+  if (String(ev.id || '').startsWith('ev_gcal_')) return true;
+  if (String(ev.note || '').includes('[Googleカレンダー連携]')) return true;
+  return (db.calendarSyncItems || []).some(it => it && it.linked_event_id && String(it.linked_event_id) === String(ev.id));
+}
+window.isGcalImportedEvent = isGcalImportedEvent;
+
+function isProtectedUserEditedEvent(ev) {
+  if (!ev) return false;
+  const hasSongs = (Array.isArray(ev.songIds) && ev.songIds.length > 0) ||
+    (Array.isArray(ev.stages) && ev.stages.some(st => Array.isArray(st?.songIds) && st.songIds.length > 0)) ||
+    (Array.isArray(ev.manualSongs) && ev.manualSongs.length > 0);
+  const hasFiles = (Array.isArray(ev.scheduleFiles) && ev.scheduleFiles.length > 0) || Boolean(String(ev.scheduleUrl || '').trim());
+  const eid = String(ev.id || '');
+  const hasRecords = (db.competitionRecords || []).some(r => String(r?.event_id || '') === eid) ||
+    (db.competitionJudges || []).some(j => String(j?.event_id || '') === eid) ||
+    (db.competitionNotes || []).some(n => String(n?.event_id || '') === eid);
+  const hasMemos = (db.memos || []).some(m => String(m?.event_id || '') === eid) ||
+    (db.postEventLinks || []).some(l => String(l?.event_id || '') === eid);
+  const hasTasks = (db.adminTasks || []).some(t =>
+    String(t?.event_id || '') === eid || (Array.isArray(t?.event_ids) && t.event_ids.some(x => String(x) === eid))
+  );
+  return Boolean(hasSongs || hasFiles || hasRecords || hasMemos || hasTasks);
+}
+
+async function markGcalSyncItemsIgnoredForEvents(eventList) {
+  if (!sb || !Array.isArray(eventList) || !eventList.length) return;
+  const ids = eventList.map(e => String(e?.id || '')).filter(Boolean);
+  const nowIso = new Date().toISOString();
+  try {
+    if (ids.length) {
+      await sb.from('calendar_sync_items')
+        .update({ sync_state: 'ignored', linked_event_id: '', change_summary: '本番予定から削除済（再取込しない）', updated_at: nowIso })
+        .in('linked_event_id', ids);
+    }
+  } catch (_) {}
+  const idSet = new Set(ids);
+  const keySet = new Set(eventList.map(e => `${String(e?.date || '').slice(0, 10)}::${String(e?.name || '').trim().toLowerCase()}`));
+  db.calendarSyncItems = (db.calendarSyncItems || []).map(it => {
+    if (!it) return it;
+    const hitById = it.linked_event_id && idSet.has(String(it.linked_event_id));
+    const hitByName = it.item_kind === 'event' && keySet.has(`${String(it.target_date || '').slice(0, 10)}::${String(it.summary || '').trim().toLowerCase()}`);
+    if (!hitById && !hitByName) return it;
+    return { ...it, sync_state: 'ignored', linked_event_id: '', change_summary: '本番予定から削除済（再取込しない）', updated_at: nowIso };
+  });
+}
+window.markGcalSyncItemsIgnoredForEvents = markGcalSyncItemsIgnoredForEvents;
+
+async function purgeGcalImportedEvents(eventIds) {
+  if (!sb) throw new Error('データベース未接続です');
+  const cleanIds = [...new Set((eventIds || []).map(x => String(x || '').trim()).filter(Boolean))];
+  if (!cleanIds.length) return { deletedCount: 0 };
+
+  const currentEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const targetObjs = currentEvents.filter(e => cleanIds.includes(String(e.id)));
+  const idSet = new Set(cleanIds);
+
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const { data, error } = await sb.rpc('purge_gcal_imported_events', { p_event_ids: cleanIds });
+  if (error) {
+    const msg = String(error.message || '');
+    if (/purge_gcal_imported_events|does not exist|schema cache/i.test(msg)) {
+      await markGcalSyncItemsIgnoredForEvents(targetObjs);
+      if (typeof mutateEventInSupabase === 'function') {
+        await mutateEventInSupabase(list => list.filter(ev => !idSet.has(String(ev.id))));
+      } else {
+        await sb.from('choir_events').delete().in('id', cleanIds);
+      }
+    } else {
+      throw error;
+    }
+  } else if (data && data.ok === false) {
+    throw new Error(data.error || '一括削除に失敗しました');
+  }
+
+  await markGcalSyncItemsIgnoredForEvents(targetObjs);
+  db.events = (db.events || []).filter(ev => !idSet.has(String(ev.id)));
+  (db.memos || []).forEach(m => { if (idSet.has(String(m?.event_id || ''))) m.event_id = null; });
+  db.postEventLinks = (db.postEventLinks || []).filter(l => !idSet.has(String(l?.event_id || '')));
+  if (ui.editingEventId && idSet.has(String(ui.editingEventId))) {
+    ui.editingEventId = '';
+    ui.evDraft = null;
+  }
+  if (ui.selectedEventId && idSet.has(String(ui.selectedEventId))) {
+    ui.selectedEventId = '';
+  }
+  return { deletedCount: Number(data?.deletedCount) || targetObjs.length };
+}
+window.purgeGcalImportedEvents = purgeGcalImportedEvents;
+
+function openGcalEventsCleanupModal() {
+  const canManage = (typeof canManageEvents === 'function' && canManageEvents()) || canEditAnnualPlan();
+  if (!canManage) {
+    showToast('本番予定の整理権限がありません', 'warn');
+    return;
+  }
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const gcalEvents = allEvents
+    .filter(isGcalImportedEvent)
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+  const selectedIds = new Set();
+  const notifLikeRe = /(説明会|保護者会|懇談会|懇親会|面談|総会|抽選会|会議|ミーティング|係会|打合せ|打ち合わせ|見学会|部活見学|体験入部|仮入部|部登録|ガイダンス|オリエンテーション|撮影|卒アル|採寸|掃除|搬入|搬出|設営|撤収|衣装合わせ|ゲネプロ|ステリハ|場当たり|練習|リハーサル|リハ\b|準備|通知|課題|提出|締切|締め切り|連絡|アンケート|申込|申し込み|集金|回収|調査票|確認|配布|案内|お知らせ|パンフ|原稿|チケット|シフト)/i;
+  gcalEvents.forEach(ev => {
+    const isPast = typeof daysUntil === 'function' ? daysUntil(ev.date) < 0 : false;
+    const isProtected = isProtectedUserEditedEvent(ev);
+    if (!isProtected && (isPast || notifLikeRe.test(String(ev.name || '')))) {
+      selectedIds.add(String(ev.id));
+    }
+  });
+
+  const renderCleanupBody = root => {
+    const curEvents = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []))
+      .filter(isGcalImportedEvent)
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+
+    root.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-extrabold text-slate-900">🧹 カレンダーから自動取込された本番予定の整理</h2>
+            <p class="text-[11px] text-slate-500">ここで削除した予定は「再取込対象外」にロックされ、15分おきの自動同期でも復活しません。</p>
+          </div>
+          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+        </div>
+
+        ${curEvents.length ? `
+          <div class="flex items-center justify-between gap-1.5 flex-wrap p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="gcal-cln-pick-past" class="px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[11px] font-extrabold">過去・説明会/通知系を選択</button>
+              <button type="button" id="gcal-cln-pick-all" class="px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[11px] font-extrabold">未編集をすべて選択</button>
+              <button type="button" id="gcal-cln-pick-none" class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-slate-600 text-[11px] font-bold">選択解除</button>
+            </div>
+            <span id="gcal-cln-count" class="text-xs font-extrabold text-rose-700">選択中: ${selectedIds.size} / ${curEvents.length}件</span>
+          </div>
+
+          <div class="space-y-1.5 max-h-[70vh] overflow-y-auto pr-0.5">
+            ${curEvents.map(ev => {
+              const id = String(ev.id);
+              const isPast = typeof daysUntil === 'function' ? daysUntil(ev.date) < 0 : false;
+              const isProtected = isProtectedUserEditedEvent(ev);
+              const checked = selectedIds.has(id);
+              return `
+                <label class="p-2.5 rounded-2xl border ${checked ? 'bg-rose-50/70 border-rose-300' : 'bg-white border-slate-200'} flex items-start gap-2.5 cursor-pointer transition">
+                  <input type="checkbox" data-cln-ev-id="${esc(id)}" ${checked ? 'checked' : ''} class="gcal-cln-chk mt-1 rounded border-slate-300 accent-indigo-600 shrink-0">
+                  <div class="min-w-0 flex-1 space-y-0.5">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${isPast ? 'bg-slate-200 text-slate-700' : 'bg-indigo-100 text-indigo-900'}">${isPast ? '過去' : '今後'}</span>
+                      <span class="text-xs font-extrabold text-slate-800">${esc(formatJPDate(ev.date))}</span>
+                      ${isProtected ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">🛡️ 曲・記録あり</span>' : '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold">曲・記録なし</span>'}
+                    </div>
+                    <p class="text-xs font-extrabold text-slate-900 break-words">${esc(ev.name)}</p>
+                    ${ev.venue ? `<p class="text-[10px] text-slate-500 break-words">📍 ${esc(ev.venue)}</p>` : ''}
+                  </div>
+                </label>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="flex items-center gap-2 pt-1 flex-wrap">
+            <button type="button" id="gcal-cln-exec-btn" ${selectedIds.size === 0 ? 'disabled' : ''}
+              class="flex-1 py-2.5 px-3 rounded-2xl ${selectedIds.size === 0 ? 'bg-slate-200 text-slate-400' : 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'} text-xs font-extrabold transition">
+              🗑️ 選択した ${selectedIds.size}件 を本番予定から削除（再取込しない）
+            </button>
+          </div>
+        ` : `
+          <div class="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-xs font-bold text-slate-500">
+            ✅ 現在、Googleカレンダーから自動取込された本番予定はありません。
+          </div>
+        `}
+      </div>
+    `;
+
+    root.querySelectorAll('.gcal-cln-chk').forEach(chk => {
+      chk.addEventListener('change', () => {
+        const id = chk.dataset.clnEvId;
+        if (!id) return;
+        if (chk.checked) selectedIds.add(id);
+        else selectedIds.delete(id);
+        renderCleanupBody(root);
+      });
+    });
+
+    root.querySelector('#gcal-cln-pick-past')?.addEventListener('click', () => {
+      selectedIds.clear();
+      curEvents.forEach(ev => {
+        const isPast = typeof daysUntil === 'function' ? daysUntil(ev.date) < 0 : false;
+        if (!isProtectedUserEditedEvent(ev) && (isPast || notifLikeRe.test(String(ev.name || '')))) {
+          selectedIds.add(String(ev.id));
+        }
+      });
+      renderCleanupBody(root);
+    });
+
+    root.querySelector('#gcal-cln-pick-all')?.addEventListener('click', () => {
+      selectedIds.clear();
+      curEvents.forEach(ev => {
+        if (!isProtectedUserEditedEvent(ev)) selectedIds.add(String(ev.id));
+      });
+      renderCleanupBody(root);
+    });
+
+    root.querySelector('#gcal-cln-pick-none')?.addEventListener('click', () => {
+      selectedIds.clear();
+      renderCleanupBody(root);
+    });
+
+    root.querySelector('#gcal-cln-exec-btn')?.addEventListener('click', async e => {
+      const ids = [...selectedIds];
+      if (!ids.length) return;
+      const hasProtectedSelected = curEvents.some(ev => ids.includes(String(ev.id)) && isProtectedUserEditedEvent(ev));
+      const msg = hasProtectedSelected
+        ? `選択した ${ids.length}件（曲または記録が紐づいている本番を含みます）を本番予定から削除し、今後カレンダーから再取込しないようにしますか？`
+        : `選択した ${ids.length}件 のカレンダー取込予定を本番予定から削除し、再取込対象外にしますか？`;
+      if (!confirm(msg)) return;
+
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '削除・ブロック処理中...';
+      try {
+        const res = await purgeGcalImportedEvents(ids);
+        selectedIds.clear();
+        closeModal();
+        renderView();
+        showToast(`🧹 ${res.deletedCount}件 の不要な予定を削除し、再取込対象外にロックしました`, 'success');
+      } catch (err) {
+        showToast(`削除エラー：${err?.message || err}`, 'error');
+        btn.disabled = false;
+        renderCleanupBody(root);
+      }
+    });
+  };
+
+  openModal('<div id="gcal-cleanup-wrap"></div>', root => {
+    renderCleanupBody(root.querySelector('#gcal-cleanup-wrap') || root);
+  }, { wide: true });
+}
+window.openGcalEventsCleanupModal = openGcalEventsCleanupModal;
 
 function getDefaultAdvisorNames() {
   const advisors = (db.members || [])
@@ -362,7 +626,7 @@ function computeFiscalYearStats(fy) {
 
     const hasSyncOff = daySyncs.some(s => s.item_kind === 'off');
     const hasSyncPractice = daySyncs.some(s => s.item_kind === 'practice');
-    const hasSyncEvent = daySyncs.some(s => s.item_kind === 'event');
+    const hasSyncEvent = daySyncs.some(s => s.item_kind === 'event' && s.linked_event_id);
     const isDpExplicitOff = dp && typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
     const hasDpPractice = dp && !isDpExplicitOff && (
       (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
@@ -415,6 +679,9 @@ function computeFiscalYearStats(fy) {
       }
       mStat.totalMinutes += mins;
       totalMinutes += mins;
+    } else if (typeof isEffectiveOffDay === 'function' && isEffectiveOffDay(dIso)) {
+      mStat.offDays++;
+      totalOffDays++;
     } else if (typeof isRegularOffDay === 'function' && isRegularOffDay(dIso)) {
       mStat.offDays++;
       totalOffDays++;
@@ -617,15 +884,20 @@ function openGoogleSyncSettingModal() {
       <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <p class="text-xs font-extrabold text-slate-900">① 連携する Classroom と Googleカレンダー</p>
-          ${isPullConfigured ? `
+          ${(isPullConfigured || (isPushConfigured && advisorMode)) ? `
             <button type="button" id="gsync-fetch-list-btn"
               class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
               🔍 Googleから一覧を取得して選ぶ
             </button>
           ` : `
-            <span class="text-[10px] font-bold text-indigo-700">※学校GAS側でこの名前を自動照合します</span>
+            <span class="text-[10px] font-bold text-indigo-700">※全角半角・空白の違いは自動吸収されます</span>
           `}
         </div>
+        ${cfg.resolvedCalendarName ? `
+          <p class="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-xl">
+            📌 直近の同期カレンダー: <b>${esc(cfg.resolvedCalendarName)}</b>
+          </p>
+        ` : ''}
 
         <div id="gsync-picker-area" class="hidden space-y-2.5 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200">
           <div>
@@ -641,12 +913,12 @@ function openGoogleSyncSettingModal() {
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label for="gsync-cls-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">連携 Classroom 名</label>
+            <label for="gsync-cls-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">連携 Classroom 名（任意）</label>
             <input id="gsync-cls-name" type="text" value="${esc(cfg.classroomName)}" placeholder="例: R.8年度 合唱部"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
           </div>
           <div>
-            <label for="gsync-cls-id" class="block text-[10px] font-extrabold text-slate-700 mb-1">Classroom ID（空欄なら名前で自動照合）</label>
+            <label for="gsync-cls-id" class="block text-[10px] font-extrabold text-slate-700 mb-1">Classroom ID（空欄なら名前で照合）</label>
             <input id="gsync-cls-id" type="text" value="${esc(cfg.classroomId)}" placeholder="自動解決または一覧選択"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono text-slate-700">
           </div>
@@ -654,18 +926,60 @@ function openGoogleSyncSettingModal() {
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label for="gsync-cal-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">取り込む Googleカレンダー 名</label>
-            <input id="gsync-cal-name" type="text" value="${esc(cfg.calendarName)}" placeholder="例: R.8年度　合唱部 2026"
+            <label for="gsync-cal-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">取り込む Googleカレンダー 名（部分一致・空白揺れOK）</label>
+            <input id="gsync-cal-name" type="text" value="${esc(cfg.calendarName)}" placeholder="例: R.8年度 合唱部"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
           </div>
           <div>
-            <label for="gsync-cal-id" class="block text-[10px] font-extrabold text-slate-700 mb-1">カレンダー ID（空欄なら名前/クラスで自動照合）</label>
-            <input id="gsync-cal-id" type="text" value="${esc(cfg.calendarId)}" placeholder="...@group.calendar.google.com"
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <label for="gsync-cal-id" class="block text-[10px] font-extrabold text-slate-700">カレンダー ID（名前で探す場合は空欄）</label>
+              <button type="button" id="gsync-clear-cal-id-btn" class="text-[10px] font-extrabold text-indigo-600 hover:underline">IDをクリア</button>
+            </div>
+            <input id="gsync-cal-id" type="text" value="${esc(cfg.calendarId)}" placeholder="空欄なら上のカレンダー名で検索"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono text-slate-700">
           </div>
         </div>
 
-        <label class="flex items-center gap-2 pt-1 cursor-pointer select-none">
+        <!-- 過去予定・通知混入防止フィルター ＆ 双方向連動設定 -->
+        <div class="p-3 rounded-2xl bg-white border border-slate-200 space-y-2">
+          <p class="text-[11px] font-extrabold text-slate-900">🔄 練習計画・双方向連動 ＆ 混入防止設定</p>
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input id="gsync-empty-as-off" type="checkbox" ${cfg.treatEmptyCalendarDaysAsOff !== false ? 'checked' : ''} class="mt-0.5 rounded border-slate-300 accent-indigo-600">
+            <span class="text-xs font-bold text-slate-800">カレンダー記載日をそのまま部活日とする（カレンダーに練習がない日は「お休み」表示）<span class="text-[10px] text-emerald-700 font-extrabold ml-1">（推奨）</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input id="gsync-push-back" type="checkbox" ${cfg.enablePushBackToCalendar !== false ? 'checked' : ''} class="mt-0.5 rounded border-slate-300 accent-indigo-600">
+            <span class="text-xs font-bold text-slate-800">双方向同期：アプリで承認・保存した練習時間/OFF変更や本番予定をGoogleカレンダーへ自動書き戻す<span class="block text-[10px] text-slate-500 font-semibold">※学校GASモードでは次回15分トリガー実行時にGoogleカレンダーへ自動反映されます</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input id="gsync-ignore-past" type="checkbox" ${cfg.ignorePastEvents !== false ? 'checked' : ''} class="mt-0.5 rounded border-slate-300 accent-indigo-600">
+            <span class="text-xs font-bold text-slate-800">過去日（今日より前）の予定や通知は新規に取り込まない<span class="text-[10px] text-emerald-700 font-extrabold ml-1">（推奨）</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input id="gsync-auto-create-ev" type="checkbox" ${cfg.autoCreateChoirEvents ? 'checked' : ''} class="mt-0.5 rounded border-slate-300 accent-indigo-600">
+            <span class="text-xs font-bold text-slate-800">カレンダーの行事予定を「🎤 本番予定」へ自動追加する<span class="block text-[10px] text-slate-500 font-semibold">※OFF推奨：勝手に入らず、「📋 取込履歴」から必要な本番だけ1タップで追加できます</span></span>
+          </label>
+          <label class="flex items-start gap-2 cursor-pointer select-none">
+            <input id="gsync-allow-cls-cal" type="checkbox" ${cfg.allowClassroomCalendarFallback ? 'checked' : ''} class="mt-0.5 rounded border-slate-300 accent-indigo-600">
+            <span class="text-xs font-bold text-slate-700">指定カレンダーが見つからない時に Classroom の課題カレンダーへフォールバックする<span class="block text-[10px] text-slate-500 font-semibold">※OFF推奨：Classroomの課題・提出通知がカレンダーから混入するのを防ぎます</span></span>
+          </label>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            <div>
+              <label for="gsync-exclude-kw" class="block text-[10px] font-extrabold text-slate-700 mb-1">除外キーワード（カンマ区切り）</label>
+              <input id="gsync-exclude-kw" type="text" value="${esc(cfg.excludeKeywords)}"
+                placeholder="通知,課題,提出,締切,アンケート,申込..."
+                class="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-800">
+            </div>
+            <div>
+              <label for="gsync-default-origin" class="block text-[10px] font-extrabold text-slate-700 mb-1">遠征・経路検索の標準出発地（駅・学校名）</label>
+              <input id="gsync-default-origin" type="text" value="${esc(cfg.defaultOriginPlace)}"
+                placeholder="例: 海老名駅"
+                class="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+            </div>
+          </div>
+        </div>
+
+        <label class="flex items-center gap-2 pt-0.5 cursor-pointer select-none">
           <input id="gsync-auto-open" type="checkbox" ${cfg.autoSyncOnOpen !== false ? 'checked' : ''} class="rounded border-slate-300 accent-indigo-600">
           <span class="text-xs font-bold text-slate-700">アプリや年間計画を開いたときにカレンダー更新を自動確認する（15分間隔）</span>
         </label>
@@ -967,9 +1281,10 @@ function openGoogleSyncSettingModal() {
       if (!sel.value || !opt) return;
       root.querySelector('#gsync-cls-id').value = sel.value;
       root.querySelector('#gsync-cls-name').value = opt.dataset.name || '';
-      // Classroomに紐づくカレンダーIDがあり、カレンダー側が未選択なら自動連動候補にする
+      // Classroom自動カレンダーへの勝手な紐づけはフォールバック許可ON時のみ行う
+      const allowClsCal = Boolean(root.querySelector('#gsync-allow-cls-cal')?.checked);
       const linkedCalId = opt.dataset.cal || '';
-      if (linkedCalId) {
+      if (allowClsCal && linkedCalId) {
         const hitCal = fetchedCalendars.find(c => c.id === linkedCalId);
         const calIdIn = root.querySelector('#gsync-cal-id');
         if (calIdIn && !calIdIn.value.trim()) {
@@ -989,13 +1304,35 @@ function openGoogleSyncSettingModal() {
       root.querySelector('#gsync-cal-name').value = opt.dataset.name || '';
     });
 
+    // カレンダー名・Classroom名を手入力で変更したら古い固定IDを自動クリア（旧カレンダーへの誤固定を防止）
+    root.querySelector('#gsync-cal-name')?.addEventListener('input', () => {
+      const calIdIn = root.querySelector('#gsync-cal-id');
+      if (calIdIn && calIdIn.value) calIdIn.value = '';
+    });
+    root.querySelector('#gsync-cls-name')?.addEventListener('input', () => {
+      const clsIdIn = root.querySelector('#gsync-cls-id');
+      if (clsIdIn && clsIdIn.value) clsIdIn.value = '';
+    });
+    root.querySelector('#gsync-clear-cal-id-btn')?.addEventListener('click', () => {
+      const calIdIn = root.querySelector('#gsync-cal-id');
+      if (calIdIn) calIdIn.value = '';
+      showMsg('カレンダーID指定をクリアしました（カレンダー名で照合されます）', true);
+    });
+
     const saveConfigPayload = async () => {
       const payload = {
         classroomName: (root.querySelector('#gsync-cls-name')?.value || '').trim() || DEFAULT_GOOGLE_SYNC_CONFIG.classroomName,
         classroomId: (root.querySelector('#gsync-cls-id')?.value || '').trim(),
         calendarName: (root.querySelector('#gsync-cal-name')?.value || '').trim() || DEFAULT_GOOGLE_SYNC_CONFIG.calendarName,
         calendarId: (root.querySelector('#gsync-cal-id')?.value || '').trim(),
-        autoSyncOnOpen: Boolean(root.querySelector('#gsync-auto-open')?.checked)
+        autoSyncOnOpen: Boolean(root.querySelector('#gsync-auto-open')?.checked),
+        ignorePastEvents: Boolean(root.querySelector('#gsync-ignore-past')?.checked),
+        autoCreateChoirEvents: Boolean(root.querySelector('#gsync-auto-create-ev')?.checked),
+        allowClassroomCalendarFallback: Boolean(root.querySelector('#gsync-allow-cls-cal')?.checked),
+        treatEmptyCalendarDaysAsOff: Boolean(root.querySelector('#gsync-empty-as-off')?.checked),
+        enablePushBackToCalendar: Boolean(root.querySelector('#gsync-push-back')?.checked),
+        defaultOriginPlace: (root.querySelector('#gsync-default-origin')?.value || '').trim(),
+        excludeKeywords: (root.querySelector('#gsync-exclude-kw')?.value || '').trim()
       };
       const { data, error } = await sb.rpc('save_google_sync_config', { p_config: payload });
       if (error || !data?.ok) {
@@ -1059,7 +1396,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
     const kindBadge = kind => {
       if (kind === 'event') return '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">🎤 本番・行事</span>';
       if (kind === 'off') return '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-extrabold">🌿 休み(OFF)</span>';
-      if (kind === 'other') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-extrabold">📌 その他</span>';
+      if (kind === 'other') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-extrabold">📌 説明会・その他</span>';
       return '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">🎵 部活練習</span>';
     };
 
@@ -1092,12 +1429,20 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
               📋 取込一覧（${allItems.length}）
             </button>
           </div>
-          ${canEdit && attentionItems.some(x => x.sync_state === 'updated') ? `
-            <button type="button" id="rev-ack-all-updated-btn"
-              class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">
-              ✅ 変更通知をすべて確認済みにする
-            </button>
-          ` : ''}
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${canEdit && (db.events || []).some(isGcalImportedEvent) ? `
+              <button type="button" id="rev-open-cleanup-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
+                🧹 不要な取込本番を一括整理
+              </button>
+            ` : ''}
+            ${canEdit && attentionItems.some(x => x.sync_state === 'updated') ? `
+              <button type="button" id="rev-ack-all-updated-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">
+                ✅ 変更通知をすべて確認済みにする
+              </button>
+            ` : ''}
+          </div>
         </div>
 
         <div class="space-y-2 max-h-[70vh] overflow-y-auto pr-0.5">
@@ -1133,9 +1478,15 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
                     </button>
                   ` : ''}
                   ${it.sync_state === 'synced' ? `
+                    ${it.item_kind === 'event' && !(it.linked_event_id && (db.events || []).some(e => String(e.id) === String(it.linked_event_id))) ? `
+                      <button type="button" data-promote-ev-id="${esc(it.id)}"
+                        class="promote-ev-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">
+                        ＋ 🎤 本番予定に追加
+                      </button>
+                    ` : ''}
                     <button type="button" data-ignore-id="${esc(it.id)}"
                       class="ignore-item-btn px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-[10px] font-bold">
-                      集計・取込対象外にする
+                      ${it.linked_event_id && (db.events || []).some(e => String(e.id) === String(it.linked_event_id)) ? '🚫 本番から除外・対象外にする' : '集計・取込対象外にする'}
                     </button>
                   ` : ''}
                   ${it.sync_state === 'ignored' ? `
@@ -1253,15 +1604,80 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       }
     }));
 
-    root.querySelectorAll('.ignore-item-btn').forEach(b => b.addEventListener('click', async () => {
-      const id = b.dataset.ignoreId;
-      if (!sb || !id) return;
-      const nowIso = new Date().toISOString();
-      const { error } = await sb.from('calendar_sync_items').update({ sync_state: 'ignored', updated_at: nowIso }).eq('id', id);
-      if (!error) {
-        patchLocalSyncItem(id, { sync_state: 'ignored', updated_at: nowIso });
+    root.querySelector('#rev-open-cleanup-btn')?.addEventListener('click', () => {
+      openGcalEventsCleanupModal();
+    });
+
+    root.querySelectorAll('.promote-ev-btn').forEach(b => b.addEventListener('click', async () => {
+      const id = b.dataset.promoteEvId;
+      const target = (db.calendarSyncItems || []).find(x => x.id === id);
+      if (!sb || !target) return;
+      b.disabled = true;
+      try {
+        const dateIso = String(target.target_date || '').slice(0, 10);
+        const title = String(target.summary || '本番・行事').trim();
+        const newEvId = `ev_gcal_${dateIso.replace(/-/g, '')}_${Math.random().toString(36).slice(2, 7)}`;
+        const evType = typeof inferEventTypeFromName === 'function' ? inferEventTypeFromName(title, '') : 'concert';
+        const nextItem = {
+          id: newEvId,
+          name: title,
+          date: dateIso,
+          venue: String(target.location || ''),
+          venueId: '',
+          note: target.description ? `[Googleカレンダー連携]\n${target.description}` : '[Googleカレンダー連携]',
+          seriesKey: '',
+          eventType: evType,
+          stages: [],
+          songIds: [],
+          scheduleFiles: [],
+          scheduleUrl: '',
+          result: '',
+          conductor: '',
+          accompanist: '',
+          recordingUrl: '',
+          reflection: '',
+          manualSongs: []
+        };
+        if (typeof mutateEventInSupabase === 'function') {
+          await mutateEventInSupabase(list => [...list, nextItem]);
+        }
+        const nowIso = new Date().toISOString();
+        await sb.from('calendar_sync_items').update({ linked_event_id: newEvId, updated_at: nowIso }).eq('id', id);
+        patchLocalSyncItem(id, { linked_event_id: newEvId, updated_at: nowIso });
         renderModalContent(root);
         renderView();
+        showToast(`🎤 「${title}」を本番予定に追加しました`, 'success');
+      } catch (err) {
+        showToast(`追加エラー：${err?.message || err}`, 'error');
+        b.disabled = false;
+      }
+    }));
+
+    root.querySelectorAll('.ignore-item-btn').forEach(b => b.addEventListener('click', async () => {
+      const id = b.dataset.ignoreId;
+      const target = (db.calendarSyncItems || []).find(x => x.id === id);
+      if (!sb || !id || !target) return;
+      b.disabled = true;
+      try {
+        const linkedEv = target.linked_event_id
+          ? (db.events || []).find(e => String(e.id) === String(target.linked_event_id))
+          : null;
+        if (linkedEv && isGcalImportedEvent(linkedEv) && !isProtectedUserEditedEvent(linkedEv)) {
+          await purgeGcalImportedEvents([linkedEv.id]);
+        } else {
+          const nowIso = new Date().toISOString();
+          const { error } = await sb.from('calendar_sync_items')
+            .update({ sync_state: 'ignored', linked_event_id: '', updated_at: nowIso })
+            .eq('id', id);
+          if (error) throw error;
+          patchLocalSyncItem(id, { sync_state: 'ignored', linked_event_id: '', updated_at: nowIso });
+        }
+        renderModalContent(root);
+        renderView();
+        showToast('🚫 対象外にロックしました（今後自動取込されません）', 'info');
+      } catch (err) {
+        showToast(`更新エラー：${err?.message || err}`, 'error');
+        b.disabled = false;
       }
     }));
 
@@ -1827,6 +2243,12 @@ function renderAnnualPlanView() {
               class="px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-extrabold transition">
               📋 取込履歴
             </button>
+            ${canEdit && (db.events || []).some(isGcalImportedEvent) ? `
+              <button type="button" id="ap-open-gcal-cleanup-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
+                🧹 取込本番を整理
+              </button>
+            ` : ''}
           </div>
         </div>
 
@@ -2155,6 +2577,7 @@ function bindAnnualPlanViewEvents() {
   });
   document.getElementById('ap-open-sync-cfg-btn')?.addEventListener('click', openGoogleSyncSettingModal);
   document.getElementById('ap-open-sync-list-btn')?.addEventListener('click', () => openCalendarSyncReviewModal('all'));
+  document.getElementById('ap-open-gcal-cleanup-btn')?.addEventListener('click', openGcalEventsCleanupModal);
   document.getElementById('ap-review-attention-btn')?.addEventListener('click', () => openCalendarSyncReviewModal('attention'));
 
   // 本番・会場DBへの遷移

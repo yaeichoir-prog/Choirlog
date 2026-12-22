@@ -136,17 +136,33 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     const md = `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
     const rel = i === 0 ? '今日' : (i === 1 ? '明日' : '');
     const dpItem = db.dailyPlans && db.dailyPlans[iso];
+    const isGcalPlan = Boolean(dpItem && (
+      dpItem.updated_by === 'Googleカレンダー連携' ||
+      String(dpItem.source_note || '').includes('[Googleカレンダー連携]')
+    ));
     const hasPlan = Boolean(dpItem && (
       (Array.isArray(dpItem.timetable) && dpItem.timetable.length > 0) ||
-      (dpItem.goal && dpItem.goal.trim())
+      (dpItem.goal && dpItem.goal.trim()) ||
+      isGcalPlan
     ));
     const hasPart = Boolean(dpItem && dpItem.part_plans && PARTS.some(pt => String(dpItem.part_plans[pt] || '').trim()));
     const hasEx = Boolean(db.exercises && db.exercises[iso] && Array.isArray(db.exercises[iso].items) && db.exercises[iso].items.length > 0);
-    const isRegOff = typeof isRegularOffDay === 'function' && isRegularOffDay(iso);
+    const dayEvents = typeof getEventsOnDate === 'function' ? getEventsOnDate(iso) : [];
+    const isEffOff = typeof isEffectiveOffDay === 'function'
+      ? isEffectiveOffDay(iso)
+      : (typeof isRegularOffDay === 'function' && isRegularOffDay(iso));
+    const defW = typeof getDefaultPracticeWindow === 'function'
+      ? getDefaultPracticeWindow(iso)
+      : { start: '15:35', end: '17:00' };
+    const subLabel = dayEvents.length > 0
+      ? '🎤 本番'
+      : (isEffOff
+          ? '🌿 休み'
+          : `${dpItem?.practice_start || defW.start}-${dpItem?.practice_end || defW.end}`);
     const hasDot = opts.showExerciseDot
       ? hasEx
       : (opts.showPartDot ? hasPart : (opts.showPlanDot ? hasPlan : (hasPlan || hasEx || hasPart)));
-    days.push({ iso, wd, md, rel, hasDot, isRegOff });
+    days.push({ iso, wd, md, rel, hasDot, isEffOff, isGcalPlan, subLabel });
   }
   const isNotToday = targetDate !== today;
   return `
@@ -167,12 +183,15 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
           const active = d.iso === targetDate;
           const baseCls = active
             ? activeCls
-            : (d.isRegOff ? 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200');
+            : (d.isEffOff ? 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200');
           return `
             <button type="button" data-plan-date="${esc(d.iso)}"
-              class="plan-date-chip shrink-0 px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold transition flex items-center gap-1 ${baseCls}">
-              <span>${d.rel ? `${d.rel} ` : ''}${esc(d.md)}(${esc(d.wd)})</span>
-              ${d.hasDot ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-emerald-500'}" title="作成済み"></span>` : ''}
+              class="plan-date-chip shrink-0 px-2.5 py-1.5 rounded-xl border text-left transition flex flex-col items-start gap-0.5 ${baseCls}">
+              <span class="text-[11px] font-extrabold flex items-center gap-1">
+                <span>${d.rel ? `${d.rel} ` : ''}${esc(d.md)}(${esc(d.wd)})</span>
+                ${d.hasDot ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-emerald-500'}" title="予定あり"></span>` : ''}
+              </span>
+              <span class="text-[9px] font-bold ${active ? 'text-indigo-100' : (d.isEffOff ? 'text-slate-400' : 'text-indigo-700')}">${d.isGcalPlan && !d.isEffOff ? '📅 ' : ''}${esc(d.subLabel)}</span>
             </button>
           `;
         }).join('')}
@@ -182,7 +201,7 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
 }
 
 function bindPracticeDateSelectorEvents() {
-  const applyDate = nextDate => {
+  const applyDate = async nextDate => {
     const clean = String(nextDate || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
     if (ui.selectedPlanDate === clean) return;
@@ -190,6 +209,14 @@ function bindPracticeDateSelectorEvents() {
     ui.planDraft = null;
     ui.exDraft = null;
     renderView();
+    if (typeof ensurePracticeDateLoaded === 'function') {
+      const loaded = await ensurePracticeDateLoaded(clean);
+      if (loaded && ui.selectedPlanDate === clean) {
+        ui.planDraft = null;
+        ui.exDraft = null;
+        renderView();
+      }
+    }
   };
   document.querySelectorAll('.plan-date-chip').forEach(b => b.addEventListener('click', () => {
     applyDate(b.dataset.planDate);
@@ -225,9 +252,14 @@ function renderTodayView() {
   const dayJP = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
   const isRegOff = typeof isRegularOffDay === 'function' && isRegularOffDay(today);
   const isExplicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
+  const isCalEmptyOff = typeof isCalendarManagedEmptyOffDay === 'function' && isCalendarManagedEmptyOffDay(today);
   const isActivePlan = typeof hasActivePracticePlan === 'function' && hasActivePracticePlan(today);
-  const isOffToday = isExplicitOff || (isRegOff && !isActivePlan);
+  const isOffToday = isExplicitOff || isCalEmptyOff || (isRegOff && !isActivePlan);
   const isExceptionPracticeOnOffDay = isRegOff && isActivePlan && !isExplicitOff;
+  const isGcalSyncedPlan = Boolean(
+    dp.updated_by === 'Googleカレンダー連携' ||
+    String(dp.source_note || '').includes('[Googleカレンダー連携]')
+  );
 
   const exItems = Array.isArray(ex.items) ? ex.items : [];
 
@@ -563,13 +595,14 @@ function renderTodayView() {
                 <h3 class="hidden lg:inline text-xs font-extrabold text-slate-900 mr-0.5">📋 全体予定</h3>
                 ${isOffToday ? `
                   <span class="px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
-                    🌿 ${isExplicitOff ? '練習お休み（OFF）' : `定休日（${esc(dayJP)}曜・OFF）`}
+                    🌿 ${isExplicitOff ? '練習お休み（OFF）' : (isCalEmptyOff ? '練習お休み（カレンダー予定なし）' : `定休日（${esc(dayJP)}曜・OFF）`)}
                   </span>
                   ${isExplicitOff ? statusBadge(dp.status) : ''}
                 ` : `
                   <span class="px-2.5 py-1 rounded-xl bg-navy-900 text-white text-xs font-extrabold">
                     🕒 ${esc(pStart)}〜${esc(pEnd)}${durText ? `（${esc(durText)}）` : ''}
                   </span>
+                  ${isGcalSyncedPlan ? '<span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">📅 カレンダー時間反映</span>' : ''}
                   ${isExceptionPracticeOnOffDay ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">📌 例外・臨時練習（${esc(dayJP)}）</span>` : ''}
                   ${statusBadge(dp.status)}
                 `}
@@ -609,11 +642,11 @@ function renderTodayView() {
             ${isOffToday ? `
               <div class="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/90 space-y-1.5">
                 <p class="text-xs md:text-sm font-extrabold text-emerald-950">
-                  ${isExplicitOff ? esc(dp.goal) : `🌿 本日（${esc(dayJP)}曜日）は通常の定休日です`}
+                  ${isExplicitOff ? esc(dp.goal) : (isCalEmptyOff ? `🌿 ${esc(dateWord)}（${esc(dayJP)}曜）はGoogleカレンダーに部活予定がありません（お休み）` : `🌿 本日（${esc(dayJP)}曜日）は通常の定休日です`)}
                 </p>
                 ${dp.source_note ? `<p class="text-[11px] font-bold text-emerald-800 break-words">📌 ${esc(dp.source_note)}</p>` : `
                   <p class="text-[11px] text-emerald-800/90 leading-relaxed">
-                    木曜・日曜は原則お休みです（大会前などの例外練習がある日は、予定が公開されるとここにタイムテーブルが表示されます）。
+                    ${isCalEmptyOff ? 'Googleカレンダーの部活予定に合わせてお休み表示になっています（臨時練習を入れる場合は下のボタンから作成するとカレンダー側にも自動反映されます）。' : '木曜・日曜は原則お休みです（大会前などの例外練習がある日は、予定が公開されるとここにタイムテーブルが表示されます）。'}
                   </p>
                 `}
                 ${canEditPlan() ? `

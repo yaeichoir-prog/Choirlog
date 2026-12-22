@@ -546,6 +546,7 @@ function mapEventRowToApp(r) {
     manualSongs: Array.isArray(r.manual_songs) ? r.manual_songs : [],
     scheduleFiles: Array.isArray(r.schedule_files) ? r.schedule_files : [],
     scheduleUrl: String(r.schedule_url || ''),
+    daySchedule: (r.day_schedule && typeof r.day_schedule === 'object' && !Array.isArray(r.day_schedule)) ? r.day_schedule : {},
     seriesKey: String(r.series_key || ''),
     eventType: EVENT_TYPE_META[String(r.event_type || '')] ? String(r.event_type) : ''
   };
@@ -555,7 +556,7 @@ function mapEventAppToRow(ev, nowIso) {
   const resolvedType = EVENT_TYPE_META[String(ev.eventType || '')]
     ? String(ev.eventType)
     : inferEventTypeFromName(ev.name, ev.seriesKey);
-  return {
+  const row = {
     id: String(ev.id || genId('ev')),
     name: String(ev.name || ''),
     date: String(ev.date || getTodayISO()).slice(0, 10),
@@ -576,6 +577,10 @@ function mapEventAppToRow(ev, nowIso) {
     event_type: resolvedType,
     updated_at: nowIso
   };
+  if (ev.daySchedule && typeof ev.daySchedule === 'object' && !Array.isArray(ev.daySchedule) && Object.keys(ev.daySchedule).length > 0) {
+    row.day_schedule = ev.daySchedule;
+  }
+  return row;
 }
 
 // ----------------------------------------------------------------------------
@@ -1032,8 +1037,8 @@ async function loadAllData(options = {}) {
         drRes
       ] = await Promise.all([
         sb.from('songs').select('*').order('target_date', { ascending: true }),
-        sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(14),
-        sb.from('exercises').select('*').order('date', { ascending: false }).limit(14),
+        sb.from('daily_plans').select('*').gte('date', offsetDateISO(-14)).lte('date', offsetDateISO(45)).order('date', { ascending: true }),
+        sb.from('exercises').select('*').gte('date', offsetDateISO(-14)).lte('date', offsetDateISO(45)).order('date', { ascending: true }),
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(DELTA_MEMO_LIMIT),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         sb.from('absences').select('*').order('target_date', { ascending: false }).limit(DELTA_ABS_LIMIT),
@@ -1142,8 +1147,8 @@ async function loadAllData(options = {}) {
       drRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
-      sb.from('daily_plans').select('*').order('date', { ascending: false }).limit(35),
-      sb.from('exercises').select('*').order('date', { ascending: false }).limit(35),
+      sb.from('daily_plans').select('*').gte('date', offsetDateISO(-30)).lte('date', offsetDateISO(75)).order('date', { ascending: true }),
+      sb.from('exercises').select('*').gte('date', offsetDateISO(-30)).lte('date', offsetDateISO(75)).order('date', { ascending: true }),
       sb.from('memos').select('*').order('created_at', { ascending: false }).limit(180),
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
@@ -2692,12 +2697,73 @@ function hasActivePracticePlan(dateIso = getTodayISO()) {
   return false;
 }
 
+function isCalendarManagedEmptyOffDay(dateIso = getTodayISO()) {
+  const cfg = db.googleSyncConfig;
+  if (!cfg || typeof cfg !== 'object' || !cfg.bridgeConfigured || !cfg.lastSyncedAt) return false;
+  if (cfg.treatEmptyCalendarDaysAsOff === false) return false;
+  const clean = String(dateIso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+  const minD = String(cfg.syncedRangeMin || '').slice(0, 10);
+  const maxD = String(cfg.syncedRangeMax || '').slice(0, 10);
+  if (minD && clean < minD) return false;
+  if (maxD && clean > maxD) return false;
+  if (!minD && clean < getTodayISO()) return false;
+  if (hasActivePracticePlan(clean)) return false;
+  if (typeof getEventsOnDate === 'function' && getEventsOnDate(clean).length > 0) return false;
+  return true;
+}
+window.isCalendarManagedEmptyOffDay = isCalendarManagedEmptyOffDay;
+
 function isEffectiveOffDay(dateIso = getTodayISO()) {
   const clean = String(dateIso || '').slice(0, 10);
   const p = db.dailyPlans && db.dailyPlans[clean];
   if (isExplicitOffPlan(p)) return true;
+  if (isCalendarManagedEmptyOffDay(clean)) return true;
   return isRegularOffDay(clean) && !hasActivePracticePlan(clean);
 }
+
+const _loadedExtraPlanWindows = new Set();
+async function ensurePracticeDateLoaded(dateIso) {
+  if (!sb) return false;
+  const clean = String(dateIso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return false;
+  if (clean >= offsetDateISO(-28) && clean <= offsetDateISO(70)) return false;
+  const monthKey = clean.slice(0, 7);
+  if (_loadedExtraPlanWindows.has(monthKey)) return false;
+  _loadedExtraPlanWindows.add(monthKey);
+  const startIso = `${monthKey}-01`;
+  const [y, m] = monthKey.split('-').map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const endIso = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+  try {
+    const [dpRes, exRes] = await Promise.all([
+      sb.from('daily_plans').select('*').gte('date', startIso).lte('date', endIso),
+      sb.from('exercises').select('*').gte('date', startIso).lte('date', endIso)
+    ]);
+    let changed = false;
+    if (!dpRes?.error && Array.isArray(dpRes?.data)) {
+      dpRes.data.forEach(p => {
+        if (p?.date) {
+          db.dailyPlans[String(p.date).slice(0, 10)] = p;
+          changed = true;
+        }
+      });
+    }
+    if (!exRes?.error && Array.isArray(exRes?.data)) {
+      exRes.data.forEach(e => {
+        if (e?.date) {
+          db.exercises[String(e.date).slice(0, 10)] = e;
+          changed = true;
+        }
+      });
+    }
+    return changed;
+  } catch (_) {
+    _loadedExtraPlanWindows.delete(monthKey);
+    return false;
+  }
+}
+window.ensurePracticeDateLoaded = ensurePracticeDateLoaded;
 
 function getNextPracticeDateISO(fromIso = getTodayISO()) {
   const baseClean = String(fromIso || getTodayISO()).slice(0, 10);

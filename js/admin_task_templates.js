@@ -51,11 +51,12 @@ const ADMIN_TASK_COMMON_ITEMS = [
   },
   {
     key: 'common_notice_1w',
-    title: '集合時刻・場所・持ち物の周知',
+    title: '当日スケジュール・集合時刻・経路の作成と周知',
     offset_days: -7,
     owner_role: 'leader',
-    note: '衣装・身だしなみ（前髪、ネクタイ、靴下など）も一緒に周知（目安：1週間前）',
-    require_submission: false
+    note: 'アプリ内の「🗓️ 当日予定・経路をつくる」から逆算タイムスケジュール・乗換ルート・持ち物・服装を作成して周知（目安：1週間前）',
+    require_submission: true,
+    submission_prompt: '「🗓️ 当日予定・経路をつくる」で集合時刻・移動ルート・持ち物を公開し、完了報告してください'
   },
   {
     key: 'common_final_check',

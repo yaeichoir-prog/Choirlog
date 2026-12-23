@@ -90,30 +90,177 @@ function isAdminTaskLinkedToEvent(raw, eventId) {
   return getAdminTaskEventIds(raw).includes(target);
 }
 
-function isDayScheduleRelatedTaskItem(task, sub = null) {
+const DAY_SCHEDULE_TASK_KW_RE = /(スケジュール|予定表|当日予定|しおり|集合|動線|経路|乗換|ルート|アクセス|行程|タイムテーブル|持ち物|移動手段)/i;
+
+function extractTaskBasePracticeDate(task, sub = null) {
+  const direct = String(sub?.schedule_target_date || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(direct)) return direct;
+  const descMatch = /(?:ホール練習日|外部練習日|実施日|レッスン日|本番日)[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(String(task?.description || ''));
+  if (descMatch && descMatch[1]) return descMatch[1];
+  const parentDue = String(task?.due_date || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(parentDue)) return parentDue;
+  const subDue = String(sub?.due_date || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(subDue)) return subDue;
+  return '';
+}
+
+function resolveDayScheduleTargetForTaskItem(task, sub = null) {
+  if (!task) return { linked: false };
   const evIds = getAdminTaskEventIds(task);
-  if (!evIds.length) return false;
+
+  if (sub) {
+    const explicitType = sub.schedule_target_type === 'plan'
+      ? 'plan'
+      : (sub.schedule_target_type === 'event' ? 'event' : '');
+    if (explicitType === 'plan') {
+      return {
+        linked: true,
+        kind: 'plan',
+        dateIso: extractTaskBasePracticeDate(task, sub),
+        explicit: true
+      };
+    }
+    if (explicitType === 'event') {
+      const targetEvIds = sub.schedule_target_event_id ? [String(sub.schedule_target_event_id)] : evIds;
+      return {
+        linked: true,
+        kind: 'event',
+        eventIds: targetEvIds,
+        explicit: true
+      };
+    }
+    if (sub.action_type === 'day_schedule') {
+      if (sub.schedule_target_event_id || evIds.length > 0) {
+        return {
+          linked: true,
+          kind: 'event',
+          eventIds: sub.schedule_target_event_id ? [String(sub.schedule_target_event_id)] : evIds,
+          explicit: true
+        };
+      }
+      return {
+        linked: true,
+        kind: 'plan',
+        dateIso: extractTaskBasePracticeDate(task, sub),
+        explicit: true
+      };
+    }
+  }
+
   const hay = sub
     ? [sub.title, sub.description, sub.submission_prompt].filter(Boolean).join(' ')
     : [task?.title, task?.description, task?.submission_prompt].filter(Boolean).join(' ');
-  return /(スケジュール|予定表|当日予定|しおり|集合|動線|経路|乗換|ルート|アクセス|行程|タイムテーブル|持ち物|移動手段)/i.test(hay);
+  if (!DAY_SCHEDULE_TASK_KW_RE.test(hay)) return { linked: false };
+
+  if (evIds.length > 0) {
+    return { linked: true, kind: 'event', eventIds: evIds, explicit: false };
+  }
+
+  const isHallPracticeTask = task.template_key === 'hall_practice'
+    || /(ホール練|外部練|外部会場|会場練)/i.test(`${task.title || ''} ${task.description || ''}`);
+  if (isHallPracticeTask) {
+    return {
+      linked: true,
+      kind: 'plan',
+      dateIso: extractTaskBasePracticeDate(task, sub),
+      explicit: false
+    };
+  }
+
+  return { linked: false };
+}
+
+function isDayScheduleRelatedTaskItem(task, sub = null) {
+  return resolveDayScheduleTargetForTaskItem(task, sub).linked;
+}
+
+function getDayScheduleButtonMetaForTaskItem(task, sub = null) {
+  const target = resolveDayScheduleTargetForTaskItem(task, sub);
+  if (!target.linked) return { show: false, label: '', badgeText: '' };
+  let isCreated = false;
+  let badgeText = '';
+  if (target.kind === 'plan') {
+    if (target.dateIso && typeof hasPlanDaySchedule === 'function') {
+      isCreated = hasPlanDaySchedule(db.dailyPlans?.[target.dateIso]);
+    }
+    badgeText = target.dateIso ? `🏛️ 練習日 ${formatShortDate(target.dateIso)}` : '🏛️ 外部練習予定';
+  } else if (target.kind === 'event') {
+    if (Array.isArray(target.eventIds) && target.eventIds.length === 1 && typeof hasEventDaySchedule === 'function') {
+      const evObj = (db.events || []).find(e => String(e.id) === String(target.eventIds[0]));
+      isCreated = hasEventDaySchedule(evObj);
+    }
+  }
+  return {
+    show: true,
+    isCreated,
+    badgeText,
+    label: isCreated ? '✏️ 当日予定・経路を編集' : '🗓️ 当日予定・経路をつくる'
+  };
 }
 
 function launchDayScheduleFromAdminTask(task, sub = null) {
-  if (!task || typeof openEventDayScheduleBuilderModal !== 'function') return;
-  const evIds = getAdminTaskEventIds(task);
-  if (!evIds.length) {
-    showToast('このタスクには本番日程が紐づいていません', 'warn');
+  if (!task) return;
+  const target = resolveDayScheduleTargetForTaskItem(task, sub);
+  if (!target.linked) return;
+
+  const titleHint = String(task.title || '').replace(/\s*準備$/, '').trim() || 'ホール・外部会場練習';
+
+  if (target.kind === 'plan') {
+    if (typeof openPlanDayScheduleBuilderModal !== 'function') return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(target.dateIso)) {
+      openPlanDayScheduleBuilderModal(target.dateIso, {
+        taskId: task.id,
+        subtaskId: sub?.id || '',
+        titleHint
+      });
+      return;
+    }
+    const defDate = String(task.due_date || sub?.due_date || getTodayISO()).slice(0, 10);
+    openModal(`
+      <form id="pick-ds-plan-form" class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-sm font-extrabold text-slate-900">🏛️ 対象のホール・外部練習日を選択</h2>
+          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+        </div>
+        <p class="text-xs text-slate-600">当日予定（集合時刻・乗換経路・持ち物）を作成する練習日を指定してください。</p>
+        <input id="pick-ds-plan-date" type="date" required value="${esc(defDate)}"
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold">
+        <button type="submit" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+          🗓️ この練習日の当日予定・経路をつくる ›
+        </button>
+      </form>
+    `, root => {
+      root.querySelector('#pick-ds-plan-form')?.addEventListener('submit', e => {
+        e.preventDefault();
+        const picked = String(root.querySelector('#pick-ds-plan-date')?.value || '').slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(picked)) return;
+        closeModal();
+        openPlanDayScheduleBuilderModal(picked, {
+          taskId: task.id,
+          subtaskId: sub?.id || '',
+          titleHint
+        });
+      });
+    });
     return;
   }
+
+  if (typeof openEventDayScheduleBuilderModal !== 'function') return;
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const evIds = Array.isArray(target.eventIds) ? target.eventIds : [];
   if (evIds.length === 1) {
     openEventDayScheduleBuilderModal(evIds[0], { taskId: task.id, subtaskId: sub?.id || '' });
     return;
   }
-  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
-  const targets = evIds.map(id => allEvents.find(e => String(e.id) === String(id))).filter(Boolean);
-  if (targets.length <= 1) {
-    openEventDayScheduleBuilderModal(targets[0]?.id || evIds[0], { taskId: task.id, subtaskId: sub?.id || '' });
+  const targets = evIds.length > 1
+    ? evIds.map(id => allEvents.find(e => String(e.id) === String(id))).filter(Boolean)
+    : allEvents.filter(e => e?.date && daysUntil(e.date) >= -7);
+  if (!targets.length) {
+    showToast('対象の本番予定が見つかりません（先に本番を登録するか、練習日指定に切り替えてください）', 'warn');
+    return;
+  }
+  if (targets.length === 1 && evIds.length > 0) {
+    openEventDayScheduleBuilderModal(targets[0].id, { taskId: task.id, subtaskId: sub?.id || '' });
     return;
   }
   openModal(`
@@ -122,7 +269,7 @@ function launchDayScheduleFromAdminTask(task, sub = null) {
         <h2 class="text-sm font-extrabold text-slate-900">🗓️ どの本番の当日予定を作成・編集しますか？</h2>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
-      <div class="space-y-2">
+      <div class="space-y-2 max-h-72 overflow-y-auto">
         ${targets.map(ev => `
           <button type="button" data-pick-ds-ev="${esc(ev.id)}"
             class="pick-ds-ev-btn w-full p-3 rounded-2xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-left flex items-center justify-between gap-2">
@@ -167,7 +314,11 @@ function normalizeAdminTask(raw) {
           submission_url: String(s.submission_url || ''),
           verified_by: s.verified_by ? String(s.verified_by) : '',
           verified_at: s.verified_at || null,
-          advisor_comment: String(s.advisor_comment || '')
+          advisor_comment: String(s.advisor_comment || ''),
+          action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
+          schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
+          schedule_target_date: s.schedule_target_date ? String(s.schedule_target_date).slice(0, 10) : '',
+          schedule_target_event_id: s.schedule_target_event_id ? String(s.schedule_target_event_id) : ''
         };
       })
     : [];
@@ -1434,12 +1585,17 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
             </div>
 
             <div class="flex items-center gap-1 shrink-0 ml-auto flex-wrap justify-end">
-              ${!isPastMode && isDayScheduleRelatedTaskItem(t, isSub ? st : null) ? `
-                <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${isSub ? esc(st.id) : ''}"
-                  class="atask-daybuilder-btn px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shadow-sm">
-                  🗓️ 当日予定・経路をつくる
-                </button>
-              ` : ''}
+              ${!isPastMode ? (() => {
+                const dsMeta = getDayScheduleButtonMetaForTaskItem(t, isSub ? st : null);
+                if (!dsMeta.show) return '';
+                return `
+                  ${dsMeta.badgeText ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-950 text-[9px] font-extrabold">${esc(dsMeta.badgeText)}</span>` : ''}
+                  <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${isSub ? esc(st.id) : ''}"
+                    class="atask-daybuilder-btn px-2 py-0.5 rounded-lg ${dsMeta.isCreated ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
+                    ${esc(dsMeta.label)}
+                  </button>
+                `;
+              })() : ''}
               ${canToggle && !isPastMode ? `
                 <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${isSub ? esc(st.id) : ''}"
                   class="atask-submit-btn px-2 py-0.5 rounded-lg ${isDone ? 'bg-slate-50 hover:bg-sky-50 border border-slate-200 text-slate-700' : (reqSub ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-slate-50 hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[10px] font-extrabold">
@@ -1536,12 +1692,17 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
                 ${formatAssigneeSummaryHTML(stAsgIds, myUid)}
               </div>
               <div class="flex items-center gap-1 flex-wrap">
-                ${!isPastMode && isDayScheduleRelatedTaskItem(t, st) ? `
-                  <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${esc(st.id)}"
-                    class="atask-daybuilder-btn px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[9px] font-extrabold shrink-0">
-                    🗓️ 当日予定・経路をつくる
-                  </button>
-                ` : ''}
+                ${!isPastMode ? (() => {
+                  const dsMeta = getDayScheduleButtonMetaForTaskItem(t, st);
+                  if (!dsMeta.show) return '';
+                  return `
+                    ${dsMeta.badgeText ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-950 text-[9px] font-extrabold shrink-0">${esc(dsMeta.badgeText)}</span>` : ''}
+                    <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${esc(st.id)}"
+                      class="atask-daybuilder-btn px-2 py-0.5 rounded-lg ${dsMeta.isCreated ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[9px] font-extrabold shrink-0">
+                      ${esc(dsMeta.label)}
+                    </button>
+                  `;
+                })() : ''}
                 ${stCanToggle && !isPastMode ? `
                   <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
                     class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold shrink-0">
@@ -1660,12 +1821,17 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
             ${isDone && t.completed_at ? `<p class="text-[10px] font-bold text-emerald-700">✅ ${esc(t.completed_by ? resolveMemberDisplayName(t.completed_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(t.completed_at))}）</p>` : ''}
             ${!isPastMode && (canToggle || isDayScheduleRelatedTaskItem(t, null)) ? `
               <div class="pt-0.5 flex items-center gap-1.5 flex-wrap">
-                ${isDayScheduleRelatedTaskItem(t, null) ? `
-                  <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub=""
-                    class="atask-daybuilder-btn px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shadow-sm">
-                    🗓️ 当日予定・経路をつくる
-                  </button>
-                ` : ''}
+                ${(() => {
+                  const dsMeta = getDayScheduleButtonMetaForTaskItem(t, null);
+                  if (!dsMeta.show) return '';
+                  return `
+                    ${dsMeta.badgeText ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-[10px] font-extrabold">${esc(dsMeta.badgeText)}</span>` : ''}
+                    <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub=""
+                      class="atask-daybuilder-btn px-2.5 py-1 rounded-xl ${dsMeta.isCreated ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
+                      ${esc(dsMeta.label)}
+                    </button>
+                  `;
+                })()}
                 ${canToggle ? `
                   <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub=""
                     class="atask-submit-btn px-2.5 py-1 rounded-xl ${isDone ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900' : (t.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm' : 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900')} text-[10px] font-extrabold">
@@ -1810,7 +1976,11 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         submission_url: isClone ? '' : (s.submission_url || ''),
         verified_by: isClone ? '' : (s.verified_by || ''),
         verified_at: isClone ? null : (s.verified_at || null),
-        advisor_comment: isClone ? '' : (s.advisor_comment || '')
+        advisor_comment: isClone ? '' : (s.advisor_comment || ''),
+        action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
+        schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
+        schedule_target_date: isClone ? '' : (s.schedule_target_date || ''),
+        schedule_target_event_id: isClone ? '' : (s.schedule_target_event_id || '')
       }))
     : [];
   let newSubAssignees = new Set();
@@ -1934,6 +2104,16 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
             <input id="at-sub-new-prompt" type="text" maxlength="120" placeholder="提出案内（任意：例 フォーム回答結果のメモ）"
               class="hidden w-full px-2.5 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
           </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-amber-900 shrink-0">🗓️ 当日予定作成と紐づけ:</span>
+            <select id="at-sub-new-ds-mode" class="px-2 py-1 rounded-lg bg-amber-50/70 border border-amber-200 text-[10px] font-extrabold text-slate-800">
+              <option value="">紐づけなし</option>
+              <option value="plan">🏛️ ホール・外部練習日の予定を作成</option>
+              <option value="event">🎤 本番イベントの当日予定を作成</option>
+            </select>
+            <input id="at-sub-new-ds-date" type="date" title="当日予定を作成する練習日"
+              class="hidden px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-bold">
+          </div>
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap min-w-0">
               <button type="button" id="at-sub-new-asg-toggle"
@@ -1976,6 +2156,16 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
       const pEl = root.querySelector('#at-sub-new-prompt');
       pEl?.classList.toggle('hidden', !e.target.checked);
       if (e.target.checked && pEl) scrollModalBoxToReveal(pEl);
+    });
+    root.querySelector('#at-sub-new-ds-mode')?.addEventListener('change', e => {
+      const modeVal = e.target.value || '';
+      const dEl = root.querySelector('#at-sub-new-ds-date');
+      if (dEl) {
+        dEl.classList.toggle('hidden', modeVal !== 'plan');
+        if (modeVal === 'plan' && !dEl.value) {
+          dEl.value = root.querySelector('#at-due')?.value || '';
+        }
+      }
     });
 
     root.querySelectorAll('.at-assignee-chk').forEach(chk => {
@@ -2061,6 +2251,21 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
               <input type="text" data-sub-prompt-idx="${idx}" value="${esc(s.submission_prompt || '')}" maxlength="120" placeholder="提出案内（任意）"
                 class="at-sub-prompt-in ${s.require_submission ? '' : 'hidden'} w-full px-2 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
             </div>
+            ${(() => {
+              const curDsMode = s.schedule_target_type || (s.action_type === 'day_schedule' ? (initialEventIds.size > 0 ? 'event' : 'plan') : '');
+              return `
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[10px] font-extrabold text-amber-900 shrink-0">🗓️ 当日予定紐づけ</span>
+                  <select data-sub-dsmode-idx="${idx}" class="at-sub-dsmode-sel px-2 py-0.5 rounded-lg bg-amber-50/70 border border-amber-200 text-[10px] font-extrabold text-slate-800">
+                    <option value="" ${curDsMode === '' ? 'selected' : ''}>なし</option>
+                    <option value="plan" ${curDsMode === 'plan' ? 'selected' : ''}>🏛️ 練習日（ホール練等）</option>
+                    <option value="event" ${curDsMode === 'event' ? 'selected' : ''}>🎤 本番イベント</option>
+                  </select>
+                  <input type="date" data-sub-dsdate-idx="${idx}" value="${esc(s.schedule_target_date || '')}" title="対象の練習日（未指定時は親タスク期限日）"
+                    class="at-sub-dsdate-in ${curDsMode === 'plan' ? '' : 'hidden'} px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-bold">
+                </div>
+              `;
+            })()}
             <div class="flex items-center gap-1.5 flex-wrap">
               <button type="button" data-sub-asg-toggle="${idx}"
                 class="at-sub-asg-toggle px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
@@ -2107,6 +2312,40 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         const i = Number(inp.dataset.subPromptIdx);
         if (draftSubtasks[i]) draftSubtasks[i].submission_prompt = inp.value;
       }));
+      subListEl.querySelectorAll('.at-sub-dsmode-sel').forEach(sel => sel.addEventListener('change', () => {
+        const i = Number(sel.dataset.subDsmodeIdx);
+        const stObj = draftSubtasks[i];
+        if (!stObj) return;
+        const v = sel.value || '';
+        const dateEl = subListEl.querySelector(`.at-sub-dsdate-in[data-sub-dsdate-idx="${i}"]`);
+        if (v === 'plan') {
+          stObj.action_type = 'day_schedule';
+          stObj.schedule_target_type = 'plan';
+          stObj.schedule_target_event_id = '';
+          if (!stObj.schedule_target_date) {
+            stObj.schedule_target_date = root.querySelector('#at-due')?.value || stObj.due_date || '';
+          }
+          if (dateEl) {
+            dateEl.value = stObj.schedule_target_date;
+            dateEl.classList.remove('hidden');
+          }
+        } else if (v === 'event') {
+          stObj.action_type = 'day_schedule';
+          stObj.schedule_target_type = 'event';
+          stObj.schedule_target_date = '';
+          if (dateEl) dateEl.classList.add('hidden');
+        } else {
+          stObj.action_type = '';
+          stObj.schedule_target_type = '';
+          stObj.schedule_target_date = '';
+          stObj.schedule_target_event_id = '';
+          if (dateEl) dateEl.classList.add('hidden');
+        }
+      }));
+      subListEl.querySelectorAll('.at-sub-dsdate-in').forEach(inp => inp.addEventListener('change', () => {
+        const i = Number(inp.dataset.subDsdateIdx);
+        if (draftSubtasks[i]) draftSubtasks[i].schedule_target_date = inp.value || '';
+      }));
       subListEl.querySelectorAll('.at-sub-asg-toggle').forEach(btn => btn.addEventListener('click', () => {
         const i = Number(btn.dataset.subAsgToggle);
         expandedSubAsgIdx = expandedSubAsgIdx === i ? -1 : i;
@@ -2142,9 +2381,12 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
       const descIn = root.querySelector('#at-sub-new-desc');
       const reqChk = root.querySelector('#at-sub-new-req');
       const promptIn = root.querySelector('#at-sub-new-prompt');
+      const dsModeSel = root.querySelector('#at-sub-new-ds-mode');
+      const dsDateIn = root.querySelector('#at-sub-new-ds-date');
       const tVal = (titleIn?.value || '').trim();
       if (!tVal) return;
       const asgIds = [...newSubAssignees];
+      const dsModeVal = dsModeSel?.value || '';
       draftSubtasks.push({
         id: genId('sub'),
         title: tVal,
@@ -2159,7 +2401,11 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         submission_url: '',
         verified_by: '',
         verified_at: null,
-        advisor_comment: ''
+        advisor_comment: '',
+        action_type: dsModeVal ? 'day_schedule' : '',
+        schedule_target_type: dsModeVal,
+        schedule_target_date: dsModeVal === 'plan' ? String(dsDateIn?.value || root.querySelector('#at-due')?.value || dueIn?.value || '').slice(0, 10) : '',
+        schedule_target_event_id: ''
       });
       draftSubtasks = sortSubtasksByDueDate(draftSubtasks);
       if (titleIn) titleIn.value = '';
@@ -2167,6 +2413,8 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
       if (descIn) descIn.value = '';
       if (reqChk) reqChk.checked = false;
       if (promptIn) { promptIn.value = ''; promptIn.classList.add('hidden'); }
+      if (dsModeSel) dsModeSel.value = '';
+      if (dsDateIn) { dsDateIn.value = ''; dsDateIn.classList.add('hidden'); }
       newSubAssignees = new Set();
       showNewSubAsgPicker = false;
       root.querySelector('#at-sub-new-asg-picker')?.classList.add('hidden');
@@ -2212,7 +2460,11 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                 submission_url: String(s.submission_url || '').trim(),
                 verified_by: s.verified_by || '',
                 verified_at: s.verified_at || null,
-                advisor_comment: String(s.advisor_comment || '').trim()
+                advisor_comment: String(s.advisor_comment || '').trim(),
+                action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
+                schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
+                schedule_target_date: s.schedule_target_date ? String(s.schedule_target_date).slice(0, 10) : '',
+                schedule_target_event_id: s.schedule_target_event_id ? String(s.schedule_target_event_id).trim() : ''
               };
             })
             .filter(s => s.title)
@@ -2407,7 +2659,11 @@ function openBulkCloneAdminTasksModal() {
               assignee_ids: [],
               assignee_id: '',
               require_submission: Boolean(s.require_submission),
-              submission_prompt: s.submission_prompt || ''
+              submission_prompt: s.submission_prompt || '',
+              action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
+              schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
+              schedule_target_date: '',
+              schedule_target_event_id: ''
             })),
             require_submission: Boolean(t.require_submission),
             submission_prompt: t.submission_prompt || '',
@@ -2620,9 +2876,11 @@ async function openAdminTaskTemplateModal(opts = {}) {
       const tpl = getAdminTaskTemplateByKey(typeSel.value);
       const isNoneDate = tpl.dateMode === 'none';
       if (dateLabel) {
-        dateLabel.textContent = tpl.dateMode === 'lesson'
-          ? 'レッスン日（逆算基準日）'
-          : (isNoneDate ? '期限基準日（任意）' : '本番日（逆算基準日）');
+        dateLabel.textContent = tpl.key === 'hall_practice'
+          ? 'ホール練習日（逆算基準日）'
+          : (tpl.dateMode === 'lesson'
+              ? '実施日・レッスン日（逆算基準日）'
+              : (isNoneDate ? '期限基準日（任意）' : '本番日（逆算基準日）'));
       }
       if (commonWrap) {
         commonWrap.classList.toggle('hidden', tpl.dateMode !== 'event');
@@ -2651,6 +2909,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
                   <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${it.is_common ? 'bg-slate-100 text-slate-700' : 'bg-indigo-100 text-indigo-900'}">${it.is_common ? '共通' : '固有'}</span>
                   <span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[9px] font-extrabold">👤 ${esc(it.owner_role_label)}${assigneeNames.length ? `（${esc(assigneeNames.slice(0, 2).join('・'))}${assigneeNames.length > 2 ? `ほか${assigneeNames.length - 2}` : ''}）` : ''}</span>
                   <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offsetText)}</span>
+                  ${it.action_type === 'day_schedule' ? '<span class="px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 text-[9px] font-extrabold">🗓️ 当日予定作成と連携</span>' : ''}
                   ${it.require_submission ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">📝 提出必須</span>' : ''}
                 </div>
                 <p class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title)}</p>
@@ -2786,6 +3045,10 @@ async function openAdminTaskTemplateModal(opts = {}) {
         const asgIds = Array.isArray(it.assignee_ids) ? it.assignee_ids : [];
         const rolePrefix = asgIds.length ? '' : `【担当目安：${it.owner_role_label}】`;
         const desc = [rolePrefix, it.note].filter(Boolean).join(' ');
+        const isDsAction = it.action_type === 'day_schedule';
+        const dsTargetType = isDsAction
+          ? (pickedEventIds.length > 0 ? 'event' : 'plan')
+          : '';
         return {
           id: genId('sub'),
           title: it.title,
@@ -2802,7 +3065,11 @@ async function openAdminTaskTemplateModal(opts = {}) {
           submission_url: '',
           verified_by: '',
           verified_at: null,
-          advisor_comment: ''
+          advisor_comment: '',
+          action_type: isDsAction ? 'day_schedule' : '',
+          schedule_target_type: dsTargetType,
+          schedule_target_date: dsTargetType === 'plan' ? (baseDate || '') : '',
+          schedule_target_event_id: (dsTargetType === 'event' && pickedEventIds.length === 1) ? pickedEventIds[0] : ''
         };
       }));
 
@@ -2810,7 +3077,10 @@ async function openAdminTaskTemplateModal(opts = {}) {
       const parentAssignees = [...new Set(subtasks.flatMap(s => s.assignee_ids || []))];
       const descParts = [`イベント別テンプレート「${tpl.label}」から作成`];
       if (baseDate && tpl.dateMode !== 'none') {
-        descParts.push(`${tpl.dateMode === 'lesson' ? 'レッスン日' : '本番日'}：${baseDate}`);
+        const dateWord = tpl.key === 'hall_practice'
+          ? 'ホール練習日'
+          : (tpl.dateMode === 'lesson' ? 'レッスン日' : '本番日');
+        descParts.push(`${dateWord}：${baseDate}`);
       }
 
       submitBtn.disabled = true;
@@ -3375,10 +3645,16 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
                 ${roleEntries.map(([rk, rl]) => `<option value="${esc(rk)}" ${it.owner_role === rk ? 'selected' : ''}>👤 ${esc(rl)}</option>`).join('')}
               </select>
 
-              <label class="inline-flex items-center gap-1 text-[10px] font-extrabold text-slate-700 cursor-pointer ml-auto">
-                <input type="checkbox" data-ed-field="require_submission" data-ed-idx="${idx}" ${it.require_submission ? 'checked' : ''} class="rounded text-indigo-600">
-                <span>📝 提出必須</span>
-              </label>
+              <div class="flex items-center gap-2 ml-auto flex-wrap">
+                <label class="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-900 cursor-pointer">
+                  <input type="checkbox" data-ed-field="action_type" data-ed-idx="${idx}" ${it.action_type === 'day_schedule' ? 'checked' : ''} class="rounded text-amber-600">
+                  <span>🗓️ 当日予定作成</span>
+                </label>
+                <label class="inline-flex items-center gap-1 text-[10px] font-extrabold text-slate-700 cursor-pointer">
+                  <input type="checkbox" data-ed-field="require_submission" data-ed-idx="${idx}" ${it.require_submission ? 'checked' : ''} class="rounded text-indigo-600">
+                  <span>📝 提出必須</span>
+                </label>
+              </div>
             </div>
 
             <div data-ed-detail-panel="${idx}" class="${isDetailOpen ? '' : 'hidden'} pt-1.5 border-t border-slate-100 space-y-1.5">
@@ -3421,6 +3697,8 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
             item.offset_days = raw === '' ? null : (Number.isFinite(Number(raw)) ? Math.trunc(Number(raw)) : null);
             const lbl = itemsList.querySelector(`[data-ed-offset-lbl="${idx}"]`);
             if (lbl) lbl.textContent = formatTemplateOffsetLabel(item.offset_days);
+          } else if (field === 'action_type') {
+            item.action_type = el.checked ? 'day_schedule' : '';
           } else if (field === 'require_submission') {
             item.require_submission = Boolean(el.checked);
             const wrap = itemsList.querySelector(`[data-ed-prompt-wrap="${idx}"]`);

@@ -6,6 +6,9 @@
 // ============================================================================
 window.ChoirViews = window.ChoirViews || {};
 
+const YOKOHAMA_FACILITY_BOOKING_URL = 'https://www.shisetsu.city.yokohama.lg.jp/user/';
+const YOKOHAMA_FACILITY_BOOKING_NOTE = '横浜市市民利用施設予約システム（空き状況照会・抽選・随時予約）';
+
 function venueTypeMeta(t) {
   if (typeof VENUE_TYPE_META === 'object' && VENUE_TYPE_META && VENUE_TYPE_META[t]) {
     return VENUE_TYPE_META[t];
@@ -213,6 +216,7 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
           stats.memos.length ? `💭 ${stats.memos.length}` : ''
         ].filter(Boolean);
         const mapHref = safeHttpUrl(v.map_url);
+        const bookHref = safeHttpUrl(v.booking_url);
 
         return `
           <article data-ven-select="${esc(v.id)}" class="ven-card cursor-pointer p-3.5 rounded-2xl bg-white border transition ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-1.5">
@@ -225,17 +229,25 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
 
             ${(v.access_info || v.address) ? `<p class="text-xs text-slate-600 truncate">${esc(v.access_info || v.address)}</p>` : ''}
 
-            ${(countItems.length || mapHref) ? `
+            ${(countItems.length || mapHref || bookHref) ? `
               <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-400">
                 <div class="flex items-center gap-2 flex-wrap">
                   ${countItems.map(c => `<span>${esc(c)}</span>`).join('')}
                 </div>
-                ${mapHref ? `
-                  <a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer"
-                    class="ven-card-map-link inline-flex items-center gap-0.5 text-indigo-600 hover:underline font-extrabold shrink-0">
-                    📍 地図 ↗
-                  </a>
-                ` : ''}
+                <div class="flex items-center gap-2 shrink-0">
+                  ${bookHref ? `
+                    <a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer"
+                      class="ven-card-ext-link inline-flex items-center gap-0.5 text-amber-800 hover:underline font-extrabold">
+                      📅 空き・予約 ↗
+                    </a>
+                  ` : ''}
+                  ${mapHref ? `
+                    <a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer"
+                      class="ven-card-ext-link inline-flex items-center gap-0.5 text-indigo-600 hover:underline font-extrabold">
+                      📍 地図 ↗
+                    </a>
+                  ` : ''}
+                </div>
               </div>
             ` : ''}
           </article>
@@ -311,11 +323,17 @@ function openVenueFormModal(existing = null, onSaved = null) {
         </div>
 
         <div class="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2">
-          <p class="text-[10px] font-extrabold text-amber-950">📅 予約・申請情報</p>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-[10px] font-extrabold text-amber-950">📅 予約・空き状況リンク</p>
+            <button type="button" id="ven-fill-yokohama-url-btn"
+              class="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">
+              ＋ 横浜市施設予約URLをセット
+            </button>
+          </div>
+          <input id="ven-booking-url" type="url" value="${esc(v.booking_url || '')}" placeholder="空き状況・予約サイト URL（https://www.shisetsu.city.yokohama.lg.jp/user/ 等）"
+            class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs">
           <textarea id="ven-booking" rows="2" placeholder="予約開始時期・抽選方法・窓口・利用料目安・キャンセル規定など"
             class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs">${esc(v.booking_info || '')}</textarea>
-          <input id="ven-booking-url" type="url" value="${esc(v.booking_url || '')}" placeholder="予約サイト / 公式サイト URL（https://...）"
-            class="w-full px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs">
         </div>
 
         <div>
@@ -331,6 +349,14 @@ function openVenueFormModal(existing = null, onSaved = null) {
       </form>
     </div>
   `);
+
+  document.getElementById('ven-fill-yokohama-url-btn')?.addEventListener('click', () => {
+    const urlIn = document.getElementById('ven-booking-url');
+    const infoIn = document.getElementById('ven-booking');
+    if (urlIn) urlIn.value = YOKOHAMA_FACILITY_BOOKING_URL;
+    if (infoIn && !infoIn.value.trim()) infoIn.value = YOKOHAMA_FACILITY_BOOKING_NOTE;
+    showToast('📅 横浜市市民利用施設予約システムのURLをセットしました', 'info');
+  });
 
   document.getElementById('venue-form')?.addEventListener('submit', async e => {
     e.preventDefault();
@@ -439,9 +465,9 @@ function renderVenueDetailHTML(v) {
 
         <!-- 予約・申請情報 -->
         <div class="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-1.5">
-          <p class="text-[11px] font-extrabold text-amber-950">📅 予約・申請情報</p>
+          <p class="text-[11px] font-extrabold text-amber-950">📅 予約・空き状況・申請情報</p>
+          ${safeHttpUrl(v.booking_url) ? `<a href="${esc(safeHttpUrl(v.booking_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">📅 空き状況・施設予約ページを開く ↗</a>` : ''}
           ${v.booking_info ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${esc(v.booking_info)}</p>` : ''}
-          ${safeHttpUrl(v.booking_url) ? `<a href="${esc(safeHttpUrl(v.booking_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">🔗 予約・公式サイトを開く ↗</a>` : ''}
           ${(!v.booking_info && !v.booking_url) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
         </div>
 
@@ -585,7 +611,13 @@ window.ChoirViews.venues = {
               <h2 class="text-sm font-extrabold text-slate-900">📍 会場データベース</h2>
               <span class="text-xs font-bold text-slate-400">${all.length}件</span>
             </div>
-            ${canEdit ? `<button type="button" id="ven-add-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">＋ 会場を登録</button>` : ''}
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <a href="${esc(YOKOHAMA_FACILITY_BOOKING_URL)}" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold transition shrink-0">
+                📅 横浜市施設予約（空き照会）↗
+              </a>
+              ${canEdit ? `<button type="button" id="ven-add-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">＋ 会場を登録</button>` : ''}
+            </div>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <input id="ven-search-in" type="text" value="${esc(ui.venueSearch || '')}" placeholder="🔍 会場名・最寄駅・ピアノ・設備で検索..."
@@ -703,7 +735,7 @@ window.ChoirViews.venues = {
     };
 
     const bindVenueCardsInScope = (scopeRoot = document) => {
-      scopeRoot.querySelectorAll('.ven-card-map-link').forEach(a => a.addEventListener('click', e => {
+      scopeRoot.querySelectorAll('.ven-card-ext-link, .ven-card-map-link').forEach(a => a.addEventListener('click', e => {
         e.stopPropagation();
       }));
       scopeRoot.querySelectorAll('.ven-card').forEach(card => card.addEventListener('click', () => {

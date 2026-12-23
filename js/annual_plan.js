@@ -1382,22 +1382,76 @@ window.openGoogleSyncSettingModal = openGoogleSyncSettingModal;
 // ----------------------------------------------------------------------------
 // 6. カレンダー変更・削除検知の確認モーダル（削除予定は勝手に消さず確認して処理）
 // ----------------------------------------------------------------------------
+async function bulkPurgeCalendarDeletedSyncItems(targets) {
+  if (!sb) throw new Error('データベース未接続です');
+  const list = Array.isArray(targets) ? targets.filter(x => x && x.id && x.sync_state === 'calendar_deleted') : [];
+  if (!list.length) return { count: 0 };
+
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const eventIdsToDelete = [];
+  const planDatesToDelete = [];
+  list.forEach(target => {
+    if (target.item_kind === 'event' && target.linked_event_id) {
+      const ev = (db.events || []).find(e => String(e.id) === String(target.linked_event_id));
+      if (ev && isGcalImportedEvent(ev) && !isProtectedUserEditedEvent(ev)) {
+        eventIdsToDelete.push(String(ev.id));
+      }
+    } else if (target.linked_plan_date) {
+      const d = String(target.linked_plan_date).slice(0, 10);
+      const dp = db.dailyPlans && db.dailyPlans[d];
+      const hasUserContent = dp && (
+        (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+        String(dp.actual_log || '').trim() !== '' ||
+        (dp.part_plans && Object.values(dp.part_plans).some(v => String(v || '').trim() !== ''))
+      );
+      if (dp && !hasUserContent) {
+        planDatesToDelete.push(d);
+      }
+    }
+  });
+
+  if (eventIdsToDelete.length) {
+    const uniqEvIds = [...new Set(eventIdsToDelete)];
+    await sb.from('choir_events').delete().in('id', uniqEvIds);
+    const delSet = new Set(uniqEvIds);
+    db.events = (db.events || []).filter(e => !delSet.has(String(e.id)));
+  }
+  if (planDatesToDelete.length) {
+    const uniqDates = [...new Set(planDatesToDelete)];
+    await sb.from('daily_plans').delete().in('date', uniqDates);
+    uniqDates.forEach(d => { if (db.dailyPlans) delete db.dailyPlans[d]; });
+  }
+
+  const syncIds = list.map(x => x.id);
+  const { error } = await sb.from('calendar_sync_items').delete().in('id', syncIds);
+  if (error) throw error;
+  const syncIdSet = new Set(syncIds);
+  db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => !syncIdSet.has(x.id));
+  return { count: syncIds.length };
+}
+
 function openCalendarSyncReviewModal(initialFilter = 'attention') {
   const canEdit = canEditAnnualPlan();
   let filterMode = initialFilter;
+  let kindFilter = 'all';
 
   const renderModalContent = root => {
     const allItems = [...(db.calendarSyncItems || [])].sort((a, b) =>
       String(a.target_date || '').localeCompare(String(b.target_date || ''))
     );
     const attentionItems = allItems.filter(it => it.sync_state === 'updated' || it.sync_state === 'calendar_deleted');
-    const shown = filterMode === 'attention' ? attentionItems : allItems;
+    const baseShown = filterMode === 'attention' ? attentionItems : allItems;
+    const shown = (filterMode === 'all' && kindFilter !== 'all')
+      ? baseShown.filter(it => it.item_kind === kindFilter)
+      : baseShown;
 
     const kindBadge = kind => {
-      if (kind === 'event') return '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">🎤 本番・行事</span>';
+      if (kind === 'event') return '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">🎤 本番予定</span>';
+      if (kind === 'project') return '<span class="px-1.5 py-0.5 rounded bg-pink-50 border border-pink-200 text-pink-900 text-[10px] font-extrabold">🎉 企画予定</span>';
+      if (kind === 'partial') return '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[10px] font-extrabold">👥 一部部員の予定</span>';
       if (kind === 'off') return '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-extrabold">🌿 休み(OFF)</span>';
-      if (kind === 'other') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-extrabold">📌 説明会・その他</span>';
-      return '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">🎵 部活練習</span>';
+      if (kind === 'other') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-extrabold">📌 その他</span>';
+      return '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">🎵 部活の練習予定</span>';
     };
 
     const stateBadge = st => {
@@ -1442,8 +1496,37 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
                 ✅ 変更通知をすべて確認済みにする
               </button>
             ` : ''}
+            ${canEdit && attentionItems.some(x => x.sync_state === 'calendar_deleted') ? `
+              <button type="button" id="rev-keep-all-deleted-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+                📌 削除済をすべて保持
+              </button>
+              <button type="button" id="rev-purge-all-deleted-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold shadow-sm">
+                🗑️ カレンダー削除済（${attentionItems.filter(x => x.sync_state === 'calendar_deleted').length}件）を一括削除
+              </button>
+            ` : ''}
           </div>
         </div>
+
+        ${filterMode === 'all' ? `
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            ${[
+              { id: 'all', label: `すべて (${allItems.length})` },
+              { id: 'practice', label: `🎵 部活練習 (${allItems.filter(x => x.item_kind === 'practice').length})` },
+              { id: 'event', label: `🎤 本番 (${allItems.filter(x => x.item_kind === 'event').length})` },
+              { id: 'project', label: `🎉 企画 (${allItems.filter(x => x.item_kind === 'project').length})` },
+              { id: 'partial', label: `👥 一部部員 (${allItems.filter(x => x.item_kind === 'partial').length})` },
+              { id: 'off', label: `🌿 休み (${allItems.filter(x => x.item_kind === 'off').length})` },
+              { id: 'other', label: `📌 その他 (${allItems.filter(x => x.item_kind === 'other').length})` }
+            ].map(ch => `
+              <button type="button" data-rev-kind="${ch.id}"
+                class="rev-kind-chip shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition ${kindFilter === ch.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'}">
+                ${esc(ch.label)}
+              </button>
+            `).join('')}
+          </div>
+        ` : ''}
 
         <div class="space-y-2 max-h-[70vh] overflow-y-auto pr-0.5">
           ${shown.length ? shown.map(it => `
@@ -1453,8 +1536,23 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
                   <span class="text-xs font-extrabold text-slate-900">${esc(formatJPDate(it.target_date))}</span>
                   ${!it.is_all_day && it.start_time ? `<span class="text-[11px] font-bold text-slate-600">${esc(it.start_time)}〜${esc(it.end_time)}</span>` : '<span class="text-[10px] font-bold text-slate-500">終日</span>'}
                   ${kindBadge(it.item_kind)}
+                  ${it.kind_locked ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-extrabold" title="手動で種別固定済">🔒 種別固定</span>' : ''}
                   ${stateBadge(it.sync_state)}
                 </div>
+                ${(canEdit && it.sync_state !== 'calendar_deleted' && it.sync_state !== 'ignored') ? `
+                  <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+                    <span>種別:</span>
+                    <select data-change-sync-kind="${esc(it.id)}"
+                      class="change-sync-kind-sel px-2 py-1 rounded-xl bg-white border border-slate-300 text-[11px] font-extrabold text-slate-800">
+                      <option value="practice" ${it.item_kind === 'practice' ? 'selected' : ''}>🎵 部活の練習予定</option>
+                      <option value="event" ${it.item_kind === 'event' ? 'selected' : ''}>🎤 本番予定</option>
+                      <option value="project" ${it.item_kind === 'project' ? 'selected' : ''}>🎉 企画予定</option>
+                      <option value="partial" ${it.item_kind === 'partial' ? 'selected' : ''}>👥 一部部員の予定</option>
+                      <option value="off" ${it.item_kind === 'off' ? 'selected' : ''}>🌿 練習休み(OFF)</option>
+                      <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📌 その他連絡</option>
+                    </select>
+                  </label>
+                ` : ''}
               </div>
               <p class="text-xs font-extrabold text-slate-900">${esc(it.summary || '（無題の予定）')}${it.location ? ` <span class="text-[11px] font-semibold text-slate-600">📍${esc(it.location)}</span>` : ''}</p>
               ${it.change_summary ? `<p class="text-[11px] font-bold ${it.sync_state === 'calendar_deleted' ? 'text-rose-800' : 'text-amber-900'}">${esc(it.change_summary)}</p>` : ''}
@@ -1512,6 +1610,63 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       renderModalContent(root);
     }));
 
+    root.querySelectorAll('.rev-kind-chip').forEach(b => b.addEventListener('click', () => {
+      kindFilter = b.dataset.revKind || 'all';
+      renderModalContent(root);
+    }));
+
+    root.querySelectorAll('.change-sync-kind-sel').forEach(sel => sel.addEventListener('change', async () => {
+      if (!sb) return;
+      const id = sel.dataset.changeSyncKind;
+      const nextKind = sel.value;
+      const target = (db.calendarSyncItems || []).find(x => x && x.id === id);
+      if (!id || !nextKind || !target) return;
+      sel.disabled = true;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const nowIso = new Date().toISOString();
+        const dateStr = String(target.target_date || '').slice(0, 10);
+        const clearPlanLink = nextKind !== 'practice' && nextKind !== 'off';
+        const patch = {
+          item_kind: nextKind,
+          kind_locked: true,
+          ...(clearPlanLink ? { linked_plan_date: null } : { linked_plan_date: dateStr || null }),
+          updated_at: nowIso
+        };
+        const { error } = await sb.from('calendar_sync_items').update(patch).eq('id', id);
+        if (error) throw error;
+        patchLocalSyncItem(id, patch);
+
+        // 練習→企画/一部部員へ変更した際、同日に他の通常練習がなく未編集の自動生成練習枠があれば整理
+        if (clearPlanLink && dateStr) {
+          const otherPracticeExists = (db.calendarSyncItems || []).some(x =>
+            x && x.id !== id &&
+            String(x.target_date || '').slice(0, 10) === dateStr &&
+            x.sync_state !== 'ignored' && x.sync_state !== 'calendar_deleted' &&
+            (x.item_kind === 'practice' || x.item_kind === 'off')
+          );
+          const dp = db.dailyPlans && db.dailyPlans[dateStr];
+          const hasUserEdits = dp && (
+            String(dp.updated_by || '') !== 'Googleカレンダー連携' ||
+            (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+            String(dp.actual_log || '').trim() !== '' ||
+            (dp.part_plans && Object.values(dp.part_plans).some(v => String(v || '').trim() !== ''))
+          );
+          if (dp && !otherPracticeExists && !hasUserEdits) {
+            await sb.from('daily_plans').delete().eq('date', dateStr);
+            delete db.dailyPlans[dateStr];
+          }
+        }
+        renderModalContent(root);
+        renderView();
+        const meta = (window.CALENDAR_ITEM_KIND_META && window.CALENDAR_ITEM_KIND_META[nextKind]) || { label: nextKind };
+        showToast(`🔒 「${target.summary || '予定'}」の種別を「${meta.label}」に固定しました`, 'success');
+      } catch (err) {
+        showToast(`種別変更エラー：${err?.message || err}`, 'error');
+        sel.disabled = false;
+      }
+    }));
+
     const patchLocalSyncItem = (id, patch) => {
       db.calendarSyncItems = (db.calendarSyncItems || []).map(x => (x.id === id ? { ...x, ...patch } : x));
     };
@@ -1534,6 +1689,48 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
         showToast('✅ 変更通知を確認済みにしました', 'success');
       } catch (err) {
         showToast(`更新エラー：${err?.message || err}`, 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#rev-keep-all-deleted-btn')?.addEventListener('click', async e => {
+      if (!sb) return;
+      const btn = e.currentTarget;
+      const targets = attentionItems.filter(x => x.sync_state === 'calendar_deleted');
+      if (!targets.length) return;
+      if (!confirm(`カレンダー側で削除された予定 ${targets.length}件 を、すべてChoirLog側の予定として保持し通知を消しますか？`)) return;
+      btn.disabled = true;
+      try {
+        const ids = targets.map(x => x.id);
+        const nowIso = new Date().toISOString();
+        const { error } = await sb.from('calendar_sync_items')
+          .update({ sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso })
+          .in('id', ids);
+        if (error) throw error;
+        ids.forEach(id => patchLocalSyncItem(id, { sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso }));
+        renderModalContent(root);
+        renderView();
+        showToast(`📌 ${ids.length}件を保持済にして通知を解消しました`, 'info');
+      } catch (err) {
+        showToast(`更新エラー：${err?.message || err}`, 'error');
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelector('#rev-purge-all-deleted-btn')?.addEventListener('click', async e => {
+      const targets = attentionItems.filter(x => x.sync_state === 'calendar_deleted');
+      if (!sb || !targets.length) return;
+      if (!confirm(`カレンダー側で削除された予定 ${targets.length}件 を一括で整理・削除しますか？\n（※現在「同期済」の必要な予定や年間指導計画、および曲・日誌・記録が入っている予定は一切消えません）`)) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '一括整理中...';
+      try {
+        await bulkPurgeCalendarDeletedSyncItems(targets);
+        renderModalContent(root);
+        renderView();
+        showToast(`🗑️ カレンダー削除済の不要予定 ${targets.length}件 を一括整理しました`, 'success');
+      } catch (err) {
+        showToast(`一括削除エラー：${err?.message || err}`, 'error');
         btn.disabled = false;
       }
     });
@@ -2252,22 +2449,33 @@ function renderAnnualPlanView() {
           </div>
         </div>
 
-        ${attentionList.length ? `
-          <div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
-            <div class="space-y-0.5">
-              <p class="text-xs font-extrabold text-amber-950">
-                🔔 Googleカレンダー側で変更または削除された予定が ${attentionList.length} 件あります
-              </p>
-              <p class="text-[11px] text-amber-900">
-                削除された予定は勝手に消さず保持しています。内容を確認して反映または保持を選択してください。
-              </p>
+        ${attentionList.length ? (() => {
+          const delCnt = attentionList.filter(x => x.sync_state === 'calendar_deleted').length;
+          return `
+            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
+              <div class="space-y-0.5">
+                <p class="text-xs font-extrabold text-amber-950">
+                  🔔 Googleカレンダー側で変更または削除された予定が ${attentionList.length} 件あります
+                </p>
+                <p class="text-[11px] text-amber-900">
+                  削除された予定は勝手に消さず保持しています（現在同期済みの必要な予定や年間指導計画には影響しません）。
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                ${canEdit && delCnt > 0 ? `
+                  <button type="button" id="ap-quick-purge-deleted-btn"
+                    class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
+                    🗑️ 不要な削除済(${delCnt}件)を一括整理
+                  </button>
+                ` : ''}
+                <button type="button" id="ap-review-attention-btn"
+                  class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm">
+                  確認する ›
+                </button>
+              </div>
             </div>
-            <button type="button" id="ap-review-attention-btn"
-              class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm shrink-0">
-              確認する ›
-            </button>
-          </div>
-        ` : ''}
+          `;
+        })() : ''}
       </section>
 
       <!-- 基本情報・年間方針編集カード -->
@@ -2579,6 +2787,23 @@ function bindAnnualPlanViewEvents() {
   document.getElementById('ap-open-sync-list-btn')?.addEventListener('click', () => openCalendarSyncReviewModal('all'));
   document.getElementById('ap-open-gcal-cleanup-btn')?.addEventListener('click', openGcalEventsCleanupModal);
   document.getElementById('ap-review-attention-btn')?.addEventListener('click', () => openCalendarSyncReviewModal('attention'));
+  document.getElementById('ap-quick-purge-deleted-btn')?.addEventListener('click', async e => {
+    const targets = (db.calendarSyncItems || []).filter(x => x && x.sync_state === 'calendar_deleted');
+    if (!targets.length) return;
+    if (!confirm(`Googleカレンダー側で削除済の不要通知 ${targets.length}件 を一括で整理・消去しますか？\n（※現在「同期済」の必要な予定や直後の年間指導計画、および曲・日誌・記録がある予定は一切消えません）`)) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '一括整理中...';
+    try {
+      await bulkPurgeCalendarDeletedSyncItems(targets);
+      renderView();
+      showToast(`🗑️ 不要な削除済通知 ${targets.length}件 を一括整理しました`, 'success');
+    } catch (err) {
+      showToast(`一括削除エラー：${err?.message || err}`, 'error');
+      btn.disabled = false;
+      btn.textContent = `🗑️ 不要な削除済(${targets.length}件)を一括整理`;
+    }
+  });
 
   // 本番・会場DBへの遷移
   document.getElementById('ap-goto-events-btn')?.addEventListener('click', () => {

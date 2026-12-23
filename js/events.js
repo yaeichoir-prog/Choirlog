@@ -91,27 +91,20 @@ function renderEventSongButtonHTML(s, idx) {
   const doneMs = msList.filter(m => m.done).length;
   const myPart = (profile?.song_parts || {})[s.id] || '';
   const isArchived = s.active === false;
-  const partLabel = myPart === '__none__' ? '🚫 不参加' : (myPart ? `🎵 ${myPart}` : (isArchived ? 'パート記録なし' : 'パート未選択'));
+  const partLabel = myPart === '__none__' ? '不参加' : (myPart ? myPart : (isArchived ? '' : 'パート未選択'));
   const attrs = getSongAttrs(s.id);
-  const accLabel = formatAccompanimentLabel(attrs.accompaniment);
 
   return `
     <button type="button" data-open-song-from-ev="${esc(s.id)}"
-      class="open-song-from-ev-btn w-full p-2.5 rounded-2xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-left flex items-center justify-between gap-2 transition">
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-1.5">
-          <span class="w-5 h-5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">${idx + 1}</span>
-          <p class="text-xs font-extrabold text-slate-900 truncate">${esc(s.title)}</p>
-        </div>
-        <div class="flex items-center gap-1 flex-wrap mt-1 pl-6">
-          ${isArchived ? '<span class="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-950 text-[9px] font-extrabold">🗂️ 過去履歴</span>' : ''}
-          ${attrs.suiteName ? `<span class="px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">📚 ${esc(attrs.suiteName)}${attrs.suiteOrder ? ` #${attrs.suiteOrder}` : ''}</span>` : ''}
-          ${accLabel ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-200/80 text-slate-700 text-[9px] font-extrabold">${esc(accLabel)}</span>` : ''}
-          ${!isNonSingingStaffProfile() ? `<span class="px-1.5 py-0.5 rounded-md ${myPart === '__none__' ? 'bg-slate-200 text-slate-600' : (myPart ? 'bg-violet-100 text-violet-900' : 'bg-amber-50 text-amber-800')} text-[9px] font-extrabold">${esc(partLabel)}</span>` : ''}
-          ${msList.length ? `<span class="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 text-[9px] font-extrabold">🚩 目標 ${doneMs}/${msList.length}</span>` : ''}
-        </div>
+      class="open-song-from-ev-btn w-full px-3 py-2 rounded-2xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-left flex items-center justify-between gap-2 transition">
+      <div class="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
+        <span class="w-5 h-5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold flex items-center justify-center shrink-0">${idx + 1}</span>
+        <span class="text-xs font-extrabold text-slate-900 break-words">${esc(s.title)}</span>
+        ${attrs.suiteName ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[9px] font-extrabold">📚 ${esc(attrs.suiteName)}${attrs.suiteOrder ? ` #${attrs.suiteOrder}` : ''}</span>` : ''}
+        ${(!isNonSingingStaffProfile() && partLabel) ? `<span class="px-1.5 py-0.5 rounded ${myPart === '__none__' ? 'bg-slate-200 text-slate-600' : (myPart ? 'bg-violet-100 text-violet-900' : 'bg-amber-100 text-amber-900')} text-[9px] font-extrabold">${esc(partLabel)}</span>` : ''}
+        ${isArchived ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 text-[9px] font-extrabold">過去曲</span>' : (msList.length ? `<span class="text-[10px] font-bold text-emerald-700">🚩${doneMs}/${msList.length}</span>` : '')}
       </div>
-      <span class="text-xs font-extrabold text-indigo-600 shrink-0">${isArchived ? '履歴を見る ›' : '曲詳細 ›'}</span>
+      <span class="text-[11px] font-extrabold text-indigo-600 shrink-0">${isArchived ? '履歴 ›' : '詳細 ›'}</span>
     </button>
   `;
 }
@@ -220,12 +213,32 @@ function renderEventsView() {
   const upcoming = events.filter(ev => daysUntil(ev.date) >= 0);
   const past = events.filter(ev => daysUntil(ev.date) < 0).reverse();
 
-  // 曲詳細画面から過去の本番バッジをタップして遷移した場合も隠れず表示する
+  // 曲詳細画面等から過去の本番を指定して遷移した場合も隠れず表示する
   const selectedIsPast = Boolean(ui.selectedEventId && past.some(ev => ev.id === ui.selectedEventId));
   const isPastOpen = Boolean(ui.showPastEvents || selectedIsPast);
 
-  const renderEventCard = (ev, isPast = false) => {
-    const cd = countdownBadge(daysUntil(ev.date));
+  if (!ui.openEventRecordIds) ui.openEventRecordIds = {};
+  if (!ui.openEventDiaryIds) ui.openEventDiaryIds = {};
+
+  // 同日開催の複数本番を束ねるための日付別件数マップ
+  const upcomingDateCount = new Map();
+  upcoming.forEach(ev => {
+    const d = String(ev.date || '').slice(0, 10);
+    upcomingDateCount.set(d, (upcomingDateCount.get(d) || 0) + 1);
+  });
+
+  const parseCalParts = iso => {
+    const clean = String(iso || '').slice(0, 10);
+    const p = clean.split('-').map(Number);
+    const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(clean) : '';
+    if (p.length !== 3 || !p[1] || !p[2]) return { year: '', monthLabel: '', dayNum: '—', wd: '' };
+    return { year: String(p[0]), monthLabel: `${p[1]}月`, dayNum: String(p[2]), wd };
+  };
+
+  const renderEventCard = (ev, isPast = false, sameDayCount = 1) => {
+    const dLeft = daysUntil(ev.date);
+    const cd = countdownBadge(dLeft);
+    const cal = parseCalParts(ev.date);
     const useStg = hasEventStages(ev);
     const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
     const evSongs = getEventSongs(ev);
@@ -234,70 +247,120 @@ function renderEventsView() {
       : evSongs.length;
     const countSummary = totalSongCount !== evSongs.length
       ? `全${evSongs.length}曲・延べ${totalSongCount}曲`
-      : `計${totalSongCount}曲`;
+      : `${totalSongCount}曲`;
     const isHighlight = Boolean(ui.selectedEventId && ui.selectedEventId === ev.id);
     const evMeta = typeof getEventTypeMeta === 'function'
       ? getEventTypeMeta(ev)
-      : { icon: '🎤', shortLabel: '演奏会', badgeCls: 'bg-indigo-50 border-indigo-200 text-indigo-900', hasJudges: false, hasRanking: false };
+      : { icon: '🎤', shortLabel: '演奏会', recordTitle: '🎤 本番記録', badgeCls: 'bg-indigo-50 border-indigo-200 text-indigo-900', hasJudges: false, hasRanking: false };
+
+    const calTopCls = isPast
+      ? 'bg-slate-200 text-slate-700'
+      : (dLeft <= 7 ? 'bg-rose-600 text-white' : (dLeft <= 21 ? 'bg-amber-400 text-navy-950' : 'bg-navy-900 text-white'));
+    const calBoxBorder = isPast
+      ? 'border-slate-200 bg-slate-50'
+      : (dLeft <= 7 ? 'border-rose-200 bg-rose-50/50' : (dLeft <= 21 ? 'border-amber-300 bg-amber-50/40' : 'border-indigo-200 bg-indigo-50/40'));
+
+    const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+    const vName = vObj?.name || ev.venue || '';
+    const mapUrl = vObj?.map_url && /^https?:\/\//i.test(String(vObj.map_url).trim()) ? String(vObj.map_url).trim() : '';
+    const ds = (typeof hasEventDaySchedule === 'function' && hasEventDaySchedule(ev) && typeof normalizeEventDaySchedule === 'function')
+      ? normalizeEventDaySchedule(ev)
+      : null;
+
+    const recCnt = typeof getEventVisibleRecordCount === 'function' ? getEventVisibleRecordCount(ev.id) : 0;
+    const jCnt = typeof getEventVisibleJudgeCount === 'function' ? getEventVisibleJudgeCount(ev.id) : 0;
+    const hasUnsavedNote = Boolean(
+      ui.evNoteDrafts &&
+      ui.evNoteDrafts[ev.id] &&
+      (String(ui.evNoteDrafts[ev.id].body || '').trim() || (Array.isArray(ui.evNoteDrafts[ev.id].files) && ui.evNoteDrafts[ev.id].files.length > 0))
+    );
+    const isRecOpen = ui.openEventRecordIds[ev.id] === undefined
+      ? Boolean(isHighlight || hasUnsavedNote)
+      : Boolean(ui.openEventRecordIds[ev.id]);
+    const isDiaryOpen = Boolean(ui.openEventDiaryIds[ev.id]);
+
+    const canAdmin = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
+    const linkedTasks = (db.adminTasks || []).filter(t =>
+      t && (typeof isAdminTaskLinkedToEvent === 'function'
+        ? isAdminTaskLinkedToEvent(t, ev.id)
+        : String(t.event_id || '') === String(ev.id))
+    );
+    const openTasks = linkedTasks.filter(t => t.status === 'open').length;
+    const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+    const evDate = String(ev.date || '').slice(0, 10);
+
+    const recSummaryParts = [];
+    if (evMeta.hasJudges && jCnt > 0) recSummaryParts.push(`${evMeta.hasRanking ? '審査' : '講評'}${jCnt}名`);
+    if (recCnt > 0) recSummaryParts.push(`記録${recCnt}件`);
+    const recSummaryText = recSummaryParts.length ? `（${recSummaryParts.join('・')}）` : '';
 
     return `
-      <article data-event-card="${esc(ev.id)}" class="p-4 rounded-3xl bg-white border ${isHighlight ? 'border-indigo-400 ring-2 ring-indigo-100' : (isPast ? 'border-slate-200 opacity-85' : 'border-slate-200 shadow-sm')} space-y-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
-              <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${evMeta.badgeCls}">${evMeta.icon} ${esc(evMeta.shortLabel)}</span>
-              <span class="text-[11px] font-bold text-slate-600">${esc(formatJPDate(ev.date))}</span>
-              ${ev.seriesKey ? `<span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-extrabold">🏷️ ${esc(ev.seriesKey)}</span>` : ''}
-              ${useStg ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🗂️ ${stagesWithSongs.length}区分</span>` : ''}
-              ${(() => {
-                const recCnt = typeof getEventVisibleRecordCount === 'function' ? getEventVisibleRecordCount(ev.id) : 0;
-                const jCnt = typeof getEventVisibleJudgeCount === 'function' ? getEventVisibleJudgeCount(ev.id) : 0;
-                const jBadge = (evMeta.hasJudges && jCnt)
-                  ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${evMeta.hasRanking ? '🏆 審査' : '📝 講評'} ${jCnt}名</span>`
-                  : '';
-                return `<span class="px-2 py-0.5 rounded-lg ${recCnt ? 'bg-violet-50 border border-violet-200 text-violet-800' : 'bg-slate-100 text-slate-500'} text-[10px] font-extrabold">🗒️ 記録 ${recCnt}件</span>${jBadge}`;
-              })()}
+      <article id="ev-card-${esc(ev.id)}" data-event-card="${esc(ev.id)}" class="p-4 sm:p-5 rounded-3xl bg-white border ${isHighlight ? 'border-indigo-400 ring-2 ring-indigo-100 shadow-md' : (isPast ? 'border-slate-200 opacity-85' : 'border-slate-200 shadow-sm')} space-y-3.5">
+        <!-- ヘッダー：左カレンダー日付ブロック ＋ 右タイトル・会場・時刻要点 -->
+        <div class="flex items-start gap-3">
+          <div class="w-14 rounded-2xl border ${calBoxBorder} overflow-hidden text-center shrink-0">
+            <div class="py-0.5 px-1 text-[10px] font-extrabold ${calTopCls}">
+              ${esc(cal.monthLabel || '日程')}
             </div>
-            <h3 class="text-base font-extrabold text-slate-900 mt-1 break-words">${evMeta.icon} ${esc(ev.name)}</h3>
-            ${ev.venue || ev.venueId ? (() => {
-              const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-              const vName = vObj?.name || ev.venue || '';
-              if (!vName) return '';
-              const mapUrl = vObj?.map_url && /^https?:\/\//i.test(String(vObj.map_url).trim()) ? String(vObj.map_url).trim() : '';
-              return vObj
-                ? `<div class="flex items-center gap-1.5 flex-wrap mt-1">
-                    <button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold transition">📍 会場：${esc(vName)} ›</button>
-                    ${mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">🗺️ Googleマップ ↗</a>` : ''}
-                  </div>`
-                : `<p class="text-[11px] font-bold text-slate-600 mt-0.5 break-words">📍 会場：${esc(vName)}</p>`;
-            })() : ''}
-            ${ev.note ? `<p class="text-[11px] text-slate-500 mt-0.5 whitespace-pre-wrap break-words">📝 ${esc(ev.note)}</p>` : ''}
+            <div class="py-1.5 px-1">
+              <p class="text-lg font-extrabold text-slate-900 leading-none">${esc(cal.dayNum)}<span class="text-[10px] font-bold text-slate-600 ml-0.5">(${esc(cal.wd)})</span></p>
+              <p class="text-[9px] font-extrabold mt-1 ${dLeft === 0 ? 'text-rose-600' : (dLeft > 0 && dLeft <= 7 ? 'text-rose-600' : 'text-slate-600')}">${esc(cd.text)}</p>
+            </div>
           </div>
-          ${canManageEvents() ? `
-            <button type="button" data-ev-jump-edit="${esc(ev.id)}" class="ev-jump-edit-btn px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold shrink-0">
-              ✏️ 編集・構成
-            </button>
-          ` : ''}
+
+          <div class="min-w-0 flex-1 space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${evMeta.badgeCls}">${evMeta.icon} ${esc(evMeta.shortLabel)}</span>
+                ${sameDayCount > 1 ? '<span class="px-2 py-0.5 rounded-lg bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 同日開催</span>' : ''}
+                ${ev.seriesKey ? `<span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-[10px] font-extrabold">${esc(ev.seriesKey)}</span>` : ''}
+                ${isPast ? `<span class="text-[10px] font-bold text-slate-500">${esc(cal.year)}年</span>` : ''}
+              </div>
+              ${canManageEvents() ? `
+                <button type="button" data-ev-jump-edit="${esc(ev.id)}" class="ev-jump-edit-btn px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold shrink-0">
+                  ✏️ 編集
+                </button>
+              ` : ''}
+            </div>
+
+            <h3 class="text-base sm:text-lg font-extrabold text-slate-900 leading-snug break-words">${esc(ev.name)}</h3>
+
+            <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+              ${vName ? (vObj ? `
+                <button type="button" data-jump-venue="${esc(vObj.id)}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[11px] font-extrabold transition">
+                  📍 ${esc(vName)} ›
+                </button>
+                ${mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">🗺️ 地図 ↗</a>` : ''}
+              ` : `
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-bold">📍 ${esc(vName)}</span>
+              `) : '<span class="text-[11px] font-bold text-slate-400">📍 会場未定</span>'}
+
+              ${ds && ds.status !== 'draft' && ds.gatherTime ? `<span class="px-2 py-1 rounded-xl bg-indigo-600 text-white text-[10px] font-extrabold">⏰ 集合 ${esc(ds.gatherTime)}</span>` : ''}
+              ${ds && ds.status !== 'draft' && ds.stageTime ? `<span class="px-2 py-1 rounded-xl bg-amber-400 text-navy-950 text-[10px] font-extrabold">🎤 本番 ${esc(ds.stageTime)}</span>` : ''}
+            </div>
+
+            ${(ev.note && String(ev.note).trim() !== '[Googleカレンダー連携]') ? `
+              <p class="text-xs text-slate-600 pt-0.5 whitespace-pre-wrap break-words">📝 ${esc(String(ev.note).replace(/^\[Googleカレンダー連携\]\s*/, ''))}</p>
+            ` : ''}
+          </div>
         </div>
 
-        <div class="space-y-2.5 pt-2 border-t border-slate-100">
-          <p class="text-[10px] font-extrabold text-slate-500">
-            ${useStg ? `🗂️ ステージ構成・プログラム（${stagesWithSongs.length}ステージ ／ ${countSummary}）` : `🔢 演奏曲・プログラム順（${evSongs.length}曲）`}
-          </p>
+        <!-- 演奏曲プログラム -->
+        <div class="space-y-2 pt-2.5 border-t border-slate-100">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-[11px] font-extrabold text-slate-700">
+              ${useStg ? `🗂️ プログラム構成（${stagesWithSongs.length}ステージ・${countSummary}）` : `🎼 演奏曲プログラム（${evSongs.length}曲）`}
+            </p>
+          </div>
 
           ${useStg ? `
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5 items-start">
               ${stagesWithSongs.map(st => {
                 const isEncore = /アンコール|encore/i.test(st.label);
-                const badgeCls = isEncore
-                  ? 'bg-amber-400 text-navy-950'
-                  : 'bg-indigo-600 text-white';
-                const boxCls = isEncore
-                  ? 'bg-amber-50/40 border-amber-200'
-                  : 'bg-indigo-50/30 border-indigo-100';
+                const badgeCls = isEncore ? 'bg-amber-400 text-navy-950' : 'bg-indigo-600 text-white';
+                const boxCls = isEncore ? 'bg-amber-50/40 border-amber-200' : 'bg-indigo-50/30 border-indigo-100';
                 return `
-                  <div class="p-3 md:p-3.5 rounded-2xl border ${boxCls} space-y-2">
+                  <div class="p-3 rounded-2xl border ${boxCls} space-y-1.5">
                     <div class="flex items-center justify-between gap-2 flex-wrap">
                       <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                         <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${badgeCls} shrink-0">${esc(st.label)}</span>
@@ -309,96 +372,106 @@ function renderEventsView() {
                       <div class="space-y-1.5">
                         ${st.songs.map((s, idx) => renderEventSongButtonHTML(s, idx)).join('')}
                       </div>
-                    ` : '<p class="text-[11px] text-slate-400 pl-1">このステージの演奏曲は未設定です</p>'}
+                    ` : '<p class="text-[11px] text-slate-400 pl-1">演奏曲未設定</p>'}
                   </div>
                 `;
               }).join('')}
             </div>
           ` : (evSongs.length ? `
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
               ${evSongs.map((s, idx) => renderEventSongButtonHTML(s, idx)).join('')}
             </div>
           ` : '<p class="text-[11px] text-slate-400">演奏曲はまだ設定されていません</p>')}
         </div>
+
+        <!-- 当日スケジュール・経路・配布資料 -->
         ${renderEventScheduleSectionHTML(ev, isPast)}
-        ${(() => {
-          const canAdmin = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
-          const linkedTasks = (db.adminTasks || []).filter(t =>
-            t && (typeof isAdminTaskLinkedToEvent === 'function'
-              ? isAdminTaskLinkedToEvent(t, ev.id)
-              : String(t.event_id || '') === String(ev.id))
-          );
-          if (!canAdmin && !linkedTasks.length) return '';
-          const openTasks = linkedTasks.filter(t => t.status === 'open').length;
-          return `
-            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-              <p class="text-[10px] font-extrabold text-slate-500">
-                📋 準備・事務タスク${linkedTasks.length ? `（進行中 ${openTasks} / 全${linkedTasks.length}件）` : '（未作成）'}
-              </p>
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${linkedTasks.length ? `
-                  <button type="button" data-ev-open-atasks="${esc(ev.id)}"
-                    class="ev-open-atasks-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
-                    📋 タスクを見る ›
-                  </button>
-                ` : ''}
-                ${canAdmin ? `
-                  <button type="button" data-ev-link-atask="${esc(ev.id)}"
-                    class="ev-link-atask-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold transition">
-                    🔗 既存タスクを紐づけ
-                  </button>
-                ` : ''}
-                ${canAdmin && !isPast ? `
-                  <button type="button" data-ev-tpl-id="${esc(ev.id)}" data-ev-tpl-name="${esc(ev.name || '')}" data-ev-tpl-date="${esc(String(ev.date || '').slice(0, 10))}"
-                    class="ev-create-tpl-task-btn px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">
-                    🧩 ${linkedTasks.length ? 'テンプレ追加' : '準備タスクをテンプレ作成'}
-                  </button>
-                ` : ''}
-              </div>
-            </div>
-          `;
-        })()}
-        ${(() => {
-          const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
-          const evDate = String(ev.date || '').slice(0, 10);
-          return `
-            <div class="pt-2.5 border-t border-slate-100 space-y-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <p class="text-[10px] font-extrabold text-slate-500">📖 関連する練習日誌（${linkedDiaries.length}件）</p>
-                ${evDate ? `
-                  <button type="button" data-ev-open-diary="${esc(evDate)}"
-                    class="ev-open-diary-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold transition">
-                    📖 本番当日の日誌を開く ›
-                  </button>
-                ` : ''}
-              </div>
-              ${linkedDiaries.length ? `
-                <div class="space-y-1.5">
-                  ${linkedDiaries.slice(0, 4).map(dp => {
-                    const pd = String(dp.date || '').slice(0, 10);
-                    const isSameDay = pd === evDate;
-                    const excerpt = String(dp.actual_log || dp.goal || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-                    return `
-                      <button type="button" data-ev-open-diary="${esc(pd)}"
-                        class="ev-open-diary-btn w-full px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
-                        <div class="min-w-0 flex items-center gap-1.5">
-                          <span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-extrabold text-slate-700 shrink-0">${esc(formatShortDate(pd))}</span>
-                          ${isSameDay ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">本番当日</span>' : ''}
-                          <span class="text-[11px] font-bold text-slate-700 truncate">${esc(excerpt || '練習記録を見る')}</span>
-                        </div>
-                        <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">日誌 ›</span>
-                      </button>
-                    `;
-                  }).join('')}
-                </div>
+
+        <!-- 下部アクション＆折りたたみバー（準備タスク・関連日誌・大会記録/講評をコンパクト集約） -->
+        <div class="pt-2.5 border-t border-slate-100 space-y-2">
+          <div class="flex items-center justify-between gap-1.5 flex-wrap">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${linkedTasks.length ? `
+                <button type="button" data-ev-open-atasks="${esc(ev.id)}"
+                  class="ev-open-atasks-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">
+                  📋 準備タスク（進行中 ${openTasks}/${linkedTasks.length}）›
+                </button>
               ` : ''}
+              ${canAdmin && !isPast ? `
+                <button type="button" data-ev-tpl-id="${esc(ev.id)}" data-ev-tpl-name="${esc(ev.name || '')}" data-ev-tpl-date="${esc(evDate)}"
+                  class="ev-create-tpl-task-btn px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">
+                  🧩 ${linkedTasks.length ? 'テンプレ追加' : '準備タスク作成'}
+                </button>
+              ` : ''}
+              ${canAdmin ? `
+                <button type="button" data-ev-link-atask="${esc(ev.id)}"
+                  class="ev-link-atask-btn px-2 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold transition">
+                  🔗 タスク紐づけ
+                </button>
+              ` : ''}
+              ${linkedDiaries.length ? `
+                <button type="button" data-ev-toggle-diary="${esc(ev.id)}"
+                  class="ev-toggle-diary-btn px-2.5 py-1.5 rounded-xl ${isDiaryOpen ? 'bg-indigo-600 text-white' : 'bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900'} text-[10px] font-extrabold transition">
+                  📖 関連日誌（${linkedDiaries.length}件）${isDiaryOpen ? '▲' : '▼'}
+                </button>
+              ` : (evDate ? `
+                <button type="button" data-ev-open-diary="${esc(evDate)}"
+                  class="ev-open-diary-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
+                  📖 当日の日誌 ›
+                </button>
+              ` : '')}
             </div>
-          `;
-        })()}
-        ${typeof renderEventRecordsSectionHTML === 'function' ? renderEventRecordsSectionHTML(ev) : ''}
+
+            ${typeof renderEventRecordsSectionHTML === 'function' ? `
+              <button type="button" data-ev-toggle-records="${esc(ev.id)}"
+                class="ev-toggle-records-btn px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${isRecOpen ? 'bg-navy-900 text-white border-navy-900' : ((recCnt || jCnt) ? 'bg-violet-50 hover:bg-violet-100 border-violet-200 text-violet-900' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700')}">
+                ${isRecOpen ? `▲ ${esc(evMeta.recordTitle || '記録・講評')}を閉じる` : `▼ ${esc(evMeta.recordTitle || '記録・講評')}${esc(recSummaryText)}`}
+              </button>
+            ` : ''}
+          </div>
+
+          ${(isDiaryOpen && linkedDiaries.length) ? `
+            <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] font-extrabold text-slate-600">📖 関連する練習日誌</span>
+                ${evDate ? `<button type="button" data-ev-open-diary="${esc(evDate)}" class="ev-open-diary-btn text-[10px] font-extrabold text-indigo-600 hover:underline">本番当日の日誌を開く ›</button>` : ''}
+              </div>
+              ${linkedDiaries.slice(0, 5).map(dp => {
+                const pd = String(dp.date || '').slice(0, 10);
+                const isSameDay = pd === evDate;
+                const excerpt = String(dp.actual_log || dp.goal || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+                return `
+                  <button type="button" data-ev-open-diary="${esc(pd)}"
+                    class="ev-open-diary-btn w-full px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-2 transition">
+                    <div class="min-w-0 flex items-center gap-1.5">
+                      <span class="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-extrabold text-slate-700 shrink-0">${esc(formatShortDate(pd))}</span>
+                      ${isSameDay ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold shrink-0">当日</span>' : ''}
+                      <span class="text-[11px] font-bold text-slate-700 truncate">${esc(excerpt || '練習記録を見る')}</span>
+                    </div>
+                    <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ›</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+
+          ${(isRecOpen && typeof renderEventRecordsSectionHTML === 'function') ? renderEventRecordsSectionHTML(ev) : ''}
+        </div>
       </article>
     `;
   };
+
+  // 今後の本番を日付ごとにグループ化（同日複数本番を並列枠で明示）
+  const upcomingGroups = [];
+  upcoming.forEach(ev => {
+    const d = String(ev.date || '').slice(0, 10);
+    const last = upcomingGroups[upcomingGroups.length - 1];
+    if (last && last.date === d) {
+      last.items.push(ev);
+    } else {
+      upcomingGroups.push({ date: d, items: [ev] });
+    }
+  });
 
   const gcalImportedCount = canManageEvents() && typeof isGcalImportedEvent === 'function'
     ? events.filter(isGcalImportedEvent).length
@@ -406,28 +479,63 @@ function renderEventsView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
-      <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
-        <div>
-          <p class="text-[10px] font-bold text-indigo-200">本番日程・ステージ構成・プログラム曲順</p>
-          <h2 class="text-base font-extrabold mt-0.5">🎤 本番・ステージ予定（今後 ${upcoming.length}件）</h2>
-        </div>
-        ${canManageEvents() ? `
-          <div class="flex items-center gap-1.5 flex-wrap">
-            ${gcalImportedCount > 0 ? `
-              <button type="button" id="ev-open-gcal-cleanup-btn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-[11px] font-extrabold transition">
-                🧹 カレンダー取込を整理（${gcalImportedCount}件）
+      <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <p class="text-[10px] font-bold text-indigo-200">本番日程・ステージ構成・当日スケジュール</p>
+            <h2 class="text-base font-extrabold mt-0.5">🎤 本番・ステージ予定（今後 ${upcoming.length}件）</h2>
+          </div>
+          ${canManageEvents() ? `
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${gcalImportedCount > 0 ? `
+                <button type="button" id="ev-open-gcal-cleanup-btn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-[11px] font-extrabold transition">
+                  🧹 カレンダー取込を整理（${gcalImportedCount}件）
+                </button>
+              ` : ''}
+              <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">
+                🎤 本番の予定作成・管理
               </button>
-            ` : ''}
-            <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">
-              🎤 本番の予定作成・管理
-            </button>
+            </div>
+          ` : ''}
+        </div>
+
+        ${upcoming.length >= 2 ? `
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-white/10">
+            <span class="text-[10px] font-extrabold text-indigo-200 shrink-0">目次:</span>
+            ${upcoming.map(ev => {
+              const d = String(ev.date || '').slice(0, 10);
+              const sameCnt = upcomingDateCount.get(d) || 1;
+              return `
+                <button type="button" data-ev-scroll-to="${esc(ev.id)}"
+                  class="ev-scroll-to-btn shrink-0 px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-left flex items-center gap-1.5 transition">
+                  <span class="text-[10px] font-extrabold text-amber-300">${esc(formatShortDate(d))}</span>
+                  <span class="text-[11px] font-extrabold text-white truncate max-w-[180px]">${esc(ev.name)}</span>
+                  ${sameCnt > 1 ? '<span class="px-1 py-0.5 rounded bg-violet-600 text-[9px] font-extrabold text-white">同日</span>' : ''}
+                </button>
+              `;
+            }).join('')}
           </div>
         ` : ''}
       </section>
 
-      ${upcoming.length ? `
-        <div class="space-y-3">
-          ${upcoming.map(ev => renderEventCard(ev, false)).join('')}
+      ${upcomingGroups.length ? `
+        <div class="space-y-3.5">
+          ${upcomingGroups.map(grp => {
+            if (grp.items.length > 1) {
+              return `
+                <section class="p-3 sm:p-4 rounded-3xl bg-violet-50/60 border-2 border-violet-200 space-y-2.5">
+                  <div class="flex items-center justify-between gap-2 flex-wrap px-1">
+                    <span class="text-xs font-extrabold text-violet-950">🔀 ${esc(formatJPDate(grp.date))}：同日開催の本番予定（${grp.items.length}件同時）</span>
+                    <span class="text-[10px] font-bold text-violet-700">複数チーム・別会場の予定を並べて確認できます</span>
+                  </div>
+                  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+                    ${grp.items.map(ev => renderEventCard(ev, false, grp.items.length)).join('')}
+                  </div>
+                </section>
+              `;
+            }
+            return renderEventCard(grp.items[0], false, 1);
+          }).join('')}
         </div>
       ` : `
         <div class="p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
@@ -441,7 +549,7 @@ function renderEventsView() {
           <button type="button" id="toggle-past-ev-btn" class="w-full py-2 rounded-2xl bg-slate-200/80 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
             ${isPastOpen ? `▲ 終了した本番を閉じる（${past.length}件）` : `▼ 終了した本番を見る（${past.length}件）`}
           </button>
-          ${isPastOpen ? `<div class="space-y-2.5">${past.map(ev => renderEventCard(ev, true)).join('')}</div>` : ''}
+          ${isPastOpen ? `<div class="space-y-2.5">${past.map(ev => renderEventCard(ev, true, 1)).join('')}</div>` : ''}
         </section>
       ` : ''}
     </div>
@@ -602,9 +710,34 @@ function bindEventsEvents() {
     const eid = b.dataset.evToggleTl;
     if (!eid) return;
     if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
-    const cur = ui.openEventTimelineIds[eid] !== false;
+    const cur = Boolean(ui.openEventTimelineIds[eid]);
     ui.openEventTimelineIds[eid] = !cur;
     renderView();
+  }));
+
+  document.querySelectorAll('.ev-toggle-records-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evToggleRecords;
+    if (!eid) return;
+    if (!ui.openEventRecordIds) ui.openEventRecordIds = {};
+    const cur = ui.openEventRecordIds[eid] === undefined
+      ? Boolean(ui.selectedEventId === eid)
+      : Boolean(ui.openEventRecordIds[eid]);
+    ui.openEventRecordIds[eid] = !cur;
+    renderView();
+  }));
+
+  document.querySelectorAll('.ev-toggle-diary-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evToggleDiary;
+    if (!eid) return;
+    if (!ui.openEventDiaryIds) ui.openEventDiaryIds = {};
+    ui.openEventDiaryIds[eid] = !ui.openEventDiaryIds[eid];
+    renderView();
+  }));
+
+  document.querySelectorAll('.ev-scroll-to-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evScrollTo;
+    const el = eid ? document.getElementById(`ev-card-${eid}`) : null;
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }));
 
   document.getElementById('ev-open-gcal-cleanup-btn')?.addEventListener('click', () => {
@@ -741,7 +874,7 @@ function sortSongIdArrayBySuite(songIds) {
 
 function renderManageEventsView() {
   if (!canManageEvents()) {
-    return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-500">この画面は顧問・ボイストレーナー・伴奏者・部長・副部長専用です</div>';
+    return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-500">この画面は顧問・指導スタッフ・学指揮・パーリー・部長・副部長専用です</div>';
   }
 
   const events = getEventsList();

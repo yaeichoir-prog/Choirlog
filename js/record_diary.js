@@ -2579,6 +2579,7 @@ function renderDiaryAndSearchView() {
           const hasContent = (Array.isArray(p.timetable) && p.timetable.length > 0) ||
             Boolean(String(p.actual_log || '').trim()) ||
             Boolean(p.part_plans && PARTS.some(pt => String(p.part_plans[pt] || '').trim())) ||
+            (typeof hasPlanDaySchedule === 'function' && hasPlanDaySchedule(p)) ||
             (!explicitOff && Boolean(String(p.goal || '').trim()));
           if (hasContent) practiceDateSet.add(d);
         });
@@ -2595,6 +2596,13 @@ function renderDiaryAndSearchView() {
         (db.events || []).forEach(ev => {
           const ed = String(ev?.date || '').slice(0, 10);
           if (/^\d{4}-\d{2}-\d{2}$/.test(ed)) practiceDateSet.add(ed);
+        });
+        (db.calendarSyncItems || []).forEach(it => {
+          if (!it || it.sync_state === 'ignored' || it.sync_state === 'calendar_deleted') return;
+          if (it.item_kind === 'project' || it.item_kind === 'partial' || it.item_kind === 'practice' || it.item_kind === 'event') {
+            const cd = String(it.target_date || '').slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(cd)) practiceDateSet.add(cd);
+          }
         });
         const sortedPracticeDates = [...practiceDateSet].sort();
         const prevPracticeDate = [...sortedPracticeDates].reverse().find(d => d < targetDate) || '';
@@ -2648,6 +2656,8 @@ function renderDiaryAndSearchView() {
           </div>
         ` : ''}
 
+        ${typeof renderDateCalendarExtraActivitiesHTML === 'function' ? renderDateCalendarExtraActivitiesHTML(targetDate) : ''}
+
         <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
           <div class="lg:col-span-6 space-y-3.5">
             <div class="lg:hidden">${absenceCardHtml}</div>
@@ -2666,14 +2676,48 @@ function renderDiaryAndSearchView() {
                 ? `<p class="text-xs font-bold text-emerald-950 bg-emerald-50/70 border border-emerald-200/80 p-3 rounded-2xl whitespace-pre-wrap break-words">${esc(displayGoal)}</p>`
                 : `<p class="text-xs font-bold text-indigo-950 bg-indigo-50/70 p-3 rounded-2xl whitespace-pre-wrap break-words">🎯 ゴール：${esc(displayGoal)}</p>`}
 
+              ${!isOffTarget && typeof renderRichPlanDayScheduleHTML === 'function' ? renderRichPlanDayScheduleHTML(dp, targetDate, { isDiary: true }) : ''}
+
               ${(dp.timetable && dp.timetable.length) ? `
                 <div class="relative pl-4 space-y-2 before:content-[''] before:absolute before:left-1.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-indigo-200">
                   ${dp.timetable.map(s => {
                     const slotRange = s.time || (s.startTime && s.endTime ? `${s.startTime}-${s.endTime}` : '');
                     const slotDur = (s.startTime && s.endTime) ? formatDur(s.startTime, s.endTime) : '';
-                    const isEx = s.typeId === 'exercise' || /体操|発声/.test(s.title || '');
-                    const isPart = s.typeId === 'part' || /パート/.test(s.title || '');
-                    const dotCls = isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600');
+                    const branches = Array.isArray(s.branches) ? s.branches.filter(b => b && typeof b === 'object') : [];
+                    const hasBranches = branches.length > 0;
+                    const isEx = !hasBranches && (s.typeId === 'exercise' || /体操|発声/.test(s.title || ''));
+                    const isPart = hasBranches
+                      ? branches.some(b => b.typeId === 'part')
+                      : (s.typeId === 'part' || /パート/.test(s.title || ''));
+                    const dotCls = hasBranches ? 'bg-violet-600' : (isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600'));
+                    if (hasBranches) {
+                      return `
+                        <div class="relative">
+                          <span class="absolute -left-[13px] top-2.5 w-2.5 h-2.5 rounded-full ${dotCls} ring-2 ring-white"></span>
+                          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="text-[10px] font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
+                                <span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9px] font-extrabold">🔀 ${branches.length}分岐（同時並行）</span>
+                              </div>
+                              ${slotDur ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-extrabold text-slate-500">${esc(slotDur)}</span>` : ''}
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              ${branches.map(br => `
+                                <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-0.5">
+                                  <div class="flex items-center gap-1 flex-wrap">
+                                    <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${esc(br.groupLabel || '分岐')}</span>
+                                    ${br.place ? `<span class="text-[9px] font-bold text-slate-600">📍${esc(br.place)}</span>` : ''}
+                                  </div>
+                                  <p class="text-[11px] font-extrabold text-slate-900 break-words">${esc(br.title || '')}</p>
+                                  ${br.detail ? `<p class="text-[10px] text-slate-600 break-words">${esc(br.detail)}</p>` : ''}
+                                </div>
+                              `).join('')}
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }
                     return `
                       <div class="relative">
                         <span class="absolute -left-[13px] top-2.5 w-2.5 h-2.5 rounded-full ${dotCls} ring-2 ring-white"></span>
@@ -2824,14 +2868,22 @@ async function ensureDiaryDateLoaded(dateIso) {
   if (db.dailyPlans[d] && db.exercises[d] && db.allMemosLoaded) return;
 
   try {
-    const [planRes, exRes, memoRes] = await Promise.all([
+    const hasCalForDate = (db.calendarSyncItems || []).some(x => x && String(x.target_date || '').slice(0, 10) === d);
+    const [planRes, exRes, memoRes, calRes] = await Promise.all([
       db.dailyPlans[d] ? Promise.resolve({ data: null }) : sb.from('daily_plans').select('*').eq('date', d).maybeSingle(),
       db.exercises[d] ? Promise.resolve({ data: null }) : sb.from('exercises').select('*').eq('date', d).maybeSingle(),
-      db.allMemosLoaded ? Promise.resolve({ data: null }) : sb.from('memos').select('*').eq('practice_date', d).order('created_at', { ascending: false })
+      db.allMemosLoaded ? Promise.resolve({ data: null }) : sb.from('memos').select('*').eq('practice_date', d).order('created_at', { ascending: false }),
+      hasCalForDate ? Promise.resolve({ data: null }) : sb.from('calendar_sync_items').select('*').eq('target_date', d)
     ]);
     let changed = false;
     if (planRes?.data) { db.dailyPlans[d] = planRes.data; changed = true; }
     if (exRes?.data) { db.exercises[d] = exRes.data; changed = true; }
+    if (Array.isArray(calRes?.data) && calRes.data.length) {
+      const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
+      calRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
+      db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
+      changed = true;
+    }
     if (Array.isArray(memoRes?.data) && memoRes.data.length) {
       const knownIds = new Set((db.memos || []).map(m => m.id));
       const added = memoRes.data.filter(m => m && !knownIds.has(m.id));
@@ -2847,6 +2899,7 @@ async function ensureDiaryDateLoaded(dateIso) {
 }
 
 function bindDiaryAndSearchEvents() {
+  if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
   if (ui.diarySubTab !== 'search') {
     const curD = ui.diaryDate || getTodayISO();
     ui.diaryLoadedBase = ui.diaryLoadedBase || {};

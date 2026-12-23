@@ -1034,7 +1034,8 @@ async function loadAllData(options = {}) {
         eventsRes,
         msRes,
         tkRes,
-        drRes
+        drRes,
+        calSyncRes
       ] = await Promise.all([
         sb.from('songs').select('*').order('target_date', { ascending: true }),
         sb.from('daily_plans').select('*').gte('date', offsetDateISO(-14)).lte('date', offsetDateISO(45)).order('date', { ascending: true }),
@@ -1047,10 +1048,16 @@ async function loadAllData(options = {}) {
         sb.from('choir_events').select('*').order('date', { ascending: true }),
         sb.from('milestones').select('*').order('due_date', { ascending: true }),
         sb.from('tasks').select('*').order('created_at', { ascending: true }),
-        sb.from('milestone_drafts').select('*').eq('status', 'pending')
+        sb.from('milestone_drafts').select('*').eq('status', 'pending'),
+        sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-14)).lte('target_date', offsetDateISO(45)).order('target_date', { ascending: true })
       ]);
 
       if (Array.isArray(songsRes?.data)) db.songs = songsRes.data;
+      if (!calSyncRes?.error && Array.isArray(calSyncRes?.data)) {
+        const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
+        calSyncRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
+        db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
+      }
       if (!adminTasksRes?.error && Array.isArray(adminTasksRes?.data)) db.adminTasks = adminTasksRes.data;
       if (!eventsRes?.error && Array.isArray(eventsRes?.data)) {
         db.events = eventsRes.data.map(mapEventRowToApp);
@@ -1144,7 +1151,8 @@ async function loadAllData(options = {}) {
       venuesRes,
       msRes,
       tkRes,
-      drRes
+      drRes,
+      calSyncRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').gte('date', offsetDateISO(-30)).lte('date', offsetDateISO(75)).order('date', { ascending: true }),
@@ -1162,7 +1170,8 @@ async function loadAllData(options = {}) {
       sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
       sb.from('milestones').select('*').order('due_date', { ascending: true }),
       sb.from('tasks').select('*').order('created_at', { ascending: true }),
-      sb.from('milestone_drafts').select('*').eq('status', 'pending')
+      sb.from('milestone_drafts').select('*').eq('status', 'pending'),
+      sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-30)).lte('target_date', offsetDateISO(75)).order('target_date', { ascending: true })
     ]);
 
     const coreResults = [songsRes, plansRes, exRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
@@ -1260,6 +1269,11 @@ async function loadAllData(options = {}) {
       db.adminTaskTemplatesCustom = null;
       db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
       db._lazyRetryAfter = {};
+    }
+    if (!calSyncRes?.error && Array.isArray(calSyncRes?.data)) {
+      const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
+      calSyncRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
+      db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
     }
 
     const metaMap = {};
@@ -2133,13 +2147,13 @@ function canManageStageHistory(p = profile) {
   return canManageAdminTasks(p);
 }
 function canManageEvents(p = profile) {
-  return canManageAdminTasks(p);
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['conductor', 'partLeader'].includes(p?.role) || isPresidentOrVice(p));
 }
 function canEditSongDatabase(p = profile) {
   return isAdvisorOrExternalStaff(p);
 }
 function canEditPlan(p = profile) {
-  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || p?.role === 'conductor' || isPresidentOrVice(p));
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['conductor', 'partLeader'].includes(p?.role) || isPresidentOrVice(p));
 }
 function canEditPartPlan(p = profile) {
   return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['conductor', 'partLeader'].includes(p?.role) || isPresidentOrVice(p));
@@ -2602,6 +2616,18 @@ function getNextEvent() {
   return upcoming[0] || list[list.length - 1];
 }
 
+/**
+ * 直近の次回本番日に同日開催の本番が複数ある場合も含め、次回本番一覧をすべて返す
+ */
+function getNextEvents() {
+  const list = getEventsList();
+  if (!list.length) return [];
+  const upcoming = list.filter(ev => daysUntil(ev.date) >= 0);
+  if (!upcoming.length) return [];
+  const firstDate = String(upcoming[0].date || '').slice(0, 10);
+  return upcoming.filter(ev => String(ev.date || '').slice(0, 10) === firstDate);
+}
+
 function getNextEventForSong(songId) {
   const upcoming = getEventsList().filter(ev => ev?.date && daysUntil(ev.date) >= 0);
   if (!upcoming.length) return null;
@@ -2687,6 +2713,7 @@ function hasActivePracticePlan(dateIso = getTodayISO()) {
     if (Array.isArray(p.timetable) && p.timetable.length > 0) return true;
     if (String(p.goal || '').trim()) return true;
     if (p.part_plans && Object.values(p.part_plans).some(v => String(v || '').trim())) return true;
+    if (p.day_schedule && typeof p.day_schedule === 'object' && !Array.isArray(p.day_schedule) && Object.keys(p.day_schedule).length > 0) return true;
     if (['pending', 'approved', 'revision'].includes(p.status)) return true;
   }
   const ex = db.exercises && db.exercises[clean];
@@ -2736,9 +2763,10 @@ async function ensurePracticeDateLoaded(dateIso) {
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const endIso = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
   try {
-    const [dpRes, exRes] = await Promise.all([
+    const [dpRes, exRes, calRes] = await Promise.all([
       sb.from('daily_plans').select('*').gte('date', startIso).lte('date', endIso),
-      sb.from('exercises').select('*').gte('date', startIso).lte('date', endIso)
+      sb.from('exercises').select('*').gte('date', startIso).lte('date', endIso),
+      sb.from('calendar_sync_items').select('*').gte('target_date', startIso).lte('target_date', endIso)
     ]);
     let changed = false;
     if (!dpRes?.error && Array.isArray(dpRes?.data)) {
@@ -2756,6 +2784,12 @@ async function ensurePracticeDateLoaded(dateIso) {
           changed = true;
         }
       });
+    }
+    if (!calRes?.error && Array.isArray(calRes?.data) && calRes.data.length) {
+      const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
+      calRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
+      db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
+      changed = true;
     }
     return changed;
   } catch (_) {
@@ -2798,9 +2832,88 @@ function getPlanByDate(dateISO) {
     has_exercise_slot: false,
     exercise_time_range: '',
     actual_log: '',
-    event_id: ''
+    event_id: '',
+    day_schedule: {}
   };
 }
+
+const HALL_PRACTICE_KEYWORD_RE = /(ホール練|外部練|外部会場|会場練|会館|さくらプラザ|リリス|かなっく|フィリア|音楽堂|県民ホール|関内ホール|みなとみらいホール|サルビア|サンハート|フォンテ|アートパーク|ひまわりの郷|杉田劇場|長浜ホール|ミズキー|あじさいプラザ|市民プラザ|公会堂|地区センター|文化センター|コミュニティハウス|青少年育成センター|芸術劇場|ホール)/i;
+const SCHOOL_INTERNAL_VENUE_RE = /(音楽室|合唱室|視聴覚室|多目的室|普通教室|特別教室|体育館|講堂|校内|本校|部室)/i;
+
+/**
+ * 指定日が「ホール練習・外部会場練習日」かどうかを判定し、会場ヒント情報を返す
+ */
+function getExternalOrHallPracticeInfo(dateISO, dpArg = null) {
+  const d = String(dateISO || '').slice(0, 10);
+  const dp = dpArg || (db.dailyPlans && db.dailyPlans[d]) || null;
+  const isOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
+  const ds = (dp?.day_schedule && typeof dp.day_schedule === 'object' && !Array.isArray(dp.day_schedule))
+    ? dp.day_schedule
+    : {};
+  const hasSchedule = Boolean(
+    (Array.isArray(ds.timeline) && ds.timeline.length > 0) ||
+    String(ds.gatherTime || '').trim() ||
+    String(ds.mustArriveTime || '').trim() ||
+    String(ds.stageTime || '').trim() ||
+    String(ds.routeMemo?.summary || '').trim() ||
+    String(ds.belongings || '').trim()
+  );
+
+  let venueObj = (dp?.venue_id && typeof getVenueById === 'function') ? getVenueById(dp.venue_id) : null;
+  const isExternalVenueId = Boolean(venueObj && !SCHOOL_INTERNAL_VENUE_RE.test(String(venueObj.name || '')));
+
+  const calItems = (!isOff && d && typeof getCalendarSyncActivitiesOnDate === 'function')
+    ? getCalendarSyncActivitiesOnDate(d, ['practice', 'project', 'partial'])
+    : [];
+  let calMatched = null;
+  for (const it of calItems) {
+    const loc = String(it.location || '').trim();
+    const sum = String(it.summary || '').trim();
+    if ((loc && !SCHOOL_INTERNAL_VENUE_RE.test(loc)) || HALL_PRACTICE_KEYWORD_RE.test(`${sum} ${loc}`)) {
+      calMatched = it;
+      break;
+    }
+  }
+
+  const planText = !isOff ? `${String(dp?.goal || '')} ${String(dp?.source_note || '')}`.trim() : '';
+  const isPlanTextMatch = Boolean(planText && HALL_PRACTICE_KEYWORD_RE.test(planText));
+
+  if (!venueObj && Array.isArray(db.venues) && db.venues.length) {
+    const hintHay = `${String(calMatched?.location || '')} ${String(calMatched?.summary || '')} ${planText}`.trim();
+    if (hintHay) {
+      venueObj = db.venues.find(v => {
+        const vn = String(v?.name || '').trim();
+        return vn && vn.length >= 3 && !SCHOOL_INTERNAL_VENUE_RE.test(vn) && hintHay.includes(vn);
+      }) || null;
+    }
+  }
+
+  const venueName = String(
+    (isExternalVenueId && venueObj?.name) ||
+    venueObj?.name ||
+    (calMatched?.location && !SCHOOL_INTERNAL_VENUE_RE.test(calMatched.location) ? calMatched.location : '') ||
+    ds.destinationPlace ||
+    ''
+  ).trim();
+
+  const label = String(
+    calMatched?.summary ||
+    (venueName ? `${venueName} ホール・外部練習` : '') ||
+    (isPlanTextMatch ? String(dp?.goal || '').trim().slice(0, 40) : '') ||
+    'ホール・外部会場練習'
+  ).trim();
+
+  const isExternal = !isOff && Boolean(hasSchedule || isExternalVenueId || calMatched || isPlanTextMatch);
+  return {
+    isExternal,
+    hasSchedule,
+    venueObj,
+    venueName,
+    label,
+    calendarItem: calMatched
+  };
+}
+window.getExternalOrHallPracticeInfo = getExternalOrHallPracticeInfo;
 
 /**
  * 指定日に開催される本番イベント一覧を返す
@@ -2811,6 +2924,96 @@ function getEventsOnDate(dateISO) {
   const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   return list.filter(ev => ev && String(ev.date || '').slice(0, 10) === d);
 }
+
+/**
+ * Googleカレンダー連携の種別メタ定義（部活の練習 / 本番 / 企画 / 一部部員 / 休み / その他）
+ */
+const CALENDAR_ITEM_KIND_META = {
+  practice: { label: '部活の練習予定', short: '練習', icon: '🎵', badgeCls: 'bg-indigo-100 text-indigo-900 border-indigo-200', cardCls: 'bg-indigo-50/50 border-indigo-200' },
+  event: { label: '本番予定', short: '本番', icon: '🎤', badgeCls: 'bg-amber-100 text-amber-950 border-amber-300', cardCls: 'bg-amber-50/60 border-amber-200' },
+  project: { label: '企画予定', short: '企画', icon: '🎉', badgeCls: 'bg-pink-50 text-pink-900 border-pink-200', cardCls: 'bg-pink-50/80 border-pink-200' },
+  partial: { label: '一部部員の予定', short: '一部予定', icon: '👥', badgeCls: 'bg-violet-100 text-violet-900 border-violet-200', cardCls: 'bg-violet-50/70 border-violet-200' },
+  off: { label: '練習休み(OFF)', short: '休み', icon: '🌿', badgeCls: 'bg-emerald-100 text-emerald-900 border-emerald-200', cardCls: 'bg-emerald-50/60 border-emerald-200' },
+  other: { label: 'その他連絡', short: 'その他', icon: '📌', badgeCls: 'bg-slate-100 text-slate-700 border-slate-200', cardCls: 'bg-slate-50 border-slate-200' }
+};
+window.CALENDAR_ITEM_KIND_META = CALENDAR_ITEM_KIND_META;
+
+/**
+ * 指定日のGoogleカレンダー同期予定を取得する（除外・カレンダー削除済を除く）
+ */
+function getCalendarSyncActivitiesOnDate(dateISO, kinds = null) {
+  const d = String(dateISO || '').slice(0, 10);
+  if (!d) return [];
+  const kindSet = Array.isArray(kinds) && kinds.length ? new Set(kinds) : null;
+  return (db.calendarSyncItems || [])
+    .filter(it => {
+      if (!it || String(it.target_date || '').slice(0, 10) !== d) return false;
+      if (it.sync_state === 'ignored' || it.sync_state === 'calendar_deleted') return false;
+      if (kindSet && !kindSet.has(it.item_kind)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const ta = a.is_all_day ? '00:00' : String(a.start_time || '99:99');
+      const tb = b.is_all_day ? '00:00' : String(b.start_time || '99:99');
+      return ta.localeCompare(tb) || String(a.summary || '').localeCompare(String(b.summary || ''), 'ja');
+    });
+}
+window.getCalendarSyncActivitiesOnDate = getCalendarSyncActivitiesOnDate;
+
+/**
+ * ホーム・練習日誌で表示する「その日の企画予定・一部部員の予定（Googleカレンダー連携）」並列カードHTML
+ */
+function renderDateCalendarExtraActivitiesHTML(dateISO) {
+  const d = String(dateISO || '').slice(0, 10);
+  if (!d) return '';
+  const items = getCalendarSyncActivitiesOnDate(d).filter(it => {
+    if (it.item_kind === 'project' || it.item_kind === 'partial') return true;
+    if (it.item_kind === 'event') {
+      const hasChoirEv = (it.linked_event_id && (db.events || []).some(e => String(e.id) === String(it.linked_event_id)))
+        || getEventsOnDate(d).some(e => String(e.name || '').trim() === String(it.summary || '').trim());
+      return !hasChoirEv;
+    }
+    return false;
+  });
+  if (!items.length) return '';
+
+  const hasProject = items.some(x => x.item_kind === 'project');
+  const hasPartial = items.some(x => x.item_kind === 'partial');
+  const heading = hasProject && hasPartial
+    ? `📅 ${formatShortDate(d)} の企画・一部部員の予定（${items.length}件）`
+    : (hasProject
+        ? `🎉 ${formatShortDate(d)} の企画予定（${items.length}件）`
+        : `👥 ${formatShortDate(d)} の一部部員・個別予定（${items.length}件）`);
+
+  return `
+    <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <h3 class="text-xs font-extrabold text-slate-900">${esc(heading)}</h3>
+        <span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">📅 Googleカレンダー連携</span>
+      </div>
+      <div class="${items.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'space-y-2'}">
+        ${items.map(it => {
+          const meta = CALENDAR_ITEM_KIND_META[it.item_kind] || CALENDAR_ITEM_KIND_META.other;
+          const timeText = (!it.is_all_day && it.start_time)
+            ? `${it.start_time}${it.end_time ? `〜${it.end_time}` : ''}`
+            : '終日・時間未定';
+          return `
+            <div class="p-3 rounded-2xl border ${meta.cardCls} space-y-1">
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.badgeCls}">${meta.icon} ${esc(meta.label)}</span>
+                <span class="text-[11px] font-extrabold text-slate-700">🕒 ${esc(timeText)}</span>
+              </div>
+              <p class="text-xs sm:text-base font-extrabold text-slate-900 break-words">${esc(it.summary || '予定')}</p>
+              ${it.location ? `<p class="text-[11px] font-bold text-slate-600 break-words">📍 ${esc(it.location)}</p>` : ''}
+              ${it.description ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words leading-relaxed">${esc(it.description)}</p>` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
+}
+window.renderDateCalendarExtraActivitiesHTML = renderDateCalendarExtraActivitiesHTML;
 
 /**
  * 日別計画・練習日誌に紐づく本番イベントを複数解決する

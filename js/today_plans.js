@@ -98,6 +98,34 @@ function isCurrentTimetableSlot(slot, isActualToday, nowMin = getNowJstMinutes()
   return nowMin >= r.sMin && nowMin < r.eMin;
 }
 
+/**
+ * 分岐レーンの対象ラベル（例：女声 / 男声 / ソプラノ 等）が自分の基本4パートに該当するか判定
+ */
+function isBranchMatchingMyPart(groupLabel, myPart) {
+  if (!myPart || !groupLabel) return false;
+  const g = String(groupLabel).trim();
+  if (!g) return false;
+  if (g.includes(myPart)) return true;
+  if ((myPart === 'ソプラノ' || myPart === 'アルト') && /女声/.test(g)) return true;
+  if ((myPart === 'テノール' || myPart === 'バス') && /男声/.test(g)) return true;
+  return false;
+}
+
+function normalizeSlotBranches(rawBranches) {
+  if (!Array.isArray(rawBranches)) return [];
+  return rawBranches
+    .filter(b => b && typeof b === 'object')
+    .map((b, idx) => ({
+      id: String(b.id || genId('ttb')),
+      groupLabel: String(b.groupLabel || '').trim() || `グループ${idx + 1}`,
+      place: String(b.place || '').trim(),
+      typeId: String(b.typeId || 'part'),
+      songId: String(b.songId || ''),
+      title: String(b.title || '').trim(),
+      detail: String(b.detail || '').trim()
+    }));
+}
+
 function ensureTodayNowSlotTicker() {
   if (window._todayNowSlotTicker) return;
   window._todayNowSlotTicker = setInterval(() => {
@@ -148,21 +176,33 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     const hasPart = Boolean(dpItem && dpItem.part_plans && PARTS.some(pt => String(dpItem.part_plans[pt] || '').trim()));
     const hasEx = Boolean(db.exercises && db.exercises[iso] && Array.isArray(db.exercises[iso].items) && db.exercises[iso].items.length > 0);
     const dayEvents = typeof getEventsOnDate === 'function' ? getEventsOnDate(iso) : [];
+    const calExtras = typeof getCalendarSyncActivitiesOnDate === 'function'
+      ? getCalendarSyncActivitiesOnDate(iso, ['project', 'partial'])
+      : [];
+    const hasCalProject = calExtras.some(x => x.item_kind === 'project');
+    const hasCalPartial = calExtras.some(x => x.item_kind === 'partial');
     const isEffOff = typeof isEffectiveOffDay === 'function'
       ? isEffectiveOffDay(iso)
       : (typeof isRegularOffDay === 'function' && isRegularOffDay(iso));
     const defW = typeof getDefaultPracticeWindow === 'function'
       ? getDefaultPracticeWindow(iso)
       : { start: '15:35', end: '17:00' };
+    const extraSuffix = hasCalProject ? ' +🎉' : (hasCalPartial ? ' +👥' : '');
+    const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
+      ? getExternalOrHallPracticeInfo(iso, dpItem)
+      : { isExternal: false };
+    const hallPrefix = extInfo.isExternal ? '🏛️' : '';
     const subLabel = dayEvents.length > 0
-      ? '🎤 本番'
-      : (isEffOff
-          ? '🌿 休み'
-          : `${dpItem?.practice_start || defW.start}-${dpItem?.practice_end || defW.end}`);
+      ? `🎤 本番${extraSuffix}`
+      : (!isEffOff
+          ? `${hallPrefix}${dpItem?.practice_start || defW.start}-${dpItem?.practice_end || defW.end}${extraSuffix}`
+          : (hasCalProject
+              ? (hasCalPartial ? '🎉企画+👥' : '🎉 企画')
+              : (hasCalPartial ? '👥 一部予定' : '🌿 休み')));
     const hasDot = opts.showExerciseDot
       ? hasEx
-      : (opts.showPartDot ? hasPart : (opts.showPlanDot ? hasPlan : (hasPlan || hasEx || hasPart)));
-    days.push({ iso, wd, md, rel, hasDot, isEffOff, isGcalPlan, subLabel });
+      : (opts.showPartDot ? hasPart : (opts.showPlanDot ? hasPlan : (hasPlan || hasEx || hasPart || hasCalProject || hasCalPartial)));
+    days.push({ iso, wd, md, rel, hasDot, isEffOff: isEffOff && !hasCalProject && !hasCalPartial, isGcalPlan, subLabel });
   }
   const isNotToday = targetDate !== today;
   return `
@@ -237,7 +277,13 @@ function renderTodayView() {
   const dp = getPlanByDate(today);
   const ex = getExerciseByDate(today);
   const sub = ui.todaySubTab || 'plan';
-  const nextEv = typeof getNextEvent === 'function' ? getNextEvent() : null;
+  const nextEvents = typeof getNextEvents === 'function'
+    ? getNextEvents()
+    : (() => {
+        const one = typeof getNextEvent === 'function' ? getNextEvent() : null;
+        return one ? [one] : [];
+      })();
+  const nextEv = nextEvents[0] || (typeof getNextEvent === 'function' ? getNextEvent() : null);
   const nextEvStages = (nextEv && typeof hasEventStages === 'function' && hasEventStages(nextEv) && typeof getEventStagesWithSongs === 'function')
     ? getEventStagesWithSongs(nextEv)
     : [];
@@ -278,9 +324,14 @@ function renderTodayView() {
   const partInfo = resolveMyBasicFourPart();
   const myPart = partInfo.part;
   const otherParts = myPart ? PARTS.filter(pt => pt !== myPart) : PARTS;
-  const linkedEvInfo = typeof resolvePlanLinkedEvent === 'function'
-    ? resolvePlanLinkedEvent(dp, today)
-    : { event: null, isSameDay: false, isExplicit: false };
+  const linkedEvItems = typeof resolvePlanLinkedEvents === 'function'
+    ? resolvePlanLinkedEvents(dp, today)
+    : (() => {
+        const one = typeof resolvePlanLinkedEvent === 'function'
+          ? resolvePlanLinkedEvent(dp, today)
+          : { event: null, isSameDay: false, isExplicit: false };
+        return one.event ? [one] : [];
+      })();
   const birthdayTodayList = typeof getBirthdayMembersOnDate === 'function'
     ? getBirthdayMembersOnDate(today)
     : [];
@@ -349,8 +400,57 @@ function renderTodayView() {
         </section>
       ` : ''}
 
-      <!-- 次の本番カウントダウンカード -->
-      ${nextEv ? `
+      <!-- 次の本番カウントダウンカード（同日に複数本番がある場合はすべて並列表示） -->
+      ${nextEvents.length > 1 ? `
+        <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${cd ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''}
+              <span class="px-2 py-0.5 rounded-lg bg-white/15 text-[10px] font-extrabold text-amber-300">🔀 同日 ${nextEvents.length}件の本番予定</span>
+              <span class="text-[11px] font-bold text-indigo-200">${esc(formatJPDate(nextEvents[0].date))}</span>
+            </div>
+            <button type="button" data-jump-tab="events" class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold shrink-0">
+              本番一覧を見る ›
+            </button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            ${nextEvents.map(evItem => {
+              const evSongs = getEventSongs(evItem);
+              const vObj = evItem.venueId && typeof getVenueById === 'function' ? getVenueById(evItem.venueId) : null;
+              const vName = vObj?.name || evItem.venue || '';
+              const ds = evItem.daySchedule && typeof evItem.daySchedule === 'object' ? evItem.daySchedule : {};
+              return `
+                <div class="p-3 rounded-2xl bg-white/10 border border-white/10 space-y-1.5 flex flex-col justify-between">
+                  <div class="space-y-1">
+                    <div class="flex items-start justify-between gap-2">
+                      <h2 class="text-sm font-extrabold break-words">🎤 ${esc(evItem.name)}</h2>
+                      <button type="button" data-today-jump-event="${esc(evItem.id)}"
+                        class="today-jump-event-btn px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-extrabold text-white shrink-0">
+                        詳細 ›
+                      </button>
+                    </div>
+                    <div class="flex items-center gap-2 flex-wrap text-[10px] font-bold text-indigo-200">
+                      ${vName ? `<span>📍 ${esc(vName)}</span>` : ''}
+                      ${ds.gatherTime ? `<span>⏰ 集合 ${esc(ds.gatherTime)}</span>` : ''}
+                      ${ds.stageTime ? `<span>🎤 本番 ${esc(ds.stageTime)}</span>` : ''}
+                    </div>
+                  </div>
+                  ${evSongs.length ? `
+                    <div class="flex flex-wrap gap-1 pt-1 border-t border-white/10">
+                      ${evSongs.map((s, idx) => `
+                        <button type="button" data-today-song="${esc(s.id)}"
+                          class="today-song-btn px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-extrabold text-indigo-100 transition">
+                          ${idx + 1}. ${esc(s.title)}
+                        </button>
+                      `).join('')}
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      ` : (nextEv ? `
         <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -394,10 +494,13 @@ function renderTodayView() {
           <span class="text-xs font-extrabold text-amber-950">🎤 本番ステージ予定が未登録です</span>
           <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-500 text-navy-950 text-[10px] font-extrabold shrink-0">本番を登録する</button>
         </section>
-      ` : '')}
+      ` : ''))}
 
       <!-- 日付切替バー（今日〜数日先の予定・発声を確認＆編集へ移動） -->
       ${renderPracticeDateSelectorHTML(today)}
+
+      <!-- Googleカレンダー連携：企画予定・一部部員の予定（初詣企画・係会・一部部員練など） -->
+      ${typeof renderDateCalendarExtraActivitiesHTML === 'function' ? renderDateCalendarExtraActivitiesHTML(today) : ''}
 
       <!-- 顧問・指導者用：申請中メニューのワンタップ承認＆コメント送信ボックス -->
       ${(canPublishDirectly() && (dp.status === 'pending' || ex.status === 'pending')) ? `
@@ -614,14 +717,18 @@ function renderTodayView() {
               ` : ''}
             </div>
 
-            ${linkedEvInfo.event ? `
-              <button type="button" data-today-jump-event="${esc(linkedEvInfo.event.id)}"
-                class="today-jump-event-btn w-full px-3 py-2 rounded-2xl ${linkedEvInfo.isSameDay ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950' : 'bg-indigo-50/60 hover:bg-indigo-100/70 border-indigo-200 text-indigo-950'} border flex items-center justify-between gap-2 text-left transition">
-                <span class="text-[11px] font-extrabold truncate">
-                  ${linkedEvInfo.isSameDay ? '🎉 本番当日：' : '🎤 対象本番：'}${esc(linkedEvInfo.event.name)}（${esc(formatShortDate(linkedEvInfo.event.date))}）
-                </span>
-                <span class="text-[10px] font-extrabold shrink-0">本番詳細 ›</span>
-              </button>
+            ${linkedEvItems.length ? `
+              <div class="${linkedEvItems.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'space-y-2'}">
+                ${linkedEvItems.map((item, idx) => `
+                  <button type="button" data-today-jump-event="${esc(item.event.id)}"
+                    class="today-jump-event-btn w-full px-3 py-2 rounded-2xl ${item.isSameDay ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950' : 'bg-indigo-50/60 hover:bg-indigo-100/70 border-indigo-200 text-indigo-950'} border flex items-center justify-between gap-2 text-left transition">
+                    <span class="text-[11px] font-extrabold truncate">
+                      ${item.isSameDay ? (linkedEvItems.filter(x => x.isSameDay).length > 1 ? `🎉 本番当日(${idx + 1})：` : '🎉 本番当日：') : '🎤 対象本番：'}${esc(item.event.name)}（${esc(formatShortDate(item.event.date))}）
+                    </span>
+                    <span class="text-[10px] font-extrabold shrink-0">本番詳細 ›</span>
+                  </button>
+                `).join('')}
+              </div>
             ` : ''}
 
             ${(() => {
@@ -639,14 +746,34 @@ function renderTodayView() {
               `;
             })()}
 
-            ${isOffToday ? `
+            ${!isOffToday && typeof renderRichPlanDayScheduleHTML === 'function' ? renderRichPlanDayScheduleHTML(dp, today, { isDiary: false }) : ''}
+
+            ${isOffToday ? (() => {
+              const dayProjects = typeof getCalendarSyncActivitiesOnDate === 'function'
+                ? getCalendarSyncActivitiesOnDate(today, ['project'])
+                : [];
+              const dayPartials = typeof getCalendarSyncActivitiesOnDate === 'function'
+                ? getCalendarSyncActivitiesOnDate(today, ['partial'])
+                : [];
+              const offTitleText = isExplicitOff
+                ? dp.goal
+                : (dayProjects.length
+                    ? `🎉 ${dateWord}（${dayJP}曜）は企画予定（${dayProjects.map(x => x.summary).filter(Boolean).join('・')}）の日です（通常練習はお休み）`
+                    : (dayPartials.length
+                        ? `👥 ${dateWord}（${dayJP}曜）は一部部員の予定（${dayPartials.map(x => x.summary).filter(Boolean).join('・')}）のみです（全体練習はお休み）`
+                        : (isCalEmptyOff
+                            ? `🌿 ${dateWord}（${dayJP}曜）はGoogleカレンダーに全体練習の予定がありません（お休み）`
+                            : `🌿 本日（${dayJP}曜日）は通常の定休日です`)));
+              return `
               <div class="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/90 space-y-1.5">
                 <p class="text-xs md:text-sm font-extrabold text-emerald-950">
-                  ${isExplicitOff ? esc(dp.goal) : (isCalEmptyOff ? `🌿 ${esc(dateWord)}（${esc(dayJP)}曜）はGoogleカレンダーに部活予定がありません（お休み）` : `🌿 本日（${esc(dayJP)}曜日）は通常の定休日です`)}
+                  ${esc(offTitleText)}
                 </p>
                 ${dp.source_note ? `<p class="text-[11px] font-bold text-emerald-800 break-words">📌 ${esc(dp.source_note)}</p>` : `
                   <p class="text-[11px] text-emerald-800/90 leading-relaxed">
-                    ${isCalEmptyOff ? 'Googleカレンダーの部活予定に合わせてお休み表示になっています（臨時練習を入れる場合は下のボタンから作成するとカレンダー側にも自動反映されます）。' : '木曜・日曜は原則お休みです（大会前などの例外練習がある日は、予定が公開されるとここにタイムテーブルが表示されます）。'}
+                    ${(dayProjects.length || dayPartials.length)
+                      ? '企画予定・一部部員の予定の詳細は上のカードで確認できます（全体練習も追加する場合は下のボタンから作成できます）。'
+                      : (isCalEmptyOff ? 'Googleカレンダーの部活予定に合わせてお休み表示になっています（臨時練習を入れる場合は下のボタンから作成するとカレンダー側にも自動反映されます）。' : '木曜・日曜は原則お休みです（大会前などの例外練習がある日は、予定が公開されるとここにタイムテーブルが表示されます）。')}
                   </p>
                 `}
                 ${canEditPlan() ? `
@@ -657,7 +784,8 @@ function renderTodayView() {
                   </div>
                 ` : ''}
               </div>
-            ` : `
+              `;
+            })() : `
               <div class="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-1">
                 <p class="text-[10px] font-extrabold text-indigo-700">🎯 今日の練習ゴール</p>
                 <p class="text-xs md:text-sm font-extrabold text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${esc(dp.goal || 'まだ今日の練習ゴールが登録されていません')}</p>
@@ -686,17 +814,72 @@ function renderTodayView() {
                   ${dp.timetable.map(s => {
                     const slotRange = s.time || (s.startTime && s.endTime ? `${s.startTime}-${s.endTime}` : '');
                     const slotDur = (s.startTime && s.endTime) ? formatDur(s.startTime, s.endTime) : '';
-                    const isEx = s.typeId === 'exercise' || /体操|発声/.test(s.title || '');
-                    const isPart = s.typeId === 'part' || /パート/.test(s.title || '');
-                    const slotSongObj = s.songId ? (db.songs || []).find(sg => sg.id === s.songId) : null;
+                    const branches = normalizeSlotBranches(s.branches);
+                    const hasBranches = branches.length > 0;
+                    const isEx = !hasBranches && (s.typeId === 'exercise' || /体操|発声/.test(s.title || ''));
+                    const isPart = hasBranches
+                      ? branches.some(b => b.typeId === 'part')
+                      : (s.typeId === 'part' || /パート/.test(s.title || ''));
+                    const slotSongObj = (!hasBranches && s.songId) ? (db.songs || []).find(sg => sg.id === s.songId) : null;
                     const isNowSlot = isCurrentTimetableSlot(s, isActualToday, nowMin);
                     const dotCls = isNowSlot
                       ? 'bg-rose-600 ring-4 ring-rose-200 animate-pulse'
-                      : `${isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600')} ring-2 ring-white`;
+                      : `${hasBranches ? 'bg-violet-600' : (isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600'))} ring-2 ring-white`;
                     const cardCls = isNowSlot
                       ? 'bg-indigo-50/90 border-2 border-indigo-500 ring-2 ring-indigo-100 shadow-sm'
                       : 'bg-slate-50 border border-slate-200/90';
                     const recTarget = slotSongObj ? slotSongObj.id : (isEx ? '__exercise__' : '');
+                    if (hasBranches) {
+                      return `
+                        <div class="relative">
+                          <span class="absolute -left-[13px] top-3 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
+                          <div class="p-3 md:p-3.5 rounded-2xl ${cardCls} space-y-2 transition">
+                            <div class="flex items-center justify-between gap-2 flex-wrap">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                ${isNowSlot ? '<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-sm">▶ NOW</span>' : ''}
+                                <span class="text-[11px] font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
+                                ${slotDur ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-extrabold text-slate-500">${esc(slotDur)}</span>` : ''}
+                                <span class="px-2 py-0.5 rounded-lg bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 ${branches.length}分岐（同時並行）</span>
+                              </div>
+                              ${isPart ? `<button type="button" data-today-sub="part" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[9px] font-extrabold">パート練 ›</button>` : ''}
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              ${branches.map(br => {
+                                const brSong = br.songId ? (db.songs || []).find(sg => sg.id === br.songId) : null;
+                                const brIsEx = br.typeId === 'exercise';
+                                const brIsPart = br.typeId === 'part';
+                                const brTitle = br.title || buildSlotDisplayTitle(br.typeId, br.songId);
+                                const brRecTarget = brSong ? brSong.id : (brIsEx ? '__exercise__' : '');
+                                const isMine = !isNonSingingStaffProfile() && isBranchMatchingMyPart(br.groupLabel, myPart);
+                                return `
+                                  <div class="p-2.5 rounded-xl bg-white border ${isMine ? 'border-violet-400 ring-1 ring-violet-200' : 'border-slate-200'} space-y-1.5">
+                                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                                      <div class="flex items-center gap-1 flex-wrap min-w-0">
+                                        <span class="px-2 py-0.5 rounded-lg ${isMine ? 'bg-violet-600 text-white' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold">${esc(br.groupLabel)}</span>
+                                        ${isMine ? '<span class="text-[9px] font-extrabold text-violet-700">★自分のパート</span>' : ''}
+                                        ${br.place ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-extrabold">📍${esc(br.place)}</span>` : ''}
+                                      </div>
+                                      <div class="flex items-center gap-1 shrink-0">
+                                        <button type="button"
+                                          data-slot-rec-target="${esc(brRecTarget)}"
+                                          data-slot-rec-venue="${esc(dp.venue_id || '')}"
+                                          data-slot-rec-part="${brIsPart ? '1' : ''}"
+                                          class="today-slot-rec-btn px-1.5 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[9px] font-extrabold transition">
+                                          🎙️ メモ
+                                        </button>
+                                        ${brSong ? `<button type="button" data-today-song="${esc(brSong.id)}" class="today-song-btn px-1.5 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[9px] font-extrabold">🎧 曲 ›</button>` : ''}
+                                      </div>
+                                    </div>
+                                    <p class="text-xs font-extrabold text-slate-900 break-words">${esc(brTitle)}</p>
+                                    ${br.detail ? `<p class="text-[11px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(br.detail)}</p>` : ''}
+                                  </div>
+                                `;
+                              }).join('')}
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }
                     return `
                       <div class="relative">
                         <span class="absolute -left-[13px] top-3 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
@@ -770,6 +953,7 @@ function renderTodayView() {
 function bindTodayEvents() {
   ensureTodayNowSlotTicker();
   bindPracticeDateSelectorEvents();
+  if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
 
   document.querySelectorAll('.today-slot-rec-btn').forEach(b => b.addEventListener('click', () => {
     const target = String(b.dataset.slotRecTarget || '').trim();
@@ -994,7 +1178,8 @@ function ensurePlanDraft() {
               endTime: s.endTime || (s.time ? String(s.time).split(/[〜~\-]/)[1]?.trim() || pEnd : pEnd),
               typeId: s.typeId || (/体操|発声/.test(s.title || '') ? 'exercise' : (/パート/.test(s.title || '') ? 'part' : 'all')),
               songId: s.songId || '',
-              detail: s.detail || ''
+              detail: s.detail || '',
+              branches: normalizeSlotBranches(s.branches)
             }))
           : buildDefaultTimetableForWindow(pStart, pEnd, defaultSongId));
     const sameDayEvents = typeof getEventsOnDate === 'function' ? getEventsOnDate(today) : [];
@@ -1032,14 +1217,40 @@ function syncPlanDraftFromDOM() {
 
   const cards = document.querySelectorAll('.cp-slot-card');
   if (cards.length) {
-    draft.timetable = Array.from(cards).map(card => ({
-      id: card.dataset.slotId || genId('tt'),
-      startTime: card.querySelector('.cp-slot-start')?.value || '15:20',
-      endTime: card.querySelector('.cp-slot-end')?.value || '15:50',
-      typeId: card.querySelector('.cp-slot-type')?.value || 'all',
-      songId: card.querySelector('.cp-slot-song')?.value || '',
-      detail: card.querySelector('.cp-slot-detail')?.value || ''
-    }));
+    draft.timetable = Array.from(cards).map(card => {
+      const brCards = card.querySelectorAll('.cp-branch-card');
+      if (brCards.length) {
+        const branches = Array.from(brCards).map((bc, bIdx) => ({
+          id: bc.dataset.branchId || genId('ttb'),
+          groupLabel: (bc.querySelector('.cp-br-group')?.value || '').trim() || `グループ${bIdx + 1}`,
+          place: (bc.querySelector('.cp-br-place')?.value || '').trim(),
+          typeId: bc.querySelector('.cp-br-type')?.value || 'part',
+          songId: bc.querySelector('.cp-br-song')?.value || '',
+          detail: bc.querySelector('.cp-br-detail')?.value || ''
+        }));
+        const derivedType = branches.some(b => b.typeId === 'part')
+          ? 'part'
+          : (branches.some(b => b.typeId === 'exercise') ? 'exercise' : (branches[0]?.typeId || 'all'));
+        return {
+          id: card.dataset.slotId || genId('tt'),
+          startTime: card.querySelector('.cp-slot-start')?.value || '15:35',
+          endTime: card.querySelector('.cp-slot-end')?.value || '16:05',
+          typeId: derivedType,
+          songId: branches[0]?.songId || '',
+          detail: '',
+          branches
+        };
+      }
+      return {
+        id: card.dataset.slotId || genId('tt'),
+        startTime: card.querySelector('.cp-slot-start')?.value || '15:20',
+        endTime: card.querySelector('.cp-slot-end')?.value || '15:50',
+        typeId: card.querySelector('.cp-slot-type')?.value || 'all',
+        songId: card.querySelector('.cp-slot-song')?.value || '',
+        detail: card.querySelector('.cp-slot-detail')?.value || '',
+        branches: []
+      };
+    });
   }
   return draft;
 }
@@ -1197,6 +1408,23 @@ function renderCreatePlanView() {
                   </select>
                 </div>
               ` : ''}
+              ${!isDraftOffMode ? (() => {
+                const hasDs = typeof hasPlanDaySchedule === 'function' && hasPlanDaySchedule(dp);
+                const extDraftInfo = typeof getExternalOrHallPracticeInfo === 'function'
+                  ? getExternalOrHallPracticeInfo(today, { ...dp, venue_id: draft.venue_id || dp.venue_id, goal: draft.goal || dp.goal })
+                  : { isExternal: false };
+                return `
+                  <div class="p-2.5 rounded-2xl ${extDraftInfo.isExternal ? 'bg-amber-50/80 border-amber-300' : 'bg-slate-50 border-slate-200'} border flex items-center justify-between gap-2 flex-wrap">
+                    <span class="text-[10px] font-extrabold ${extDraftInfo.isExternal ? 'text-amber-950' : 'text-slate-700'}">
+                      🏛️ 外部会場・ホール練習の移動予定${hasDs ? '（作成済）' : ''}
+                    </span>
+                    <button type="button" data-plan-open-day-builder="${esc(today)}"
+                      class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl ${hasDs ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
+                      ${hasDs ? '✏️ 当日予定・経路を編集' : '🗓️ 当日予定・経路をつくる'}
+                    </button>
+                  </div>
+                `;
+              })() : ''}
             </div>
 
             <!-- マイルストーンから今日の目標を設定 ＋ 未達成課題を小見出しとして練習に組み込む -->
@@ -1316,6 +1544,8 @@ function renderCreatePlanView() {
             ` : `
               <div class="space-y-2.5">
                 ${draft.timetable.map((slot, idx) => {
+                  const branches = Array.isArray(slot.branches) ? slot.branches : [];
+                  const hasBranches = branches.length > 0;
                   const showSongSelect = !['exercise', 'meeting'].includes(slot.typeId);
                   const slotDur = formatDur(slot.startTime, slot.endTime);
                   const isSlotTimeInvalid = timeToMin(slot.endTime) <= timeToMin(slot.startTime);
@@ -1323,39 +1553,93 @@ function renderCreatePlanView() {
                     timeToMin(slot.startTime) < timeToMin(draft.practice_start) ||
                     timeToMin(slot.endTime) > timeToMin(draft.practice_end)
                   );
-                  const archivedSelectedSong = (showSongSelect && slot.songId && !activeSongIdSet.has(slot.songId))
+                  const archivedSelectedSong = (!hasBranches && showSongSelect && slot.songId && !activeSongIdSet.has(slot.songId))
                     ? (db.songs || []).find(s => s.id === slot.songId)
                     : null;
                   return `
-                    <div data-slot-id="${esc(slot.id)}" class="cp-slot-card p-3 md:p-3.5 rounded-2xl bg-indigo-50/50 border ${isSlotTimeInvalid ? 'border-rose-300' : (isSlotOutOfWindow ? 'border-amber-300' : 'border-indigo-200/90')} space-y-2">
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-[10px] font-extrabold ${isSlotTimeInvalid ? 'text-rose-700' : (isSlotOutOfWindow ? 'text-amber-800' : 'text-indigo-950')}">
-                          コマ #${idx + 1}${slotDur ? `（${esc(slotDur)}）` : '（⚠️ 終了時刻を確認）'}${isSlotOutOfWindow ? ' ⚠️全体時間枠外' : ''}
+                    <div data-slot-id="${esc(slot.id)}" class="cp-slot-card p-3 md:p-3.5 rounded-2xl ${hasBranches ? 'bg-violet-50/60' : 'bg-indigo-50/50'} border ${isSlotTimeInvalid ? 'border-rose-300' : (isSlotOutOfWindow ? 'border-amber-300' : (hasBranches ? 'border-violet-300' : 'border-indigo-200/90'))} space-y-2">
+                      <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span class="text-[10px] font-extrabold ${isSlotTimeInvalid ? 'text-rose-700' : (isSlotOutOfWindow ? 'text-amber-800' : (hasBranches ? 'text-violet-950' : 'text-indigo-950'))}">
+                          コマ #${idx + 1}${slotDur ? `（${esc(slotDur)}）` : '（⚠️ 終了時刻を確認）'}${hasBranches ? ` 🔀 ${branches.length}分岐（同時並行）` : ''}${isSlotOutOfWindow ? ' ⚠️全体時間枠外' : ''}
                         </span>
-                        <div class="flex items-center gap-1">
+                        <div class="flex items-center gap-1 flex-wrap">
+                          ${hasBranches ? `
+                            <button type="button" data-cp-br-disable="${idx}" class="cp-br-disable-btn px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一に戻す</button>
+                          ` : `
+                            <button type="button" data-cp-br-enable="${idx}" class="cp-br-enable-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 分岐（同時並行）を作成</button>
+                          `}
                           <button type="button" data-cp-up="${idx}" ${idx === 0 ? 'disabled' : ''} class="cp-up-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
                           <button type="button" data-cp-down="${idx}" ${idx === draft.timetable.length - 1 ? 'disabled' : ''} class="cp-down-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === draft.timetable.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
                           ${draft.timetable.length > 1 ? `<button type="button" data-cp-del="${idx}" class="cp-del-btn px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>` : ''}
                         </div>
                       </div>
 
-                      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        <select class="cp-slot-start px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildTimeOptions(slot.startTime)}</select>
-                        <select class="cp-slot-end px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildTimeOptions(slot.endTime)}</select>
-                        <select class="cp-slot-type ${showSongSelect ? '' : 'col-span-2 '}px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
-                          ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${slot.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
-                        </select>
-                        ${showSongSelect ? `
-                          <select class="cp-slot-song px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
-                            <option value="">曲を指定しない</option>
-                            ${archivedSelectedSong ? `<option value="${esc(archivedSelectedSong.id)}" selected>（非表示）${esc(archivedSelectedSong.title)}</option>` : ''}
-                            ${activeSongs.map(s => `<option value="${esc(s.id)}" ${slot.songId === s.id ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}
-                          </select>
-                        ` : ''}
-                      </div>
+                      ${hasBranches ? `
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                          <div class="grid grid-cols-2 gap-1.5 min-w-[180px]">
+                            <select class="cp-slot-start px-2 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">${buildTimeOptions(slot.startTime)}</select>
+                            <select class="cp-slot-end px-2 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">${buildTimeOptions(slot.endTime)}</select>
+                          </div>
+                          <div class="flex items-center gap-1 flex-wrap">
+                            <button type="button" data-cp-br-preset="fm" data-cp-slot="${idx}" class="cp-br-preset-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 女声 / 男声</button>
+                            <button type="button" data-cp-br-preset="satb" data-cp-slot="${idx}" class="cp-br-preset-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 4パート</button>
+                            <button type="button" data-cp-br-add="${idx}" class="cp-br-add-btn px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">＋ 分岐を追加</button>
+                          </div>
+                        </div>
 
-                      <input type="text" class="cp-slot-detail w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs"
-                        value="${esc(slot.detail || '')}" placeholder="内容・重点ポイント（例：m.8〜32 子音タイミング確認）">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          ${branches.map((br, bIdx) => {
+                            const brShowSong = !['exercise', 'meeting'].includes(br.typeId);
+                            const brArchSong = (brShowSong && br.songId && !activeSongIdSet.has(br.songId))
+                              ? (db.songs || []).find(s => s.id === br.songId)
+                              : null;
+                            return `
+                              <div data-branch-id="${esc(br.id)}" class="cp-branch-card p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5 shadow-sm">
+                                <div class="flex items-center justify-between gap-1.5">
+                                  <span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9px] font-extrabold shrink-0">分岐 ${bIdx + 1}</span>
+                                  <input type="text" class="cp-br-group flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900"
+                                    value="${esc(br.groupLabel)}" placeholder="対象（例：女声 / ソプラノ / 1年）">
+                                  ${branches.length > 2 ? `<button type="button" data-cp-br-rm-slot="${idx}" data-cp-br-rm-idx="${bIdx}" class="cp-br-rm-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>` : ''}
+                                </div>
+                                <input type="text" class="cp-br-place w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                                  value="${esc(br.place || '')}" placeholder="📍 場所（例：音楽室 / 視聴覚室・任意）">
+                                <div class="grid grid-cols-2 gap-1.5">
+                                  <select class="cp-br-type ${brShowSong ? '' : 'col-span-2 '}px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
+                                    ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${br.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                                  </select>
+                                  ${brShowSong ? `
+                                    <select class="cp-br-song px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
+                                      <option value="">曲未指定</option>
+                                      ${brArchSong ? `<option value="${esc(brArchSong.id)}" selected>（非表示）${esc(brArchSong.title)}</option>` : ''}
+                                      ${activeSongs.map(s => `<option value="${esc(s.id)}" ${br.songId === s.id ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}
+                                    </select>
+                                  ` : ''}
+                                </div>
+                                <input type="text" class="cp-br-detail w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                                  value="${esc(br.detail || '')}" placeholder="内容・重点ポイント（任意）">
+                              </div>
+                            `;
+                          }).join('')}
+                        </div>
+                      ` : `
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                          <select class="cp-slot-start px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildTimeOptions(slot.startTime)}</select>
+                          <select class="cp-slot-end px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildTimeOptions(slot.endTime)}</select>
+                          <select class="cp-slot-type ${showSongSelect ? '' : 'col-span-2 '}px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+                            ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${slot.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                          </select>
+                          ${showSongSelect ? `
+                            <select class="cp-slot-song px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+                              <option value="">曲を指定しない</option>
+                              ${archivedSelectedSong ? `<option value="${esc(archivedSelectedSong.id)}" selected>（非表示）${esc(archivedSelectedSong.title)}</option>` : ''}
+                              ${activeSongs.map(s => `<option value="${esc(s.id)}" ${slot.songId === s.id ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}
+                            </select>
+                          ` : ''}
+                        </div>
+
+                        <input type="text" class="cp-slot-detail w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs"
+                          value="${esc(slot.detail || '')}" placeholder="内容・重点ポイント（例：m.8〜32 子音タイミング確認）">
+                      `}
                     </div>
                   `;
                 }).join('')}
@@ -1440,7 +1724,8 @@ function bindCreatePlanEvents() {
       endTime: s.endTime || (s.time ? String(s.time).split(/[〜~\-]/)[1]?.trim() || nextEnd : nextEnd),
       typeId: s.typeId || (/体操|発声/.test(s.title || '') ? 'exercise' : (/パート/.test(s.title || '') ? 'part' : 'all')),
       songId: s.songId || '',
-      detail: s.detail || ''
+      detail: s.detail || '',
+      branches: normalizeSlotBranches(s.branches).map(b => ({ ...b, id: genId('ttb') }))
     }));
 
     draft.isOffMode = false;
@@ -1543,7 +1828,7 @@ function bindCreatePlanEvents() {
     });
   });
 
-  document.querySelectorAll('.cp-slot-end, .cp-slot-type').forEach(el => {
+  document.querySelectorAll('.cp-slot-end, .cp-slot-type, .cp-br-type').forEach(el => {
     el.addEventListener('change', () => {
       syncPlanDraftFromDOM();
       renderView();
@@ -1554,9 +1839,90 @@ function bindCreatePlanEvents() {
   document.getElementById('cp-goal')?.addEventListener('input', syncPlanDraftFromDOM);
   document.getElementById('cp-source')?.addEventListener('input', syncPlanDraftFromDOM);
   document.getElementById('cp-event-id')?.addEventListener('change', syncPlanDraftFromDOM);
-  document.getElementById('cp-venue-id')?.addEventListener('change', syncPlanDraftFromDOM);
-  document.querySelectorAll('.cp-slot-song').forEach(el => el.addEventListener('change', syncPlanDraftFromDOM));
-  document.querySelectorAll('.cp-slot-detail').forEach(el => el.addEventListener('input', syncPlanDraftFromDOM));
+  document.getElementById('cp-venue-id')?.addEventListener('change', () => {
+    syncPlanDraftFromDOM();
+    renderView();
+  });
+  if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
+  document.querySelectorAll('.cp-slot-song, .cp-br-song').forEach(el => el.addEventListener('change', syncPlanDraftFromDOM));
+  document.querySelectorAll('.cp-slot-detail, .cp-br-group, .cp-br-place, .cp-br-detail').forEach(el => el.addEventListener('input', syncPlanDraftFromDOM));
+
+  // コマ内の同時並行分岐（作成・プリセット・追加・削除・単一復帰）
+  document.querySelectorAll('.cp-br-enable-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const slot = draft.timetable[Number(b.dataset.cpBrEnable)];
+    if (!slot) return;
+    const baseType = slot.typeId === 'exercise' ? 'part' : (slot.typeId || 'part');
+    const baseSong = slot.songId || getActiveSongs()[0]?.id || '';
+    slot.branches = [
+      { id: genId('ttb'), groupLabel: '女声（S・A）', place: '', typeId: baseType, songId: baseSong, detail: slot.detail || '' },
+      { id: genId('ttb'), groupLabel: '男声（T・B）', place: '', typeId: baseType, songId: baseSong, detail: '' }
+    ];
+    renderView();
+    showToast('🔀 同時並行の分岐を作成しました（グループ名や場所を自由に編集できます）', 'info');
+  }));
+
+  document.querySelectorAll('.cp-br-disable-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const slot = draft.timetable[Number(b.dataset.cpBrDisable)];
+    if (!slot) return;
+    const first = Array.isArray(slot.branches) ? slot.branches[0] : null;
+    if (first) {
+      slot.typeId = first.typeId || slot.typeId || 'all';
+      slot.songId = first.songId || '';
+      slot.detail = [first.groupLabel ? `[${first.groupLabel}]` : '', first.detail || ''].filter(Boolean).join(' ');
+    }
+    slot.branches = [];
+    renderView();
+  }));
+
+  document.querySelectorAll('.cp-br-preset-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const slot = draft.timetable[Number(b.dataset.cpSlot)];
+    if (!slot) return;
+    const preset = b.dataset.cpBrPreset;
+    const prev = Array.isArray(slot.branches) ? slot.branches : [];
+    const baseSong = prev[0]?.songId || slot.songId || getActiveSongs()[0]?.id || '';
+    const baseType = prev[0]?.typeId || 'part';
+    const labels = preset === 'satb'
+      ? ['ソプラノ', 'アルト', 'テノール', 'バス']
+      : ['女声（S・A）', '男声（T・B）'];
+    slot.branches = labels.map((lbl, idx) => ({
+      id: prev[idx]?.id || genId('ttb'),
+      groupLabel: lbl,
+      place: prev[idx]?.place || '',
+      typeId: prev[idx]?.typeId || baseType,
+      songId: prev[idx]?.songId ?? baseSong,
+      detail: prev[idx]?.detail || ''
+    }));
+    renderView();
+  }));
+
+  document.querySelectorAll('.cp-br-add-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const slot = draft.timetable[Number(b.dataset.cpBrAdd)];
+    if (!slot) return;
+    if (!Array.isArray(slot.branches)) slot.branches = [];
+    const baseSong = slot.branches[0]?.songId || slot.songId || getActiveSongs()[0]?.id || '';
+    slot.branches.push({
+      id: genId('ttb'),
+      groupLabel: `グループ${slot.branches.length + 1}`,
+      place: '',
+      typeId: slot.branches[0]?.typeId || 'part',
+      songId: baseSong,
+      detail: ''
+    });
+    renderView();
+  }));
+
+  document.querySelectorAll('.cp-br-rm-btn').forEach(b => b.addEventListener('click', () => {
+    const draft = syncPlanDraftFromDOM();
+    const slot = draft.timetable[Number(b.dataset.cpBrRmSlot)];
+    const bIdx = Number(b.dataset.cpBrRmIdx);
+    if (!slot || !Array.isArray(slot.branches) || slot.branches.length <= 2) return;
+    slot.branches.splice(bIdx, 1);
+    renderView();
+  }));
 
   document.querySelectorAll('.cp-ms-btn').forEach(b => b.addEventListener('click', () => {
     const draft = syncPlanDraftFromDOM();
@@ -1705,6 +2071,39 @@ function bindCreatePlanEvents() {
       const existing = latest || db.dailyPlans[today] || getPlanByDate(today);
 
       const timetable = isOffSave ? [] : draft.timetable.map(s => {
+        const cleanBranches = Array.isArray(s.branches) && s.branches.length > 0
+          ? s.branches.map((b, bIdx) => {
+              const bType = b.typeId || 'part';
+              const bSong = ['exercise', 'meeting'].includes(bType) ? '' : (b.songId || '');
+              const bTitle = buildSlotDisplayTitle(bType, bSong);
+              return {
+                id: b.id || genId('ttb'),
+                groupLabel: String(b.groupLabel || '').trim() || `グループ${bIdx + 1}`,
+                place: String(b.place || '').trim(),
+                typeId: bType,
+                songId: bSong,
+                title: bTitle,
+                detail: String(b.detail || '').trim()
+              };
+            })
+          : [];
+        if (cleanBranches.length > 0) {
+          const derivedType = cleanBranches.some(b => b.typeId === 'part')
+            ? 'part'
+            : (cleanBranches.some(b => b.typeId === 'exercise') ? 'exercise' : (cleanBranches[0]?.typeId || 'all'));
+          const summaryTitle = `🔀 同時並行（${cleanBranches.map(b => b.groupLabel).join(' ／ ')}）`;
+          return {
+            id: s.id || genId('tt'),
+            startTime: s.startTime,
+            endTime: s.endTime,
+            typeId: derivedType,
+            songId: cleanBranches[0]?.songId || '',
+            time: `${s.startTime}-${s.endTime}`,
+            title: summaryTitle,
+            detail: '',
+            branches: cleanBranches
+          };
+        }
         const title = buildSlotDisplayTitle(s.typeId, s.songId);
         const cleanDetail = String(s.detail || '').trim();
         return {
@@ -1723,8 +2122,9 @@ function bindCreatePlanEvents() {
         ? (typeof normalizeOffPlanGoal === 'function' ? normalizeOffPlanGoal(draft.goal) : (draft.goal.trim() || '🌿 本日は練習休み（OFF）'))
         : draft.goal.trim();
 
-      const exSlots = timetable.filter(s => s.typeId === 'exercise');
-      const partSlots = timetable.filter(s => s.typeId === 'part');
+      const slotMatchesType = (sl, tid) => sl.typeId === tid || (Array.isArray(sl.branches) && sl.branches.some(b => b.typeId === tid));
+      const exSlots = timetable.filter(s => slotMatchesType(s, 'exercise'));
+      const partSlots = timetable.filter(s => slotMatchesType(s, 'part'));
 
       // part_plans / actual_log / advisor_comment は他メンバーの同時編集を潰さないよう RPC ペイロードに含めない
       const rpcPlan = {

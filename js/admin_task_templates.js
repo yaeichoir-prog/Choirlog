@@ -54,6 +54,7 @@ const ADMIN_TASK_COMMON_ITEMS = [
     title: '当日スケジュール・集合時刻・経路の作成と周知',
     offset_days: -7,
     owner_role: 'leader',
+    action_type: 'day_schedule',
     note: 'アプリ内の「🗓️ 当日予定・経路をつくる」から逆算タイムスケジュール・乗換ルート・持ち物・服装を作成して周知（目安：1週間前）',
     require_submission: true,
     submission_prompt: '「🗓️ 当日予定・経路をつくる」で集合時刻・移動ルート・持ち物を公開し、完了報告してください'
@@ -501,7 +502,56 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
       }
     ]
   },
-  // ② スポット実施日逆算型（外部指導者レッスン）
+  // ② スポット実施日逆算型（ホール練習・外部指導者レッスン）
+  {
+    key: 'hall_practice',
+    group: 'spot',
+    label: 'ホール練習（外部会場練習）',
+    category: '合宿・行事',
+    dateMode: 'lesson',
+    includeCommonDefault: false,
+    keywords: ['ホール練習', 'ホール練', '外部練習', '外部練', '外部会場', '会場練'],
+    items: [
+      {
+        title: 'ホール予約内容・利用区分・付帯設備（ピアノ・反響板・譜面台）の確認',
+        offset_days: -14,
+        owner_role: 'advisor',
+        note: '利用時間枠（準備・片付け含む）、ピアノ使用・調律、反響板・雛壇・譜面台等の申請確認',
+        require_submission: true,
+        submission_prompt: '利用区分・使用設備・入退館ルールの確認結果を報告してください'
+      },
+      {
+        title: '当日スケジュール・集合時刻・乗換経路・持ち物の作成と周知',
+        offset_days: -7,
+        owner_role: 'leader',
+        action_type: 'day_schedule',
+        note: 'サブタスクの「🗓️ 当日予定・経路をつくる」から集合場所・乗換ルート・持ち物・入退館時刻を作成して公開',
+        require_submission: true,
+        submission_prompt: '「🗓️ 当日予定・経路をつくる」で当日予定を公開し、完了報告してください'
+      },
+      {
+        title: 'ホール練習の時間割（曲目配分・セッティング・休憩）作成',
+        offset_days: -3,
+        owner_role: 'conductor',
+        note: '設営・撤収時間を除いた実練習時間で曲目配分・立ち位置確認メニューを作成',
+        require_submission: false
+      },
+      {
+        title: '前日リマインド（集合場所・交通系ICチャージ・遅刻連絡ルール・持ち物）',
+        offset_days: -1,
+        owner_role: 'leader',
+        note: '楽譜・靴・飲み物・昼食・ICカード残高など忘れ物防止の声かけ',
+        require_submission: false
+      },
+      {
+        title: '退館前の原状復帰・忘れ物チェック・鍵返却／精算確認',
+        offset_days: 0,
+        owner_role: 'leader',
+        note: '備品返却・ゴミ持ち帰り・控室と舞台の忘れ物ゼロ確認',
+        require_submission: false
+      }
+    ]
+  },
   {
     key: 'external_lesson',
     group: 'spot',
@@ -615,11 +665,13 @@ function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
     ? String(raw.owner_role)
     : 'member';
   const reqSub = Boolean(raw?.require_submission);
+  const actionType = raw?.action_type === 'day_schedule' ? 'day_schedule' : '';
   return {
     key: String(raw?.key || `item_${idx + 1}`).trim() || `item_${idx + 1}`,
     title,
     offset_days: offsetDays,
     owner_role: ownerRole,
+    action_type: actionType,
     note: String(raw?.note || '').trim(),
     require_submission: reqSub,
     submission_prompt: reqSub ? String(raw?.submission_prompt || '').trim() : ''
@@ -893,6 +945,7 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
       due_date: dueDate,
       owner_role: it.owner_role || 'member',
       owner_role_label: roleLabel,
+      action_type: it.action_type === 'day_schedule' ? 'day_schedule' : '',
       assignee_ids: assigneeIds,
       note: it.note || '',
       is_common: Boolean(it.is_common),

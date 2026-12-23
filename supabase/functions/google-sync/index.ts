@@ -194,8 +194,13 @@ function inferEventTypeFromName(name: string): "competition" | "festival" | "con
   return "concert";
 }
 
-function classifyCalendarItem(title: string, isAllDay: boolean): "practice" | "event" | "off" | "other" {
+type CalendarItemKind = "practice" | "event" | "project" | "partial" | "off" | "other";
+
+const VALID_ITEM_KINDS = new Set<string>(["practice", "event", "project", "partial", "off", "other"]);
+
+function classifyCalendarItem(title: string, isAllDay: boolean, description = ""): CalendarItemKind {
   const t = String(title || "").trim();
+  const desc = String(description || "").trim();
   if (!t) return isAllDay ? "other" : "practice";
 
   // 1. 休み・OFF・テスト期間休み判定（「休み明け」「オフ明け」は除外）
@@ -206,36 +211,75 @@ function classifyCalendarItem(title: string, isAllDay: boolean): "practice" | "e
     return "off";
   }
 
-  // 2. 説明会・会議・事務連絡・通知・提出締切など（本番でも通常練習でもない予定は「その他」に分類）
+  // 2. 純粋な提出・集金・事務リマインド・保護者説明会（練習・企画・部員会合ではない事務連絡）
   if (
     /(締切|締め切り|提出|集金|回収|調査票|アンケート|申込|申し込み|通知|リマインド)/.test(t) &&
+    !/(練習|リハーサル|リハ\b|企画|合宿)/.test(t)
+  ) {
+    return "other";
+  }
+  if (
+    /(保護者会|保護者説明会|三者面談|部登録締切)/.test(t) &&
     !/(練習|リハーサル|リハ\b)/.test(t)
   ) {
     return "other";
   }
-  if (
-    /(説明会|保護者会|懇談会|懇親会|面談|総会|抽選会|代表者会議|顧問会議|ガイダンス|オリエンテーション|写真撮影|卒アル|卒業アルバム|採寸|部登録|大掃除|部室掃除)/.test(t) &&
-    !/(練習|リハーサル|リハ\b|合奏|合唱練|パート練)/.test(t)
-  ) {
-    return "other";
-  }
-  if (
-    (isAllDay || !/(練習|リハーサル|リハ\b|合奏|合唱練|パート練|朝練|午後練)/.test(t)) &&
-    /(会議|ミーティング|係会|打合せ|打ち合わせ|見学会|部活見学|体験入部|仮入部|連絡|確認|配布|案内|お知らせ|パンフ|原稿|チケット|シフト|回答)/.test(t)
-  ) {
-    return "other";
-  }
 
-  // 3. 本番・ステージ行事判定（「〜説明会」「〜抽選会」「〜練習」「〜リハ」「〜連絡」等は本番から除外）
+  // 3. 本番・ステージ行事判定（「〜説明会」「〜抽選会」「〜練習」「〜リハ」「〜会議」「〜打上げ」「〜鑑賞」等は本番から除外）
   if (
-    /(コンクール|コンテスト|合唱祭|定期演奏会|定演|演奏会|コンサート|本番|大会|フェスティバル|音楽祭|文化祭|発表会|新入生歓迎(?:演奏|コンサート|ステージ|ライブ|発表)?|壮行会|訪問演奏|依頼演奏|予選|本選|アンサンブルコンテスト)/i.test(t) &&
-    !/(説明会|説明|保護者会|懇談会|懇親会|面談|総会|抽選会|ガイダンス|オリエンテーション|見学会|部活見学|体験入部|仮入部|部登録|写真撮影|卒アル|卒業アルバム|採寸|大掃除|部室掃除|搬入|搬出|設営|撤収|衣装合わせ|ゲネプロ|ステリハ|場当たり|練習|リハーサル|リハ\b|合わせ|対策|会議|ミーティング|係会|打合せ|打ち合わせ|準備|連絡|通知|課題|提出|締切|締め切り|アンケート|申込|申し込み|集金|回収|調査票|確認|配布|案内|お知らせ|パンフ|原稿|チケット|シフト|録音|音源|動画|振返り|振り返り|反省会|打上げ|打ち上げ)/i.test(t)
+    /(コンクール|コンテスト|合唱祭|定期演奏会|定演|演奏会|コンサート|本番|大会|フェスティバル|音楽祭|文化祭|発表会|新入生歓迎(?:演奏|コンサート|ステージ|ライブ|発表)|壮行会|訪問演奏|依頼演奏|予選|本選|アンサンブルコンテスト)/i.test(t) &&
+    !/(説明会|説明|保護者会|懇談会|懇親会|面談|総会|抽選会|ガイダンス|オリエンテーション|鑑賞|見学会|部活見学|体験入部|仮入部|部登録|写真撮影|卒アル|卒業アルバム|採寸|大掃除|部室掃除|搬入|搬出|設営|撤収|衣装合わせ|ゲネプロ|ステリハ|場当たり|練習|リハーサル|リハ\b|合わせ|対策|会議|ミーティング|係会|打合せ|打ち合わせ|準備|連絡|通知|課題|提出|締切|締め切り|アンケート|申込|申し込み|集金|回収|調査票|確認|配布|案内|お知らせ|パンフ|原稿|チケット|シフト|録音|音源|動画|振返り|振り返り|反省会|打上げ|打ち上げ)/i.test(t)
   ) {
     return "event";
   }
 
-  // 4. それ以外の部活カレンダー予定は練習予定として扱う
+  // 4. 一部部員の予定（幹部・パーリー・係会・会議・抽選会・有志/学年別/男女別/パート別自主練・個人/伴奏合わせ・買出し等）
+  if (!/(全体練習|全員参加|部員全員)/.test(t)) {
+    if (
+      /(幹部|部長会|副部長|パーリー会|パトリ会|パートリーダー|係会|係会議|選曲|実行委員|代表者会議|顧問会議|抽選会|総会|打合せ|打ち合わせ|ミーティング|会議|面談|引継ぎ|引き継ぎ|買出し|買い出し|チケット係|パンフ係|会計|広報|衣装採寸|採寸|写真撮影|卒アル|卒業アルバム|搬入係|先発|下見|会場見学)/i.test(t)
+    ) {
+      return "partial";
+    }
+    if (
+      /(一部部員|有志|希望者|自主練|個人練|個人レッスン|ボイトレ個人|伴奏合わせ|指揮合わせ|アンコン練|アンサンブル練|重唱|[1１一]年(?:生)?(?:のみ|練)|[2２二]年(?:生)?(?:のみ|練)|[3３三]年(?:生)?(?:のみ|練)|上級生(?:のみ|練)|下級生(?:のみ|練)|新入生のみ|男声(?:のみ|練)|女声(?:のみ|練)|ソプラノ(?:のみ|練)|アルト(?:のみ|練)|テノール(?:のみ|練)|バス(?:のみ|練)|パート別)/i.test(t)
+    ) {
+      return "partial";
+    }
+    if (desc && /(幹部のみ|パーリーのみ|係のみ|希望者のみ|有志のみ|一部部員のみ|[123１２３]年(?:生)?のみ|男声のみ|女声のみ)/.test(desc)) {
+      return "partial";
+    }
+  }
+
+  // 5. 企画予定（初詣企画・新歓・三送会・卒部会・レク・合宿・鑑賞会・打ち上げ・親睦会・体験入部企画等）
+  if (
+    /(初詣|企画|新歓|歓迎会|三送会|3送会|卒部|お別れ会|送別会|クリスマス|クリパ|ハロウィン|お花見|花見|BBQ|バーベキュー|打ち上げ|打上げ|親睦会|懇親会|交流会|茶話会|忘年会|新年会|レク|レクリエーション|お楽しみ会|合宿|遠足|鑑賞会|芸術鑑賞|映画鑑賞|演奏会鑑賞|カラオケ|ボウリング|パーティー|食事会|体験入部|部活見学)/i.test(t)
+  ) {
+    return "project";
+  }
+
+  // 6. その他事務案内（ガイダンス・オリエンテーション・部室大掃除など練習以外の単発連絡）
+  if (
+    (isAllDay || !/(練習|リハーサル|リハ\b|合奏|合唱練|パート練|朝練|午後練)/.test(t)) &&
+    /(説明会|ガイダンス|オリエンテーション|部登録|連絡|確認|配布|案内|お知らせ)/.test(t)
+  ) {
+    return "other";
+  }
+
+  // 7. それ以外の部活カレンダー予定は部活の練習予定として扱う
   return "practice";
+}
+
+function resolveEffectiveItemKind(
+  ev: RawCalEvent,
+  prev: Record<string, unknown> | null,
+): CalendarItemKind {
+  if (prev && Boolean(prev.kind_locked)) {
+    const lockedKind = String(prev.item_kind || "");
+    if (VALID_ITEM_KINDS.has(lockedKind)) {
+      return lockedKind as CalendarItemKind;
+    }
+  }
+  return classifyCalendarItem(ev.title, Boolean(ev.isAllDay), ev.description || "");
 }
 
 function normalizeOffPlanGoal(rawTitle: string): string {
@@ -443,7 +487,14 @@ function buildChangeSummary(prev: Record<string, unknown>, next: {
   if (prevLoc !== next.location) {
     diffs.push(`場所:「${prevLoc || "未設定"}」→「${next.location || "未設定"}」`);
   }
-  const kindLabel: Record<string, string> = { practice: "部活練習", event: "本番・行事", off: "休み(OFF)", other: "その他" };
+  const kindLabel: Record<string, string> = {
+    practice: "部活練習",
+    event: "本番予定",
+    project: "企画予定",
+    partial: "一部部員の予定",
+    off: "休み(OFF)",
+    other: "その他",
+  };
   const prevKind = String(prev.item_kind || "");
   if (prevKind && prevKind !== next.item_kind) {
     diffs.push(`種別: ${kindLabel[prevKind] || prevKind} → ${kindLabel[next.item_kind] || next.item_kind}`);
@@ -542,7 +593,7 @@ async function applyCalendarEventsDiff(params: {
     if (prevState === "ignored" || prevState === "unlinked") continue;
     if (ignorePastEvents && ev.targetDate < todayIso) continue;
     if (matchesExcludeKeywords(ev.title, ev.description, excludeList)) continue;
-    const kind = classifyCalendarItem(ev.title, Boolean(ev.isAllDay));
+    const kind = resolveEffectiveItemKind(ev, prev || null);
     if (kind !== "practice") continue;
     const win = resolvePracticeWindowForCalEvent(ev, getDefaultPracticeWindow(ev.targetDate));
     const cur = practiceDayAgg.get(ev.targetDate);
@@ -601,11 +652,26 @@ async function applyCalendarEventsDiff(params: {
       continue;
     }
 
-    const itemKind = classifyCalendarItem(ev.title, Boolean(ev.isAllDay));
+    const itemKind = resolveEffectiveItemKind(ev, prev);
     const hash = buildContentHash(ev, itemKind);
     const pushedMeta = justPushedMap?.get(itemId) || null;
     const isNew = !prev;
-    const isChanged = !pushedMeta && Boolean(prev && (String(prev.content_hash || "") !== hash || prevState === "calendar_deleted"));
+    const prevHashWithoutKind = prev
+      ? [
+        String(prev.target_date || "").slice(0, 10),
+        String(prev.summary || "").trim(),
+        prev.is_all_day ? "ALLDAY" : `${prev.start_time || ""}-${prev.end_time || ""}`,
+        String(prev.location || "").trim(),
+      ].join("|")
+      : "";
+    const curHashWithoutKind = [
+      ev.targetDate,
+      ev.title.trim(),
+      ev.isAllDay ? "ALLDAY" : `${ev.startTime}-${ev.endTime}`,
+      ev.location.trim(),
+    ].join("|");
+    const kindChangedOnly = !pushedMeta && Boolean(prev && prevState !== "calendar_deleted" && prevHashWithoutKind === curHashWithoutKind && String(prev.item_kind || "") !== itemKind);
+    const isChanged = !pushedMeta && !kindChangedOnly && Boolean(prev && (String(prev.content_hash || "") !== hash || prevState === "calendar_deleted"));
 
     let linkedPlanDate: string | null = prev?.linked_plan_date ? String(prev.linked_plan_date).slice(0, 10) : null;
     let linkedEventId = String(prev?.linked_event_id || "");
@@ -638,6 +704,24 @@ async function applyCalendarEventsDiff(params: {
       updatedCount++;
     } else {
       unchangedCount++;
+    }
+
+    // 以前は練習として紐づいていた予定が「企画」や「一部部員」へ変わった場合、未編集の自動生成練習枠を整理
+    if (itemKind !== "practice" && itemKind !== "off" && linkedPlanDate) {
+      if (!practiceDayAgg.has(linkedPlanDate)) {
+        const dp = planUpserts.get(linkedPlanDate) || planMap.get(linkedPlanDate) || null;
+        const hasUserEdits = dp && (
+          String(dp.updated_by || "") !== "Googleカレンダー連携" ||
+          (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+          String(dp.actual_log || "").trim() !== "" ||
+          (dp.part_plans && typeof dp.part_plans === "object" && Object.values(dp.part_plans as Record<string, unknown>).some((v) => String(v || "").trim() !== ""))
+        );
+        if (dp && !hasUserEdits) {
+          planDeletes.add(linkedPlanDate);
+          planUpserts.delete(linkedPlanDate);
+        }
+      }
+      linkedPlanDate = null;
     }
 
     // ChoirLog 本体テーブル（daily_plans / choir_events）への安全な非破壊反映
@@ -797,7 +881,7 @@ async function applyCalendarEventsDiff(params: {
       linkedPlanDate = ev.targetDate;
     }
 
-    if (pushedMeta || isNew || isChanged || String(prev?.calendar_name || "") !== calName) {
+    if (pushedMeta || isNew || isChanged || kindChangedOnly || String(prev?.calendar_name || "") !== calName) {
       syncUpserts.push({
         id: itemId,
         calendar_id: calId,
@@ -808,6 +892,7 @@ async function applyCalendarEventsDiff(params: {
         ical_uid: String(prev?.ical_uid || ""),
         target_date: ev.targetDate,
         item_kind: itemKind,
+        kind_locked: Boolean(prev?.kind_locked),
         summary: ev.title || "",
         description: ev.description || "",
         location: ev.location || "",

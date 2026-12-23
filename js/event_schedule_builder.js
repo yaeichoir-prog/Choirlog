@@ -65,6 +65,108 @@ function hasEventDaySchedule(ev) {
 }
 window.hasEventDaySchedule = hasEventDaySchedule;
 
+function hasPlanDaySchedule(dp) {
+  const ds = dp?.day_schedule;
+  if (!ds || typeof ds !== 'object' || Array.isArray(ds)) return false;
+  return Boolean(
+    (Array.isArray(ds.timeline) && ds.timeline.length > 0) ||
+    String(ds.gatherTime || '').trim() ||
+    String(ds.mustArriveTime || '').trim() ||
+    String(ds.stageTime || '').trim() ||
+    String(ds.routeMemo?.summary || '').trim() ||
+    String(ds.belongings || '').trim()
+  );
+}
+window.hasPlanDaySchedule = hasPlanDaySchedule;
+
+function normalizePlanDaySchedule(dp, dateIso = '') {
+  const cleanDate = String(dateIso || dp?.date || '').slice(0, 10);
+  const raw = (dp?.day_schedule && typeof dp.day_schedule === 'object' && !Array.isArray(dp.day_schedule))
+    ? dp.day_schedule
+    : {};
+  const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
+    ? getExternalOrHallPracticeInfo(cleanDate, dp)
+    : { venueObj: null, venueName: '', calendarItem: null };
+  const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
+  const venueName = String(vObj?.name || extInfo.venueName || '').trim();
+  const venueDest = String(vObj?.address ? `${venueName} ${vObj.address}` : venueName).trim();
+  const stationHint = extractStationHintFromVenue(vObj, venueName);
+  const cp = (raw.calcParams && typeof raw.calcParams === 'object') ? raw.calcParams : {};
+  const rm = (raw.routeMemo && typeof raw.routeMemo === 'object') ? raw.routeMemo : {};
+  const defOrigin = getDefaultClubOriginPlace();
+
+  const calStart = (!extInfo.calendarItem?.is_all_day && extInfo.calendarItem?.start_time) ? String(extInfo.calendarItem.start_time).trim() : '';
+  const calEnd = (!extInfo.calendarItem?.is_all_day && extInfo.calendarItem?.end_time) ? String(extInfo.calendarItem.end_time).trim() : '';
+  const pStart = String(dp?.practice_start || calStart || '').trim();
+  const pEnd = String(dp?.practice_end || calEnd || '').trim();
+  const sMin = parseDayHm(pStart);
+  const eMin = parseDayHm(pEnd);
+  const defaultPerfMin = (sMin !== null && eMin !== null && eMin > sMin) ? Math.min(600, Math.max(30, eMin - sMin)) : 180;
+
+  const numOr = (val, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 && n <= 600 ? Math.round(n) : fallback;
+  };
+
+  return {
+    status: raw.status === 'draft' ? 'draft' : 'published',
+    originPlace: String(raw.originPlace ?? defOrigin).trim(),
+    destinationPlace: String(raw.destinationPlace ?? (venueDest || venueName)).trim(),
+    transitToStation: String(raw.transitToStation ?? stationHint).trim(),
+    gatherTime: String(raw.gatherTime || '').trim(),
+    gatherPlace: String(raw.gatherPlace || '').trim(),
+    mustArriveTime: String(raw.mustArriveTime || '').trim(),
+    mustArrivePlace: String(raw.mustArrivePlace || (venueName ? `${venueName} 入館口・受付` : '')).trim(),
+    stageTime: String(raw.stageTime || pStart || '').trim(),
+    dismissTime: String(raw.dismissTime || '').trim(),
+    dismissPlace: String(raw.dismissPlace || '').trim(),
+    calcParams: {
+      anchorMode: cp.anchorMode === 'arrive' ? 'arrive' : 'stage',
+      travelMin: numOr(cp.travelMin, 40),
+      walkBufferMin: numOr(cp.walkBufferMin, 15),
+      gatherLeadMin: numOr(cp.gatherLeadMin, 10),
+      checkinDressMin: numOr(cp.checkinDressMin, 15),
+      rehearsalMin: numOr(cp.rehearsalMin, 0),
+      stageWaitMin: numOr(cp.stageWaitMin, 0),
+      stagePerfMin: numOr(cp.stagePerfMin, defaultPerfMin),
+      afterStageMin: numOr(cp.afterStageMin, 20)
+    },
+    routeMemo: {
+      summary: String(rm.summary || '').trim(),
+      fare: String(rm.fare || '').trim(),
+      routeUrl: typeof safeHttpUrl === 'function' ? safeHttpUrl(rm.routeUrl || '') : ''
+    },
+    timeline: Array.isArray(raw.timeline)
+      ? raw.timeline.map((row, idx) => ({
+          id: String(row?.id || `dst_${idx + 1}`),
+          time: String(row?.time || '').trim(),
+          endTime: String(row?.endTime || '').trim(),
+          title: String(row?.title || '').trim(),
+          place: String(row?.place || '').trim(),
+          note: String(row?.note || '').trim(),
+          kind: String(row?.kind || 'normal'),
+          branches: Array.isArray(row?.branches)
+            ? row.branches
+                .filter(b => b && typeof b === 'object')
+                .map((b, bIdx) => ({
+                  id: String(b.id || `dstb_${idx + 1}_${bIdx + 1}`),
+                  groupLabel: String(b.groupLabel || '').trim() || `グループ${bIdx + 1}`,
+                  title: String(b.title || '').trim(),
+                  place: String(b.place || '').trim(),
+                  note: String(b.note || '').trim()
+                }))
+            : []
+        }))
+      : [],
+    belongings: String(raw.belongings || '').trim(),
+    attire: String(raw.attire || '').trim(),
+    precautions: String(raw.precautions || '').trim(),
+    updatedByName: String(raw.updatedByName || ''),
+    updatedAt: String(raw.updatedAt || '')
+  };
+}
+window.normalizePlanDaySchedule = normalizePlanDaySchedule;
+
 function normalizeEventDaySchedule(ev) {
   const raw = (ev?.daySchedule && typeof ev.daySchedule === 'object' && !Array.isArray(ev.daySchedule))
     ? ev.daySchedule
@@ -118,7 +220,18 @@ function normalizeEventDaySchedule(ev) {
           title: String(row?.title || '').trim(),
           place: String(row?.place || '').trim(),
           note: String(row?.note || '').trim(),
-          kind: String(row?.kind || 'normal')
+          kind: String(row?.kind || 'normal'),
+          branches: Array.isArray(row?.branches)
+            ? row.branches
+                .filter(b => b && typeof b === 'object')
+                .map((b, bIdx) => ({
+                  id: String(b.id || `dstb_${idx + 1}_${bIdx + 1}`),
+                  groupLabel: String(b.groupLabel || '').trim() || `グループ${bIdx + 1}`,
+                  title: String(b.title || '').trim(),
+                  place: String(b.place || '').trim(),
+                  note: String(b.note || '').trim()
+                }))
+            : []
         }))
       : [],
     belongings: String(raw.belongings || '').trim(),
@@ -147,9 +260,10 @@ function parseDayHm(hm) {
 }
 
 /**
- * 本番時刻 または 必着（受付）時刻 から全行程の時刻を自動逆算する
+ * 本番時刻（または練習開始時刻） または 必着（受付）時刻 から全行程の時刻を自動逆算する
  */
-function computeReverseDayTimes(draft, venueName = '') {
+function computeReverseDayTimes(draft, venueName = '', opts = {}) {
+  const isPlanMode = Boolean(opts && opts.isPlanMode);
   const cp = draft.calcParams || DEFAULT_DAY_CALC_PARAMS;
   const anchorMode = cp.anchorMode === 'arrive' ? 'arrive' : 'stage';
 
@@ -157,11 +271,11 @@ function computeReverseDayTimes(draft, venueName = '') {
   let stageMin = parseDayHm(draft.stageTime);
 
   if (anchorMode === 'stage') {
-    if (stageMin === null) stageMin = 11 * 60 + 30;
+    if (stageMin === null) stageMin = isPlanMode ? (9 * 60 + 30) : (11 * 60 + 30);
     const preStageTotal = cp.checkinDressMin + cp.rehearsalMin + cp.stageWaitMin;
     arriveMin = stageMin - preStageTotal;
   } else {
-    if (arriveMin === null) arriveMin = 9 * 60 + 30;
+    if (arriveMin === null) arriveMin = isPlanMode ? (9 * 60 + 15) : (9 * 60 + 30);
     if (stageMin === null || stageMin <= arriveMin) {
       stageMin = arriveMin + cp.checkinDressMin + cp.rehearsalMin + cp.stageWaitMin;
     }
@@ -177,9 +291,150 @@ function computeReverseDayTimes(draft, venueName = '') {
   const gatherMin = departMin - cp.gatherLeadMin;
 
   const gatherPlace = draft.gatherPlace || (draft.originPlace ? `${draft.originPlace}（集合場所）` : '集合場所');
-  const arrivePlace = draft.mustArrivePlace || (venueName ? `${venueName} 受付` : '会場受付');
-  const stagePlace = venueName ? `${venueName} ホール舞台` : '本番ステージ';
+  const arrivePlace = draft.mustArrivePlace || (venueName ? `${venueName} ${isPlanMode ? '入館口・受付' : '受付'}` : '会場受付');
+  const stagePlace = venueName ? (isPlanMode ? venueName : `${venueName} ホール舞台`) : (isPlanMode ? 'ホール・練習室' : '本番ステージ');
   const dismissPlace = draft.dismissPlace || (venueName ? `${venueName}（現地解散）` : '解散場所');
+
+  const generatedTimeline = isPlanMode
+    ? [
+        {
+          id: genId('dst'),
+          time: fmtDayHm(gatherMin),
+          endTime: fmtDayHm(departMin),
+          title: '集合・点呼・持ち物確認',
+          place: gatherPlace,
+          note: '遅刻厳禁（欠席・遅延はすぐに連絡）',
+          kind: 'gather'
+        },
+        ...(cp.travelMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(departMin),
+          endTime: fmtDayHm(arriveMin),
+          title: `出発・移動（乗車 約${cp.travelMin}分＋徒歩/余裕 ${cp.walkBufferMin}分）`,
+          place: `${draft.originPlace || '出発地'} → ${venueName || draft.destinationPlace || '会場'}`,
+          note: draft.routeMemo?.summary || '',
+          kind: 'move'
+        }] : []),
+        {
+          id: genId('dst'),
+          time: fmtDayHm(arriveMin),
+          endTime: cp.checkinDressMin > 0 ? fmtDayHm(rehStartMin) : '',
+          title: '会場到着（必着）・入館受付・設営準備',
+          place: arrivePlace,
+          note: '譜面台・椅子・ピアノ位置の準備',
+          kind: 'deadline'
+        },
+        ...(cp.rehearsalMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(rehStartMin),
+          endTime: fmtDayHm(rehStartMin + cp.rehearsalMin),
+          title: '体操・発声ウォームアップ',
+          place: stagePlace,
+          note: '',
+          kind: 'rehearsal'
+        }] : []),
+        {
+          id: genId('dst'),
+          time: fmtDayHm(stageMin),
+          endTime: fmtDayHm(stageEndMin),
+          title: '🏛️ ホール・外部会場練習',
+          place: stagePlace,
+          note: '時間割・曲目配分は今日の練習予定を参照',
+          kind: 'stage'
+        },
+        ...(cp.afterStageMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(stageEndMin),
+          endTime: fmtDayHm(dismissMin),
+          title: '片付け・原状復帰・忘れ物チェック・退館',
+          place: venueName || stagePlace,
+          note: '備品返却・ゴミ持ち帰り・控室忘れ物確認',
+          kind: 'normal'
+        }] : []),
+        {
+          id: genId('dst'),
+          time: fmtDayHm(dismissMin),
+          endTime: '',
+          title: '解散予定',
+          place: dismissPlace,
+          note: '',
+          kind: 'gather'
+        }
+      ]
+    : [
+        {
+          id: genId('dst'),
+          time: fmtDayHm(gatherMin),
+          endTime: fmtDayHm(departMin),
+          title: '集合・点呼・持ち物確認',
+          place: gatherPlace,
+          note: '遅刻厳禁（欠席・遅延はすぐに連絡）',
+          kind: 'gather'
+        },
+        ...(cp.travelMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(departMin),
+          endTime: fmtDayHm(arriveMin),
+          title: `出発・移動（乗車 約${cp.travelMin}分＋徒歩/余裕 ${cp.walkBufferMin}分）`,
+          place: `${draft.originPlace || '出発地'} → ${venueName || draft.destinationPlace || '会場'}`,
+          note: draft.routeMemo?.summary || '',
+          kind: 'move'
+        }] : []),
+        {
+          id: genId('dst'),
+          time: fmtDayHm(arriveMin),
+          endTime: cp.checkinDressMin > 0 ? fmtDayHm(rehStartMin) : '',
+          title: '会場到着（必着）・受付・荷物置き・着替え',
+          place: arrivePlace,
+          note: '',
+          kind: 'deadline'
+        },
+        ...(cp.rehearsalMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(rehStartMin),
+          endTime: fmtDayHm(rehStartMin + cp.rehearsalMin),
+          title: '声出し・リハーサル',
+          place: venueName ? `${venueName} リハーサル室` : 'リハーサル室',
+          note: 'ピッチ・ブレス・立ち位置確認',
+          kind: 'rehearsal'
+        }] : []),
+        ...(cp.stageWaitMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(wingWaitMin),
+          endTime: fmtDayHm(stageMin),
+          title: '舞台袖移動・待機',
+          place: '舞台袖',
+          note: '私語厳禁・楽譜/衣装最終チェック',
+          kind: 'normal'
+        }] : []),
+        {
+          id: genId('dst'),
+          time: fmtDayHm(stageMin),
+          endTime: fmtDayHm(stageEndMin),
+          title: '🎤 本番ステージ出演',
+          place: stagePlace,
+          note: '',
+          kind: 'stage'
+        },
+        ...(cp.afterStageMin > 0 ? [{
+          id: genId('dst'),
+          time: fmtDayHm(stageEndMin),
+          endTime: fmtDayHm(dismissMin),
+          title: '写真撮影・着替え・片付け・講評/表彰',
+          place: venueName || '',
+          note: '忘れ物確認',
+          kind: 'normal'
+        }] : []),
+        {
+          id: genId('dst'),
+          time: fmtDayHm(dismissMin),
+          endTime: '',
+          title: '解散予定',
+          place: dismissPlace,
+          note: '',
+          kind: 'gather'
+        }
+      ];
 
   return {
     gatherTime: fmtDayHm(gatherMin),
@@ -191,80 +446,7 @@ function computeReverseDayTimes(draft, venueName = '') {
     stageTime: fmtDayHm(stageMin),
     stageEndTime: fmtDayHm(stageEndMin),
     dismissTime: fmtDayHm(dismissMin),
-    generatedTimeline: [
-      {
-        id: genId('dst'),
-        time: fmtDayHm(gatherMin),
-        endTime: fmtDayHm(departMin),
-        title: '集合・点呼・持ち物確認',
-        place: gatherPlace,
-        note: '遅刻厳禁（欠席・遅延はすぐに連絡）',
-        kind: 'gather'
-      },
-      ...(cp.travelMin > 0 ? [{
-        id: genId('dst'),
-        time: fmtDayHm(departMin),
-        endTime: fmtDayHm(arriveMin),
-        title: `出発・移動（乗車 約${cp.travelMin}分＋徒歩/余裕 ${cp.walkBufferMin}分）`,
-        place: `${draft.originPlace || '出発地'} → ${venueName || draft.destinationPlace || '会場'}`,
-        note: draft.routeMemo?.summary || '',
-        kind: 'move'
-      }] : []),
-      {
-        id: genId('dst'),
-        time: fmtDayHm(arriveMin),
-        endTime: cp.checkinDressMin > 0 ? fmtDayHm(rehStartMin) : '',
-        title: '会場到着（必着）・受付・荷物置き・着替え',
-        place: arrivePlace,
-        note: '',
-        kind: 'deadline'
-      },
-      ...(cp.rehearsalMin > 0 ? [{
-        id: genId('dst'),
-        time: fmtDayHm(rehStartMin),
-        endTime: fmtDayHm(rehStartMin + cp.rehearsalMin),
-        title: '声出し・リハーサル',
-        place: venueName ? `${venueName} リハーサル室` : 'リハーサル室',
-        note: 'ピッチ・ブレス・立ち位置確認',
-        kind: 'rehearsal'
-      }] : []),
-      ...(cp.stageWaitMin > 0 ? [{
-        id: genId('dst'),
-        time: fmtDayHm(wingWaitMin),
-        endTime: fmtDayHm(stageMin),
-        title: '舞台袖移動・待機',
-        place: '舞台袖',
-        note: '私語厳禁・楽譜/衣装最終チェック',
-        kind: 'normal'
-      }] : []),
-      {
-        id: genId('dst'),
-        time: fmtDayHm(stageMin),
-        endTime: fmtDayHm(stageEndMin),
-        title: '🎤 本番ステージ出演',
-        place: stagePlace,
-        note: '',
-        kind: 'stage'
-      },
-      ...(cp.afterStageMin > 0 ? [{
-        id: genId('dst'),
-        time: fmtDayHm(stageEndMin),
-        endTime: fmtDayHm(dismissMin),
-        title: '写真撮影・着替え・片付け・講評/表彰',
-        place: venueName || '',
-        note: '忘れ物確認',
-        kind: 'normal'
-      }] : []),
-      {
-        id: genId('dst'),
-        time: fmtDayHm(dismissMin),
-        endTime: '',
-        title: '解散予定',
-        place: dismissPlace,
-        note: '',
-        kind: 'gather'
-      }
-    ]
+    generatedTimeline
   };
 }
 
@@ -365,14 +547,27 @@ function printEventDayScheduleSheet(ev) {
               </tr>
             </thead>
             <tbody>
-              ${ds.timeline.map(r => `
-                <tr class="ap-avoid-break">
-                  <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
-                  <td class="ap-td ap-font-bold">${esc(r.title)}</td>
-                  <td class="ap-td">${esc(r.place)}</td>
-                  <td class="ap-td">${esc(r.note)}</td>
-                </tr>
-              `).join('')}
+              ${ds.timeline.map(r => {
+                const brs = Array.isArray(r.branches) ? r.branches : [];
+                if (brs.length > 0) {
+                  return brs.map((br, bIdx) => `
+                    <tr class="ap-avoid-break">
+                      ${bIdx === 0 ? `<td class="ap-td ap-td-center ap-font-bold" rowspan="${brs.length}">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">同時並行</div></td>` : ''}
+                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}</td>
+                      <td class="ap-td">${esc(br.place)}</td>
+                      <td class="ap-td">${esc(br.note)}</td>
+                    </tr>
+                  `).join('');
+                }
+                return `
+                  <tr class="ap-avoid-break">
+                    <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
+                    <td class="ap-td ap-font-bold">${esc(r.title)}</td>
+                    <td class="ap-td">${esc(r.place)}</td>
+                    <td class="ap-td">${esc(r.note)}</td>
+                  </tr>
+                `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -452,7 +647,7 @@ function renderRichEventDayScheduleHTML(ev, isPast = false) {
   });
 
   if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
-  const isTlOpen = ui.openEventTimelineIds[ev.id] !== false;
+  const isTlOpen = Boolean(ui.openEventTimelineIds[ev.id]);
 
   const kindBadgeCls = k => {
     if (k === 'stage') return 'bg-amber-400 text-navy-950';
@@ -549,45 +744,74 @@ function renderRichEventDayScheduleHTML(ev, isPast = false) {
             </div>
           ` : ''}
 
-          <!-- 時系列タイムライン -->
-          ${ds.timeline.length ? `
-            <div class="space-y-1.5">
+          <!-- 時系列タイムライン＆持ち物（初期折りたたみで視認性向上、1タップで展開） -->
+          ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
+            <div class="space-y-2">
               <button type="button" data-ev-toggle-tl="${esc(ev.id)}"
-                class="ev-toggle-tl-btn text-[10px] font-extrabold text-indigo-700 hover:underline">
-                ${isTlOpen ? `▲ タイムスケジュールを閉じる（${ds.timeline.length}工程）` : `▼ タイムスケジュールを見る（${ds.timeline.length}工程）`}
+                class="ev-toggle-tl-btn w-full py-1.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
+                <span>${isTlOpen ? '▲ 詳細タイムスケジュール・持ち物を閉じる' : `▼ 詳細タイムスケジュール・持ち物を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
+                <span class="text-[10px] text-indigo-600">${isTlOpen ? '閉じる' : '開く ›'}</span>
               </button>
               ${isTlOpen ? `
-                <div class="space-y-1">
-                  ${ds.timeline.map(r => `
-                    <div class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 flex items-start gap-2 text-xs">
-                      <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
-                        ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
-                      </span>
-                      <div class="min-w-0 flex-1">
-                        <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}</p>
-                        ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              ` : ''}
-            </div>
-          ` : ''}
+                ${ds.timeline.length ? `
+                  <div class="space-y-1.5">
+                    ${ds.timeline.map(r => {
+                      const brs = Array.isArray(r.branches) ? r.branches : [];
+                      if (brs.length > 0) {
+                        return `
+                          <div class="p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${kindBadgeCls(r.kind)}">
+                                ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
+                              </span>
+                              <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐（同時並行）</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              ${brs.map(br => `
+                                <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                                  <div class="flex items-center gap-1 flex-wrap">
+                                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">${esc(br.groupLabel)}</span>
+                                    ${br.place ? `<span class="text-[10px] font-bold text-indigo-700">📍${esc(br.place)}</span>` : ''}
+                                  </div>
+                                  <p class="text-xs font-extrabold text-slate-900 break-words">${esc(br.title)}</p>
+                                  ${br.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(br.note)}</p>` : ''}
+                                </div>
+                              `).join('')}
+                            </div>
+                          </div>
+                        `;
+                      }
+                      return `
+                        <div class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 flex items-start gap-2 text-xs">
+                          <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
+                            ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
+                          </span>
+                          <div class="min-w-0 flex-1">
+                            <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}</p>
+                            ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
 
-          <!-- 持ち物・服装・注意事項 -->
-          ${(ds.belongings || ds.attire || ds.precautions) ? `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
-              ${ds.belongings ? `
-                <div class="p-2 rounded-xl bg-white border border-slate-200">
-                  <p class="text-[10px] font-extrabold text-slate-700">🎒 持ち物</p>
-                  <p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words mt-0.5">${esc(ds.belongings)}</p>
-                </div>
-              ` : ''}
-              ${(ds.attire || ds.precautions) ? `
-                <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-1">
-                  ${ds.attire ? `<p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words"><strong class="text-[10px] text-slate-700">👔 服装：</strong>${esc(ds.attire)}</p>` : ''}
-                  ${ds.precautions ? `<p class="text-[11px] text-rose-800 whitespace-pre-wrap break-words"><strong class="text-[10px]">⚠️ 注意：</strong>${esc(ds.precautions)}</p>` : ''}
-                </div>
+                ${(ds.belongings || ds.attire || ds.precautions) ? `
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                    ${ds.belongings ? `
+                      <div class="p-2 rounded-xl bg-white border border-slate-200">
+                        <p class="text-[10px] font-extrabold text-slate-700">🎒 持ち物</p>
+                        <p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words mt-0.5">${esc(ds.belongings)}</p>
+                      </div>
+                    ` : ''}
+                    ${(ds.attire || ds.precautions) ? `
+                      <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-1">
+                        ${ds.attire ? `<p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words"><strong class="text-[10px] text-slate-700">👔 服装：</strong>${esc(ds.attire)}</p>` : ''}
+                        ${ds.precautions ? `<p class="text-[11px] text-rose-800 whitespace-pre-wrap break-words"><strong class="text-[10px]">⚠️ 注意：</strong>${esc(ds.precautions)}</p>` : ''}
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
               ` : ''}
             </div>
           ` : ''}
@@ -606,15 +830,434 @@ function renderRichEventDayScheduleHTML(ev, isPast = false) {
 window.renderRichEventDayScheduleHTML = renderRichEventDayScheduleHTML;
 
 /**
- * 本番当日スケジュール作成・逆算・経路検索・資料添付ビルダーモーダル
- * @param {string} eventId
- * @param {{ taskId?: string, subtaskId?: string }} options
+ * ホール練習・外部会場練習日の当日しおり印刷／PDF保存出力
  */
-function openEventDayScheduleBuilderModal(eventId, options = {}) {
+function printPlanDayScheduleSheet(dateIso) {
+  const cleanDate = String(dateIso || '').slice(0, 10);
+  if (!cleanDate) return;
+  const dp = (db.dailyPlans && db.dailyPlans[cleanDate]) || (typeof getPlanByDate === 'function' ? getPlanByDate(cleanDate) : { date: cleanDate });
+  const ds = normalizePlanDaySchedule(dp, cleanDate);
+  const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
+    ? getExternalOrHallPracticeInfo(cleanDate, dp)
+    : { venueObj: null, venueName: '', label: 'ホール・外部会場練習' };
+  const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
+  const venueName = String(vObj?.name || extInfo.venueName || ds.destinationPlace || '未定');
+  const titleLabel = String(extInfo.label || 'ホール・外部会場練習');
+
+  const printRoot = document.getElementById('annual-plan-print-root');
+  if (!printRoot) {
+    window.print();
+    return;
+  }
+
+  printRoot.innerHTML = `
+    <div class="ap-print-sheet">
+      <div class="ap-header">
+        <div class="ap-header-top">
+          <span>合唱部 外部会場・ホール練習 当日行動予定表（しおり）</span>
+          <span>期日：${esc(formatJPDate(cleanDate))}</span>
+        </div>
+        <h1 class="ap-title">${esc(titleLabel)}　当日スケジュール</h1>
+      </div>
+
+      <table class="ap-table ap-meta-table">
+        <tbody>
+          <tr>
+            <th class="ap-th" style="width:14%;">練習会場</th>
+            <td class="ap-td ap-font-bold" style="width:36%;">${esc(venueName)}${vObj?.access_info ? `<div class="ap-subtext">${esc(vObj.access_info)}</div>` : ''}</td>
+            <th class="ap-th" style="width:14%;">集合</th>
+            <td class="ap-td ap-font-bold" style="width:36%;">${esc(ds.gatherTime || '未定')}　${esc(ds.gatherPlace || '')}</td>
+          </tr>
+          <tr>
+            <th class="ap-th">会場必着・入館</th>
+            <td class="ap-td">${esc(ds.mustArriveTime || '—')}　${esc(ds.mustArrivePlace || '')}</td>
+            <th class="ap-th">練習開始 / 解散</th>
+            <td class="ap-td">練習開始 ${esc(ds.stageTime || '—')} ／ 解散予定 ${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
+          </tr>
+          ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
+            <tr>
+              <th class="ap-th">移動経路・運賃</th>
+              <td class="ap-td" colspan="3">${esc(ds.routeMemo.summary)}${ds.routeMemo.fare ? `　［交通費: ${esc(ds.routeMemo.fare)}］` : ''}</td>
+            </tr>
+          ` : ''}
+        </tbody>
+      </table>
+
+      ${ds.timeline.length ? `
+        <div class="ap-section">
+          <h3 class="ap-h3">1. 当日タイムスケジュール</h3>
+          <table class="ap-table">
+            <thead>
+              <tr>
+                <th class="ap-th" style="width:16%;">時刻</th>
+                <th class="ap-th" style="width:34%;">行動・内容</th>
+                <th class="ap-th" style="width:24%;">場所</th>
+                <th class="ap-th" style="width:26%;">備考・注意点</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${ds.timeline.map(r => {
+                const brs = Array.isArray(r.branches) ? r.branches : [];
+                if (brs.length > 0) {
+                  return brs.map((br, bIdx) => `
+                    <tr class="ap-avoid-break">
+                      ${bIdx === 0 ? `<td class="ap-td ap-td-center ap-font-bold" rowspan="${brs.length}">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">同時並行</div></td>` : ''}
+                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}</td>
+                      <td class="ap-td">${esc(br.place)}</td>
+                      <td class="ap-td">${esc(br.note)}</td>
+                    </tr>
+                  `).join('');
+                }
+                return `
+                  <tr class="ap-avoid-break">
+                    <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
+                    <td class="ap-td ap-font-bold">${esc(r.title)}</td>
+                    <td class="ap-td">${esc(r.place)}</td>
+                    <td class="ap-td">${esc(r.note)}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
+
+      <div class="ap-section ap-avoid-break">
+        <h3 class="ap-h3">2. 持ち物・服装・注意事項</h3>
+        <table class="ap-table">
+          <tbody>
+            <tr>
+              <th class="ap-th" style="width:18%;">持ち物</th>
+              <td class="ap-td">${esc(ds.belongings || '（未入力）').replace(/\n/g, '<br>')}</td>
+            </tr>
+            ${ds.attire ? `
+              <tr>
+                <th class="ap-th">服装・身だしなみ</th>
+                <td class="ap-td">${esc(ds.attire).replace(/\n/g, '<br>')}</td>
+              </tr>
+            ` : ''}
+            ${ds.precautions ? `
+              <tr>
+                <th class="ap-th">注意事項・連絡</th>
+                <td class="ap-td">${esc(ds.precautions).replace(/\n/g, '<br>')}</td>
+              </tr>
+            ` : ''}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  const prevTitle = document.title;
+  document.title = `${cleanDate}_${titleLabel}_当日しおり`;
+  const cleanup = () => {
+    document.title = prevTitle;
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => {
+    window.print();
+    setTimeout(cleanup, 1500);
+  }, 60);
+}
+window.printPlanDayScheduleSheet = printPlanDayScheduleSheet;
+
+/**
+ * ホーム・練習日誌用の「外部会場・ホール練習 当日スケジュール＆経路」カード描画
+ * - 当日予定が作成済みなら集合・必着・練習開始・解散・乗換リンク・折りたたみ工程表・しおり印刷を表示
+ * - 未作成かつ外部・ホール練習日と判定された場合は「当日予定・経路をつくる」「ホール練習タスク割当」バナーを表示
+ */
+function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
+  const cleanDate = String(dateIso || dp?.date || '').slice(0, 10);
+  if (!cleanDate) return '';
+  const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
+    ? getExternalOrHallPracticeInfo(cleanDate, dp)
+    : { isExternal: false, hasSchedule: false, venueObj: null, venueName: '', label: 'ホール・外部会場練習' };
+  const hasDs = hasPlanDaySchedule(dp);
+  if (!hasDs && !extInfo.isExternal) return '';
+
+  const isPast = typeof daysUntil === 'function' && daysUntil(cleanDate) < 0;
+  const canEditSchedule = Boolean(profile?.is_approved && (!isPast || (typeof canEditPlan === 'function' && canEditPlan())));
+  const canAssignTasks = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
+
+  if (!hasDs) {
+    if (isPast && isDiary) return '';
+    return `
+      <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-300 space-y-2">
+        <div class="flex items-start justify-between gap-2 flex-wrap">
+          <div class="min-w-0 space-y-0.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-2 py-0.5 rounded-lg bg-amber-400 text-navy-950 text-[10px] font-extrabold">🏛️ 外部会場・ホール練習日</span>
+              ${extInfo.venueName ? `<span class="text-[11px] font-extrabold text-amber-950">📍 ${esc(extInfo.venueName)}</span>` : ''}
+            </div>
+            <p class="text-xs font-extrabold text-slate-900 break-words">
+              外部会場のため、集合時刻・乗換経路・持ち物の当日予定（しおり）が未作成です
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+            ${canEditSchedule ? `
+              <button type="button" data-plan-open-day-builder="${esc(cleanDate)}"
+                class="plan-open-day-builder-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+                🗓️ 当日予定・経路をつくる
+              </button>
+            ` : ''}
+            ${(!isPast && canAssignTasks) ? `
+              <button type="button" data-plan-open-hall-task="${esc(cleanDate)}" data-plan-hall-label="${esc(extInfo.label)}"
+                class="plan-open-hall-task-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold">
+                🧩 ホール練習タスクを割当
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const ds = normalizePlanDaySchedule(dp, cleanDate);
+  const isDraftOnly = ds.status === 'draft';
+  if (isDraftOnly && !canEditSchedule) return '';
+
+  const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
+  const venueName = String(vObj?.name || extInfo.venueName || ds.destinationPlace || '').trim();
+  const arriveTargetHm = ds.mustArriveTime || (() => {
+    const m = parseDayHm(ds.stageTime);
+    return m !== null ? fmtDayHm(m - 15) : '09:15';
+  })();
+  const links = buildTransitSearchLinks({
+    origin: ds.originPlace,
+    destination: ds.destinationPlace || venueName,
+    stationDest: ds.transitToStation || venueName,
+    dateIso: cleanDate,
+    arriveTimeHm: arriveTargetHm
+  });
+
+  if (!ui.openPlanTimelineDates) ui.openPlanTimelineDates = {};
+  const isTlOpen = Boolean(ui.openPlanTimelineDates[cleanDate]);
+
+  const kindBadgeCls = k => {
+    if (k === 'stage') return 'bg-amber-400 text-navy-950';
+    if (k === 'deadline') return 'bg-rose-100 text-rose-800';
+    if (k === 'gather') return 'bg-indigo-600 text-white';
+    if (k === 'move') return 'bg-sky-100 text-sky-900';
+    if (k === 'rehearsal') return 'bg-emerald-100 text-emerald-900';
+    return 'bg-slate-200 text-slate-700';
+  };
+
+  return `
+    <div class="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <p class="text-xs font-extrabold text-slate-900">🏛️ 外部会場・ホール練習 当日スケジュール・経路</p>
+          ${isDraftOnly
+            ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">下書き</span>'
+            : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">公開中</span>'}
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button type="button" data-plan-print-day="${esc(cleanDate)}"
+            class="plan-print-day-btn px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-[10px] font-extrabold">
+            🖨️ しおり印刷/PDF
+          </button>
+          ${canEditSchedule ? `
+            <button type="button" data-plan-open-day-builder="${esc(cleanDate)}"
+              class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
+              ✏️ 当日予定・経路を編集
+            </button>
+          ` : ''}
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        <div class="p-2 rounded-xl bg-white border border-indigo-200">
+          <p class="text-[9px] font-extrabold text-indigo-700">⏰ 集合</p>
+          <p class="text-xs font-extrabold text-slate-900">${esc(ds.gatherTime || '未定')}</p>
+          ${ds.gatherPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.gatherPlace)}</p>` : ''}
+        </div>
+        <div class="p-2 rounded-xl bg-white border border-rose-200">
+          <p class="text-[9px] font-extrabold text-rose-700">📍 会場必着・入館</p>
+          <p class="text-xs font-extrabold text-slate-900">${esc(ds.mustArriveTime || '—')}</p>
+          ${ds.mustArrivePlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.mustArrivePlace)}</p>` : ''}
+        </div>
+        <div class="p-2 rounded-xl bg-white border border-amber-300">
+          <p class="text-[9px] font-extrabold text-amber-900">🏛️ 練習開始</p>
+          <p class="text-xs font-extrabold text-slate-900">${esc(ds.stageTime || '—')}</p>
+          ${venueName ? `<p class="text-[10px] text-slate-600 truncate">${esc(venueName)}</p>` : ''}
+        </div>
+        <div class="p-2 rounded-xl bg-white border border-slate-200">
+          <p class="text-[9px] font-extrabold text-slate-600">🏠 解散予定</p>
+          <p class="text-xs font-extrabold text-slate-900">${esc(ds.dismissTime || '—')}</p>
+          ${ds.dismissPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.dismissPlace)}</p>` : ''}
+        </div>
+      </div>
+
+      ${(ds.routeMemo?.summary || ds.routeMemo?.fare || ds.routeMemo?.routeUrl || links.googleUrl) ? `
+        <div class="p-2.5 rounded-xl bg-white border border-sky-200 space-y-1.5">
+          ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
+            <p class="text-[11px] font-bold text-slate-800 break-words">
+              🚃 ${esc(ds.routeMemo.summary || '移動ルート')}${ds.routeMemo.fare ? ` <span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[10px] font-extrabold">💰 ${esc(ds.routeMemo.fare)}</span>` : ''}
+            </p>
+          ` : ''}
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${ds.routeMemo?.routeUrl ? `
+              <a href="${esc(ds.routeMemo.routeUrl)}" target="_blank" rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
+                🔗 指定ルートを開く ↗
+              </a>
+            ` : ''}
+            ${links.googleUrl ? `
+              <a href="${esc(links.googleUrl)}" target="_blank" rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
+                🗺️ Googleマップ経路 ↗
+              </a>
+            ` : ''}
+            ${(ds.originPlace && (ds.transitToStation || venueName)) ? `
+              <a href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10px] font-extrabold">
+                🚃 Yahoo!乗換(${esc(arriveTargetHm)}着) ↗
+              </a>
+            ` : ''}
+          </div>
+        </div>
+      ` : ''}
+
+      ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
+        <div class="space-y-2">
+          <button type="button" data-plan-toggle-tl="${esc(cleanDate)}"
+            class="plan-toggle-tl-btn w-full py-1.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
+            <span>${isTlOpen ? '▲ 当日移動タイムライン・持ち物を閉じる' : `▼ 当日移動タイムライン・持ち物を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
+            <span class="text-[10px] text-indigo-600">${isTlOpen ? '閉じる' : '開く ›'}</span>
+          </button>
+          ${isTlOpen ? `
+            ${ds.timeline.length ? `
+              <div class="space-y-1.5">
+                ${ds.timeline.map(r => {
+                  const brs = Array.isArray(r.branches) ? r.branches : [];
+                  if (brs.length > 0) {
+                    return `
+                      <div class="p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${kindBadgeCls(r.kind)}">
+                            ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
+                          </span>
+                          <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐（同時並行）</span>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          ${brs.map(br => `
+                            <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                              <div class="flex items-center gap-1 flex-wrap">
+                                <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">${esc(br.groupLabel)}</span>
+                                ${br.place ? `<span class="text-[10px] font-bold text-indigo-700">📍${esc(br.place)}</span>` : ''}
+                              </div>
+                              <p class="text-xs font-extrabold text-slate-900 break-words">${esc(br.title)}</p>
+                              ${br.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(br.note)}</p>` : ''}
+                            </div>
+                          `).join('')}
+                        </div>
+                      </div>
+                    `;
+                  }
+                  return `
+                    <div class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 flex items-start gap-2 text-xs">
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
+                        ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
+                      </span>
+                      <div class="min-w-0 flex-1">
+                        <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}</p>
+                        ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+
+            ${(ds.belongings || ds.attire || ds.precautions) ? `
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-0.5">
+                ${ds.belongings ? `
+                  <div class="p-2 rounded-xl bg-white border border-slate-200">
+                    <p class="text-[10px] font-extrabold text-slate-700">🎒 持ち物</p>
+                    <p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words mt-0.5">${esc(ds.belongings)}</p>
+                  </div>
+                ` : ''}
+                ${(ds.attire || ds.precautions) ? `
+                  <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-1">
+                    ${ds.attire ? `<p class="text-[11px] text-slate-800 whitespace-pre-wrap break-words"><strong class="text-[10px] text-slate-700">👔 服装：</strong>${esc(ds.attire)}</p>` : ''}
+                    ${ds.precautions ? `<p class="text-[11px] text-rose-800 whitespace-pre-wrap break-words"><strong class="text-[10px]">⚠️ 注意：</strong>${esc(ds.precautions)}</p>` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
+          ` : ''}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+window.renderRichPlanDayScheduleHTML = renderRichPlanDayScheduleHTML;
+
+function bindPlanDayScheduleActions(scopeEl = document) {
+  if (!scopeEl) return;
+  scopeEl.querySelectorAll('.plan-open-day-builder-btn').forEach(btn => {
+    if (btn.dataset.boundPlanBuilder) return;
+    btn.dataset.boundPlanBuilder = '1';
+    btn.addEventListener('click', () => {
+      const d = btn.dataset.planOpenDayBuilder || '';
+      if (d) openPlanDayScheduleBuilderModal(d);
+    });
+  });
+  scopeEl.querySelectorAll('.plan-print-day-btn').forEach(btn => {
+    if (btn.dataset.boundPlanPrint) return;
+    btn.dataset.boundPlanPrint = '1';
+    btn.addEventListener('click', () => {
+      const d = btn.dataset.planPrintDay || '';
+      if (d) printPlanDayScheduleSheet(d);
+    });
+  });
+  scopeEl.querySelectorAll('.plan-toggle-tl-btn').forEach(btn => {
+    if (btn.dataset.boundPlanToggleTl) return;
+    btn.dataset.boundPlanToggleTl = '1';
+    btn.addEventListener('click', () => {
+      const d = btn.dataset.planToggleTl || '';
+      if (!d) return;
+      if (!ui.openPlanTimelineDates) ui.openPlanTimelineDates = {};
+      ui.openPlanTimelineDates[d] = !ui.openPlanTimelineDates[d];
+      const y = window.scrollY;
+      renderView();
+      window.scrollTo(0, y);
+    });
+  });
+  scopeEl.querySelectorAll('.plan-open-hall-task-btn').forEach(btn => {
+    if (btn.dataset.boundPlanHallTask) return;
+    btn.dataset.boundPlanHallTask = '1';
+    btn.addEventListener('click', () => {
+      const d = btn.dataset.planOpenHallTask || '';
+      const lbl = btn.dataset.planHallLabel || '';
+      if (d && typeof openAdminTaskTemplateModal === 'function') {
+        openAdminTaskTemplateModal({
+          templateKey: 'hall_practice',
+          baseDate: d,
+          eventName: lbl || 'ホール練習'
+        });
+      }
+    });
+  });
+}
+window.bindPlanDayScheduleActions = bindPlanDayScheduleActions;
+
+/**
+ * 本番 または ホール・外部会場練習日 の当日スケジュール作成・逆算・経路検索ビルダー共通エンジン
+ */
+function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = '', dateIso = '', options = {} }) {
+  const isPlanMode = targetType === 'plan';
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
-  const ev = allEvents.find(e => String(e.id) === String(eventId));
-  if (!ev) {
+  const ev = !isPlanMode ? allEvents.find(e => String(e.id) === String(eventId)) : null;
+  const cleanDate = isPlanMode ? String(dateIso || '').slice(0, 10) : String(ev?.date || '').slice(0, 10);
+
+  if (!isPlanMode && !ev) {
     showToast('対象の本番予定が見つかりません', 'warn');
+    return;
+  }
+  if (isPlanMode && !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    showToast('対象の練習日（YYYY-MM-DD）が不正です', 'warn');
     return;
   }
   if (!profile?.is_approved) {
@@ -629,14 +1272,30 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
     ? linkedTask.subtasks.find(s => String(s.id) === String(options.subtaskId)) || null
     : null;
 
-  const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-  const venueName = String(vObj?.name || ev.venue || '').trim();
-  const draft = normalizeEventDaySchedule(ev);
+  const dp = isPlanMode
+    ? ((db.dailyPlans && db.dailyPlans[cleanDate]) || (typeof getPlanByDate === 'function' ? getPlanByDate(cleanDate) : { date: cleanDate }))
+    : null;
+  const extInfo = isPlanMode && typeof getExternalOrHallPracticeInfo === 'function'
+    ? getExternalOrHallPracticeInfo(cleanDate, dp)
+    : { venueObj: null, venueName: '', label: 'ホール・外部会場練習' };
 
-  // 初回オープン時にタイムラインがまだ空なら初期時刻候補を入れておく
+  const vObj = isPlanMode
+    ? (extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null))
+    : (ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null);
+  const venueName = String(vObj?.name || (isPlanMode ? extInfo.venueName : ev.venue) || '').trim();
+  const targetTitle = isPlanMode
+    ? String(options.titleHint || extInfo.label || (venueName ? `${venueName} 練習` : 'ホール・外部会場練習'))
+    : String(ev.name || '本番ステージ');
+  const draft = isPlanMode ? normalizePlanDaySchedule(dp, cleanDate) : normalizeEventDaySchedule(ev);
+
   if (!draft.stageTime && !draft.mustArriveTime) {
-    draft.stageTime = '11:30';
-    draft.mustArriveTime = '10:25';
+    if (isPlanMode) {
+      draft.stageTime = '09:30';
+      draft.mustArriveTime = '09:15';
+    } else {
+      draft.stageTime = '11:30';
+      draft.mustArriveTime = '10:25';
+    }
   }
 
   const syncDomToDraft = root => {
@@ -681,22 +1340,48 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
 
     const tlRows = root.querySelectorAll('.dsb-tl-row');
     if (tlRows.length) {
-      draft.timeline = Array.from(tlRows).map((rowEl, idx) => ({
-        id: rowEl.dataset.tlId || `dst_${idx + 1}`,
-        time: (rowEl.querySelector('.dsb-tl-time')?.value || '').trim(),
-        endTime: (rowEl.querySelector('.dsb-tl-end')?.value || '').trim(),
-        title: (rowEl.querySelector('.dsb-tl-title')?.value || '').trim(),
-        place: (rowEl.querySelector('.dsb-tl-place')?.value || '').trim(),
-        note: (rowEl.querySelector('.dsb-tl-note')?.value || '').trim(),
-        kind: (rowEl.querySelector('.dsb-tl-kind')?.value || 'normal').trim()
-      }));
+      draft.timeline = Array.from(tlRows).map((rowEl, idx) => {
+        const brCards = rowEl.querySelectorAll('.dsb-tl-branch-card');
+        if (brCards.length) {
+          const branches = Array.from(brCards).map((bc, bIdx) => ({
+            id: bc.dataset.tlBrId || `dstb_${idx + 1}_${bIdx + 1}`,
+            groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim() || `グループ${bIdx + 1}`,
+            title: (bc.querySelector('.dsb-br-title')?.value || '').trim(),
+            place: (bc.querySelector('.dsb-br-place')?.value || '').trim(),
+            note: (bc.querySelector('.dsb-br-note')?.value || '').trim()
+          }));
+          const summaryTitle = branches.map(b => `${b.groupLabel}:${b.title || '別行動'}`).join(' ／ ');
+          return {
+            id: rowEl.dataset.tlId || `dst_${idx + 1}`,
+            time: (rowEl.querySelector('.dsb-tl-time')?.value || '').trim(),
+            endTime: (rowEl.querySelector('.dsb-tl-end')?.value || '').trim(),
+            title: summaryTitle,
+            place: '',
+            note: '',
+            kind: (rowEl.querySelector('.dsb-tl-kind')?.value || 'normal').trim(),
+            branches
+          };
+        }
+        return {
+          id: rowEl.dataset.tlId || `dst_${idx + 1}`,
+          time: (rowEl.querySelector('.dsb-tl-time')?.value || '').trim(),
+          endTime: (rowEl.querySelector('.dsb-tl-end')?.value || '').trim(),
+          title: (rowEl.querySelector('.dsb-tl-title')?.value || '').trim(),
+          place: (rowEl.querySelector('.dsb-tl-place')?.value || '').trim(),
+          note: (rowEl.querySelector('.dsb-tl-note')?.value || '').trim(),
+          kind: (rowEl.querySelector('.dsb-tl-kind')?.value || 'normal').trim(),
+          branches: []
+        };
+      });
     }
   };
 
   const renderBuilder = root => {
-    const curEv = ((typeof getEventsList === 'function' ? getEventsList() : db.events) || []).find(e => String(e.id) === String(ev.id)) || ev;
-    const files = Array.isArray(curEv.scheduleFiles) ? curEv.scheduleFiles : [];
-    const preview = computeReverseDayTimes(draft, venueName);
+    const curEv = !isPlanMode
+      ? (((typeof getEventsList === 'function' ? getEventsList() : db.events) || []).find(e => String(e.id) === String(ev.id)) || ev)
+      : null;
+    const files = (!isPlanMode && Array.isArray(curEv?.scheduleFiles)) ? curEv.scheduleFiles : [];
+    const preview = computeReverseDayTimes(draft, venueName, { isPlanMode });
     const arriveTargetHm = draft.calcParams.anchorMode === 'arrive'
       ? (draft.mustArriveTime || preview.mustArriveTime)
       : preview.mustArriveTime;
@@ -705,19 +1390,23 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
       origin: draft.originPlace,
       destination: draft.destinationPlace || venueName,
       stationDest: draft.transitToStation || venueName,
-      dateIso: curEv.date,
+      dateIso: cleanDate,
       arriveTimeHm: stationArriveHm
     });
+    const stageLabelShort = isPlanMode ? '練習開始' : '本番';
+    const stageAnchorBtnLabel = isPlanMode ? '🏛️ 練習開始時刻から逆算' : '🎤 本番時刻から逆算';
+    const stageInputLabel = isPlanMode ? '🏛️ 練習開始時刻' : '🎤 本番出演時刻';
 
     root.innerHTML = `
       <div class="space-y-4">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(curEv.date))}</span>
+              <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
+              ${isPlanMode ? '<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold">🏛️ ホール・外部練習日</span>' : ''}
               ${venueName ? `<span class="text-[11px] font-bold text-slate-600">📍 ${esc(venueName)}</span>` : ''}
             </div>
-            <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 break-words">🗓️ 「${esc(curEv.name)}」当日予定・経路ビルダー</h2>
+            <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 break-words">🗓️ 「${esc(targetTitle)}」当日予定・経路ビルダー</h2>
           </div>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
@@ -799,11 +1488,11 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
             <div class="inline-flex bg-white p-0.5 rounded-xl border border-amber-200 gap-1">
               <button type="button" data-dsb-anchor="stage"
                 class="dsb-anchor-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draft.calcParams.anchorMode === 'stage' ? 'bg-navy-900 text-white' : 'text-slate-600'}">
-                🎤 本番時刻から逆算
+                ${stageAnchorBtnLabel}
               </button>
               <button type="button" data-dsb-anchor="arrive"
                 class="dsb-anchor-btn px-2.5 py-1 rounded-lg text-[10px] font-extrabold ${draft.calcParams.anchorMode === 'arrive' ? 'bg-navy-900 text-white' : 'text-slate-600'}">
-                ⏰ 会場必着・受付時刻から逆算
+                ⏰ 会場必着・入館時刻から逆算
               </button>
             </div>
           </div>
@@ -811,7 +1500,7 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div>
               <label class="block text-[10px] font-extrabold ${draft.calcParams.anchorMode === 'stage' ? 'text-indigo-800' : 'text-slate-600'} mb-0.5">
-                🎤 本番出演時刻 ${draft.calcParams.anchorMode === 'stage' ? '★基準' : ''}
+                ${stageInputLabel} ${draft.calcParams.anchorMode === 'stage' ? '★基準' : ''}
               </label>
               <input id="dsb-stage-time" type="time" value="${esc(draft.stageTime)}"
                 class="dsb-calc-trigger w-full px-2.5 py-1.5 rounded-xl bg-white border ${draft.calcParams.anchorMode === 'stage' ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-slate-200'} text-xs font-extrabold">
@@ -868,30 +1557,30 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
               <input id="dsb-lead-min" type="number" min="0" max="120" step="5" value="${draft.calcParams.gatherLeadMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
             </div>
             <div>
-              <label class="block text-[9px] font-extrabold text-slate-600">受付着替</label>
+              <label class="block text-[9px] font-extrabold text-slate-600">${isPlanMode ? '入館・設営' : '受付着替'}</label>
               <input id="dsb-checkin-min" type="number" min="0" max="240" step="5" value="${draft.calcParams.checkinDressMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
             </div>
             <div>
-              <label class="block text-[9px] font-extrabold text-slate-600">声出リハ</label>
+              <label class="block text-[9px] font-extrabold text-slate-600">${isPlanMode ? '発声準備' : '声出リハ'}</label>
               <input id="dsb-reh-min" type="number" min="0" max="240" step="5" value="${draft.calcParams.rehearsalMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
             </div>
             <div>
-              <label class="block text-[9px] font-extrabold text-slate-600">袖待機</label>
+              <label class="block text-[9px] font-extrabold text-slate-600">${isPlanMode ? '直前余裕' : '袖待機'}</label>
               <input id="dsb-wait-min" type="number" min="0" max="120" step="5" value="${draft.calcParams.stageWaitMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
             </div>
             <div>
-              <label class="block text-[9px] font-extrabold text-slate-600">本番演奏</label>
-              <input id="dsb-perf-min" type="number" min="5" max="300" step="5" value="${draft.calcParams.stagePerfMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
+              <label class="block text-[9px] font-extrabold text-slate-600">${isPlanMode ? '練習時間(分)' : '本番演奏'}</label>
+              <input id="dsb-perf-min" type="number" min="5" max="600" step="5" value="${draft.calcParams.stagePerfMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
             </div>
             <div>
-              <label class="block text-[9px] font-extrabold text-slate-600">終演後</label>
+              <label class="block text-[9px] font-extrabold text-slate-600">${isPlanMode ? '片付・退館' : '終演後'}</label>
               <input id="dsb-after-min" type="number" min="0" max="360" step="5" value="${draft.calcParams.afterStageMin}" class="dsb-calc-trigger w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold">
             </div>
           </div>
 
           <div class="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2 flex-wrap">
             <p class="text-[11px] font-extrabold text-slate-800">
-              計算結果：集合 <span class="text-indigo-700">${esc(preview.gatherTime)}</span> → 出発 ${esc(preview.departTime)} → 駅着 ${esc(preview.stationArriveTime)} → 会場必着 <span class="text-rose-700">${esc(preview.mustArriveTime)}</span> → 本番 <span class="text-amber-800">${esc(preview.stageTime)}</span> → 解散 ${esc(preview.dismissTime)}
+              計算結果：集合 <span class="text-indigo-700">${esc(preview.gatherTime)}</span> → 出発 ${esc(preview.departTime)} → 駅着 ${esc(preview.stationArriveTime)} → 会場必着 <span class="text-rose-700">${esc(preview.mustArriveTime)}</span> → ${stageLabelShort} <span class="text-amber-800">${esc(preview.stageTime)}</span> → 解散 ${esc(preview.dismissTime)}
             </p>
             <button type="button" id="dsb-apply-calc-btn"
               class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shadow-sm shrink-0">
@@ -919,34 +1608,67 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
                 const curM = parseDayHm(row.time);
                 const nextM = nextRow ? parseDayHm(nextRow.time) : null;
                 const diffM = (curM !== null && nextM !== null && nextM >= curM) ? (nextM - curM) : null;
+                const brs = Array.isArray(row.branches) ? row.branches : [];
+                const hasBrs = brs.length > 0;
                 return `
-                  <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-2.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
-                    <div class="grid grid-cols-3 gap-1.5">
-                      <input type="time" value="${esc(row.time)}" class="dsb-tl-time w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold">
-                      <input type="time" value="${esc(row.endTime)}" title="終了時刻(任意)" class="dsb-tl-end w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs">
-                      <select class="dsb-tl-kind w-full px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-extrabold">
-                        <option value="gather" ${row.kind === 'gather' ? 'selected' : ''}>⏰集合/解散</option>
-                        <option value="move" ${row.kind === 'move' ? 'selected' : ''}>🚃移動</option>
-                        <option value="deadline" ${row.kind === 'deadline' ? 'selected' : ''}>📍必着/受付</option>
-                        <option value="rehearsal" ${row.kind === 'rehearsal' ? 'selected' : ''}>🎵声出/リハ</option>
-                        <option value="stage" ${row.kind === 'stage' ? 'selected' : ''}>🎤本番</option>
-                        <option value="normal" ${row.kind === 'normal' ? 'selected' : ''}>📋その他</option>
-                      </select>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                      <input type="text" value="${esc(row.title)}" placeholder="行動（例：集合・点呼 / 会場受付）"
-                        class="dsb-tl-title flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
-                      <button type="button" data-dsb-rm-idx="${idx}" class="dsb-rm-tl-btn px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-xs font-extrabold shrink-0">×</button>
-                    </div>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      <input type="text" value="${esc(row.place)}" placeholder="📍場所（例：海老名駅改札前 / リハ室A）"
-                        class="dsb-tl-place px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
-                      <div class="flex items-center gap-1.5">
-                        <input type="text" value="${esc(row.note)}" placeholder="補足メモ（任意）"
-                          class="dsb-tl-note flex-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
-                        ${diffM !== null ? `<span class="text-[10px] font-extrabold text-slate-400 shrink-0">次まで${diffM}分</span>` : ''}
+                  <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-2.5 rounded-xl ${hasBrs ? 'bg-violet-50/70 border-violet-300' : 'bg-white border-slate-200'} border space-y-1.5">
+                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                      <div class="grid grid-cols-3 gap-1.5 flex-1 min-w-[240px]">
+                        <input type="time" value="${esc(row.time)}" class="dsb-tl-time w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-extrabold">
+                        <input type="time" value="${esc(row.endTime)}" title="終了時刻(任意)" class="dsb-tl-end w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs">
+                        <select class="dsb-tl-kind w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-extrabold">
+                          <option value="gather" ${row.kind === 'gather' ? 'selected' : ''}>⏰集合/解散</option>
+                          <option value="move" ${row.kind === 'move' ? 'selected' : ''}>🚃移動</option>
+                          <option value="deadline" ${row.kind === 'deadline' ? 'selected' : ''}>📍必着/受付</option>
+                          <option value="rehearsal" ${row.kind === 'rehearsal' ? 'selected' : ''}>🎵声出/リハ</option>
+                          <option value="stage" ${row.kind === 'stage' ? 'selected' : ''}>🎤本番</option>
+                          <option value="normal" ${row.kind === 'normal' ? 'selected' : ''}>📋その他</option>
+                        </select>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        ${hasBrs ? `
+                          <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn px-2 py-1 rounded-lg bg-violet-600 text-white text-[10px] font-extrabold">＋分岐追加</button>
+                          <button type="button" data-dsb-br-disable="${idx}" class="dsb-br-disable-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一に戻す</button>
+                        ` : `
+                          <button type="button" data-dsb-br-enable="${idx}" class="dsb-br-enable-btn px-2 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 分岐</button>
+                        `}
+                        <button type="button" data-dsb-rm-idx="${idx}" class="dsb-rm-tl-btn px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-xs font-extrabold">×</button>
                       </div>
                     </div>
+
+                    ${hasBrs ? `
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        ${brs.map((br, bIdx) => `
+                          <div data-tl-br-id="${esc(br.id)}" class="dsb-tl-branch-card p-2 rounded-xl bg-white border border-violet-200 space-y-1">
+                            <div class="flex items-center gap-1.5">
+                              <input type="text" value="${esc(br.groupLabel)}" placeholder="対象（例：先発係 / Aチーム）"
+                                class="dsb-br-group flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-900">
+                              ${brs.length > 2 ? `<button type="button" data-dsb-br-rm-row="${idx}" data-dsb-br-rm-idx="${bIdx}" class="dsb-br-rm-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>` : ''}
+                            </div>
+                            <input type="text" value="${esc(br.title)}" placeholder="行動（例：楽器搬入・受付 / 全体集合）"
+                              class="dsb-br-title w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+                            <div class="grid grid-cols-2 gap-1">
+                              <input type="text" value="${esc(br.place)}" placeholder="📍場所"
+                                class="dsb-br-place px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                              <input type="text" value="${esc(br.note)}" placeholder="補足（任意）"
+                                class="dsb-br-note px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                            </div>
+                          </div>
+                        `).join('')}
+                      </div>
+                    ` : `
+                      <input type="text" value="${esc(row.title)}" placeholder="行動（例：集合・点呼 / 会場受付）"
+                        class="dsb-tl-title w-full px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <input type="text" value="${esc(row.place)}" placeholder="📍場所（例：海老名駅改札前 / リハ室A）"
+                          class="dsb-tl-place px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+                        <div class="flex items-center gap-1.5">
+                          <input type="text" value="${esc(row.note)}" placeholder="補足メモ（任意）"
+                            class="dsb-tl-note flex-1 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+                          ${diffM !== null ? `<span class="text-[10px] font-extrabold text-slate-400 shrink-0">次まで${diffM}分</span>` : ''}
+                        </div>
+                      </div>
+                    `}
                   </div>
                 `;
               }).join('')}
@@ -992,28 +1714,30 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
             </div>
           </div>
 
-          <!-- 画像・PDF資料の直接添付 -->
-          <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
-              <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
-                <span>📤 画像・PDFを添付する</span>
-                <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
-              </label>
-            </div>
-            ${files.length ? `
-              <div class="flex flex-wrap gap-1.5">
-                ${files.map(f => `
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
-                    <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
-                    ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
-                      <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
-                    ` : ''}
-                  </span>
-                `).join('')}
+          ${!isPlanMode ? `
+            <!-- 画像・PDF資料の直接添付（本番イベント用） -->
+            <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
+                <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+                  <span>📤 画像・PDFを添付する</span>
+                  <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
+                </label>
               </div>
-            ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
-          </div>
+              ${files.length ? `
+                <div class="flex flex-wrap gap-1.5">
+                  ${files.map(f => `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
+                      <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
+                      ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
+                        <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
+                      ` : ''}
+                    </span>
+                  `).join('')}
+                </div>
+              ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
+            </div>
+          ` : ''}
         </section>
 
         <!-- 保存ボタン群（タスク連携時はそのまま提出・完了報告へ直行可能） -->
@@ -1039,13 +1763,13 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
     // 出発地・目的地入力中に検索リンクURLをリアルタイム更新
     const refreshSearchHrefs = () => {
       syncDomToDraft(root);
-      const pv = computeReverseDayTimes(draft, venueName);
+      const pv = computeReverseDayTimes(draft, venueName, { isPlanMode });
       const stHm = pv.stationArriveTime || draft.mustArriveTime || '09:30';
       const lk = buildTransitSearchLinks({
         origin: draft.originPlace,
         destination: draft.destinationPlace || venueName,
         stationDest: draft.transitToStation || venueName,
-        dateIso: curEv.date,
+        dateIso: cleanDate,
         arriveTimeHm: stHm
       });
       const gEl = root.querySelector('#dsb-link-gmap');
@@ -1077,7 +1801,7 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
     root.querySelectorAll('.dsb-calc-trigger').forEach(el => {
       el.addEventListener('change', () => {
         syncDomToDraft(root);
-        const pv = computeReverseDayTimes(draft, venueName);
+        const pv = computeReverseDayTimes(draft, venueName, { isPlanMode });
         if (draft.calcParams.anchorMode === 'stage') {
           draft.mustArriveTime = pv.mustArriveTime;
         }
@@ -1090,7 +1814,7 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
     root.querySelector('#dsb-apply-calc-btn')?.addEventListener('click', () => {
       syncDomToDraft(root);
       if (draft.timeline.length > 0 && !confirm('現在のタイムラインを逆算結果で再生成（上書き）しますか？')) return;
-      const pv = computeReverseDayTimes(draft, venueName);
+      const pv = computeReverseDayTimes(draft, venueName, { isPlanMode });
       draft.gatherTime = pv.gatherTime;
       draft.mustArriveTime = pv.mustArriveTime;
       draft.stageTime = pv.stageTime;
@@ -1155,6 +1879,63 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
           draft.timeline.splice(idx, 1);
           renderBuilder(root);
         }
+      });
+    });
+
+    root.querySelectorAll('.dsb-br-enable-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        syncDomToDraft(root);
+        const row = draft.timeline[Number(btn.dataset.dsbBrEnable)];
+        if (!row) return;
+        row.branches = [
+          { id: genId('dstb'), groupLabel: 'グループA', title: row.title || '', place: row.place || '', note: row.note || '' },
+          { id: genId('dstb'), groupLabel: 'グループB', title: '', place: '', note: '' }
+        ];
+        renderBuilder(root);
+      });
+    });
+
+    root.querySelectorAll('.dsb-br-disable-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        syncDomToDraft(root);
+        const row = draft.timeline[Number(btn.dataset.dsbBrDisable)];
+        if (!row) return;
+        const first = Array.isArray(row.branches) ? row.branches[0] : null;
+        if (first) {
+          row.title = first.title || row.title || '';
+          row.place = first.place || '';
+          row.note = first.note || '';
+        }
+        row.branches = [];
+        renderBuilder(root);
+      });
+    });
+
+    root.querySelectorAll('.dsb-br-add-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        syncDomToDraft(root);
+        const row = draft.timeline[Number(btn.dataset.dsbBrAdd)];
+        if (!row) return;
+        if (!Array.isArray(row.branches)) row.branches = [];
+        row.branches.push({
+          id: genId('dstb'),
+          groupLabel: `グループ${row.branches.length + 1}`,
+          title: '',
+          place: '',
+          note: ''
+        });
+        renderBuilder(root);
+      });
+    });
+
+    root.querySelectorAll('.dsb-br-rm-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        syncDomToDraft(root);
+        const row = draft.timeline[Number(btn.dataset.dsbBrRmRow)];
+        const bIdx = Number(btn.dataset.dsbBrRmIdx);
+        if (!row || !Array.isArray(row.branches) || row.branches.length <= 2) return;
+        row.branches.splice(bIdx, 1);
+        renderBuilder(root);
       });
     });
 
@@ -1236,15 +2017,25 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
         root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = true; });
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
-          const { data, error } = await sb.rpc('save_event_day_schedule', {
-            p_event_id: String(curEv.id),
-            p_day_schedule: draft,
-            p_default_origin: draft.originPlace || null
-          });
+          const rpcName = isPlanMode ? 'save_plan_day_schedule' : 'save_event_day_schedule';
+          const rpcArgs = isPlanMode
+            ? {
+                p_date: cleanDate,
+                p_day_schedule: draft,
+                p_default_origin: draft.originPlace || null
+              }
+            : {
+                p_event_id: String(curEv.id),
+                p_day_schedule: draft,
+                p_default_origin: draft.originPlace || null
+              };
+          const { data, error } = await sb.rpc(rpcName, rpcArgs);
 
           if (error) {
             const msg = String(error.message || '');
-            if (/save_event_day_schedule|does not exist|schema cache/i.test(msg)) {
+            if (/save_plan_day_schedule|does not exist|schema cache/i.test(msg) && isPlanMode) {
+              showToast('先に Supabase SQL Editor で docs/migration_plan_branches_v20_62.sql を実行してください', 'error');
+            } else if (/save_event_day_schedule|does not exist|schema cache/i.test(msg)) {
               showToast('先に Supabase SQL Editor で docs/migration_gcal_filter_v20_60.sql を実行してください', 'error');
             } else {
               showToast(`保存エラー：${msg}`, 'error');
@@ -1259,24 +2050,34 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
           }
 
           const savedSchedule = data.daySchedule || draft;
-          const targetEvObj = (db.events || []).find(x => String(x.id) === String(curEv.id));
-          if (targetEvObj) targetEvObj.daySchedule = savedSchedule;
+          if (isPlanMode) {
+            db.dailyPlans = db.dailyPlans || {};
+            if (data.plan && typeof data.plan === 'object') {
+              db.dailyPlans[cleanDate] = data.plan;
+            } else {
+              const existingDp = db.dailyPlans[cleanDate] || (typeof getPlanByDate === 'function' ? getPlanByDate(cleanDate) : { date: cleanDate });
+              db.dailyPlans[cleanDate] = { ...existingDp, date: cleanDate, day_schedule: savedSchedule };
+            }
+          } else {
+            const targetEvObj = (db.events || []).find(x => String(x.id) === String(curEv.id));
+            if (targetEvObj) targetEvObj.daySchedule = savedSchedule;
+          }
 
           closeModal();
           renderView();
           showToast(
             draft.status === 'draft'
-              ? `💾 「${curEv.name}」の当日予定を下書き保存しました`
-              : `✅ 「${curEv.name}」の当日予定を公開しました！`,
+              ? `💾 「${targetTitle}」の当日予定を下書き保存しました`
+              : `✅ 「${targetTitle}」の当日予定を公開しました！`,
             'success'
           );
 
           if (mode === 'submit_task' && linkedTask && typeof openAdminTaskSubmitModal === 'function') {
             const summaryLine = [
-              `【${curEv.name} 当日予定・経路作成済】`,
+              `【${formatShortDate(cleanDate)} ${targetTitle} 当日予定・経路作成済】`,
               draft.gatherTime ? `・集合：${draft.gatherTime}${draft.gatherPlace ? `（${draft.gatherPlace}）` : ''}` : '',
               draft.mustArriveTime ? `・会場必着：${draft.mustArriveTime}${draft.mustArrivePlace ? `（${draft.mustArrivePlace}）` : ''}` : '',
-              draft.stageTime ? `・本番出演：${draft.stageTime}` : '',
+              draft.stageTime ? `・${isPlanMode ? '練習開始' : '本番出演'}：${draft.stageTime}` : '',
               draft.dismissTime ? `・解散予定：${draft.dismissTime}` : '',
               draft.routeMemo?.summary ? `・移動経路：${draft.routeMemo.summary}${draft.routeMemo.fare ? `（${draft.routeMemo.fare}）` : ''}` : ''
             ].filter(Boolean).join('\n');
@@ -1301,4 +2102,13 @@ function openEventDayScheduleBuilderModal(eventId, options = {}) {
     renderBuilder(root.querySelector('#day-schedule-builder-root') || root);
   }, { wide: true });
 }
+
+function openEventDayScheduleBuilderModal(eventId, options = {}) {
+  openUnifiedDayScheduleBuilderModal({ targetType: 'event', eventId, options });
+}
 window.openEventDayScheduleBuilderModal = openEventDayScheduleBuilderModal;
+
+function openPlanDayScheduleBuilderModal(dateIso, options = {}) {
+  openUnifiedDayScheduleBuilderModal({ targetType: 'plan', dateIso, options });
+}
+window.openPlanDayScheduleBuilderModal = openPlanDayScheduleBuilderModal;

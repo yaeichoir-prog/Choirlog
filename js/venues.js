@@ -676,26 +676,20 @@ window.ChoirViews.venues = {
       sheetWrap.querySelectorAll('.ven-del-btn').forEach(b => b.addEventListener('click', async () => {
         if (!sb || !canManageVenues()) return;
         const vid = b.dataset.venDel;
-        if (b.dataset.confirmStep !== '1') {
-          b.dataset.confirmStep = '1';
-          b.textContent = '本当に削除？';
-          b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold';
-          return;
-        }
         const linked = getVenueLinkedStats(vid);
+        const venObj = getVenueById(vid);
         const totalLinked = linked.events.length + linked.plans.length + linked.memos.length;
-        if (totalLinked > 0) {
-          const parts = [];
-          if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
-          if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
-          if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
-          if (!confirm(`この会場には ${parts.join('・')} が紐づいています。\n\n会場を削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`)) {
-            b.dataset.confirmStep = '';
-            b.textContent = '🗑️ 削除';
-            b.className = 'ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold';
-            return;
-          }
-        }
+        const parts = [];
+        if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
+        if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
+        if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
+        const msg = totalLinked > 0
+          ? `会場「${venObj?.name || ''}」には ${parts.join('・')} が紐づいています。\n\n削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`
+          : `会場「${venObj?.name || ''}」を削除しますか？`;
+        const ok = typeof openConfirmDialog === 'function'
+          ? await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, confirmLabel: '削除する' })
+          : confirm(msg);
+        if (!ok) return;
         b.disabled = true;
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();

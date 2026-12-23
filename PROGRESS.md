@@ -268,3 +268,17 @@
 - 完了(2026-12-23 v20.62 追記): サブタスクへの「🗓️ 当日予定・経路作成」明示紐づけ（本番／ホール・外部練習日対応）＋「ホール練習（外部会場練習）」逆算タスクテンプレ＋練習日用当日予定ビルダー＆保存RPC（`daily_plans.day_schedule` / `save_plan_day_schedule`）＋ホーム/日誌/予定作成での外部会場自動検知・作成促進・しおり印刷を実装（`docs/migration_plan_branches_v20_62.sql`, `js/event_schedule_builder.js`, `js/admin_tasks.js`, `js/admin_task_templates.js`, `js/core.js`, `js/today_plans.js`, `js/record_diary.js`, `index.html`）。
 - 反映済(2026-12-23 v20.62): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `docs/migration_plan_branches_v20_62.sql` 先行適用・`google-sync` 本番デプロイ・GitHub Pages（`origin/main`）反映完了。
 - 次: 公開URL実機で ①ホール練・外部会場の当日予定作成＆サブタスク直結提出、②カレンダー削除済31件の一括整理＆企画/一部部員予定表示、③練習/本番の同時並行「🔀 分岐」＆横浜市施設予約リンクの動作確認。
+
+- 完了(2026-12-23 v20.63 / Quick Wins Phase 1〜2): `#10,#12,#16,#20,#25,#26(SQL削除),#28(CSV無害化),#30,#33(二重送信/冪等ID),#34,#37,#38,#42` を実装し全JS構文・HTML重複ID・CSSクラス検証済（ローカル未コミット）。
+- 要反映（ユーザー確認後）: 本番Supabaseで `docs/migration_quick_wins_v20_63.sql` を先行実行し、GitHub Secrets `SUPABASE_URL`/`SUPABASE_ANON_KEY` 確認後に `git commit & push`。
+- 次: **Phase 3（B. 本命アップデート：`#1〜#5,#7,#9,#27〜#29,#31〜#33[録音チャンク永続化],#36`）** → **Phase 4（C. 足腰の強化：`#6,#8,#11,#13〜#15,#17〜#24,#26[合言葉強化],#35,#39〜#41,#43`）** を順次実装。
+
+- 完了(2026-12-23 v20.64 / Phase 3 本命アップデート): 権限・秘匿基盤(`#27〜#29` Drive Edge経由化・欠席理由/メール保護・当日予定公開/代理欠席/自動同期制限)、整合性・冪等化・録音チャンクIDB保護(`#31〜#33`)、起動スケルトン・JS遅延読込・O(1)索引(`#9,#36`)、UI簡素化＆自パート課題完了/却下Undo(`#1〜#5,#7`)を実装・全23JS/CSS検証済（未コミット）。
+- 要反映（DB先行順・ユーザー確認後）: `migration_quick_wins_v20_63.sql` → `migration_phase3_1_security_privacy_v20_64.sql` → `migration_phase3_2_integrity_atomic_v20_64.sql` → `migration_phase3_4_member_tasks_v20_64.sql` 実行 → Edge Functions (`drive-upload`,`google-sync`,`muse-api`) ＆ `docs/drive_upload_gas.gs` 反映 → `git commit & push`。
+- 次: **Phase 4（C. 足腰の強化：`#6,#8,#11,#13〜#15,#17〜#24,#26[合言葉ハッシュ化],#35,#39〜#41,#43`）** を実装する。
+
+- 完了(2026-12-23 v20.65 / Phase 4 足腰の強化・全43項目完了): 合言葉bcrypt化＆ロックアウト(`#26`)・`notification_reads`分離(`#39`)・提出必須のみ顧問確認(`#6`)・Muse期限＆15分リース(`#40`)・タスク逆算オフセット同期(`#43`)・状態/JST/Realtime/SW SRI一元化(`#18〜#22,#24,#35`)・Push一本化/`gemini-assist`廃止/a11y/IME検索/CSV自動判別＆差分プレビュー(`#8,#11,#13〜#15,#41`)・`supabase/migrations`整理＆単体テストCI＆週次暗号化バックアップ(`#17,#23,#40`)を実装し `npm test` 全12スイートPASS（未コミット）。
+- 要反映（DB先行順・ユーザー承認後）: `supabase/migrations/20261223010000_v20_63_quick_wins.sql` 〜 `20261223050000_v20_65_phase4_foundation.sql` を番号順実行 → Edge Functions (`send-push`,`muse-api`,`google-sync`,`drive-upload`) デプロイ＆旧 `gemini-assist` 削除 → `git commit & push`。
+- 次: ユーザー承認後に本番DB・Edge Functions・GitHub Pagesへの順番反映と実機受け入れ確認（および任意でGitHub Secrets `SUPABASE_DB_URL`/`BACKUP_PASSPHRASE` 登録）。
+- 反映済(2026-12-23 v20.65): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `v20.63`〜`v20.65` 全5マイグレーション適用＆RLS/bcrypt移行検証、Edge Functions 4種デプロイ＆旧 `gemini-assist` 削除、`origin/main` への `git push` を完了。
+- 次: 公開URL実機（スマホ/PWA）での v20.65 受け入れ確認、録音/予定表GAS（`docs/drive_upload_gas.gs`）更新確認、任意でGitHub Secrets（`SUPABASE_DB_URL`/`BACKUP_PASSPHRASE`）登録と旧 `GEMINI_API_KEY` 削除。

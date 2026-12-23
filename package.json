@@ -1,0 +1,9 @@
+{
+  "name": "choirlog",
+  "version": "20.65.0",
+  "private": true,
+  "description": "ChoirLog - High School Choir Club Practice, Archive & Operations PWA",
+  "scripts": {
+    "test": "node --test tests/pure.test.mjs"
+  }
+}

@@ -334,25 +334,12 @@ function parseRepertoireDurationSec(durStr) {
  * YouTube秒数指定（?t=436 / &t=2m15s / &start=169）やGoogleドライブに対応した参考音源パーサー
  */
 function parseRepertoireRefMedia(rawUrl) {
-  const u = safeHttpUrl(rawUrl);
-  if (!u) {
+  const parsed = typeof parseChoirMediaUrl === 'function' ? parseChoirMediaUrl(rawUrl) : null;
+  if (!parsed || !parsed.valid) {
     return { kind: 'none', label: '', embedUrl: '', openUrl: '', startSec: 0 };
   }
-
-  const parseYtStartSec = urlStr => {
-    const hms = urlStr.match(/[?&](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)s?(?:&|#|$)/i);
-    if (hms && (hms[1] || hms[2] || hms[3])) {
-      return (parseInt(hms[1] || '0', 10) * 3600) +
-             (parseInt(hms[2] || '0', 10) * 60) +
-             parseInt(hms[3] || '0', 10);
-    }
-    return 0;
-  };
-
-  const ytMatch = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/))([A-Za-z0-9_-]{11})/);
-  if (ytMatch) {
-    const startSec = parseYtStartSec(u);
-    const startQuery = startSec > 0 ? `&start=${startSec}` : '';
+  if (parsed.provider === 'youtube') {
+    const startSec = parsed.startSec || 0;
     const startLabel = startSec > 0
       ? `（${Math.floor(startSec / 60)}:${String(startSec % 60).padStart(2, '0')}〜）`
       : '';
@@ -360,44 +347,24 @@ function parseRepertoireRefMedia(rawUrl) {
       kind: 'iframe',
       provider: 'youtube',
       label: `▶️ YouTube参考音源${startLabel}`,
-      embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0${startQuery}`,
-      openUrl: u,
+      embedUrl: parsed.embedUrl,
+      openUrl: parsed.openUrl,
       startSec
     };
   }
-
-  const ytListMatch = u.match(/youtube\.com\/playlist\?.*list=([A-Za-z0-9_-]+)/);
-  if (ytListMatch) {
-    return {
-      kind: 'iframe',
-      provider: 'youtube',
-      label: '▶️ YouTube再生リスト',
-      embedUrl: `https://www.youtube.com/embed/videoseries?list=${ytListMatch[1]}`,
-      openUrl: u,
-      startSec: 0
-    };
+  if (parsed.provider === 'youtube_playlist') {
+    return { kind: 'iframe', provider: 'youtube', label: '▶️ YouTube再生リスト', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl, startSec: 0 };
   }
-
-  const drvFile = u.match(/drive\.google\.com\/file\/d\/([^/?#]+)/) || u.match(/drive\.google\.com\/open\?id=([^&#]+)/);
-  if (drvFile) {
-    return {
-      kind: 'iframe',
-      provider: 'drive',
-      label: '📁 Drive音源・動画',
-      embedUrl: `https://drive.google.com/file/d/${drvFile[1]}/preview`,
-      openUrl: u,
-      startSec: 0
-    };
+  if (parsed.provider === 'drive') {
+    return { kind: 'iframe', provider: 'drive', label: '📁 Drive音源・動画', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl, startSec: 0 };
   }
-
-  if (/\.(mp3|m4a|wav|aac|ogg)(\?.*)?$/i.test(u)) {
-    return { kind: 'audio', provider: 'direct_audio', label: '🎵 参考音源ファイル', embedUrl: u, openUrl: u, startSec: 0 };
+  if (parsed.provider === 'direct_audio') {
+    return { kind: 'audio', provider: 'direct_audio', label: '🎵 参考音源ファイル', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl, startSec: 0 };
   }
-  if (/\.(mp4|webm|mov)(\?.*)?$/i.test(u)) {
-    return { kind: 'video', provider: 'direct_video', label: '🎬 参考動画ファイル', embedUrl: u, openUrl: u, startSec: 0 };
+  if (parsed.provider === 'direct_video') {
+    return { kind: 'video', provider: 'direct_video', label: '🎬 参考動画ファイル', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl, startSec: 0 };
   }
-
-  return { kind: 'link', provider: 'web', label: '🔗 参考リンク', embedUrl: '', openUrl: u, startSec: 0 };
+  return { kind: 'link', provider: 'web', label: '🔗 参考リンク', embedUrl: '', openUrl: parsed.openUrl, startSec: 0 };
 }
 
 /**
@@ -517,64 +484,69 @@ async function upsertOrLinkSongToRepertoire(payload = {}) {
   const titleKey = normalizeTitleKey(rawTitle);
   const suiteKey = normalizeTitleKey(suiteName);
 
-  let resolvedItem = null;
-  let mode = 'added';
-
-  await mutateSongDatabaseInSupabase(cur => {
-    const matchIdx = cur.findIndex(rep => {
-      const { inferred, fullKey, shortKey } = getCachedRepertoireComputed(rep);
-      const nameHit = (fullKey && fullKey === titleKey) || (shortKey && shortKey === titleKey);
-      if (!nameHit) return false;
-      if (suiteKey && inferred.suiteName && normalizeTitleKey(inferred.suiteName) !== suiteKey) return false;
-      const rv = String(rep.voicing || '').trim();
-      if (rv && baseVoicing && !rv.includes(baseVoicing)) return false;
-      return true;
-    });
-
-    if (matchIdx >= 0) {
-      const prev = cur[matchIdx];
-      const next = {
-        ...prev,
-        composer: prev.composer || cleanComposer,
-        voicing: prev.voicing || voicing,
-        accompaniment: prev.accompaniment || repAcc,
-        folderUrl: prev.folderUrl || folderUrl,
-        sheetStatus: (prev.folderUrl || folderUrl) ? 'drive' : prev.sheetStatus,
-        referenceUrl: prev.referenceUrl || referenceUrl
-      };
-      const changed = JSON.stringify(prev) !== JSON.stringify(next);
-      mode = changed ? 'updated' : 'linked';
-      resolvedItem = next;
-      if (!changed) return cur;
-      const copy = [...cur];
-      copy[matchIdx] = next;
-      return copy;
+  if (!db.songDatabaseInitialized && typeof fetchAndCacheRepertoireFromSupabase === 'function') {
+    const ok = await fetchAndCacheRepertoireFromSupabase();
+    if (!ok || !db.songDatabaseInitialized) {
+      throw new Error('書庫データを取得できなかったため紐づけ保存をスキップしました');
     }
-
-    const repTitle = (suiteName && !rawTitle.includes(suiteName))
-      ? `${suiteOrder ? `${suiteOrder}. ` : ''}${rawTitle}（「${suiteName}」より）`
-      : rawTitle;
-
-    const newEntry = {
-      id: genId('rep'),
-      usage: '',
-      voicing,
-      accompaniment: repAcc,
-      title: repTitle,
-      composer: cleanComposer,
-      duration: '',
-      note: lyricist ? `作詩：${lyricist}` : '',
-      folderUrl,
-      sheetStatus: folderUrl ? 'drive' : '',
-      practiceAudio: '',
-      referenceUrl,
-      referenceLabel: '',
-      extraReferences: []
-    };
-    mode = 'added';
-    resolvedItem = newEntry;
-    return [newEntry, ...cur];
+  }
+  const cur = Array.isArray(db.songDatabase) ? db.songDatabase : [];
+  const matchIdx = cur.findIndex(rep => {
+    const { inferred, fullKey, shortKey } = getCachedRepertoireComputed(rep);
+    const nameHit = (fullKey && fullKey === titleKey) || (shortKey && shortKey === titleKey);
+    if (!nameHit) return false;
+    if (suiteKey && inferred.suiteName && normalizeTitleKey(inferred.suiteName) !== suiteKey) return false;
+    const rv = String(rep.voicing || '').trim();
+    if (rv && baseVoicing && !rv.includes(baseVoicing)) return false;
+    return true;
   });
+
+  if (matchIdx >= 0) {
+    const prev = cur[matchIdx];
+    const next = {
+      ...prev,
+      composer: prev.composer || cleanComposer,
+      voicing: prev.voicing || voicing,
+      accompaniment: prev.accompaniment || repAcc,
+      folderUrl: prev.folderUrl || folderUrl,
+      sheetStatus: (prev.folderUrl || folderUrl) ? 'drive' : prev.sheetStatus,
+      referenceUrl: prev.referenceUrl || referenceUrl
+    };
+    const changed = JSON.stringify(prev) !== JSON.stringify(next);
+    mode = changed ? 'updated' : 'linked';
+    resolvedItem = changed && typeof upsertSingleRepertoireItemInSupabase === 'function'
+      ? await upsertSingleRepertoireItemInSupabase(next, { prepend: false })
+      : next;
+    return resolvedItem ? { item: resolvedItem, mode } : null;
+  }
+
+  const repTitle = (suiteName && !rawTitle.includes(suiteName))
+    ? `${suiteOrder ? `${suiteOrder}. ` : ''}${rawTitle}（「${suiteName}」より）`
+    : rawTitle;
+
+  const newEntry = {
+    id: genId('rep'),
+    usage: '',
+    voicing,
+    accompaniment: repAcc,
+    title: repTitle,
+    composer: cleanComposer,
+    duration: '',
+    note: lyricist ? `作詩：${lyricist}` : '',
+    folderUrl,
+    sheetStatus: folderUrl ? 'drive' : '',
+    practiceAudio: '',
+    referenceUrl,
+    referenceLabel: '',
+    extraReferences: []
+  };
+  mode = 'added';
+  resolvedItem = typeof upsertSingleRepertoireItemInSupabase === 'function'
+    ? await upsertSingleRepertoireItemInSupabase(newEntry, { prepend: true })
+    : newEntry;
+  if (typeof upsertSingleRepertoireItemInSupabase !== 'function') {
+    await mutateSongDatabaseInSupabase(list => [newEntry, ...list]);
+  }
 
   return resolvedItem ? { item: resolvedItem, mode } : null;
 }
@@ -582,6 +554,7 @@ async function upsertOrLinkSongToRepertoire(payload = {}) {
 const repComputedWeakCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
 function normalizeTitleKey(t) {
+  if (typeof normalizeSongTitleKey === 'function') return normalizeSongTitleKey(t);
   return String(t || '')
     .toLowerCase()
     .replace(/[\s　・．.、,「」『』（）()\-〜~]/g, '');
@@ -1633,7 +1606,11 @@ function openRepertoireFormModal(existingItem) {
         }
         delBtn.disabled = true;
         try {
-          await mutateSongDatabaseInSupabase(list => list.filter(x => x.id !== existingItem.id));
+          if (typeof deleteSingleRepertoireItemInSupabase === 'function') {
+            await deleteSingleRepertoireItemInSupabase(existingItem.id);
+          } else {
+            await mutateSongDatabaseInSupabase(list => list.filter(x => x.id !== existingItem.id));
+          }
           if (ui.playingRepId === existingItem.id) ui.playingRepId = '';
           closeModal();
           renderView();
@@ -1694,12 +1671,16 @@ function openRepertoireFormModal(existingItem) {
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
 
       try {
-        await mutateSongDatabaseInSupabase(cur => {
-          if (isEdit && cur.some(x => x.id === nextEntry.id)) {
-            return cur.map(x => x.id === nextEntry.id ? nextEntry : x);
-          }
-          return [nextEntry, ...cur];
-        });
+        if (typeof upsertSingleRepertoireItemInSupabase === 'function') {
+          await upsertSingleRepertoireItemInSupabase(nextEntry, { prepend: !isEdit });
+        } else {
+          await mutateSongDatabaseInSupabase(cur => {
+            if (isEdit && cur.some(x => x.id === nextEntry.id)) {
+              return cur.map(x => x.id === nextEntry.id ? nextEntry : x);
+            }
+            return [nextEntry, ...cur];
+          });
+        }
         closeModal();
         renderView();
         showToast(isEdit ? `✅『${title}』を更新しました` : `🗄️『${title}』を書庫へ登録しました！`, 'success');
@@ -1845,6 +1826,60 @@ function mergeRepertoireLists(baseList, incomingList) {
   return { merged, added, updated };
 }
 
+function decodeCsvArrayBufferAuto(buffer) {
+  if (!buffer) return '';
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (!bytes.length) return '';
+  // UTF-8 BOM (EF BB BF)
+  if (bytes.length >= 3 && bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF) {
+    return new TextDecoder('utf-8').decode(bytes.subarray(3));
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (_) {
+    try {
+      return new TextDecoder('shift-jis').decode(bytes);
+    } catch (_e2) {
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+  }
+}
+
+function computeRepertoireImportPreview(currentItems, incomingItems, mode = 'merge') {
+  const cur = Array.isArray(currentItems) ? currentItems.filter(Boolean) : [];
+  const inc = Array.isArray(incomingItems) ? incomingItems.filter(Boolean) : [];
+  if (mode === 'replace') {
+    const strictPool = new Map();
+    const loosePool = new Map();
+    cur.forEach(oldIt => {
+      if (!oldIt || !oldIt.id) return;
+      const sk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}__${normalizeComposerCompareKey(oldIt.composer)}`;
+      const lk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}`;
+      if (!strictPool.has(sk)) strictPool.set(sk, []);
+      strictPool.get(sk).push(oldIt);
+      if (!loosePool.has(lk)) loosePool.set(lk, []);
+      loosePool.get(lk).push(oldIt);
+    });
+    const usedIds = new Set();
+    let updated = 0;
+    inc.forEach(item => {
+      const sk = `${normalizeTitleKey(item.title)}__${String(item.voicing || '').trim()}__${normalizeComposerCompareKey(item.composer)}`;
+      const lk = `${normalizeTitleKey(item.title)}__${String(item.voicing || '').trim()}`;
+      const match = (strictPool.get(sk) || []).find(o => !usedIds.has(o.id))
+        || (loosePool.get(lk) || []).find(o => !usedIds.has(o.id));
+      if (match) {
+        usedIds.add(match.id);
+        updated++;
+      }
+    });
+    const added = Math.max(0, inc.length - updated);
+    const deleted = Math.max(0, cur.length - updated);
+    return { added, updated, deleted, totalAfter: inc.length };
+  }
+  const res = mergeRepertoireLists(cur, inc);
+  return { added: res.added, updated: res.updated, deleted: 0, totalAfter: res.merged.length };
+}
+
 function openRepertoireImportModal() {
   const canEditRep = typeof canEditSongDatabase === 'function' ? canEditSongDatabase() : isAdvisor();
   if (!canEditRep) {
@@ -1860,7 +1895,7 @@ function openRepertoireImportModal() {
       </div>
 
       <p class="text-[11px] text-slate-600 leading-relaxed">
-        Googleスプレッドシート「デジタル書庫」と同じ9列順（<code>用途 / 編成 / 曲名 / 作曲者 / 分数 / 備考 / 楽譜・音源フォルダ / 音取り音源 / 参考音源</code>）のCSVファイル読み込み、またはシート範囲をコピーしてそのまま下に貼り付けて取り込めます。
+        Googleスプレッドシート「デジタル書庫」と同じ9列順（<code>用途 / 編成 / 曲名 / 作曲者 / 分数 / 備考 / 楽譜・音源フォルダ / 音取り音源 / 参考音源</code>）のCSVファイル（UTF-8 / Shift_JIS自動判別）読み込み、またはシート範囲をそのまま下に貼り付けて取り込めます。
       </p>
 
       <div class="space-y-2.5">
@@ -1885,9 +1920,11 @@ function openRepertoireImportModal() {
           </label>
         </div>
 
+        <div id="rep-import-preview-box" class="hidden p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-1 text-xs"></div>
+
         <button type="button" id="rep-exec-import-btn"
           class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md transition">
-          📥 この内容で楽曲データベースへ取り込む
+          🔍 取込内容の差分をプレビュー確認する
         </button>
 
         <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -1902,19 +1939,38 @@ function openRepertoireImportModal() {
   `, root => {
     const fileIn = root.querySelector('#rep-csv-file');
     const textIn = root.querySelector('#rep-import-text');
+    const previewBox = root.querySelector('#rep-import-preview-box');
+    const execBtn = root.querySelector('#rep-exec-import-btn');
+    let previewConfirmed = false;
+
+    const resetPreviewConfirmation = () => {
+      previewConfirmed = false;
+      if (previewBox) {
+        previewBox.classList.add('hidden');
+        previewBox.innerHTML = '';
+      }
+      if (execBtn && !execBtn.disabled) {
+        execBtn.textContent = '🔍 取込内容の差分をプレビュー確認する';
+      }
+    };
+
+    textIn?.addEventListener('input', resetPreviewConfirmation);
+    root.querySelectorAll('input[name="rep-imp-mode"]').forEach(r => r.addEventListener('change', resetPreviewConfirmation));
 
     fileIn?.addEventListener('change', e => {
       const file = e.target.files?.[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        if (textIn) textIn.value = String(reader.result || '');
-        showToast(`📂 ${file.name} を読み込みました（「取り込む」を押して確定）`, 'info');
+        const decoded = decodeCsvArrayBufferAuto(reader.result);
+        if (textIn) textIn.value = decoded;
+        resetPreviewConfirmation();
+        showToast(`📂 ${file.name} を読み込みました（差分プレビューを確認して確定してください）`, 'info');
       };
-      reader.readAsText(file, 'UTF-8');
+      reader.readAsArrayBuffer(file);
     });
 
-    root.querySelector('#rep-exec-import-btn')?.addEventListener('click', async e => {
+    execBtn?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       const raw = textIn?.value || '';
       const parsedRows = parseDelimitedSheetText(raw);
@@ -1924,6 +1980,23 @@ function openRepertoireImportModal() {
         return;
       }
       const mode = root.querySelector('input[name="rep-imp-mode"]:checked')?.value || 'merge';
+      if (!previewConfirmed) {
+        const preview = computeRepertoireImportPreview(getSongDatabaseList(), incoming, mode);
+        previewConfirmed = true;
+        if (previewBox) {
+          previewBox.innerHTML = `
+            <p class="font-extrabold text-amber-950">📋 取込プレビュー（まだ反映されていません）</p>
+            <p class="font-bold text-slate-800">新規追加: <span class="text-indigo-700">${preview.added}曲</span> ／ 既存更新: <span class="text-emerald-700">${preview.updated}曲</span> ／ 削除: <span class="${preview.deleted > 0 ? 'text-rose-700 font-extrabold' : 'text-slate-600'}">${preview.deleted}曲</span>（反映後 計 ${preview.totalAfter}曲）</p>
+            ${preview.deleted > 0 ? '<p class="text-[11px] font-bold text-rose-700">⚠️ 全件入れ替えのため、今回のデータに含まれない既存曲が削除されます。</p>' : ''}
+          `;
+          previewBox.classList.remove('hidden');
+        }
+        btn.textContent = mode === 'replace'
+          ? `⚠️ 上記差分（削除 ${preview.deleted}曲）を確認して全件入れ替えを実行`
+          : `✅ 上記差分を確認して取り込みを実行する`;
+        return;
+      }
+
       btn.disabled = true;
       btn.textContent = '取込中...';
       try {
@@ -1973,7 +2046,8 @@ function openRepertoireImportModal() {
         );
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = '📥 この内容で楽曲データベースへ取り込む';
+        previewConfirmed = false;
+        btn.textContent = '🔍 取込内容の差分をプレビュー確認する';
         showToast(`取込エラー：${err?.message || err}`, 'error');
       }
     });
@@ -2001,14 +2075,17 @@ function openRepertoireImportModal() {
   });
 }
 
-function exportRepertoireToCSV() {
+function exportRepertoireToCSV(opts = {}) {
   const allItems = getSongDatabaseList();
-  const targetList = filterAndSortRepertoire(allItems);
+  const filteredOnly = Boolean(opts && typeof opts === 'object' && opts.filteredOnly === true);
+  const targetList = filteredOnly ? filterAndSortRepertoire(allItems) : allItems;
   if (!targetList.length) {
     showToast('出力する楽曲がありません', 'warn');
     return;
   }
-  const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csvEsc = typeof escapeCsvCell === 'function'
+    ? escapeCsvCell
+    : (v => `"${String(v ?? '').replace(/^([\s]*[=+\-@])/, "'$1").replace(/"/g, '""')}"`);
   const headers = ['用途', '編成', '曲名', '作曲者', '分数', '備考', '楽譜・音源フォルダ', '音取り音源', '参考音源'];
   const lines = [
     headers.map(csvEsc).join(','),
@@ -2152,7 +2229,7 @@ function bindRepertoireEvents() {
     if (canEditRep()) openRepertoireImportModal();
   });
 
-  document.getElementById('rep-export-csv-btn')?.addEventListener('click', exportRepertoireToCSV);
+  document.getElementById('rep-export-csv-btn')?.addEventListener('click', () => exportRepertoireToCSV({ filteredOnly: false }));
 
   const searchIn = document.getElementById('rep-search-in');
   const clearQBtn = document.getElementById('rep-clear-q');
@@ -2164,7 +2241,6 @@ function bindRepertoireEvents() {
 
   // 日本語IME変換中にフォーカスや変換候補が飛ばないよう検索結果コンテナのみ部分更新
   if (searchIn && resultsWrap) {
-    let isComposing = false;
     const updateResultsOnly = nextVal => {
       if (ui.repQuery === nextVal) return;
       ui.repQuery = nextVal;
@@ -2172,15 +2248,11 @@ function bindRepertoireEvents() {
       clearQBtn?.classList.toggle('hidden', !nextVal);
       resultsWrap.innerHTML = renderRepertoireResultsSectionHTML();
     };
-    searchIn.addEventListener('compositionstart', () => { isComposing = true; });
-    searchIn.addEventListener('compositionend', e => {
-      isComposing = false;
-      updateResultsOnly(e.target.value);
-    });
-    searchIn.addEventListener('input', e => {
-      if (isComposing || e.isComposing) return;
-      updateResultsOnly(e.target.value);
-    });
+    if (typeof bindImeSafeSearchInput === 'function') {
+      bindImeSafeSearchInput(searchIn, updateResultsOnly, 120);
+    } else {
+      searchIn.addEventListener('input', e => updateResultsOnly(e.target.value));
+    }
   }
 
   clearQBtn?.addEventListener('click', () => {
@@ -2270,5 +2342,15 @@ window.ChoirViews.repertoire = {
   render: renderRepertoireView,
   bind: bindRepertoireEvents
 };
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    decodeCsvArrayBufferAuto,
+    computeRepertoireImportPreview,
+    parseDelimitedSheetText,
+    convertSheetRowsToRepertoireItems,
+    mergeRepertoireLists
+  });
+}
 // ============================================================================
 // End of js/song_database.js

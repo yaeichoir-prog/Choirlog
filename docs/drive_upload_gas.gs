@@ -1,22 +1,26 @@
 /**
- * ChoirLog Googleドライブ自動保存 GAS（録音・本番予定表 統合版）
+ * ChoirLog Googleドライブ自動保存 GAS（録音・本番予定表 統合版 / Edge Function JWTプロキシ対応）
  *
- * 【フォルダ構成イメージ】
- *  親フォルダ（ROOT_FOLDER_ID：楽曲DBと同じ親フォルダ）
- *   ├── 楽曲DB（既存フォルダ）
- *   ├── 練習録音（自動作成 / 録音・動画アップロード先）
- *   └── 本番予定表（自動作成 / 予定表の画像・PDFアップロード先）
+ * 【セキュリティ構成（v20.64〜）】
+ *  - クライアント（生徒端末）には UPLOAD_SECRET_TOKEN も GAS URL も配布しません。
+ *  - 生徒端末 → Supabase Edge Function `drive-upload`（ログインJWT＆現役部員検証）→ 本GAS の経路でのみアップロードを受け付けます。
+ *
+ * 【共有範囲（SHARING_SCOPE）と生徒個人スマホ再生互換性について】
+ *  - 既定値 `'ANYONE_WITH_LINK'`（推奨）:
+ *      生徒個人のスマートフォン（iOS Safari / PWAのアプリ内プレイヤー `<iframe src=".../preview">`）では、
+ *      ブラウザ側で学校Googleアカウント（`@gl.pen-kanagawa.ed.jp`）に未ログインのケースが多いため、
+ *      リンクを知っている全員（閲覧のみ・編集者による再共有禁止）に設定することでスマホ再生互換性を確保します。
+ *      ※ ファイルURL自体は Supabase RLS により承認済み部員のみが閲覧できます。
+ *  - `'DOMAIN_WITH_LINK'`:
+ *      学校貸与Chromebook等、全員が同一Workspaceドメインにログイン済みの環境のみで利用する場合に指定可能です。
+ *      （教育委員会Workspace制限で `ANYONE_WITH_LINK` が禁止されている場合も、自動で `DOMAIN_WITH_LINK` へフォールバックします）
+ *  - `'FOLDER_INHERIT'`:
+ *      ファイル個別のリンク共有を行わず、保存先親フォルダの共有メンバーのみに閲覧を限定する場合に指定します。
  *
  * 【セットアップ手順】
- *  1. Google Apps Script（https://script.google.com/）で既存プロジェクトを開く（または新規作成）
- *  2. 下の ROOT_FOLDER_ID に「楽曲DBフォルダが入っている親フォルダ」のIDを貼り付け
- *     （親フォルダを開いたときのURL `https://drive.google.com/drive/folders/【ここがID】`）
- *     ※ 既存の録音フォルダをそのまま使い続けたい場合は RECORDING_FOLDER_ID にもIDを指定可
- *  3. 「デプロイ」→「デプロイを管理」（または新しいデプロイ）→ 種類：ウェブアプリ
- *     - 次のユーザーとして実行：自分
- *     - アクセスできるユーザー：全員
- *  4. 発行されたウェブアプリURL（https://script.google.com/macros/s/.../exec）を
- *     ChoirLog サイドバー「📁 Drive保存先（録音・予定表）設定」に保存
+ *  1. 下の `UPLOAD_SECRET_TOKEN` に16文字以上のランダムな秘密文字列を設定
+ *  2. 「デプロイ」→「デプロイを管理」→ 種類：ウェブアプリ（次のユーザーとして実行：自分 ／ アクセスできるユーザー：全員）
+ *  3. 顧問アカウントで ChoirLog「📁 Drive保存先設定」を開き、ウェブアプリURLと上記 `UPLOAD_SECRET_TOKEN` を保存（`app_secrets` に秘匿保管されます）
  */
 
 // 楽曲DBフォルダと同じ階層の「親フォルダID」（空文字の場合はマイドライブ直下に作成）
@@ -31,8 +35,14 @@ const RECORDING_FOLDER_ID = '';
 // 予定表専用の既存フォルダIDを直接指定したい場合のみ指定（空なら ROOT_FOLDER_ID 配下の SCHEDULE_FOLDER_NAME を使用）
 const SCHEDULE_FOLDER_ID = '';
 
-// 任意：不正アップロード防止用の共有シークレットトークン（ChoirLog側「📁 Drive保存先設定」と同じ文字列を設定すると検証有効化。空文字なら後方互換で検証スキップ）
+// Edge Function `drive-upload` と照合する共有シークレットトークン（16文字以上のランダム文字列を設定推奨）
 const UPLOAD_SECRET_TOKEN = '';
+// トークン未設定時の直叩き拒否フラグ（本番運用時は true 推奨。旧環境からの移行猶予中のみ UPLOAD_SECRET_TOKEN 空欄を許容する場合は false）
+const REQUIRE_SECRET_TOKEN = true;
+
+// 共有範囲: 'ANYONE_WITH_LINK' (個人スマホ再生互換・推奨) | 'DOMAIN_WITH_LINK' (同一学校ドメイン限定) | 'FOLDER_INHERIT' (親フォルダ継承のみ)
+const SHARING_SCOPE = 'ANYONE_WITH_LINK';
+
 // 安全上限（26MB）
 const MAX_UPLOAD_BYTES = 26 * 1024 * 1024;
 
@@ -45,6 +55,23 @@ const ALLOWED_SCHEDULE_MIMES = [
   'application/pdf', 'image/jpeg', 'image/png', 'image/webp'
 ];
 const BLOCKED_EXT_REGEX = /\.(html?|xhtml|svg|js|mjs|cjs|ts|exe|dll|bat|cmd|ps1|sh|php|py|rb|jar|apk|msi)$/i;
+
+/**
+ * SHA-256 ダイジェストによる定数時間トークン比較（タイミング攻撃・長さ漏洩防止）
+ */
+function verifyTokenConstantTime_(expected, provided) {
+  const exp = String(expected || '').trim();
+  const prv = String(provided || '').trim();
+  if (exp.length < 16 || prv.length === 0) return false;
+  const h1 = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, exp, Utilities.Charset.UTF_8);
+  const h2 = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, prv, Utilities.Charset.UTF_8);
+  if (h1.length !== h2.length) return false;
+  let diff = 0;
+  for (let i = 0; i < h1.length; i++) {
+    diff |= (h1[i] & 0xff) ^ (h2[i] & 0xff);
+  }
+  return diff === 0;
+}
 
 function normalizeAllowedMime_(rawMime, fileName, category) {
   const cleanMime = String(rawMime || '').split(';')[0].trim().toLowerCase();
@@ -88,6 +115,38 @@ function resolveTargetFolder_(category) {
   return getOrCreateChildFolder_(root, RECORDING_FOLDER_NAME);
 }
 
+function applyFileSharingPolicy_(file) {
+  try {
+    file.setShareableByEditors(false);
+  } catch (_) {}
+
+  if (SHARING_SCOPE === 'FOLDER_INHERIT') {
+    return 'FOLDER_INHERIT';
+  }
+  if (SHARING_SCOPE === 'DOMAIN_WITH_LINK') {
+    try {
+      file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+      return 'DOMAIN_WITH_LINK';
+    } catch (_) {
+      return 'FOLDER_INHERIT';
+    }
+  }
+
+  // 既定: 生徒個人のスマホ（学校Google未ログインブラウザ/PWA）でも再生・サムネ表示可能なリンク閲覧権限
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return 'ANYONE_WITH_LINK';
+  } catch (_) {
+    // Workspace管理ポリシーで外部リンク共有が禁止されている場合は自動でドメイン内リンク共有へフォールバック
+    try {
+      file.setSharing(DriveApp.Access.DOMAIN_WITH_LINK, DriveApp.Permission.VIEW);
+      return 'DOMAIN_WITH_LINK';
+    } catch (_2) {
+      return 'FOLDER_INHERIT';
+    }
+  }
+}
+
 function doPost(e) {
   try {
     const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
@@ -98,7 +157,14 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    if (UPLOAD_SECRET_TOKEN && String(data.token || '') !== UPLOAD_SECRET_TOKEN) {
+    const configuredToken = String(UPLOAD_SECRET_TOKEN || '').trim();
+    if (REQUIRE_SECRET_TOKEN && configuredToken.length < 16) {
+      return ContentService.createTextOutput(JSON.stringify({
+        ok: false,
+        error: 'GAS側の UPLOAD_SECRET_TOKEN（16文字以上）が未設定です。スクリプトエディタで設定・再デプロイしてください。'
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+    if (configuredToken.length > 0 && !verifyTokenConstantTime_(configuredToken, data.token)) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unauthorized upload token' }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -125,9 +191,7 @@ function doPost(e) {
     const folder = resolveTargetFolder_(category);
     const blob = Utilities.newBlob(bytes, mimeType, fileName);
     const file = folder.createFile(blob);
-
-    // アプリ内からの再生・プレビュー・サムネイル表示のためリンク共有（閲覧可）を設定
-    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    const sharingApplied = applyFileSharingPolicy_(file);
 
     const fileId = file.getId();
     const fileUrl = 'https://drive.google.com/file/d/' + fileId + '/view?usp=drivesdk';
@@ -141,6 +205,7 @@ function doPost(e) {
       fileName: file.getName(),
       fileUrl: fileUrl,
       thumbnailUrl: thumbnailUrl,
+      sharingApplied: sharingApplied,
       category: category
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {

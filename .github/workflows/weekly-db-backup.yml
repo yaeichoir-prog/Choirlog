@@ -1,0 +1,87 @@
+name: ChoirLog Weekly Encrypted DB Backup
+
+on:
+  schedule:
+    - cron: '0 19 * * 6' # 毎週日曜 04:00 JST
+  workflow_dispatch:
+
+concurrency:
+  group: choirlog-weekly-db-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check backup secrets configuration
+        id: check_secrets
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            {
+              echo "### ⚠️ 週次DBバックアップ未設定（スキップ）"
+              echo "GitHub Secrets に \`SUPABASE_DB_URL\`（Session Pooler URI）および \`BACKUP_PASSPHRASE\`（20文字以上の暗号化パスフレーズ）を登録すると、毎週自動でAES-256暗号化ダンプ（\`.sql.gz.gpg\`）が保存されます。"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install PostgreSQL client & GnuPG
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client gnupg
+
+      - name: Dump, compress, and encrypt public schema (AES-256)
+        if: steps.check_secrets.outputs.configured == 'true'
+        id: dump_encrypt
+        run: |
+          set -euo pipefail
+          umask 077
+          STAMP="$(TZ=Asia/Tokyo date +%Y%m%d_%H%M%S)"
+          OUT_DIR="$(mktemp -d)"
+          ENC_FILE="${OUT_DIR}/choirlog_public_${STAMP}.sql.gz.gpg"
+
+          pg_dump "$SUPABASE_DB_URL" \
+            --schema=public \
+            --clean \
+            --if-exists \
+            --no-owner \
+            --no-privileges \
+            | gzip -9 \
+            | gpg --batch --yes --pinentry-mode loopback \
+                --passphrase-fd 3 \
+                --symmetric --cipher-algo AES256 \
+                -o "$ENC_FILE" 3<<<"$BACKUP_PASSPHRASE"
+
+          if [ ! -s "$ENC_FILE" ]; then
+            echo "Encrypted backup file is empty" >&2
+            exit 1
+          fi
+
+          BYTES="$(wc -c < "$ENC_FILE" | tr -d ' ')"
+          echo "enc_path=${ENC_FILE}" >> "$GITHUB_OUTPUT"
+          echo "stamp=${STAMP}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ✅ ChoirLog 週次暗号化バックアップ完了"
+            echo "- タイムスタンプ (JST): \`${STAMP}\`"
+            echo "- 暗号化方式: \`AES-256 (GPG symmetric)\`"
+            echo "- ファイルサイズ: \`${BYTES} bytes\`"
+            echo "- 復号コマンド例: \`gpg --decrypt choirlog_public_${STAMP}.sql.gz.gpg | gunzip > restore.sql\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload encrypted backup artifact
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: choirlog-db-backup-${{ steps.dump_encrypt.outputs.stamp }}
+          path: ${{ steps.dump_encrypt.outputs.enc_path }}
+          retention-days: 90
+          if-no-files-found: error

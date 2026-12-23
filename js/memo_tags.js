@@ -101,7 +101,7 @@ function normalizeEditedMemoSection(secInput, content) {
   return raw;
 }
 
-function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withPart, withSong }) {
+function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withPart, withSong, onSave = null }) {
   return new Promise(resolve => {
     const state = items.map(it => ({
       section: it.section !== undefined ? String(it.section || '') : (it.measure != null ? `${it.measure}小節〜` : ''),
@@ -110,6 +110,7 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
       part: it.part || '',
       song_id: it.song_id || ''
     }));
+    let isSaving = false;
     const wrap = document.createElement('div');
     wrap.className = 'fixed inset-0 z-[58] bg-black/50 flex items-end sm:items-center justify-center';
     document.body.appendChild(wrap);
@@ -167,9 +168,33 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
         draw();
       }));
       wrap.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => { state.splice(Number(b.dataset.del), 1); draw(); }));
-      wrap.querySelector('#mem-save').addEventListener('click', () => {
+      wrap.querySelector('#mem-save').addEventListener('click', async () => {
+        if (isSaving) return;
         const out = state.filter(it => it.content.trim()).map(it => ({ ...it, content: it.content.trim() }));
         if (!out.length) { showToast('本文を入力してください', 'warn'); return; }
+        if (typeof onSave === 'function') {
+          isSaving = true;
+          const saveBtn = wrap.querySelector('#mem-save');
+          const cancelBtn = wrap.querySelector('#mem-cancel');
+          const origLabel = saveBtn ? saveBtn.textContent : '保存';
+          if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
+          if (cancelBtn) cancelBtn.disabled = true;
+          try {
+            const ok = await onSave(out);
+            if (ok === false) {
+              isSaving = false;
+              if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = origLabel; }
+              if (cancelBtn) cancelBtn.disabled = false;
+              return;
+            }
+          } catch (err) {
+            isSaving = false;
+            if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = origLabel; }
+            if (cancelBtn) cancelBtn.disabled = false;
+            showToast(`保存エラー：${err?.message || err}`, 'error');
+            return;
+          }
+        }
         close({ action: 'save', items: out });
       });
       wrap.querySelector('#mem-raw')?.addEventListener('click', () => close({ action: 'raw' }));
@@ -188,34 +213,42 @@ async function openMemoEditModal(id) {
   }
   const isEx = m.kind === 'exercise' || m.scope === 'exercise';
   const initSection = (!isEx && m.section && m.section !== '全体') ? String(m.section) : '';
+  let appliedPatch = null;
   const res = await openMemoEditorModal({
     title: '✏️ つぶやきを編集',
     items: [{ section: initSection, content: m.summary || m.raw_text || '', tags: memoTagsOf(m), part: m.scope === 'part' ? (m.target_part || '') : '', song_id: m.song_id || '' }],
-    allowDelete: false, mode: 'edit', noMeasure: isEx, withPart: !isEx && m.scope !== 'personal' && m.scope !== 'advisor_only', withSong: !isEx
+    allowDelete: false, mode: 'edit', noMeasure: isEx, withPart: !isEx && m.scope !== 'personal' && m.scope !== 'advisor_only', withSong: !isEx,
+    onSave: async items => {
+      const it = items[0];
+      const resolvedTags = Array.isArray(it.tags) && it.tags.length ? it.tags.filter(t => MEMO_TAGS.includes(t)) : detectMemoTagsLocally(it.content);
+      const patch = { raw_text: it.content, summary: it.content, tags: resolvedTags, analyzed_at: new Date().toISOString() };
+      const songChanged = !isEx && (it.song_id || '') !== (m.song_id || '');
+      if (songChanged) patch.song_id = it.song_id || '';
+      // 本文や対象曲が変わったら次の課題整理・AI仕分け対象に戻す
+      if ((it.content !== (m.summary || m.raw_text || '') || songChanged) && m.kind !== 'event' && m.scope !== 'advisor_only') {
+        Object.assign(patch, { is_processed_to_task: false, processed_at: null });
+      }
+      if (!isEx) {
+        const nextSec = normalizeEditedMemoSection(it.section, it.content);
+        patch.section = nextSec || '全体';
+        patch.measure_num = parseMeasureInfo(patch.section).num || 9999;
+      }
+      if (!isEx && m.scope !== 'personal' && m.scope !== 'advisor_only') {
+        patch.scope = it.part ? 'part' : 'all';
+        patch.target_part = it.part || '全体';
+      }
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      const { error } = await sb.from('memos').update(patch).eq('id', id);
+      if (error) {
+        showToast(`保存エラー：${error.message}`, 'error');
+        return false;
+      }
+      appliedPatch = patch;
+      return true;
+    }
   });
-  if (res.action !== 'save') return;
-  const it = res.items[0];
-  const resolvedTags = Array.isArray(it.tags) && it.tags.length ? it.tags.filter(t => MEMO_TAGS.includes(t)) : detectMemoTagsLocally(it.content);
-  const patch = { raw_text: it.content, summary: it.content, tags: resolvedTags, analyzed_at: new Date().toISOString() };
-  const songChanged = !isEx && (it.song_id || '') !== (m.song_id || '');
-  if (songChanged) patch.song_id = it.song_id || '';
-  // 本文や対象曲が変わったら次の課題整理・AI仕分け対象に戻す
-  if ((it.content !== (m.summary || m.raw_text || '') || songChanged) && m.kind !== 'event' && m.scope !== 'advisor_only') {
-    Object.assign(patch, { is_processed_to_task: false, processed_at: null });
-  }
-  if (!isEx) {
-    const nextSec = normalizeEditedMemoSection(it.section, it.content);
-    patch.section = nextSec || '全体';
-    patch.measure_num = parseMeasureInfo(patch.section).num || 9999;
-  }
-  if (!isEx && m.scope !== 'personal' && m.scope !== 'advisor_only') {
-    patch.scope = it.part ? 'part' : 'all';
-    patch.target_part = it.part || '全体';
-  }
-  if (typeof markLocalWrite === 'function') markLocalWrite();
-  const { error } = await sb.from('memos').update(patch).eq('id', id);
-  if (error) { showToast(error.message, 'error'); return; }
-  Object.assign(m, patch);
+  if (res.action !== 'save' || !appliedPatch) return;
+  Object.assign(m, appliedPatch);
   if (typeof invalidateTasksUnprocessedCount === 'function') invalidateTasksUnprocessedCount();
   if (typeof rerenderSongSubtabOrFull === 'function' && ui.tab === 'songs') rerenderSongSubtabOrFull();
   else renderView();

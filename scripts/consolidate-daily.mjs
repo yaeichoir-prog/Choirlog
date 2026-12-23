@@ -42,6 +42,10 @@ function sha256Hex(str) {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
+function getJstDateISO(nowMs = Date.now()) {
+  return new Date(nowMs + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 async function acquireLock() {
   await rest('POST', 'app_locks?on_conflict=lock_key', { lock_key: LOCK_KEY }, 'resolution=ignore-duplicates');
   const cutoff = new Date(Date.now() - LOCK_TTL_MS).toISOString();
@@ -169,6 +173,10 @@ async function main() {
         'tasks?select=id,song_id,title,detail,measure,measure_sort,part,tags,milestone_id,created_at,updated_at&status=eq.open&review_status=eq.approved'
       )) || [];
 
+      const dateTag = getJstDateISO();
+      const candidateKeys = [];
+      const songCandidates = [];
+
       for (const song of activeSongs) {
         const sTasks = openTasks.filter(t => t.song_id === song.id);
         if (sTasks.length === 0) continue;
@@ -183,11 +191,23 @@ async function main() {
           continue;
         }
 
-        const dateTag = startedAt.slice(0, 10);
         const taskDigest = sha256Hex(sTasks.map(t => `${t.id}:${t.milestone_id || ''}`).sort().join(',')).slice(0, 16);
         const idemKey = `suggest_milestones:${song.id}:${dateTag}:${taskDigest}`;
-        const existing = await rest('GET', `muse_requests?select=id&idempotency_key=eq.${encodeURIComponent(idemKey)}&limit=1`);
-        if (Array.isArray(existing) && existing.length > 0) continue;
+        candidateKeys.push(idemKey);
+        songCandidates.push({ song, sTasks, idemKey });
+      }
+
+      const existingKeySet = new Set();
+      if (candidateKeys.length > 0) {
+        const inList = candidateKeys.map(k => `"${k.replace(/"/g, '')}"`).join(',');
+        const existingRows = (await rest('GET', `muse_requests?select=idempotency_key&idempotency_key=in.(${encodeURIComponent(inList)})`)) || [];
+        for (const r of existingRows) {
+          if (r?.idempotency_key) existingKeySet.add(r.idempotency_key);
+        }
+      }
+
+      for (const { song, sTasks, idemKey } of songCandidates) {
+        if (existingKeySet.has(idemKey)) continue;
 
         await rest('POST', 'muse_requests', {
           type: 'suggest_milestones',

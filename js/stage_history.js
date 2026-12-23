@@ -255,14 +255,21 @@ function openStageHistoryEditorModal(existingEv = null) {
           reflection: String(root.querySelector('#sh-ref')?.value || '').trim(),
           manualSongs: draftManualSongs
         };
-        await mutateEventInSupabase(list => {
-          const idx = list.findIndex(x => x.id === nextEv.id);
-          if (idx >= 0) {
-            list[idx] = { ...list[idx], ...nextEv };
-            return list;
-          }
-          return [...list, nextEv];
-        });
+        if (typeof saveSingleEventInSupabase === 'function') {
+          await saveSingleEventInSupabase(nextEv, {
+            expectedUpdatedAt: ev?.updatedAt || null,
+            overwriteScheduleFiles: false
+          });
+        } else {
+          await mutateEventInSupabase(list => {
+            const idx = list.findIndex(x => x.id === nextEv.id);
+            if (idx >= 0) {
+              list[idx] = { ...list[idx], ...nextEv };
+              return list;
+            }
+            return [...list, nextEv];
+          });
+        }
         closeModal();
         renderView();
         showToast(ev ? '💾 過去ステージ履歴を更新しました' : '✅ 過去ステージ履歴を追加しました', 'success');
@@ -474,15 +481,16 @@ function openStageHistoryDetailModal(eventId) {
   }, { wide: true });
 }
 
-function renderStageHistoryView() {
+function getPastStageHistoryEvents() {
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
-  const pastEvents = allEvents.filter(ev => ev?.date && daysUntil(ev.date) < 0).reverse();
-  const canEdit = canManageStageHistory();
+  return allEvents.filter(ev => ev?.date && daysUntil(ev.date) < 0).reverse();
+}
 
+function renderStageHistoryResultsHTML(pastEventsArg) {
+  const pastEvents = Array.isArray(pastEventsArg) ? pastEventsArg : getPastStageHistoryEvents();
+  const canEdit = canManageStageHistory();
   const fyFilter = ui.stageHistoryFyFilter || 'all';
   const kw = String(ui.stageHistoryKw || '').trim().toLowerCase();
-
-  const fiscalYears = [...new Set(pastEvents.map(ev => getEventFiscalYear(ev.date)).filter(Boolean))].sort((a, b) => b - a);
 
   const filtered = pastEvents.filter(ev => {
     const fy = getEventFiscalYear(ev.date);
@@ -508,7 +516,6 @@ function renderStageHistoryView() {
     return true;
   });
 
-  // 年度別グループ化
   const grouped = new Map();
   filtered.forEach(ev => {
     const fy = getEventFiscalYear(ev.date) || '不明';
@@ -518,8 +525,106 @@ function renderStageHistoryView() {
 
   const adminTasks = Array.isArray(db.adminTasks) ? db.adminTasks : [];
 
+  if (!filtered.length) {
+    return `
+      <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
+        <p class="text-sm font-extrabold text-slate-600">該当する過去のステージ履歴はありません</p>
+        ${canEdit ? '<p class="text-[11px] text-slate-400">右上の「＋ 過去ステージ追記」から過去の演奏会やコンクールを記録できます。</p>' : ''}
+      </div>
+    `;
+  }
+
+  return [...grouped.entries()].map(([fy, evs]) => `
+    <section class="space-y-2">
+      <div class="flex items-center gap-2 px-1">
+        <span class="px-2.5 py-0.5 rounded-xl bg-navy-900 text-white text-[11px] font-extrabold">${esc(fy)}年度</span>
+        <span class="text-[11px] font-bold text-slate-400">${evs.length}ステージ</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+        ${evs.map(ev => {
+          const useStg = typeof hasEventStages === 'function' && hasEventStages(ev);
+          const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
+          const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
+          const manualSongs = getManualSongsNormalized(ev);
+          const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
+          const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+          const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+          const vName = vObj?.name || ev.venue || '';
+
+          const subMeta = [
+            vName ? `📍 ${vName}` : '',
+            ev.conductor ? `指揮: ${ev.conductor}` : '',
+            ev.accompanist ? `伴奏: ${ev.accompanist}` : ''
+          ].filter(Boolean).join(' ・ ');
+
+          const songTitles = [...new Set([
+            ...(useStg ? stagesWithSongs.flatMap(st => st.songs.map(s => s.title)) : evSongs.map(s => s.title)),
+            ...manualSongs.map(ms => ms.title)
+          ].map(t => String(t || '').trim()).filter(Boolean))];
+          const songPreview = songTitles.length
+            ? `🎵 ${songTitles.slice(0, 2).join('、')}${songTitles.length > 2 ? ` ほか${songTitles.length - 2}曲` : ''}`
+            : '';
+
+          const footerItems = [
+            ev.reflection ? '📝 振り返り' : '',
+            safeHttpUrl(ev.recordingUrl) ? '🎧 音源・動画' : '',
+            linkedDiaries.length ? `📖 日誌 ${linkedDiaries.length}` : '',
+            linkedTasks.length ? `📋 タスク ${linkedTasks.length}` : ''
+          ].filter(Boolean);
+
+          return `
+            <article data-sh-detail="${esc(ev.id)}" role="button" tabindex="0"
+              class="sh-card cursor-pointer p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm space-y-1.5 transition">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <span class="text-[11px] font-bold text-slate-400">${esc(formatJPDate(ev.date))}</span>
+                  ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
+                </div>
+                <span class="text-xs font-extrabold text-slate-400 shrink-0">›</span>
+              </div>
+
+              <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(ev.name)}</h3>
+
+              ${subMeta ? `<p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>` : ''}
+              ${songPreview ? `<p class="text-xs text-slate-600 truncate">${esc(songPreview)}</p>` : ''}
+
+              ${footerItems.length ? `
+                <div class="flex items-center gap-2.5 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-400">
+                  ${footerItems.map(item => `<span>${esc(item)}</span>`).join('')}
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `).join('');
+}
+
+function renderStageHistoryView() {
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const pastEvents = allEvents.filter(ev => ev?.date && daysUntil(ev.date) < 0).reverse();
+  const canEdit = canManageStageHistory();
+  const fyFilter = ui.stageHistoryFyFilter || 'all';
+  const fiscalYears = [...new Set(pastEvents.map(ev => getEventFiscalYear(ev.date)).filter(Boolean))].sort((a, b) => b - a);
+  const upcomingCount = allEvents.filter(ev => ev?.date && daysUntil(ev.date) >= 0).length;
+
   return `
     <div class="space-y-3 animate-fade pb-6">
+      <div class="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm flex-wrap">
+        <button type="button" data-jump-tab="events" class="jump-tab-btn flex-1 py-2 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-extrabold">
+          🎤 今後の本番（${upcomingCount}）
+        </button>
+        <button type="button" data-jump-tab="stageHistory" class="jump-tab-btn flex-1 py-2 px-3 rounded-xl bg-navy-900 text-white text-xs font-extrabold shadow-sm">
+          🏛️ 過去ステージ履歴（${pastEvents.length}）
+        </button>
+        ${typeof canManageEvents === 'function' && canManageEvents() ? `
+          <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-extrabold shrink-0">
+            ✏️ 本番作成・管理
+          </button>
+        ` : ''}
+      </div>
       <!-- ヘッダー・検索・年度フィルタ一体パネル -->
       <section class="bg-white rounded-3xl border border-slate-200 p-4 space-y-2.5 shadow-sm">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -546,101 +651,57 @@ function renderStageHistoryView() {
       </section>
 
       <!-- 年度別コンパクトカード一覧 -->
-      ${filtered.length ? [...grouped.entries()].map(([fy, evs]) => `
-        <section class="space-y-2">
-          <div class="flex items-center gap-2 px-1">
-            <span class="px-2.5 py-0.5 rounded-xl bg-navy-900 text-white text-[11px] font-extrabold">${esc(fy)}年度</span>
-            <span class="text-[11px] font-bold text-slate-400">${evs.length}ステージ</span>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
-            ${evs.map(ev => {
-              const useStg = typeof hasEventStages === 'function' && hasEventStages(ev);
-              const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
-              const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
-              const manualSongs = getManualSongsNormalized(ev);
-              const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
-              const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
-              const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-              const vName = vObj?.name || ev.venue || '';
-
-              const subMeta = [
-                vName ? `📍 ${vName}` : '',
-                ev.conductor ? `指揮: ${ev.conductor}` : '',
-                ev.accompanist ? `伴奏: ${ev.accompanist}` : ''
-              ].filter(Boolean).join(' ・ ');
-
-              const songTitles = [...new Set([
-                ...(useStg ? stagesWithSongs.flatMap(st => st.songs.map(s => s.title)) : evSongs.map(s => s.title)),
-                ...manualSongs.map(ms => ms.title)
-              ].map(t => String(t || '').trim()).filter(Boolean))];
-              const songPreview = songTitles.length
-                ? `🎵 ${songTitles.slice(0, 2).join('、')}${songTitles.length > 2 ? ` ほか${songTitles.length - 2}曲` : ''}`
-                : '';
-
-              const footerItems = [
-                ev.reflection ? '📝 振り返り' : '',
-                safeHttpUrl(ev.recordingUrl) ? '🎧 音源・動画' : '',
-                linkedDiaries.length ? `📖 日誌 ${linkedDiaries.length}` : '',
-                linkedTasks.length ? `📋 タスク ${linkedTasks.length}` : ''
-              ].filter(Boolean);
-
-              return `
-                <article data-sh-detail="${esc(ev.id)}"
-                  class="sh-card cursor-pointer p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 shadow-sm space-y-1.5 transition">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-                      <span class="text-[11px] font-bold text-slate-400">${esc(formatJPDate(ev.date))}</span>
-                      ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
-                    </div>
-                    <span class="text-xs font-extrabold text-slate-400 shrink-0">›</span>
-                  </div>
-
-                  <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(ev.name)}</h3>
-
-                  ${subMeta ? `<p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>` : ''}
-                  ${songPreview ? `<p class="text-xs text-slate-600 truncate">${esc(songPreview)}</p>` : ''}
-
-                  ${footerItems.length ? `
-                    <div class="flex items-center gap-2.5 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-400">
-                      ${footerItems.map(item => `<span>${esc(item)}</span>`).join('')}
-                    </div>
-                  ` : ''}
-                </article>
-              `;
-            }).join('')}
-          </div>
-        </section>
-      `).join('') : `
-        <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
-          <p class="text-sm font-extrabold text-slate-600">該当する過去のステージ履歴はありません</p>
-          ${canEdit ? '<p class="text-[11px] text-slate-400">右上の「＋ 過去ステージ追記」から過去の演奏会やコンクールを記録できます。</p>' : ''}
-        </div>
-      `}
+      <div id="sh-results-wrap" class="space-y-3">
+        ${renderStageHistoryResultsHTML(pastEvents)}
+      </div>
     </div>
   `;
+}
+
+function bindStageHistoryResultCards(scopeRoot) {
+  const root = scopeRoot || document;
+  root.querySelectorAll('.sh-card[data-sh-detail]').forEach(card => {
+    card.addEventListener('click', e => {
+      if (e.target.closest('button, a, input, select')) return;
+      openStageHistoryDetailModal(card.dataset.shDetail);
+    });
+    card.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest('button, a, input, select')) return;
+      e.preventDefault();
+      openStageHistoryDetailModal(card.dataset.shDetail);
+    });
+  });
 }
 
 function bindStageHistoryView() {
   document.getElementById('sh-add-btn')?.addEventListener('click', () => openStageHistoryEditorModal(null));
 
-  let kwTimer = null;
-  document.getElementById('sh-kw')?.addEventListener('input', e => {
-    ui.stageHistoryKw = e.target.value;
-    clearTimeout(kwTimer);
-    kwTimer = setTimeout(() => renderView(), 180);
-  });
+  const shKw = document.getElementById('sh-kw');
+  const resultsWrap = document.getElementById('sh-results-wrap');
+  const updateResultsOnly = nextVal => {
+    ui.stageHistoryKw = nextVal;
+    if (resultsWrap) {
+      resultsWrap.innerHTML = renderStageHistoryResultsHTML();
+      bindStageHistoryResultCards(resultsWrap);
+    } else {
+      renderView();
+    }
+  };
+  if (shKw) {
+    if (typeof bindImeSafeSearchInput === 'function') {
+      bindImeSafeSearchInput(shKw, updateResultsOnly, 150);
+    } else {
+      shKw.addEventListener('input', e => updateResultsOnly(e.target.value));
+    }
+  }
+
   document.getElementById('sh-fy-f')?.addEventListener('change', e => {
     ui.stageHistoryFyFilter = e.target.value;
     renderView();
   });
 
-  document.querySelectorAll('.sh-card[data-sh-detail]').forEach(card => {
-    card.addEventListener('click', e => {
-      if (e.target.closest('button, a, input, select')) return;
-      openStageHistoryDetailModal(card.dataset.shDetail);
-    });
-  });
+  bindStageHistoryResultCards(resultsWrap || document);
 }
 
 window.ChoirViews.stageHistory = {

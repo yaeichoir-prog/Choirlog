@@ -42,16 +42,8 @@ let _gcalSyncInFlight = false;
 let _autoSyncCheckedAt = 0;
 
 // ----------------------------------------------------------------------------
-// 1. 年度・和暦・権限ヘルパー
+// 1. 年度・和暦・権限ヘルパー（getCurrentFiscalYear は core.js 共通定義を使用）
 // ----------------------------------------------------------------------------
-function getCurrentFiscalYear() {
-  const iso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-  const parts = iso.split('-').map(Number);
-  const y = parts[0] || 2026;
-  const m = parts[1] || 4;
-  return m <= 3 ? y - 1 : y;
-}
-
 function getSelectedAnnualFiscalYear() {
   const fy = Number(ui.annualPlanFiscalYear);
   if (Number.isInteger(fy) && fy >= 2000 && fy <= 2100) return fy;
@@ -183,18 +175,9 @@ async function purgeGcalImportedEvents(eventIds) {
   if (typeof markLocalWrite === 'function') markLocalWrite();
   const { data, error } = await sb.rpc('purge_gcal_imported_events', { p_event_ids: cleanIds });
   if (error) {
-    const msg = String(error.message || '');
-    if (/purge_gcal_imported_events|does not exist|schema cache/i.test(msg)) {
-      await markGcalSyncItemsIgnoredForEvents(targetObjs);
-      if (typeof mutateEventInSupabase === 'function') {
-        await mutateEventInSupabase(list => list.filter(ev => !idSet.has(String(ev.id))));
-      } else {
-        await sb.from('choir_events').delete().in('id', cleanIds);
-      }
-    } else {
-      throw error;
-    }
-  } else if (data && data.ok === false) {
+    throw error;
+  }
+  if (data && data.ok === false) {
     throw new Error(data.error || '一括削除に失敗しました');
   }
 
@@ -728,7 +711,11 @@ async function runGoogleCalendarSync(options = {}) {
   const cfg = getGoogleSyncConfig();
 
   if (trigger === 'auto') {
-    if (!cfg.bridgeConfigured || cfg.autoSyncOnOpen === false) {
+    const canAutoSync = Boolean(
+      isActiveMemberProfile() &&
+      ((typeof canEditPlan === 'function' && canEditPlan()) || canEditAnnualPlan())
+    );
+    if (!canAutoSync || !cfg.bridgeConfigured || cfg.autoSyncOnOpen === false) {
       return { ok: true, skipped: true };
     }
     if (Date.now() - _autoSyncCheckedAt < 10 * 60 * 1000) {
@@ -832,6 +819,11 @@ async function runGoogleCalendarSync(options = {}) {
 window.runGoogleCalendarSync = runGoogleCalendarSync;
 
 function maybeAutoCheckGoogleCalendarSync() {
+  const canAutoSync = Boolean(
+    isActiveMemberProfile() &&
+    ((typeof canEditPlan === 'function' && canEditPlan()) || canEditAnnualPlan())
+  );
+  if (!canAutoSync) return;
   const cfg = getGoogleSyncConfig();
   if (!cfg.bridgeConfigured || cfg.syncMode === 'push' || cfg.autoSyncOnOpen === false) return;
   runGoogleCalendarSync({ trigger: 'auto', silent: true, fiscalYear: getSelectedAnnualFiscalYear() });
@@ -1388,6 +1380,27 @@ async function bulkPurgeCalendarDeletedSyncItems(targets) {
   if (!list.length) return { count: 0 };
 
   if (typeof markLocalWrite === 'function') markLocalWrite();
+  const syncIds = list.map(x => String(x.id));
+
+  const rpcRes = await sb.rpc('purge_calendar_deleted_sync_items_atomic', { p_sync_ids: syncIds });
+  if (!rpcRes.error && rpcRes.data) {
+    if (rpcRes.data.ok === false) {
+      throw new Error(rpcRes.data.error || 'カレンダー削除予定の一括整理に失敗しました');
+    }
+    const delEvSet = new Set(Array.isArray(rpcRes.data.deletedEventIds) ? rpcRes.data.deletedEventIds.map(String) : []);
+    const delPlanDates = Array.isArray(rpcRes.data.deletedPlanDates) ? rpcRes.data.deletedPlanDates.map(d => String(d).slice(0, 10)) : [];
+    const delSyncSet = new Set(Array.isArray(rpcRes.data.deletedSyncIds) ? rpcRes.data.deletedSyncIds.map(String) : syncIds);
+    if (delEvSet.size) {
+      db.events = (db.events || []).filter(e => !delEvSet.has(String(e.id)));
+    }
+    delPlanDates.forEach(d => { if (db.dailyPlans) delete db.dailyPlans[d]; });
+    db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => !delSyncSet.has(String(x?.id)));
+    return { count: delSyncSet.size };
+  }
+  if (rpcRes.error && !/purge_calendar_deleted_sync_items_atomic|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+    throw rpcRes.error;
+  }
+
   const eventIdsToDelete = [];
   const planDatesToDelete = [];
   list.forEach(target => {
@@ -1422,11 +1435,10 @@ async function bulkPurgeCalendarDeletedSyncItems(targets) {
     uniqDates.forEach(d => { if (db.dailyPlans) delete db.dailyPlans[d]; });
   }
 
-  const syncIds = list.map(x => x.id);
   const { error } = await sb.from('calendar_sync_items').delete().in('id', syncIds);
   if (error) throw error;
   const syncIdSet = new Set(syncIds);
-  db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => !syncIdSet.has(x.id));
+  db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => !syncIdSet.has(String(x?.id)));
   return { count: syncIds.length };
 }
 
@@ -1771,27 +1783,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       if (!confirm(`「${formatJPDate(target.target_date)} ${target.summary}」をChoirLogの予定からも取り消しますか？\n（※すでに入力された練習日誌や大会記録がある場合は保護されます）`)) return;
       b.disabled = true;
       try {
-        if (target.item_kind === 'event' && target.linked_event_id) {
-          const ev = (db.events || []).find(e => e.id === target.linked_event_id);
-          const hasComp = (db.competitionRecords || []).some(r => String(r.event_id) === String(target.linked_event_id));
-          if (ev && !hasComp && (!Array.isArray(ev.songIds) || ev.songIds.length === 0)) {
-            await sb.from('choir_events').delete().eq('id', target.linked_event_id);
-            db.events = (db.events || []).filter(e => e.id !== target.linked_event_id);
-          }
-        } else if (target.linked_plan_date) {
-          const d = String(target.linked_plan_date).slice(0, 10);
-          const dp = db.dailyPlans && db.dailyPlans[d];
-          const hasUserContent = dp && (
-            (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
-            String(dp.actual_log || '').trim() !== ''
-          );
-          if (dp && !hasUserContent) {
-            await sb.from('daily_plans').delete().eq('date', d);
-            delete db.dailyPlans[d];
-          }
-        }
-        await sb.from('calendar_sync_items').delete().eq('id', id);
-        db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => x.id !== id);
+        await bulkPurgeCalendarDeletedSyncItems([target]);
         renderModalContent(root);
         renderView();
         showToast('🗑️ 削除された予定の取り消しを反映しました', 'success');
@@ -1835,7 +1827,9 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
           reflection: '',
           manualSongs: []
         };
-        if (typeof mutateEventInSupabase === 'function') {
+        if (typeof saveSingleEventInSupabase === 'function') {
+          await saveSingleEventInSupabase(nextItem, { expectedUpdatedAt: null, overwriteScheduleFiles: false });
+        } else if (typeof mutateEventInSupabase === 'function') {
           await mutateEventInSupabase(list => [...list, nextItem]);
         }
         const nowIso = new Date().toISOString();
@@ -2140,24 +2134,19 @@ async function downloadAnnualPlanPdf(fy, btnEl = null) {
 function printAnnualPlanSheet(fy) {
   const draft = getAnnualPlanDraft(fy);
   const stats = computeFiscalYearStats(fy);
+  const title = buildAnnualPlanPdfFilename(fy, draft.club_name).replace(/\.pdf$/i, '');
+  const html = buildAnnualPlanPrintHTML(fy, draft, stats);
+  if (typeof printHtmlViaPrintRoot === 'function') {
+    printHtmlViaPrintRoot(html, title);
+    return;
+  }
   const printRoot = document.getElementById('annual-plan-print-root');
   if (!printRoot) {
     showToast('印刷用コンテナが見つかりません', 'error');
     return;
   }
-  printRoot.innerHTML = buildAnnualPlanPrintHTML(fy, draft, stats);
-  const prevTitle = document.title;
-  document.title = buildAnnualPlanPdfFilename(fy, draft.club_name).replace(/\.pdf$/i, '');
-
-  const cleanup = () => {
-    document.title = prevTitle;
-    window.removeEventListener('afterprint', cleanup);
-  };
-  window.addEventListener('afterprint', cleanup);
-  setTimeout(() => {
-    window.print();
-    setTimeout(cleanup, 1500);
-  }, 60);
+  printRoot.innerHTML = html;
+  window.print();
 }
 
 function openAnnualPlanPrintPreviewModal(fy) {
@@ -2210,6 +2199,7 @@ async function saveAnnualPlanToSupabase(fy, btnEl = null) {
     return false;
   }
   const draft = getAnnualPlanDraft(fy);
+  const expectedUpdatedAt = String(draft.updated_at || db.annualPlans?.[String(fy)]?.updated_at || '').trim() || null;
   const nowIso = new Date().toISOString();
   const row = {
     fiscal_year: Number(fy),
@@ -2231,14 +2221,35 @@ async function saveAnnualPlanToSupabase(fy, btnEl = null) {
   }
   try {
     if (typeof markLocalWrite === 'function') markLocalWrite();
-    const { error } = await sb.from('annual_teaching_plans').upsert(row);
-    if (error) {
-      showToast(`保存エラー：${error.message}`, 'error');
+    let savedRow = row;
+    const rpcRes = await sb.rpc('save_annual_plan_atomic', {
+      p_plan: row,
+      p_expected_updated_at: expectedUpdatedAt
+    });
+    if (!rpcRes.error && rpcRes.data) {
+      if (rpcRes.data.ok === false) {
+        if (rpcRes.data.code === 'CONFLICT' && rpcRes.data.current) {
+          if (!db.annualPlans) db.annualPlans = {};
+          db.annualPlans[String(fy)] = rpcRes.data.current;
+        }
+        showToast(rpcRes.data.error || '年間指導計画の保存に失敗しました', 'error');
+        return false;
+      }
+      if (rpcRes.data.plan) savedRow = rpcRes.data.plan;
+    } else if (rpcRes.error && !/save_annual_plan_atomic|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+      showToast(`保存エラー：${rpcRes.error.message}`, 'error');
       return false;
+    } else {
+      const { data: upData, error } = await sb.from('annual_teaching_plans').upsert(row).select('*').maybeSingle();
+      if (error) {
+        showToast(`保存エラー：${error.message}`, 'error');
+        return false;
+      }
+      if (upData) savedRow = upData;
     }
     if (!db.annualPlans) db.annualPlans = {};
-    db.annualPlans[String(fy)] = row;
-    ui.annualPlanDrafts[String(fy)] = normalizeAnnualPlanRecord(fy, row);
+    db.annualPlans[String(fy)] = savedRow;
+    ui.annualPlanDrafts[String(fy)] = normalizeAnnualPlanRecord(fy, savedRow);
     markAnnualPlanDirty(fy, false);
     showToast(`✅ ${formatWarekiFiscalYear(fy).short} 年間指導計画を保存しました`, 'success');
     renderView();

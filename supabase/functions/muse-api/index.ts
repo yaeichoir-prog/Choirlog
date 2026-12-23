@@ -40,6 +40,7 @@ const VALID_REQUEST_STATUSES = new Set([
 ]);
 
 const RATE_LIMIT_PER_MIN = 60;
+const CLAIM_LEASE_MS = 15 * 60 * 1000; // 15分リース（スタック時は再claim可能）
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function corsHeadersFor(req: Request): Record<string, string> {
@@ -117,6 +118,7 @@ type TokenRecord = {
   id: string;
   scopes: string[];
   revoked_at: string | null;
+  expires_at?: string | null;
 };
 
 Deno.serve(async (req: Request) => {
@@ -179,11 +181,26 @@ Deno.serve(async (req: Request) => {
     }
 
     const tokenHash = await sha256Hex(rawToken);
-    const { data: tokenRow, error: tokenErr } = await admin
+    let tokenRow: TokenRecord | null = null;
+    let tokenErr: { message?: string } | null = null;
+    const tokWithExp = await admin
       .from("muse_tokens")
-      .select("id, scopes, revoked_at")
+      .select("id, scopes, revoked_at, expires_at")
       .eq("token_hash", tokenHash)
       .maybeSingle<TokenRecord>();
+
+    if (tokWithExp.error && String(tokWithExp.error.message || "").includes("expires_at")) {
+      const tokFallback = await admin
+        .from("muse_tokens")
+        .select("id, scopes, revoked_at")
+        .eq("token_hash", tokenHash)
+        .maybeSingle<TokenRecord>();
+      tokenRow = tokFallback.data;
+      tokenErr = tokFallback.error;
+    } else {
+      tokenRow = tokWithExp.data;
+      tokenErr = tokWithExp.error;
+    }
 
     if (tokenErr) {
       return await respondErr(500, "internal_error", "Failed to verify token.");
@@ -191,9 +208,17 @@ Deno.serve(async (req: Request) => {
     if (!tokenRow || tokenRow.revoked_at) {
       return await respondErr(401, "unauthorized", "Invalid or revoked token.");
     }
+    if (tokenRow.expires_at && new Date(tokenRow.expires_at).getTime() <= Date.now()) {
+      return await respondErr(401, "token_expired", "Muse API token has expired.");
+    }
 
     tokenId = tokenRow.id;
     const scopes = new Set(Array.isArray(tokenRow.scopes) ? tokenRow.scopes : []);
+
+    // 低頻度（約2%）で30日超の古い監査・配信ログを非同期クリーンアップ
+    if (Math.random() < 0.02) {
+      admin.rpc("cleanup_old_operational_logs").then(() => {}).catch(() => {});
+    }
 
     // 2. レート制限（1分あたり60リクエスト）
     const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
@@ -238,12 +263,31 @@ Deno.serve(async (req: Request) => {
         ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
         : 20;
 
-      const { data, error } = await admin
+      const nowIso = new Date().toISOString();
+      let reqQuery = admin
         .from("muse_requests")
         .select("id, type, status, payload, created_at")
-        .eq("status", statusParam)
         .order("created_at", { ascending: true })
         .limit(limit);
+
+      if (statusParam === "pending") {
+        // リース期限切れでスタックした processing 依頼も再取得・再claim可能に含める
+        reqQuery = reqQuery.or(`status.eq.pending,and(status.eq.processing,claim_expires_at.lt.${nowIso})`);
+      } else {
+        reqQuery = reqQuery.eq("status", statusParam);
+      }
+
+      let { data, error } = await reqQuery;
+      if (error && statusParam === "pending" && String(error.message || "").includes("claim_expires_at")) {
+        const fb = await admin
+          .from("muse_requests")
+          .select("id, type, status, payload, created_at")
+          .eq("status", "pending")
+          .order("created_at", { ascending: true })
+          .limit(limit);
+        data = fb.data;
+        error = fb.error;
+      }
 
       if (error) {
         return await respondErr(500, "internal_error", "Failed to fetch requests.");
@@ -265,13 +309,26 @@ Deno.serve(async (req: Request) => {
       }
 
       const nowIso = new Date().toISOString();
-      const { data: claimed, error: claimErr } = await admin
+      const leaseExpIso = new Date(Date.now() + CLAIM_LEASE_MS).toISOString();
+      let { data: claimed, error: claimErr } = await admin
         .from("muse_requests")
-        .update({ status: "processing", updated_at: nowIso })
+        .update({ status: "processing", claim_expires_at: leaseExpIso, updated_at: nowIso })
         .eq("id", reqId)
-        .eq("status", "pending")
-        .select("id, type, status, payload, created_at, updated_at")
+        .or(`status.eq.pending,and(status.eq.processing,claim_expires_at.lt.${nowIso})`)
+        .select("id, type, status, payload, created_at, updated_at, claim_expires_at")
         .maybeSingle();
+
+      if (claimErr && String(claimErr.message || "").includes("claim_expires_at")) {
+        const fb = await admin
+          .from("muse_requests")
+          .update({ status: "processing", updated_at: nowIso })
+          .eq("id", reqId)
+          .eq("status", "pending")
+          .select("id, type, status, payload, created_at, updated_at")
+          .maybeSingle();
+        claimed = fb.data as typeof claimed;
+        claimErr = fb.error;
+      }
 
       if (claimErr) {
         return await respondErr(500, "internal_error", "Failed to claim request.");
@@ -442,6 +499,13 @@ Deno.serve(async (req: Request) => {
       if (!reqRow) {
         return await respondErr(404, "not_found", "Request not found.");
       }
+      if (reqRow.status !== "processing") {
+        return await respondErr(
+          409,
+          "conflict",
+          `Request must be in 'processing' status to write suggestions (current: '${reqRow.status}').`,
+        );
+      }
 
       let rawBody: unknown;
       try {
@@ -558,6 +622,15 @@ Deno.serve(async (req: Request) => {
         }
       }
 
+      // 候補書込中にリース期限を延長
+      admin
+        .from("muse_requests")
+        .update({ claim_expires_at: new Date(Date.now() + CLAIM_LEASE_MS).toISOString(), updated_at: new Date().toISOString() })
+        .eq("id", reqId)
+        .eq("status", "processing")
+        .then(() => {})
+        .catch(() => {});
+
       return await respond(200, {
         inserted: insertedRows.length,
         skipped,
@@ -586,25 +659,79 @@ Deno.serve(async (req: Request) => {
         return await respondErr(400, "bad_request", "Invalid JSON body.");
       }
 
-      const { data: reqInfo } = await admin
-        .from("muse_requests")
-        .select("id, type, payload")
-        .eq("id", reqId)
-        .maybeSingle();
-      if (!reqInfo) {
-        return await respondErr(404, "not_found", "Request not found.");
-      }
-
       const nowIso = new Date().toISOString();
       const resultPayload = (bodyObj.result && typeof bodyObj.result === "object"
         ? bodyObj.result
         : (Object.keys(bodyObj).length ? bodyObj : null)) as Record<string, unknown> | null;
 
-      // 種別別の安全な承認待ち下書き連携（本番確定データを直接上書きせず pending_review / pending へ格納）
+      // 先に status='processing' → 'done' をアトミック遷移させ、リトライ・並行呼び出し時の二重課題作成を完全防止
+      let { data: claimedDone, error: claimDoneErr } = await admin
+        .from("muse_requests")
+        .update({
+          status: "done",
+          result: resultPayload,
+          error: null,
+          claim_expires_at: null,
+          processed_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", reqId)
+        .eq("status", "processing")
+        .select("id, type, status, payload, result, processed_at")
+        .maybeSingle();
+
+      if (claimDoneErr && String(claimDoneErr.message || "").includes("claim_expires_at")) {
+        const fb = await admin
+          .from("muse_requests")
+          .update({
+            status: "done",
+            result: resultPayload,
+            error: null,
+            processed_at: nowIso,
+            updated_at: nowIso,
+          })
+          .eq("id", reqId)
+          .eq("status", "processing")
+          .select("id, type, status, payload, result, processed_at")
+          .maybeSingle();
+        claimedDone = fb.data;
+        claimDoneErr = fb.error;
+      }
+
+      if (claimDoneErr) {
+        return await respondErr(500, "internal_error", "Failed to complete request.");
+      }
+      if (!claimedDone) {
+        const { data: existing } = await admin
+          .from("muse_requests")
+          .select("id, type, status, result, processed_at")
+          .eq("id", reqId)
+          .maybeSingle();
+        if (!existing) {
+          return await respondErr(404, "not_found", "Request not found.");
+        }
+        if (existing.status === "done") {
+          return await respond(200, {
+            request: existing,
+            idempotent_replay: true,
+            applied: {
+              created_pending_tasks: 0,
+              saved_milestone_draft_songs: 0,
+            },
+          });
+        }
+        return await respondErr(
+          409,
+          "conflict",
+          `Request cannot be completed from status '${existing.status}'.`,
+        );
+      }
+
+      // 種別別の安全な承認待ち下書き連携（単一勝者のみ実行：本番確定データを直接上書きせず pending_review / pending へ格納）
       let createdPendingTasks = 0;
       let savedDraftSongs = 0;
 
-      if (reqInfo.type === "consolidate_tasks" && resultPayload) {
+      if (claimedDone.type === "consolidate_tasks" && resultPayload) {
         const rawTasks = Array.isArray(resultPayload.tasks) ? resultPayload.tasks : [];
         const processedIds = new Set<string>(
           Array.isArray(resultPayload.processed_post_ids)
@@ -615,7 +742,7 @@ Deno.serve(async (req: Request) => {
         for (const item of rawTasks.slice(0, 80)) {
           if (!item || typeof item !== "object") continue;
           const t = item as Record<string, unknown>;
-          const songId = String(t.song_id || (reqInfo.payload as Record<string, unknown>)?.song_id || "").trim();
+          const songId = String(t.song_id || (claimedDone.payload as Record<string, unknown>)?.song_id || "").trim();
           const title = String(t.title || "").trim().slice(0, 200);
           if (!songId || !title) continue;
           const srcIds = Array.isArray(t.source_post_ids)
@@ -638,7 +765,15 @@ Deno.serve(async (req: Request) => {
           });
         }
         if (taskRows.length > 0) {
-          const { data: insTasks } = await admin.from("tasks").insert(taskRows).select("id");
+          const { data: insTasks, error: insTasksErr } = await admin.from("tasks").insert(taskRows).select("id");
+          if (insTasksErr) {
+            await admin
+              .from("muse_requests")
+              .update({ status: "processing", processed_at: null, updated_at: new Date().toISOString() })
+              .eq("id", reqId)
+              .eq("status", "done");
+            return await respondErr(500, "internal_error", "Failed to store consolidated task drafts.");
+          }
           createdPendingTasks = (insTasks || []).length;
         }
         if (processedIds.size > 0) {
@@ -649,7 +784,7 @@ Deno.serve(async (req: Request) => {
             .neq("scope", "personal")
             .neq("scope", "advisor_only");
         }
-      } else if (reqInfo.type === "suggest_milestones" && resultPayload) {
+      } else if (claimedDone.type === "suggest_milestones" && resultPayload) {
         const draftEntries: Array<{ songId: string; proposals: unknown[]; summary: string }> = [];
         if (Array.isArray(resultPayload.drafts)) {
           for (const d of resultPayload.drafts) {
@@ -667,7 +802,7 @@ Deno.serve(async (req: Request) => {
           }
         } else if (Array.isArray(resultPayload.proposals)) {
           const sid = String(
-            resultPayload.song_id || (reqInfo.payload as Record<string, unknown>)?.song_id || "",
+            resultPayload.song_id || (claimedDone.payload as Record<string, unknown>)?.song_id || "",
           ).trim();
           if (sid && resultPayload.proposals.length > 0) {
             draftEntries.push({
@@ -693,27 +828,14 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      const { data: updated, error: updErr } = await admin
-        .from("muse_requests")
-        .update({
-          status: "done",
-          result: resultPayload,
-          error: null,
-          processed_at: nowIso,
-          updated_at: nowIso,
-        })
-        .eq("id", reqId)
-        .select("id, type, status, result, processed_at")
-        .maybeSingle();
-
-      if (updErr) {
-        return await respondErr(500, "internal_error", "Failed to complete request.");
-      }
-      if (!updated) {
-        return await respondErr(404, "not_found", "Request not found.");
-      }
       return await respond(200, {
-        request: updated,
+        request: {
+          id: claimedDone.id,
+          type: claimedDone.type,
+          status: claimedDone.status,
+          result: claimedDone.result,
+          processed_at: claimedDone.processed_at,
+        },
         applied: {
           created_pending_tasks: createdPendingTasks,
           saved_milestone_draft_songs: savedDraftSongs,
@@ -744,22 +866,55 @@ Deno.serve(async (req: Request) => {
 
       const errMsg = String(bodyObj.error || bodyObj.message || "Processing failed").slice(0, 2000);
       const nowIso = new Date().toISOString();
-      const { data: updated, error: updErr } = await admin
+      let { data: updated, error: updErr } = await admin
         .from("muse_requests")
         .update({
           status: "failed",
           error: errMsg,
+          claim_expires_at: null,
           updated_at: nowIso,
         })
         .eq("id", reqId)
+        .in("status", ["pending", "processing"])
         .select("id, type, status, error, updated_at")
         .maybeSingle();
+
+      if (updErr && String(updErr.message || "").includes("claim_expires_at")) {
+        const fb = await admin
+          .from("muse_requests")
+          .update({
+            status: "failed",
+            error: errMsg,
+            updated_at: nowIso,
+          })
+          .eq("id", reqId)
+          .in("status", ["pending", "processing"])
+          .select("id, type, status, error, updated_at")
+          .maybeSingle();
+        updated = fb.data;
+        updErr = fb.error;
+      }
 
       if (updErr) {
         return await respondErr(500, "internal_error", "Failed to mark request as failed.");
       }
       if (!updated) {
-        return await respondErr(404, "not_found", "Request not found.");
+        const { data: existing } = await admin
+          .from("muse_requests")
+          .select("id, type, status, error, updated_at")
+          .eq("id", reqId)
+          .maybeSingle();
+        if (!existing) {
+          return await respondErr(404, "not_found", "Request not found.");
+        }
+        if (existing.status === "failed") {
+          return await respond(200, { request: existing, idempotent_replay: true });
+        }
+        return await respondErr(
+          409,
+          "conflict",
+          `Request cannot be marked failed from status '${existing.status}'.`,
+        );
       }
       return await respond(200, { request: updated });
     }

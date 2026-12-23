@@ -1,5 +1,6 @@
 // ChoirLog 通知（ベル・未読バッジ・一覧・Realtime・PWAアプリアイコンバッジ）
 let notifItems = [];
+let notifReadIds = new Set();
 let notifChannel = null;
 let notifVisibilityBound = false;
 let notifSwMsgBound = false;
@@ -169,7 +170,12 @@ function notifVisible(n) {
   if (n.target_user_id) return n.target_user_id === me;
   return n.target_role === 'all' || n.target_role === profile?.role;
 }
-function notifIsRead(n) { return (n.read_by || []).includes(currentUser?.id); }
+function notifIsRead(n) {
+  if (!n) return false;
+  if (n.is_read === true || notifReadIds.has(String(n.id || ''))) return true;
+  const uid = currentUser?.id;
+  return Boolean(uid && Array.isArray(n.read_by) && n.read_by.includes(uid));
+}
 
 function syncAppIconBadge(count) {
   try {
@@ -259,6 +265,8 @@ async function markNotificationsReadBatch(targets) {
   if (!list.length) return;
 
   list.forEach(n => {
+    n.is_read = true;
+    notifReadIds.add(String(n.id));
     const cur = Array.isArray(n.read_by) ? n.read_by : [];
     if (!cur.includes(uid)) n.read_by = [...cur, uid];
   });
@@ -267,8 +275,12 @@ async function markNotificationsReadBatch(targets) {
   const ids = list.map(n => String(n.id));
   const rpcRes = await sb.rpc('mark_notifications_read', { p_notif_ids: ids });
   if (rpcRes?.error) {
-    // マイグレーション適用前のフォールバック
-    await Promise.all(list.map(n => sb.from('notifications').update({ read_by: n.read_by }).eq('id', n.id)));
+    // マイグレーション適用前のフォールバック（notification_reads テーブルまたは旧 read_by）
+    const rows = ids.map(nid => ({ notification_id: nid, user_id: uid }));
+    const insRes = await sb.from('notification_reads').upsert(rows, { onConflict: 'notification_id,user_id', ignoreDuplicates: true });
+    if (insRes?.error) {
+      await Promise.all(list.map(n => sb.from('notifications').update({ read_by: n.read_by }).eq('id', n.id)));
+    }
   }
 }
 
@@ -277,18 +289,39 @@ async function markNotifRead(n) {
 }
 
 async function loadNotifications() {
-  if (!sb) return;
-  const { data, error } = await sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(60);
+  if (!sb || !currentUser) return;
+  const uid = currentUser.id;
+  const role = String(profile?.role || 'member').replace(/[^a-zA-Z_]/g, '') || 'member';
+
+  // [#39] 宛先条件付き＆notification_reads統合RPCを優先（他人宛て通知による押し出しを解消）
+  const rpcRes = await sb.rpc('list_my_notifications', { p_limit: 60 });
+  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+    notifItems = rpcRes.data;
+    notifItems.forEach(n => {
+      if (n && n.is_read) notifReadIds.add(String(n.id));
+    });
+    renderNotifBadge();
+    return;
+  }
+
+  // DBマイグレーション未適用時の宛先条件付きクエリフォールバック
+  const orClause = `target_user_id.eq.${uid},and(target_user_id.is.null,target_role.in.(all,${role}))`;
+  const { data, error } = await sb
+    .from('notifications')
+    .select('*')
+    .or(orClause)
+    .order('created_at', { ascending: false })
+    .limit(60);
   if (error) { console.warn('[notifications]', error.message); return; }
   notifItems = data || [];
   renderNotifBadge();
 }
 
-function initNotifications({ skipDeepLinkRender = false } = {}) {
+function initNotifications({ skipDeepLinkRender = false, skipAutoPushPopup = false } = {}) {
   if (!sb || !currentUser || !profile?.is_approved) return null;
   ensureNotifBell();
   loadNotifications();
-  syncPushUi({ allowAutoPopup: true });
+  syncPushUi({ allowAutoPopup: !skipAutoPushPopup });
   const pendingTarget = consumeNotifUrlParams({ skipRender: skipDeepLinkRender });
   if (!notifSwMsgBound && 'serviceWorker' in navigator) {
     notifSwMsgBound = true;
@@ -312,17 +345,10 @@ function initNotifications({ skipDeepLinkRender = false } = {}) {
     notifChannel = sb.channel('choirlog-notifications')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, payload => {
         const n = payload.new;
-        if (!n || notifItems.some(x => x.id === n.id)) return;
-        notifItems = [n, ...notifItems];
+        if (!n || !notifVisible(n) || notifItems.some(x => x.id === n.id)) return;
+        notifItems = [n, ...notifItems].slice(0, 100);
         renderNotifBadge();
-        if (notifVisible(n) && !notifIsRead(n)) showToast(`${n.title}${n.body ? '：' + n.body : ''}`, 'info');
-      })
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'notifications' }, payload => {
-        const n = payload.new;
-        if (!n) return;
-        const idx = notifItems.findIndex(x => x.id === n.id);
-        if (idx >= 0) notifItems[idx] = n;
-        renderNotifBadge();
+        if (!notifIsRead(n)) showToast(`${n.title}${n.body ? '：' + n.body : ''}`, 'info');
       })
       .subscribe();
   } catch (_) {}
@@ -469,9 +495,13 @@ function openPushGuideModal(mode) {
 
   wrap.innerHTML = cardHtml;
   document.body.appendChild(wrap);
-  wrap.addEventListener('click', e => { if (e.target === wrap) closePushGuideModal(); });
-  wrap.querySelector('#push-modal-close-x')?.addEventListener('click', closePushGuideModal);
-  wrap.querySelector('#push-modal-later')?.addEventListener('click', closePushGuideModal);
+  const dismissWithCooldown = () => {
+    setPushAutoPromptCooldown(mode === 'denied' ? 7 * 86400000 : 24 * 3600000);
+    closePushGuideModal();
+  };
+  wrap.addEventListener('click', e => { if (e.target === wrap) dismissWithCooldown(); });
+  wrap.querySelector('#push-modal-close-x')?.addEventListener('click', dismissWithCooldown);
+  wrap.querySelector('#push-modal-later')?.addEventListener('click', dismissWithCooldown);
   wrap.querySelector('#push-modal-reload')?.addEventListener('click', () => window.location.reload());
   wrap.querySelector('#push-modal-allow')?.addEventListener('click', async () => {
     const btn = wrap.querySelector('#push-modal-allow');
@@ -531,9 +561,52 @@ function renderPushStatusBanner(state) {
   });
 }
 
+const PUSH_AUTO_MUTE_PREFIX = 'choirlog_push_prompt_mute_';
+
+function getPushAutoPromptMuteKey() {
+  return `${PUSH_AUTO_MUTE_PREFIX}${currentUser?.id || 'anon'}`;
+}
+
+function isPushAutoPromptMuted() {
+  try {
+    const until = Number(localStorage.getItem(getPushAutoPromptMuteKey()) || 0);
+    return Number.isFinite(until) && until > Date.now();
+  } catch (_) {
+    return false;
+  }
+}
+
+function setPushAutoPromptCooldown(durationMs) {
+  try {
+    localStorage.setItem(getPushAutoPromptMuteKey(), String(Date.now() + Math.max(0, Number(durationMs) || 0)));
+  } catch (_) {}
+}
+
 function markPushPromptSeenInSession() {
   pushPromptShownInSession = true;
 }
+
+async function maybeAutoOpenPushPrompt() {
+  if (pushPromptShownInSession || isPushAutoPromptMuted()) return false;
+  const state = await getPushState();
+  if (state === 'enabled' || state === 'unsupported') return false;
+  if (typeof shouldAutoOpenWelcomeTutorial === 'function' && shouldAutoOpenWelcomeTutorial()) return false;
+  const otherModal = document.getElementById('modal-overlay');
+  if (otherModal && !otherModal.classList.contains('hidden')) return false;
+  if (document.getElementById('tutorial-overlay') || document.getElementById('push-guide-modal')) return false;
+  pushPromptShownInSession = true;
+  if (state === 'denied') {
+    setPushAutoPromptCooldown(7 * 86400000);
+    openPushGuideModal('denied');
+  } else if (state === 'unsupported_ios') {
+    setPushAutoPromptCooldown(3 * 86400000);
+    openPushGuideModal('ios_pwa');
+  } else {
+    openPushGuideModal('request');
+  }
+  return true;
+}
+window.maybeAutoOpenPushPrompt = maybeAutoOpenPushPrompt;
 
 async function syncPushUi({ allowAutoPopup = false } = {}) {
   const state = await getPushState();
@@ -548,20 +621,12 @@ async function syncPushUi({ allowAutoPopup = false } = {}) {
     }).catch(() => {});
   }
 
-  if (allowAutoPopup && !pushPromptShownInSession && state !== 'enabled' && state !== 'unsupported') {
-    // 初回チュートリアル未読時はチュートリアル側を優先し、二重モーダル衝突を防ぐ
+  if (allowAutoPopup && !pushPromptShownInSession && !isPushAutoPromptMuted() && state !== 'enabled' && state !== 'unsupported') {
     if (typeof shouldAutoOpenWelcomeTutorial === 'function' && shouldAutoOpenWelcomeTutorial()) {
       return;
     }
-    pushPromptShownInSession = true;
     setTimeout(() => {
-      const otherModal = document.getElementById('modal-overlay');
-      if (otherModal && !otherModal.classList.contains('hidden')) return;
-      if (document.getElementById('tutorial-overlay')) return;
-      if (document.getElementById('push-guide-modal')) return;
-      if (state === 'denied') openPushGuideModal('denied');
-      else if (state === 'unsupported_ios') openPushGuideModal('ios_pwa');
-      else openPushGuideModal('request');
+      maybeAutoOpenPushPrompt();
     }, 650);
   }
 }
@@ -676,6 +741,7 @@ function teardownNotificationsState() {
   }
   notifChannel = null;
   notifItems = [];
+  notifReadIds = new Set();
   pushPromptShownInSession = false;
   pushSubSyncedInSession = false;
   closeNotifPanel();

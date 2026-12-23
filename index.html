@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.57 -->
+<!-- ChoirLog Web Application v20.65 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,8 +47,10 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.57">
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1"></script>
+  <link rel="stylesheet" href="css/tailwind.css?v=20.65">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
+    integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
+    crossorigin="anonymous"></script>
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif;
@@ -61,10 +63,11 @@
       max-height: calc(100vh - 2.5rem);
       max-height: calc(100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 2.5rem);
     }
-    /* スマホでの可読性底上げ（極小文字の解消） */
-    #main-root .text-\[9px\], #modal-overlay .text-\[9px\] { font-size: 0.65rem; line-height: 0.95rem; }
-    #main-root .text-\[10px\], #modal-overlay .text-\[10px\] { font-size: 0.7rem; line-height: 1.05rem; }
-    #main-root .text-\[11px\], #modal-overlay .text-\[11px\] { font-size: 0.76rem; line-height: 1.15rem; }
+    /* スマホでの可読性・タップ領域底上げ（極小文字を最低11px以上へ引き上げ：#14） */
+    #main-root .text-\[9px\], #modal-overlay .text-\[9px\] { font-size: 0.6875rem; line-height: 1rem; }
+    #main-root .text-\[10px\], #modal-overlay .text-\[10px\] { font-size: 0.71875rem; line-height: 1.075rem; }
+    #main-root .text-\[11px\], #modal-overlay .text-\[11px\] { font-size: 0.765rem; line-height: 1.15rem; }
+    button[data-close-modal="1"] { min-width: 2.5rem; min-height: 2.5rem; display: inline-flex; align-items: center; justify-content: center; }
     #main-root .text-xs:not([class*="md:text-"]):not([class*="lg:text-"]),
     #modal-overlay .text-xs:not([class*="md:text-"]):not([class*="lg:text-"]) {
       font-size: 0.8125rem;
@@ -323,6 +326,7 @@
         print-color-adjust: exact;
       }
     }
+    .min-h-\[44px\] { min-height: 44px; }
   </style>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -331,8 +335,24 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.62', { updateViaCache: 'none' })
-          .then(function (reg) { reg.update().catch(function () {}); })
+        navigator.serviceWorker.register('sw.js?v=20.65', { updateViaCache: 'none' })
+          .then(function (reg) {
+            window.__choirSwRegistration = reg;
+            var notifyWaiting = function () {
+              if (reg.waiting && navigator.serviceWorker.controller) {
+                window.dispatchEvent(new CustomEvent('choirlog:sw-waiting', { detail: { registration: reg } }));
+              }
+            };
+            if (reg.waiting) notifyWaiting();
+            reg.addEventListener('updatefound', function () {
+              var nw = reg.installing;
+              if (!nw) return;
+              nw.addEventListener('statechange', function () {
+                if (nw.state === 'installed') notifyWaiting();
+              });
+            });
+            reg.update().catch(function () {});
+          })
           .catch(function () {});
       });
     }
@@ -347,6 +367,12 @@
         <button type="button" id="secret-cfg-trigger" class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center text-2xl shadow-lg active:scale-95 transition">🎼</button>
         <h1 class="text-xl font-extrabold text-slate-900 tracking-tight">ChoirLog</h1>
         <p class="text-[11px] font-bold text-slate-500">合唱部 練習・日誌・録音アーカイブ</p>
+      </div>
+
+      <!-- カスタム接続先が設定されている場合の常時警告バナー -->
+      <div id="custom-cfg-gate-banner" class="hidden p-2.5 rounded-2xl bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-800 space-y-1.5">
+        <p>⚠️ カスタム接続先が設定されています（通常の部活環境ではありません）。心当たりがない場合は初期接続先に戻してください。</p>
+        <button type="button" id="reset-custom-cfg-gate-btn" class="w-full py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold">初期接続先に戻す</button>
       </div>
 
       <!-- 隠し接続先設定（通常非表示・ロゴ5回タップで開く） -->
@@ -456,16 +482,13 @@
             </select>
           </div>
           <div>
-            <label for="su-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">役割（後から変更可）</label>
+            <label for="su-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">登録区分</label>
             <select id="su-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <option value="member">🎤 一般部員</option>
-              <option value="conductor">🎼 学生指揮者</option>
-              <option value="partLeader">🎵 パーリー</option>
-              <option value="exercise">🤸 発声・体操担当</option>
+              <option value="member" selected>🎤 一般部員（役職は登録後に設定）</option>
             </select>
           </div>
         </div>
-        <p id="su-part-hint" class="text-[10px] text-slate-500 leading-relaxed">※担当パートは登録後に「🎼 曲」から選べます（部員の伴奏担当は登録後に顧問・学指揮が名簿から設定できます）。</p>
+        <p id="su-part-hint" class="text-[10px] text-slate-500 leading-relaxed">※担当パートは登録後に「🎼 曲」から選べます（学指揮・パーリー・発声担当・伴奏担当などの役職は、登録後に顧問・幹部が名簿から設定します）。</p>
         <p id="signup-err" class="text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 p-2.5 rounded-xl hidden"></p>
         <button type="submit" id="signup-btn" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-md transition">登録してはじめる</button>
       </form>
@@ -506,12 +529,9 @@
             </select>
           </div>
           <div>
-            <label for="act-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">役割（後から変更可）</label>
+            <label for="act-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">登録区分</label>
             <select id="act-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <option value="member">🎤 一般部員</option>
-              <option value="conductor">🎼 学生指揮者</option>
-              <option value="partLeader">🎵 パーリー</option>
-              <option value="exercise">🤸 発声・体操担当</option>
+              <option value="member" selected>🎤 一般部員（役職は登録後に設定）</option>
             </select>
           </div>
         </div>
@@ -519,6 +539,16 @@
         <button type="submit" id="activate-btn" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow-md">有効化してはじめる</button>
         <button type="button" id="act-logout-btn" class="w-full py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">別のアカウントで入り直す</button>
       </form>
+
+      <!-- 通信エラー時のプロフィール再取得パネル（承認済み部員への誤合言葉要求を防止） -->
+      <div id="auth-retry-box" class="space-y-3 hidden">
+        <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs font-bold text-amber-950 leading-relaxed space-y-1">
+          <p class="font-extrabold">📡 通信が不安定なためプロフィールを確認できませんでした</p>
+          <p id="auth-retry-msg" class="text-[11px] text-amber-900 font-semibold">電波状況を確認して「再試行する」を押してください。</p>
+        </div>
+        <button type="button" id="auth-retry-btn" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-md">🔄 再試行する</button>
+        <button type="button" id="auth-retry-logout-btn" class="w-full py-2 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">ログアウトしてログイン画面へ戻る</button>
+      </div>
     </div>
   </div>
 
@@ -562,6 +592,13 @@
             </div>
           </div>
         </div>
+        <!-- カスタム接続先が設定されている場合の常時警告バー -->
+        <div id="custom-cfg-app-banner" class="hidden bg-rose-600 text-white border-t border-rose-500">
+          <div class="max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3 sm:px-5 lg:px-8 py-1.5 flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-[11px] font-extrabold">⚠️ カスタム接続先で動作中（通常の部活環境ではありません）</span>
+            <button type="button" id="reset-custom-cfg-app-btn" class="px-2.5 py-1 rounded-lg bg-white text-rose-700 hover:bg-rose-50 text-[10px] font-extrabold shrink-0">初期接続先に戻す</button>
+          </div>
+        </div>
       </header>
 
       <main id="main-root" class="flex-1 w-full max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3.5 sm:px-5 lg:px-8 pt-3.5 md:pt-5 pb-24 pb-safe-main"></main>
@@ -585,7 +622,7 @@
       <div class="p-4 pt-safe-drawer bg-gradient-to-br from-navy-900 to-indigo-950 text-white space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="text-sm font-extrabold">🎼 ChoirLog メニュー</span>
-          <button type="button" id="drawer-close-btn" class="w-8 h-8 rounded-full bg-white/15 font-bold">×</button>
+          <button type="button" id="drawer-close-btn" aria-label="メニューを閉じる" class="w-9 h-9 rounded-full bg-white/15 font-bold flex items-center justify-center">×</button>
         </div>
         <p id="drawer-user-info" class="text-[11px] font-bold text-indigo-200 truncate"></p>
       </div>
@@ -599,13 +636,13 @@
 
   <!-- 汎用モーダル（二重スクロール・transform干渉によるiOSカーソルずれ防止のため単一スクロール構造） -->
   <div id="modal-overlay" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm hidden justify-center p-3 sm:p-5 p-safe-modal overflow-hidden">
-    <div id="modal-box" class="w-full max-w-md md:max-w-xl lg:max-w-2xl bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos">
+    <div id="modal-box" role="dialog" aria-modal="true" aria-label="ダイアログ" tabindex="-1" class="w-full max-w-md md:max-w-xl lg:max-w-2xl bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos focus:outline-none">
       <div id="modal-body"></div>
     </div>
   </div>
 
-  <!-- トースト通知（モーダルや認証画面より常に手前に出るよう z-[60] に設定・PCではメイン領域中央に表示） -->
-  <div id="toast-wrap" class="fixed top-safe-toast left-1/2 lg:left-[calc(50%+8rem)] xl:left-[calc(50%+9rem)] -translate-x-1/2 z-[60] w-[92%] max-w-sm md:max-w-md pointer-events-none flex flex-col gap-2"></div>
+  <!-- トースト通知（モーダルや認証画面より常に手前に出るよう z-[60] に設定・スクリーンリーダー読み上げ対応 #14） -->
+  <div id="toast-wrap" aria-live="polite" aria-atomic="false" class="fixed top-safe-toast left-1/2 lg:left-[calc(50%+8rem)] xl:left-[calc(50%+9rem)] -translate-x-1/2 z-[60] w-[92%] max-w-sm md:max-w-md pointer-events-none flex flex-col gap-2"></div>
 
   <!-- 年間指導計画 印刷専用A4ルート（通常画面では非表示・@media print 時のみ表示） -->
   <div id="annual-plan-print-root" aria-hidden="true"></div>
@@ -621,11 +658,47 @@
     </div>
   </div>
 
-  <!-- 起動中ローダー -->
-  <div id="boot-status" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-100">
-    <div class="w-full max-w-sm p-5 rounded-3xl bg-white border border-slate-200 shadow-sm text-center space-y-2">
-      <p id="boot-status-title" class="text-xs font-extrabold text-slate-700">🎼 ChoirLog を起動しています…</p>
-      <pre id="boot-status-err" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 text-left whitespace-pre-wrap break-all"></pre>
+  <!-- 起動中スケルトンローダー -->
+  <div id="boot-status" class="fixed inset-0 z-40 flex flex-col bg-slate-100 overflow-hidden">
+    <div class="bg-navy-900 text-white shadow-md">
+      <div class="max-w-2xl md:max-w-4xl lg:max-w-6xl mx-auto px-3.5 sm:px-5 py-3 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center text-sm font-extrabold">🎼</span>
+          <div class="min-w-0">
+            <p class="text-[10px] font-bold text-indigo-300">ChoirLog</p>
+            <p id="boot-status-title" class="text-xs sm:text-sm font-extrabold text-white truncate">今日の練習計画を準備しています…</p>
+          </div>
+        </div>
+        <span class="px-2.5 py-1 rounded-xl bg-white/10 text-[10px] font-extrabold text-emerald-300 animate-pulse">読込中</span>
+      </div>
+    </div>
+    <div class="flex-1 w-full max-w-2xl md:max-w-4xl mx-auto px-3.5 sm:px-5 pt-4 space-y-3.5">
+      <pre id="boot-status-err" class="hidden p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 text-left whitespace-pre-wrap break-all"></pre>
+      <div class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5 animate-pulse">
+        <div class="flex items-center justify-between gap-2">
+          <div class="h-4 rounded-lg bg-indigo-100" style="width:38%"></div>
+          <div class="h-4 rounded-lg bg-slate-100" style="width:22%"></div>
+        </div>
+        <div class="h-5 rounded-xl bg-slate-200" style="width:74%"></div>
+        <div class="h-3 rounded-lg bg-slate-100" style="width:52%"></div>
+      </div>
+      <div class="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center gap-2 overflow-hidden animate-pulse">
+        <div class="h-10 rounded-xl bg-slate-200 shrink-0" style="width:5.2rem"></div>
+        <div class="h-10 rounded-xl bg-slate-100 shrink-0" style="width:5.2rem"></div>
+        <div class="h-10 rounded-xl bg-slate-100 shrink-0" style="width:5.2rem"></div>
+        <div class="h-10 rounded-xl bg-slate-100 shrink-0" style="width:5.2rem"></div>
+      </div>
+      <div class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5 animate-pulse">
+        <div class="h-4 rounded-lg bg-slate-200" style="width:45%"></div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+          <div class="h-3 rounded bg-slate-200" style="width:34%"></div>
+          <div class="h-4 rounded bg-slate-200" style="width:68%"></div>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+          <div class="h-3 rounded bg-slate-200" style="width:30%"></div>
+          <div class="h-4 rounded bg-slate-200" style="width:60%"></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -652,41 +725,37 @@
     });
     // すでに<head>内で記録されたエラーがあれば即表示
     window.__renderChoirBootErrors();
-    // 6秒経過しても認証画面・本体画面のどちらも開かない場合のスタック検知
+    // [#15] 10秒経過しても通信遅延等で開かない場合は「構文エラー」と誤診断せず、通信遅延案内と再読込ボタンを表示する
     setTimeout(function () {
       var bootEl = document.getElementById('boot-status');
       var authEl = document.getElementById('auth-gate');
       var appEl = document.getElementById('app-shell');
       if (bootEl && !bootEl.classList.contains('hidden') &&
           authEl && authEl.classList.contains('hidden') &&
-          appEl && appEl.classList.contains('hidden')) {
-        window.__recordChoirError('アプリの初期化が完了しませんでした（js/app.js または js/core.js の構文エラー・通信状態を確認してください）');
+          appEl && appEl.classList.contains('hidden') &&
+          (!window.__choirBootErrors || window.__choirBootErrors.length === 0)) {
+        var title = document.getElementById('boot-status-title');
+        var box = document.getElementById('boot-status-err');
+        if (title) title.textContent = '📡 通信に時間がかかっています…';
+        if (box) {
+          box.className = 'p-3 rounded-2xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 text-left space-y-2';
+          box.innerHTML = '<p>ネットワーク応答に時間がかかっています。電波状況を確認するか、ページを再読み込みしてください。</p>' +
+            '<button type="button" id="boot-slow-reload-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">🔄 再読み込みする</button>';
+          box.classList.remove('hidden');
+          document.getElementById('boot-slow-reload-btn')?.addEventListener('click', function () {
+            window.location.reload();
+          });
+        }
       }
-    }, 6000);
+    }, 10000);
   </script>
 
-  <!-- ==================== JavaScript モジュール群 ==================== -->
-  <script src="js/core.js?v=20.62"></script>
-  <script src="js/memo_tags.js?v=20.57"></script>
-  <script src="js/absence_advisor.js?v=20.57"></script>
-  <script src="js/event_records.js?v=20.59"></script>
-  <script src="js/event_schedule_builder.js?v=20.62"></script>
-  <script src="js/events.js?v=20.62"></script>
-  <script src="js/venues.js?v=20.62"></script>
-  <script src="js/stage_history.js?v=20.57"></script>
-  <script src="js/songs_events.js?v=20.57"></script>
-  <script src="js/song_database.js?v=20.57"></script>
-  <script src="js/record_diary.js?v=20.62"></script>
-  <script src="js/today_plans.js?v=20.62"></script>
-  <script src="js/exercise_part.js?v=20.57"></script>
-  <script src="js/library.js?v=20.59.1"></script>
-  <script src="js/tasks.js?v=20.59"></script>
-  <script src="js/admin_task_templates.js?v=20.62"></script>
-  <script src="js/admin_tasks.js?v=20.62"></script>
-  <script src="js/annual_plan.js?v=20.62"></script>
-  <script src="js/notify.js?v=20.57"></script>
-  <script src="js/tutorial.js?v=20.57"></script>
-  <script src="js/muse.js?v=20.59"></script>
-  <script src="js/app.js?v=20.59"></script>
+  <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
+  <script src="js/core.js?v=20.65"></script>
+  <script src="js/memo_tags.js?v=20.65"></script>
+  <script src="js/today_plans.js?v=20.65"></script>
+  <script src="js/notify.js?v=20.65"></script>
+  <script src="js/tutorial.js?v=20.65"></script>
+  <script src="js/app.js?v=20.65"></script>
 </body>
 </html>

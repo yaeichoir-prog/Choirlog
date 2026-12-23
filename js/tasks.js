@@ -20,7 +20,8 @@ const TK = {
   unprocessed: null,
   unprocessedFetchedAt: 0,
   running: false,
-  memoCache: new Map()
+  memoCache: new Map(),
+  lastUndo: null          // { kind: 'task_reject'|'draft_dismiss', label, task?, draft?, usedLegacyDelete? }
 };
 
 function invalidateTasksUnprocessedCount() {
@@ -42,10 +43,14 @@ function resetTasksSessionState() {
   TK.unprocessedFetchedAt = 0;
   TK.running = false;
   TK.memoCache = new Map();
+  TK.lastUndo = null;
 }
 
 function tkCanEdit() { return typeof canEditPartPlan === 'function' && canEditPartPlan(); }
-function tkApprovedTasks() { return (db.tasks || []).filter(t => t && t.review_status !== 'pending_review'); }
+function tkCanToggleDone(t) {
+  return typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t) : tkCanEdit();
+}
+function tkApprovedTasks() { return (db.tasks || []).filter(t => t && (t.review_status || 'approved') === 'approved'); }
 function tkPendingReviewTasks() { return (db.tasks || []).filter(t => t && t.review_status === 'pending_review'); }
 function tkRerender() { const y = window.scrollY; renderView(); window.scrollTo(0, y); }
 
@@ -112,12 +117,28 @@ function tkSourceListItemsHtml(ids) {
   }).join('');
 }
 
+function tkUndoBarHtml() {
+  const u = TK.lastUndo;
+  if (!u) return '';
+  return `
+    <div class="px-3 py-2 rounded-2xl bg-slate-900 text-white flex items-center justify-between gap-2 shadow-md">
+      <span class="text-[11px] font-bold truncate">↩️ ${esc(u.label || '直前の却下・見送りを取り消せます')}</span>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" data-tk="undo" class="px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold">取り消す</button>
+        <button type="button" data-tk="dismissundo" class="px-2 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[10px] font-extrabold">×</button>
+      </div>
+    </div>`;
+}
+
 function tkCardHtml(t, opts = {}) {
   const edit = tkCanEdit();
+  const canDone = tkCanToggleDone(t);
   const done = t.status === 'done';
   const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
   const srcCnt = Array.isArray(t.source_post_ids) ? t.source_post_ids.length : 0;
+  const partLabel = (t.part && t.part !== '全体') ? `🎵 ${t.part}` : '';
   const subMeta = [
+    partLabel,
     (Array.isArray(t.tags) && t.tags.length) ? t.tags.join('・') : '',
     (ms && opts.showMs !== false) ? `🚩 ${ms.title}` : '',
     t.detail ? '📝 詳細あり' : '',
@@ -128,8 +149,8 @@ function tkCardHtml(t, opts = {}) {
     <div class="px-3 py-2.5 rounded-2xl border transition ${done ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}">
       <div class="flex items-start gap-2.5">
         ${edit && opts.select !== false ? `<input type="checkbox" data-tk="sel" data-id="${esc(t.id)}" class="mt-1 w-4 h-4 shrink-0" ${TK.selected.has(t.id) ? 'checked' : ''}>` : ''}
-        <button type="button" data-tk="done" data-id="${esc(t.id)}" ${edit ? '' : 'disabled'}
-          class="w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
+        <button type="button" data-tk="done" data-id="${esc(t.id)}" ${canDone ? '' : 'disabled'} title="${canDone ? '完了チェック切替' : '担当パートの課題のみチェックできます'}"
+          class="w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (canDone ? 'bg-white border-emerald-400 text-transparent hover:bg-emerald-50' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
         <button type="button" data-tk="open" data-id="${esc(t.id)}" class="min-w-0 flex-1 flex items-start justify-between gap-2 text-left">
           <div class="min-w-0 flex-1">
             <p class="text-xs font-extrabold text-slate-900 leading-snug break-words ${done ? 'line-through text-slate-500' : ''}">${t.measure ? `<span class="text-indigo-700 mr-1">${esc(t.measure)}小節</span>` : ''}${esc(t.title)}</p>
@@ -243,11 +264,13 @@ function renderTasksList() {
   const shown = all.filter(t => t.status === TK.status && (TK.assign === 'all' || !t.milestone_id));
   const openTasks = all.filter(t => t.status === 'open');
   const edit = tkCanEdit();
+  const hasDraft = Boolean(song && tkDraftForSong(song.id));
   const pendingCnt = isAdvisor() ? tkPendingReviewTasks().length : 0;
   const sel = [...TK.selected].filter(id => all.some(t => t.id === id));
   return `
     <div class="space-y-2.5 ${sel.length ? 'pb-24' : ''}">
       ${tkHeaderHtml()}
+      ${tkUndoBarHtml()}
       ${pendingCnt > 0 ? `
         <div class="px-3 py-2 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 shadow-sm">
           <span class="text-xs font-extrabold text-amber-950 truncate">🤖 顧問承認待ち ${pendingCnt}件</span>
@@ -266,9 +289,9 @@ function renderTasksList() {
         <div class="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-100">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
-            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : ''}
+            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : '<span class="text-[10px] font-bold text-emerald-700">✓ 自パート・全体の課題を完了チェックできます</span>'}
           </div>
-          ${edit ? `<button type="button" id="tk-ai-btn" ${openTasks.length >= 1 ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">⚡ マイルストーン案 (${openTasks.length})</button>` : ''}
+          ${edit ? `<button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${hasDraft ? '🌙 MS提案を確認' : `🚩 MS案を作成 (${openTasks.length})`}</button>` : ''}
         </div>
         ${tkNightlyStatusHtml()}
       </div>
@@ -293,14 +316,15 @@ function tkProgressBar(p) {
     <p class="text-[10px] font-extrabold text-slate-600">${p.done} / ${p.total} 件完了</p></div>`;
 }
 
-function tkCompactTaskRow(t, edit) {
+function tkCompactTaskRow(t) {
   const done = t.status === 'done';
+  const canDone = tkCanToggleDone(t);
   return `
     <div class="flex items-start gap-2 px-2.5 py-1.5 rounded-xl border transition ${done ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-white border-slate-200/90 hover:border-indigo-300'}">
-      <button type="button" data-tk="done" data-id="${esc(t.id)}" ${edit ? '' : 'disabled'}
-        class="w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+      <button type="button" data-tk="done" data-id="${esc(t.id)}" ${canDone ? '' : 'disabled'}
+        class="w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (canDone ? 'bg-white border-emerald-400 text-transparent hover:bg-emerald-50' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
       <button type="button" data-tk="open" data-id="${esc(t.id)}" class="min-w-0 flex-1 flex items-start justify-between gap-2 text-left">
-        <p class="text-[11px] font-bold text-slate-900 leading-snug break-words ${done ? 'line-through text-slate-500' : ''}">${t.measure ? `<span class="text-indigo-700 font-extrabold mr-1">${esc(t.measure)}小節</span>` : ''}${esc(t.title)}</p>
+        <p class="text-[11px] font-bold text-slate-900 leading-snug break-words ${done ? 'line-through text-slate-500' : ''}">${t.measure ? `<span class="text-indigo-700 font-extrabold mr-1">${esc(t.measure)}小節</span>` : ''}${t.part && t.part !== '全体' ? `<span class="text-violet-700 font-extrabold mr-1">[${esc(t.part)}]</span>` : ''}${esc(t.title)}</p>
         <span class="text-[11px] font-extrabold text-slate-300 shrink-0">›</span>
       </button>
     </div>`;
@@ -314,6 +338,8 @@ function renderMilestonesList() {
   const song = tkCurrentSong();
   const edit = tkCanEdit();
   const songTasks = song ? tkApprovedTasks().filter(t => t.song_id === song.id) : [];
+  const openTasks = songTasks.filter(t => t.status === 'open');
+  const hasDraft = Boolean(song && tkDraftForSong(song.id));
   const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
   const list = song ? (db.milestones || []).filter(m => m.song_id === song.id && m.status !== 'archived')
     .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))) : [];
@@ -322,7 +348,19 @@ function renderMilestonesList() {
   const unassignedOpen = tkIsMsExpanded('__unassigned__', false);
 
   return `<div class="space-y-3">${tkHeaderHtml()}
-    <div class="bg-white rounded-3xl border border-slate-200 p-3 shadow-sm">${tkSongSelectHtml()}</div>
+    ${tkUndoBarHtml()}
+    <div class="bg-white rounded-3xl border border-slate-200 p-3 space-y-2 shadow-sm">
+      ${tkSongSelectHtml()}
+      ${edit ? `
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
+          <span class="text-[10px] font-bold text-slate-500">未達成課題 ${openTasks.length}件（未割当 ${unassigned.filter(t => t.status === 'open').length}件）</span>
+          <button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">
+            ${hasDraft ? '🌙 Muse提案を確認' : `⚡ 未割当課題からMS提案 (${openTasks.length})`}
+          </button>
+        </div>
+      ` : ''}
+    </div>
+    ${tkDraftBannerHtml(song, edit)}
     ${list.length ? list.map(m => {
       const p = tkMsProgress(m.id);
       const msTasks = sortTasks(songTasks.filter(t => t.milestone_id === m.id));
@@ -400,6 +438,7 @@ function renderPendingReviewList() {
   return `
     <div class="space-y-2.5">
       ${tkHeaderHtml()}
+      ${tkUndoBarHtml()}
       <section class="bg-white rounded-3xl border border-amber-300 p-3.5 flex items-center justify-between gap-2 flex-wrap shadow-sm">
         <div class="flex items-center gap-2">
           <h3 class="text-sm font-extrabold text-slate-900">🤖 顧問承認待ち</h3>
@@ -453,6 +492,7 @@ function tkOpenTaskDetailModal(taskId) {
     if (isPending && !isAdvisor()) { closeModal(); return; }
 
     const edit = tkCanEdit();
+    const canDone = tkCanToggleDone(t);
     const done = t.status === 'done';
     const song = (db.songs || []).find(s => s.id === t.song_id);
     const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
@@ -470,6 +510,7 @@ function tkOpenTaskDetailModal(taskId) {
                   ? '<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">✅ 完了済</span>'
                   : '<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-extrabold">📌 未完了</span>')}
               ${song ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">🎼 ${esc(song.title)}</span>` : ''}
+              ${t.part && t.part !== '全体' ? `<span class="px-2 py-0.5 rounded-lg bg-violet-50 border border-violet-200 text-violet-800 text-[10px] font-extrabold">🎵 ${esc(t.part)}</span>` : ''}
               ${t.measure ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
             </div>
             <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(t.title)}</h3>
@@ -525,11 +566,11 @@ function tkOpenTaskDetailModal(taskId) {
             <button type="button" id="tkd-approve" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ 承認して公開</button>
             <button type="button" id="tkd-reject" class="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">✕ 却下</button>
           ` : `
-            ${edit ? `
+            ${canDone ? `
               <button type="button" id="tkd-toggle-done" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${done ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
                 ${done ? '↩️ 未完了に戻す' : '✅ 完了にする'}
               </button>
-            ` : '<span></span>'}
+            ` : '<span class="text-[10px] font-bold text-slate-400">※担当パートの課題のみ完了チェック可</span>'}
             <button type="button" data-close-modal="1" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
           `}
         </div>
@@ -572,7 +613,8 @@ function tkOpenTaskDetailModal(taskId) {
       root.querySelector('#tkd-toggle-done')?.addEventListener('click', async e => {
         const btn = e.currentTarget;
         btn.disabled = true;
-        if (await tkUpdateTask(t.id, { status: done ? 'open' : 'done' })) {
+        const res = await tkToggleTaskDone(t.id, !done);
+        if (res) {
           closeModal();
           tkRerender();
         } else {
@@ -596,12 +638,12 @@ function tkOpenTaskDetailModal(taskId) {
         if (!isAdvisor() || !sb) return;
         const btn = e.currentTarget;
         btn.disabled = true;
-        const { error } = await sb.from('tasks').delete().eq('id', t.id);
-        if (error) { showToast(error.message, 'error'); btn.disabled = false; return; }
-        db.tasks = (db.tasks || []).filter(x => x.id !== t.id);
-        closeModal();
-        showToast('✕ AI課題候補を却下しました', 'info');
-        tkRerender();
+        if (await tkRejectPendingTask(t.id)) {
+          closeModal();
+          tkRerender();
+        } else {
+          btn.disabled = false;
+        }
       });
     });
   };
@@ -622,6 +664,98 @@ function renderTasksView() {
 }
 
 // ---- 書き込み処理 ----
+async function tkToggleTaskDone(id, nextDone) {
+  if (typeof toggleMusicalTaskStatusInSupabase === 'function') {
+    const r = await toggleMusicalTaskStatusInSupabase(id, nextDone);
+    if (!r.ok) {
+      showToast(r.error || '課題の更新に失敗しました', 'error');
+      return false;
+    }
+    return true;
+  }
+  return tkUpdateTask(id, { status: nextDone ? 'done' : 'open' });
+}
+
+async function tkRejectPendingTask(id) {
+  if (!isAdvisor() || !sb) return false;
+  const target = (db.tasks || []).find(x => x.id === id);
+  if (!target) return false;
+  const snapshot = JSON.parse(JSON.stringify(target));
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const rpcRes = await sb.rpc('reject_ai_task_candidate_atomic', { p_task_id: id });
+  let usedLegacyDelete = false;
+  if (!rpcRes.error && rpcRes.data) {
+    if (rpcRes.data.ok === false) {
+      showToast(rpcRes.data.error || '却下に失敗しました', 'error');
+      return false;
+    }
+  } else {
+    const errText = String(rpcRes.error?.message || rpcRes.error?.code || '');
+    if (rpcRes.error && !/reject_ai_task_candidate_atomic|PGRST202|42883|schema cache/i.test(errText)) {
+      showToast(rpcRes.error.message, 'error');
+      return false;
+    }
+    usedLegacyDelete = true;
+    const { error } = await sb.from('tasks').delete().eq('id', id);
+    if (error) {
+      showToast(error.message, 'error');
+      return false;
+    }
+  }
+  db.tasks = (db.tasks || []).filter(x => x.id !== id);
+  TK.lastUndo = {
+    kind: 'task_reject',
+    label: `「${String(snapshot.title || '').slice(0, 26)}」を却下しました`,
+    task: snapshot,
+    usedLegacyDelete
+  };
+  showToast('✕ AI課題候補を却下しました（画面上部から取り消せます）', 'info');
+  return true;
+}
+
+async function tkPerformLastUndo() {
+  const u = TK.lastUndo;
+  if (!u || !sb) return false;
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  if (u.kind === 'task_reject' && u.task) {
+    if (!isAdvisor()) return false;
+    if (!u.usedLegacyDelete) {
+      const rpcRes = await sb.rpc('undo_reject_ai_task_candidate_atomic', { p_task_id: u.task.id });
+      if (!rpcRes.error && rpcRes.data?.ok) {
+        const restored = rpcRes.data.task || { ...u.task, review_status: 'pending_review', reviewed_by: null, reviewed_at: null };
+        db.tasks = [...(db.tasks || []).filter(x => x.id !== restored.id), restored];
+        TK.lastUndo = null;
+        showToast('↩️ 却下を取り消して承認待ちに戻しました', 'success');
+        return true;
+      }
+    }
+    const restoreRow = { ...u.task, review_status: 'pending_review', reviewed_by: null, reviewed_at: null, updated_at: new Date().toISOString() };
+    const { data, error } = await sb.from('tasks').insert(restoreRow).select('*').single();
+    if (error) {
+      showToast(`取り消しエラー：${error.message}`, 'error');
+      return false;
+    }
+    db.tasks = [...(db.tasks || []).filter(x => x.id !== (data || restoreRow).id), (data || restoreRow)];
+    TK.lastUndo = null;
+    showToast('↩️ 却下を取り消して承認待ちに戻しました', 'success');
+    return true;
+  }
+  if (u.kind === 'draft_dismiss' && u.draft) {
+    const stamp = new Date().toISOString();
+    const { error } = await sb.from('milestone_drafts').update({ status: 'pending', updated_at: stamp }).eq('song_id', u.draft.song_id);
+    if (error) {
+      showToast(`取り消しエラー：${error.message}`, 'error');
+      return false;
+    }
+    const restoredDraft = { ...u.draft, status: 'pending', updated_at: stamp };
+    db.milestoneDrafts = [...(db.milestoneDrafts || []).filter(d => d.song_id !== restoredDraft.song_id), restoredDraft];
+    TK.lastUndo = null;
+    showToast('↩️ マイルストーン提案の見送りを取り消しました', 'success');
+    return true;
+  }
+  return false;
+}
+
 async function tkUpdateTask(id, patch) {
   const t = (db.tasks || []).find(x => x.id === id);
   if (!t) return false;
@@ -801,17 +935,34 @@ function tkBuildLocalMilestoneProposals(song, pool) {
 
 function tkSuggestMilestones() {
   const song = tkCurrentSong();
-  const pool = tkApprovedTasks().filter(t => t.song_id === song?.id && t.status === 'open');
-  if (!song || pool.length < 1) return;
+  if (!song) return;
+  const draft = tkDraftForSong(song.id);
+  if (draft) {
+    tkOpenProposalModal(song, draft.proposals, { draft, allowLocalSwitch: true });
+    return;
+  }
+  const pool = tkApprovedTasks().filter(t => t.song_id === song.id && t.status === 'open');
+  if (pool.length < 1) return;
   const proposals = tkBuildLocalMilestoneProposals(song, pool);
   tkOpenProposalModal(song, proposals, { allowMuseEnqueue: true });
 }
 
 async function tkMarkDraftStatus(songId, status) {
+  const prevDraft = (db.milestoneDrafts || []).find(d => d.song_id === songId) || null;
+  const snapshot = prevDraft ? JSON.parse(JSON.stringify(prevDraft)) : null;
   const stamp = new Date().toISOString();
+  if (typeof markLocalWrite === 'function') markLocalWrite();
   const { error } = await sb.from('milestone_drafts').update({ status, updated_at: stamp }).eq('song_id', songId);
   if (error) { showToast(error.message, 'error'); return false; }
   db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== songId);
+  if (status === 'dismissed' && snapshot) {
+    const songTitle = (db.songs || []).find(s => s.id === songId)?.title || '対象曲';
+    TK.lastUndo = {
+      kind: 'draft_dismiss',
+      label: `「${songTitle}」のMuseマイルストーン提案を見送りました`,
+      draft: snapshot
+    };
+  }
   return true;
 }
 
@@ -947,7 +1098,15 @@ function bindTasksView() {
       if (song && draft) tkOpenProposalModal(song, draft.proposals, { draft });
     }
     else if (act === 'draftdismiss') {
-      if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('夜間提案を見送りました', 'info'); }
+      if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('提案を見送りました（上部バーから取り消せます）', 'info'); }
+    }
+    else if (act === 'undo') {
+      el.disabled = true;
+      if (await tkPerformLastUndo()) tkRerender(); else el.disabled = false;
+    }
+    else if (act === 'dismissundo') {
+      TK.lastUndo = null;
+      tkRerender();
     }
     else if (act === 'open') { tkOpenTaskDetailModal(id); }
     else if (act === 'src') {
@@ -959,7 +1118,7 @@ function bindTasksView() {
     else if (act === 'done') {
       el.disabled = true;
       const t = (db.tasks || []).find(x => x.id === id);
-      if (t && (await tkUpdateTask(id, { status: t.status === 'done' ? 'open' : 'done' }))) tkRerender(); else el.disabled = false;
+      if (t && (await tkToggleTaskDone(id, t.status !== 'done'))) tkRerender(); else el.disabled = false;
     }
     else if (act === 'approve') {
       if (!isAdvisor()) return;
@@ -989,11 +1148,7 @@ function bindTasksView() {
     else if (act === 'reject') {
       if (!isAdvisor() || !sb) return;
       el.disabled = true;
-      const { error } = await sb.from('tasks').delete().eq('id', id);
-      if (error) { showToast(error.message, 'error'); el.disabled = false; return; }
-      db.tasks = (db.tasks || []).filter(x => x.id !== id);
-      showToast('✕ AI課題候補を却下しました', 'info');
-      tkRerender();
+      if (await tkRejectPendingTask(id)) tkRerender(); else el.disabled = false;
     }
     else if (act === 'unlink') {
       if (await tkAssign([id], null)) { tkRerender(); showToast('紐づけを解除しました', 'info'); }

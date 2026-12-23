@@ -174,6 +174,68 @@ function getEventVisibleJudgeCount(eventId) {
   return getCompJudgesForEvent(eventId).length;
 }
 
+/**
+ * 本番一覧描画用：全本番カードの可視記録数・審査員数を1パス走査で O(1) 参照可能にする索引
+ */
+function buildEventVisibleRecordCountsIndex() {
+  const noteCounts = new Map();
+  const judgeCounts = new Map();
+  const memoIdSetsByEvent = new Map();
+  const visibleMemoIds = new Set();
+
+  const notes = db.competitionNotes || [];
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    if (!n || !n.event_id || !canViewVisibilityRow(n)) continue;
+    const ek = String(n.event_id);
+    noteCounts.set(ek, (noteCounts.get(ek) || 0) + 1);
+  }
+
+  const judges = db.competitionJudges || [];
+  for (let i = 0; i < judges.length; i++) {
+    const j = judges[i];
+    if (!j || !j.event_id || !canViewVisibilityRow(j)) continue;
+    const ek = String(j.event_id);
+    judgeCounts.set(ek, (judgeCounts.get(ek) || 0) + 1);
+  }
+
+  const memos = db.memos || [];
+  for (let i = 0; i < memos.length; i++) {
+    const m = memos[i];
+    if (!m || m.id == null || !canViewEventMemo(m)) continue;
+    const mid = String(m.id);
+    visibleMemoIds.add(mid);
+    if (m.event_id) {
+      const ek = String(m.event_id);
+      let s = memoIdSetsByEvent.get(ek);
+      if (!s) { s = new Set(); memoIdSetsByEvent.set(ek, s); }
+      s.add(mid);
+    }
+  }
+
+  const links = db.postEventLinks || [];
+  for (let i = 0; i < links.length; i++) {
+    const l = links[i];
+    if (!l || !l.event_id || l.memo_id == null) continue;
+    const mid = String(l.memo_id);
+    if (!visibleMemoIds.has(mid)) continue;
+    const ek = String(l.event_id);
+    let s = memoIdSetsByEvent.get(ek);
+    if (!s) { s = new Set(); memoIdSetsByEvent.set(ek, s); }
+    s.add(mid);
+  }
+
+  return {
+    getRecordCount(eventId) {
+      const ek = String(eventId || '');
+      return (noteCounts.get(ek) || 0) + (memoIdSetsByEvent.get(ek)?.size || 0);
+    },
+    getJudgeCount(eventId) {
+      return judgeCounts.get(String(eventId || '')) || 0;
+    }
+  };
+}
+
 function normalizeEventSeriesKey(name) {
   return String(name || '')
     .toLowerCase()
@@ -316,6 +378,53 @@ async function deleteCompAttachmentById(attId) {
   db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a.id) !== String(att.id));
 }
 
+async function deleteCompetitionItemAtomic(kind, itemId) {
+  if (!sb || !kind || !itemId) throw new Error('削除対象が不正です');
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const tableMap = {
+    record: 'competition_records',
+    judge: 'competition_judges',
+    note: 'competition_notes'
+  };
+  const tableName = tableMap[kind];
+  if (!tableName) throw new Error('未対応の記録種別です');
+
+  const rpcRes = await sb.rpc('delete_competition_item_atomic', {
+    p_kind: kind,
+    p_id: itemId
+  });
+  if (!rpcRes.error && rpcRes.data) {
+    if (rpcRes.data.ok === false) {
+      throw new Error(rpcRes.data.error || '削除に失敗しました');
+    }
+    if (typeof cleanupStorageFilesPostCommit === 'function') {
+      cleanupStorageFilesPostCommit(rpcRes.data.storageFiles);
+    } else if (Array.isArray(rpcRes.data.storageFiles)) {
+      rpcRes.data.storageFiles.forEach(f => {
+        if (f?.path) sb.storage.from(f.bucket || COMP_ATTACHMENT_BUCKET).remove([f.path]).catch(() => {});
+      });
+    }
+  } else if (rpcRes.error && !/delete_competition_item_atomic|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+    throw new Error(rpcRes.error.message);
+  } else {
+    const atts = getCompAttachments(kind, itemId);
+    for (const a of atts) await deleteCompAttachmentById(a.id);
+    const { error } = await sb.from(tableName).delete().eq('id', itemId);
+    if (error) throw new Error(error.message);
+  }
+
+  db.competitionAttachments = (db.competitionAttachments || []).filter(
+    a => !(a && a.parent_type === kind && String(a.parent_id) === String(itemId))
+  );
+  if (kind === 'record') {
+    db.competitionRecords = (db.competitionRecords || []).filter(x => String(x.id) !== String(itemId));
+  } else if (kind === 'judge') {
+    db.competitionJudges = (db.competitionJudges || []).filter(x => String(x.id) !== String(itemId));
+  } else if (kind === 'note') {
+    db.competitionNotes = (db.competitionNotes || []).filter(x => String(x.id) !== String(itemId));
+  }
+}
+
 // ----------------------------------------------------------------------------
 // 2. 本番詳細「大会記録」統合ビュー描画（セクションA〜D）
 // ----------------------------------------------------------------------------
@@ -429,7 +538,7 @@ function renderEventRecordsSectionHTML(ev) {
               <p class="text-[10px] font-extrabold text-indigo-900">📚 同一シリーズの過去回（${relatedPast.length}件）</p>
               <button type="button" data-ev-series-compare="${esc(ev.id)}"
                 class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm transition">
-                📊 過年度比較・AI分析
+                📊 過年度比較・キーワード傾向
               </button>
             </div>
             <div class="space-y-1">
@@ -1372,13 +1481,13 @@ function openSeriesComparisonModal(eventId) {
       <section class="p-3 rounded-2xl bg-violet-50/60 border border-violet-200 space-y-2">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <p class="text-[11px] font-extrabold text-violet-950">📊 過年度講評・傾向まとめ ＆ Muse分析</p>
-            <p class="text-[10px] text-violet-800/80">閲覧権限のある過年度データから即時集計、またはMuseへ詳細分析を依頼できます</p>
+            <p class="text-[11px] font-extrabold text-violet-950">📊 過年度講評・キーワード傾向 ＆ Muse分析</p>
+            <p class="text-[10px] text-violet-800/80">閲覧権限のある過年度講評から頻出キーワード傾向を集計、またはMuseへ詳細分析を依頼できます</p>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" id="series-ai-analyze-btn"
               class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-extrabold shadow-sm transition">
-              ⚡ 即時集計まとめ
+              🔎 キーワード傾向を表示
             </button>
             ${(typeof canEditPartPlan === 'function' && canEditPartPlan()) ? `
               <button type="button" id="series-muse-req-btn"
@@ -1609,17 +1718,17 @@ function bindEventRecordDelegatedEvents() {
       const id = recDel.dataset.compRecDel;
       const r = (db.competitionRecords || []).find(x => String(x.id) === String(id));
       if (!r || !canEditCompRecord(r)) return;
-      if (!confirm('この大会結果と全体添付を削除しますか？')) return;
+      const ok = typeof openConfirmDialog === 'function'
+        ? await openConfirmDialog({ title: '🗑️ 大会結果の削除', message: 'この大会結果と全体添付ファイルを削除しますか？', confirmLabel: '削除する' })
+        : confirm('この大会結果と全体添付を削除しますか？');
+      if (!ok) return;
+      recDel.disabled = true;
       try {
-        if (typeof markLocalWrite === 'function') markLocalWrite();
-        const atts = getCompAttachments('record', r.id);
-        for (const a of atts) await deleteCompAttachmentById(a.id);
-        const { error } = await sb.from('competition_records').delete().eq('id', r.id);
-        if (error) throw new Error(error.message);
-        db.competitionRecords = (db.competitionRecords || []).filter(x => String(x.id) !== String(r.id));
+        await deleteCompetitionItemAtomic('record', r.id);
         renderView();
         showToast('🗑️ 大会結果を削除しました', 'info');
       } catch (err) {
+        recDel.disabled = false;
         showToast(`削除エラー: ${err?.message || err}`, 'error');
       }
       return;
@@ -1641,7 +1750,11 @@ function bindEventRecordDelegatedEvents() {
       const id = songDel.dataset.compSongDel;
       const s = (db.competitionSongs || []).find(x => String(x.id) === String(id));
       if (!s || !canEditCompSongs()) return;
-      if (!confirm(`演奏曲「${s.song_title_snapshot || ''}」を削除しますか？`)) return;
+      const ok = typeof openConfirmDialog === 'function'
+        ? await openConfirmDialog({ title: '🗑️ 演奏曲の削除', message: `演奏曲「${s.song_title_snapshot || ''}」を削除しますか？`, confirmLabel: '削除する' })
+        : confirm(`演奏曲「${s.song_title_snapshot || ''}」を削除しますか？`);
+      if (!ok) return;
+      songDel.disabled = true;
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
         const { error } = await sb.from('competition_songs').delete().eq('id', s.id);
@@ -1650,6 +1763,7 @@ function bindEventRecordDelegatedEvents() {
         renderView();
         showToast('🗑️ 演奏曲を削除しました', 'info');
       } catch (err) {
+        songDel.disabled = false;
         showToast(`削除エラー: ${err?.message || err}`, 'error');
       }
       return;
@@ -1671,17 +1785,17 @@ function bindEventRecordDelegatedEvents() {
       const id = jDel.dataset.compJudgeDel;
       const j = (db.competitionJudges || []).find(x => String(x.id) === String(id));
       if (!j || !canEditCompJudges()) return;
-      if (!confirm(`審査員「${j.judge_name || ''}」の講評とスキャンを削除しますか？`)) return;
+      const ok = typeof openConfirmDialog === 'function'
+        ? await openConfirmDialog({ title: '🗑️ 審査員講評の削除', message: `審査員「${j.judge_name || ''}」の講評とスキャンを削除しますか？`, confirmLabel: '削除する' })
+        : confirm(`審査員「${j.judge_name || ''}」の講評とスキャンを削除しますか？`);
+      if (!ok) return;
+      jDel.disabled = true;
       try {
-        if (typeof markLocalWrite === 'function') markLocalWrite();
-        const atts = getCompAttachments('judge', j.id);
-        for (const a of atts) await deleteCompAttachmentById(a.id);
-        const { error } = await sb.from('competition_judges').delete().eq('id', j.id);
-        if (error) throw new Error(error.message);
-        db.competitionJudges = (db.competitionJudges || []).filter(x => String(x.id) !== String(j.id));
+        await deleteCompetitionItemAtomic('judge', j.id);
         renderView();
         showToast('🗑️ 審査員講評を削除しました', 'info');
       } catch (err) {
+        jDel.disabled = false;
         showToast(`削除エラー: ${err?.message || err}`, 'error');
       }
       return;
@@ -1741,17 +1855,17 @@ function bindEventRecordDelegatedEvents() {
       const id = noteDel.dataset.compNoteDel;
       const n = (db.competitionNotes || []).find(x => String(x.id) === String(id));
       if (!n || !canEditCompNote(n)) return;
-      if (!confirm('この大会記録メモを削除しますか？')) return;
+      const ok = typeof openConfirmDialog === 'function'
+        ? await openConfirmDialog({ title: '🗑️ 大会記録メモの削除', message: 'この大会記録メモを削除しますか？', confirmLabel: '削除する' })
+        : confirm('この大会記録メモを削除しますか？');
+      if (!ok) return;
+      noteDel.disabled = true;
       try {
-        if (typeof markLocalWrite === 'function') markLocalWrite();
-        const atts = getCompAttachments('note', n.id);
-        for (const a of atts) await deleteCompAttachmentById(a.id);
-        const { error } = await sb.from('competition_notes').delete().eq('id', n.id);
-        if (error) throw new Error(error.message);
-        db.competitionNotes = (db.competitionNotes || []).filter(x => String(x.id) !== String(n.id));
+        await deleteCompetitionItemAtomic('note', n.id);
         renderView();
         showToast('🗑️ 大会記録メモを削除しました', 'info');
       } catch (err) {
+        noteDel.disabled = false;
         showToast(`削除エラー: ${err?.message || err}`, 'error');
       }
       return;

@@ -1,1 +1,4 @@
 supabase/.env.push
+supabase/.temp/
+.env
+.env.*

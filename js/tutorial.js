@@ -7,6 +7,10 @@
 
 const TUTORIAL_SEEN_KEY = 'choirlog_tutorial_seen_v1';
 
+function getWelcomeTutorialSeenKey() {
+  return currentUser?.id ? `${TUTORIAL_SEEN_KEY}_${currentUser.id}` : TUTORIAL_SEEN_KEY;
+}
+
 function buildTutorialSteps() {
   const isStaffOrLeader =
     (typeof canEditPlan === 'function' && canEditPlan()) ||
@@ -177,7 +181,7 @@ function openTutorialModal(opts = {}) {
       if (opts.autoOpen || isLast) {
         const cb = root.querySelector('#tut-dont-show');
         if (!cb || cb.checked || isLast) {
-          try { localStorage.setItem(TUTORIAL_SEEN_KEY, '1'); } catch (_) {}
+          try { localStorage.setItem(getWelcomeTutorialSeenKey(), '1'); } catch (_) {}
         }
       }
     };
@@ -269,7 +273,7 @@ function openTutorialModal(opts = {}) {
 function shouldAutoOpenWelcomeTutorial() {
   if (!profile?.is_approved) return false;
   try {
-    return localStorage.getItem(TUTORIAL_SEEN_KEY) !== '1';
+    return localStorage.getItem(getWelcomeTutorialSeenKey()) !== '1';
   } catch (_) {
     return false;
   }
@@ -291,6 +295,10 @@ function maybeAutoOpenTutorial() {
 // 2. ページ別 初回ミニチュートリアル（タブ単位で初回表示・既読保存・再表示可）
 // ----------------------------------------------------------------------------
 const PAGE_TUTORIAL_SEEN_KEY = 'choirlog_page_tut_seen_v1';
+
+function getPageTutorialSeenKey() {
+  return currentUser?.id ? `${PAGE_TUTORIAL_SEEN_KEY}_${currentUser.id}` : PAGE_TUTORIAL_SEEN_KEY;
+}
 
 const PAGE_MINI_TUTORIALS = {
   today: {
@@ -442,7 +450,7 @@ const PAGE_MINI_TUTORIALS = {
 
 function readPageTutorialSeenMap() {
   try {
-    const raw = localStorage.getItem(PAGE_TUTORIAL_SEEN_KEY);
+    const raw = localStorage.getItem(getPageTutorialSeenKey());
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     return (parsed && typeof parsed === 'object') ? parsed : {};
@@ -456,7 +464,7 @@ function markPageTutorialSeen(tabKey) {
   try {
     const map = readPageTutorialSeenMap();
     map[tabKey] = 1;
-    localStorage.setItem(PAGE_TUTORIAL_SEEN_KEY, JSON.stringify(map));
+    localStorage.setItem(getPageTutorialSeenKey(), JSON.stringify(map));
   } catch (_) {}
 }
 

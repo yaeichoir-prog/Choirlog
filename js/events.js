@@ -40,12 +40,14 @@ function flattenEventStageSongIds(stages) {
 /**
  * 本番のステージ区分ごとに解決済みの曲オブジェクト配列を添えて返す
  */
-function getEventStagesWithSongs(ev) {
+function getEventStagesWithSongs(ev, songsById = null) {
   if (!hasEventStages(ev)) return [];
-  const allSongs = db.songs || [];
+  const songMap = songsById instanceof Map
+    ? songsById
+    : (typeof getSongByIdMap === 'function' ? getSongByIdMap() : new Map((db.songs || []).map(s => [String(s.id), s])));
   return ev.stages.map((st, idx) => {
     const ids = Array.isArray(st.songIds) ? st.songIds : [];
-    const songs = ids.map(id => allSongs.find(s => s.id === id)).filter(Boolean);
+    const songs = ids.map(id => songMap.get(String(id))).filter(Boolean);
     return {
       id: st.id || `stg_${idx + 1}`,
       label: String(st.label || '').trim() || `第${idx + 1}ステージ`,
@@ -220,6 +222,29 @@ function renderEventsView() {
   if (!ui.openEventRecordIds) ui.openEventRecordIds = {};
   if (!ui.openEventDiaryIds) ui.openEventDiaryIds = {};
 
+  // O(1) 描画索引（全本番カードのN×M二重走査を排除）
+  const songsById = typeof getSongByIdMap === 'function'
+    ? getSongByIdMap()
+    : new Map((db.songs || []).map(s => [String(s.id), s]));
+  const diaryIndex = typeof buildDiariesByEventIndex === 'function' ? buildDiariesByEventIndex() : null;
+  const compCountIndex = typeof buildEventVisibleRecordCountsIndex === 'function' ? buildEventVisibleRecordCountsIndex() : null;
+  const adminTaskCountsByEvent = new Map();
+  (db.adminTasks || []).forEach(rawTask => {
+    if (!rawTask) return;
+    const t = typeof normalizeAdminTask === 'function' ? normalizeAdminTask(rawTask) : rawTask;
+    const evIds = Array.isArray(t.event_ids) && t.event_ids.length
+      ? t.event_ids
+      : (t.event_id ? [String(t.event_id)] : []);
+    evIds.forEach(eid => {
+      const key = String(eid || '').trim();
+      if (!key) return;
+      let stat = adminTaskCountsByEvent.get(key);
+      if (!stat) { stat = { total: 0, open: 0 }; adminTaskCountsByEvent.set(key, stat); }
+      stat.total += 1;
+      if (t.status === 'open') stat.open += 1;
+    });
+  });
+
   // 同日開催の複数本番を束ねるための日付別件数マップ
   const upcomingDateCount = new Map();
   upcoming.forEach(ev => {
@@ -240,8 +265,8 @@ function renderEventsView() {
     const cd = countdownBadge(dLeft);
     const cal = parseCalParts(ev.date);
     const useStg = hasEventStages(ev);
-    const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
-    const evSongs = getEventSongs(ev);
+    const stagesWithSongs = useStg ? getEventStagesWithSongs(ev, songsById) : [];
+    const evSongs = getEventSongs(ev, songsById);
     const totalSongCount = useStg
       ? stagesWithSongs.reduce((sum, st) => sum + st.songs.length, 0)
       : evSongs.length;
@@ -267,8 +292,12 @@ function renderEventsView() {
       ? normalizeEventDaySchedule(ev)
       : null;
 
-    const recCnt = typeof getEventVisibleRecordCount === 'function' ? getEventVisibleRecordCount(ev.id) : 0;
-    const jCnt = typeof getEventVisibleJudgeCount === 'function' ? getEventVisibleJudgeCount(ev.id) : 0;
+    const recCnt = compCountIndex
+      ? compCountIndex.getRecordCount(ev.id)
+      : (typeof getEventVisibleRecordCount === 'function' ? getEventVisibleRecordCount(ev.id) : 0);
+    const jCnt = compCountIndex
+      ? compCountIndex.getJudgeCount(ev.id)
+      : (typeof getEventVisibleJudgeCount === 'function' ? getEventVisibleJudgeCount(ev.id) : 0);
     const hasUnsavedNote = Boolean(
       ui.evNoteDrafts &&
       ui.evNoteDrafts[ev.id] &&
@@ -280,13 +309,10 @@ function renderEventsView() {
     const isDiaryOpen = Boolean(ui.openEventDiaryIds[ev.id]);
 
     const canAdmin = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
-    const linkedTasks = (db.adminTasks || []).filter(t =>
-      t && (typeof isAdminTaskLinkedToEvent === 'function'
-        ? isAdminTaskLinkedToEvent(t, ev.id)
-        : String(t.event_id || '') === String(ev.id))
-    );
-    const openTasks = linkedTasks.filter(t => t.status === 'open').length;
-    const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
+    const taskStat = adminTaskCountsByEvent.get(String(ev.id)) || { total: 0, open: 0 };
+    const linkedTaskCount = taskStat.total;
+    const openTasks = taskStat.open;
+    const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev, diaryIndex) : [];
     const evDate = String(ev.date || '').slice(0, 10);
 
     const recSummaryParts = [];
@@ -391,16 +417,16 @@ function renderEventsView() {
         <div class="pt-2.5 border-t border-slate-100 space-y-2">
           <div class="flex items-center justify-between gap-1.5 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
-              ${linkedTasks.length ? `
+              ${linkedTaskCount ? `
                 <button type="button" data-ev-open-atasks="${esc(ev.id)}"
                   class="ev-open-atasks-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">
-                  📋 準備タスク（進行中 ${openTasks}/${linkedTasks.length}）›
+                  📋 準備タスク（進行中 ${openTasks}/${linkedTaskCount}）›
                 </button>
               ` : ''}
               ${canAdmin && !isPast ? `
                 <button type="button" data-ev-tpl-id="${esc(ev.id)}" data-ev-tpl-name="${esc(ev.name || '')}" data-ev-tpl-date="${esc(evDate)}"
                   class="ev-create-tpl-task-btn px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold transition">
-                  🧩 ${linkedTasks.length ? 'テンプレ追加' : '準備タスク作成'}
+                  🧩 ${linkedTaskCount ? 'テンプレ追加' : '準備タスク作成'}
                 </button>
               ` : ''}
               ${canAdmin ? `
@@ -479,6 +505,19 @@ function renderEventsView() {
 
   return `
     <div class="space-y-3.5 animate-fade">
+      <div class="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm flex-wrap">
+        <button type="button" data-jump-tab="events" class="jump-tab-btn flex-1 py-2 px-3 rounded-xl bg-navy-900 text-white text-xs font-extrabold shadow-sm">
+          🎤 今後の本番（${upcoming.length}）
+        </button>
+        <button type="button" data-jump-tab="stageHistory" class="jump-tab-btn flex-1 py-2 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-extrabold">
+          🏛️ 過去ステージ履歴（${past.length}）
+        </button>
+        ${canManageEvents() ? `
+          <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-950 text-xs font-extrabold shrink-0">
+            ✏️ 本番作成・管理
+          </button>
+        ` : ''}
+      </div>
       <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div>
@@ -778,6 +817,7 @@ function ensureEventDraft() {
       : [];
     ui.evDraft = {
       loadedKey: key,
+      baseUpdatedAt: editingEv?.updatedAt || '',
       name: editingEv?.name || '',
       date: editingEv?.date || offsetDateISO(30),
       venue: editingEv?.venue || '',
@@ -1847,27 +1887,26 @@ function bindManageEventsEvents() {
     };
 
     try {
-      if (typeof mutateEventInSupabase === 'function') {
+      if (typeof saveSingleEventInSupabase === 'function') {
+        await saveSingleEventInSupabase(nextItem, {
+          expectedUpdatedAt: isEdit ? (draft.baseUpdatedAt || prevEventObj?.updatedAt || null) : null,
+          overwriteScheduleFiles: true
+        });
+      } else {
         await mutateEventInSupabase(current => {
           const exists = current.some(ev => ev.id === targetId);
           return (isEdit && exists)
             ? current.map(ev => ev.id === targetId ? nextItem : ev)
             : [...current, nextItem];
         });
-      } else {
-        const current = getEventsList();
-        const existsInCurrent = current.some(ev => ev.id === targetId);
-        const nextList = (isEdit && existsInCurrent)
-          ? current.map(ev => ev.id === targetId ? nextItem : ev)
-          : [...current, nextItem];
-        await saveEventsToSupabase(nextList);
       }
       ui.editingEventId = '';
       ui.evDraft = null;
       ui.selectedEventId = targetId;
       renderView();
-      showToast(isEdit ? `✅ 本番「${name}」の構成を更新しました` : `🎤 本番「${name}」を登録しました`, 'success');
       const nextEventDate = String(nextItem.date || '').slice(0, 10);
+      let showedFollowupAction = false;
+
       if (
         isEdit && prevEventDate && nextEventDate && prevEventDate !== nextEventDate &&
         typeof canManageAdminTasks === 'function' && canManageAdminTasks() &&
@@ -1885,7 +1924,18 @@ function bindManageEventsEvents() {
             ? Math.round((Date.UTC(pB[0], pB[1] - 1, pB[2]) - Date.UTC(pA[0], pA[1] - 1, pA[2])) / 86400000)
             : 0;
           const diffLabel = diffDays > 0 ? `+${diffDays}日` : `${diffDays}日`;
-          if (confirm(`本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の期限・サブタスク期限・本番日表記も一括で更新しますか？`)) {
+          showToast(`✅ 本番「${name}」の構成を更新しました`, 'success');
+          showedFollowupAction = true;
+          const syncOk = typeof openConfirmDialog === 'function'
+            ? await openConfirmDialog({
+                title: '🔄 紐づく事務タスクの日程同期',
+                message: `本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の親期限・サブタスク期限を一括で同期しますか？`,
+                confirmLabel: '一括同期する',
+                cancelLabel: 'あとで',
+                tone: 'primary'
+              })
+            : confirm(`本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の期限も一括で更新しますか？`);
+          if (syncOk) {
             try {
               const updatedCount = await syncAdminTasksForEventDateChange(targetId, prevEventDate, nextEventDate);
               if (updatedCount > 0) {
@@ -1898,15 +1948,26 @@ function bindManageEventsEvents() {
           }
         }
       }
-      if (!isEdit && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function') {
-        if (confirm(`本番「${name}」を登録しました。\n続けてイベント別テンプレートから準備タスクを一括作成しますか？\n（※すでに作成した共通タスクを共有する場合は「キャンセル」→本番カードの「🔗 既存タスクを紐づけ」から選べます）`)) {
-          openAdminTaskTemplateModal({
-            eventId: targetId,
-            eventName: name,
-            baseDate: String(nextItem.date || '').slice(0, 10),
-            redirectToAdminTasks: true
-          });
-        }
+
+      if (!isEdit && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function' && typeof showActionToast === 'function') {
+        showedFollowupAction = true;
+        showActionToast(`🎤 本番「${name}」を登録しました`, {
+          actionLabel: '🧩 準備タスクを作る',
+          type: 'success',
+          durationMs: 8000,
+          onAction: () => {
+            openAdminTaskTemplateModal({
+              eventId: targetId,
+              eventName: name,
+              baseDate: nextEventDate,
+              redirectToAdminTasks: true
+            });
+          }
+        });
+      }
+
+      if (!showedFollowupAction) {
+        showToast(isEdit ? `✅ 本番「${name}」の構成を更新しました` : `🎤 本番「${name}」を登録しました`, 'success');
       }
     } catch (err) {
       showToast(`保存エラー: ${err?.message || err}`, 'error');
@@ -1934,12 +1995,6 @@ function bindManageEventsEvents() {
 
   document.querySelectorAll('.del-ev-btn').forEach(b => b.addEventListener('click', async () => {
     const id = b.dataset.delEv;
-    if (b.dataset.confirmStep !== '1') {
-      b.dataset.confirmStep = '1';
-      b.textContent = '本当に削除？';
-      b.className = 'del-ev-btn px-2.5 py-1 rounded-xl bg-rose-600 text-white text-[10px] font-extrabold';
-      return;
-    }
     const current = getEventsList();
     const target = current.find(ev => ev.id === id);
     if (!target) return;
@@ -1949,47 +2004,28 @@ function bindManageEventsEvents() {
     const linkedNoteCount = (db.competitionNotes || []).filter(n => String(n.event_id || '') === String(id)).length;
     const hasResult = (db.competitionRecords || []).some(r => String(r.event_id || '') === String(id));
     const totalMemoLinks = linkedRecCount + linkedPostLinks;
-    if (totalMemoLinks > 0 || linkedJudgeCount > 0 || linkedNoteCount > 0 || hasResult) {
-      const details = [];
-      if (hasResult) details.push('大会結果');
-      if (linkedJudgeCount) details.push(`審査講評 ${linkedJudgeCount}件`);
-      if (linkedNoteCount) details.push(`大会メモ ${linkedNoteCount}件`);
-      if (totalMemoLinks) details.push(`紐付けつぶやき ${totalMemoLinks}件`);
-      const msg = `本番「${target.name}」には関連データ（${details.join('・')}）があります。\n\n本番を削除すると大会結果・審査講評・大会メモは削除され、つぶやき本体は紐付け解除として残ります。削除しますか？`;
-      if (!confirm(msg)) {
-        b.dataset.confirmStep = '';
-        b.textContent = '🗑️ 削除';
-        b.className = 'del-ev-btn px-2 py-1 rounded-xl bg-rose-50 text-rose-600 text-[10px] font-extrabold';
-        return;
-      }
-    }
+    const details = [];
+    if (hasResult) details.push('大会結果');
+    if (linkedJudgeCount) details.push(`審査講評 ${linkedJudgeCount}件`);
+    if (linkedNoteCount) details.push(`大会メモ ${linkedNoteCount}件`);
+    if (totalMemoLinks) details.push(`紐付けつぶやき ${totalMemoLinks}件`);
+    const confirmMsg = details.length
+      ? `本番「${target.name}」には関連データ（${details.join('・')}）があります。\n\n削除すると大会結果・審査講評・大会メモは削除され、つぶやき本体は紐付け解除として残ります。本当に削除しますか？`
+      : `本番「${target.name}」（${formatJPDate(target.date)}）を削除しますか？`;
+    const ok = typeof openConfirmDialog === 'function'
+      ? await openConfirmDialog({ title: '🗑️ 本番予定の削除', message: confirmMsg, confirmLabel: '削除する' })
+      : confirm(confirmMsg);
+    if (!ok) return;
     b.disabled = true;
     try {
-      if (typeof markGcalSyncItemsIgnoredForEvents === 'function') {
-        await markGcalSyncItemsIgnoredForEvents([target]);
-      }
-      if (typeof mutateEventInSupabase === 'function') {
-        await mutateEventInSupabase(list => list.filter(ev => ev.id !== id));
+      if (typeof deleteSingleEventInSupabase === 'function') {
+        await deleteSingleEventInSupabase(id);
       } else {
-        await saveEventsToSupabase(current.filter(ev => ev.id !== id));
+        if (typeof markGcalSyncItemsIgnoredForEvents === 'function') {
+          await markGcalSyncItemsIgnoredForEvents([target]);
+        }
+        await mutateEventInSupabase(list => list.filter(ev => ev.id !== id));
       }
-      // DB側 ON DELETE SET NULL / ON DELETE CASCADE と一致するようローカルも反映
-      (db.memos || []).forEach(m => { if (String(m.event_id || '') === String(id)) m.event_id = null; });
-      db.competitionRecords = (db.competitionRecords || []).filter(r => String(r.event_id || '') !== String(id));
-      db.competitionSongs = (db.competitionSongs || []).filter(s => String(s.event_id || '') !== String(id));
-      db.competitionJudges = (db.competitionJudges || []).filter(j => String(j.event_id || '') !== String(id));
-      db.competitionNotes = (db.competitionNotes || []).filter(n => String(n.event_id || '') !== String(id));
-      db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a.event_id || '') !== String(id));
-      db.postEventLinks = (db.postEventLinks || []).filter(l => String(l.event_id || '') !== String(id));
-      (db.adminTasks || []).forEach(t => {
-        if (!t) return;
-        if (Array.isArray(t.event_ids)) {
-          t.event_ids = t.event_ids.filter(eid => String(eid) !== String(id));
-        }
-        if (String(t.event_id || '') === String(id)) {
-          t.event_id = (Array.isArray(t.event_ids) && t.event_ids[0]) ? t.event_ids[0] : null;
-        }
-      });
       if (ui.editingEventId === id) {
         ui.editingEventId = '';
         ui.evDraft = null;

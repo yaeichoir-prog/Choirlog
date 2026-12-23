@@ -7,9 +7,7 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const AUTO_SYNC_COOLDOWN_MS = 15 * 60 * 1000; // 自動確認は15分クールダウン
 const LOCK_TTL_MS = 45 * 1000;
-const GAS_TIMEOUT_MS = 25 * 1000;
 const MAX_PUSH_EVENTS = 3000;
 
 const DEFAULT_EXCLUDE_KEYWORDS =
@@ -62,67 +60,6 @@ async function verifySecretTokenConstantTime(expected: string, provided: string)
     diff |= a[i] ^ b[i];
   }
   return diff === 0;
-}
-
-function isAllowedGasBridgeUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== "https:") return false;
-    const h = u.hostname.toLowerCase();
-    if (h !== "script.google.com" && h !== "script.googleusercontent.com") return false;
-    return /^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(u.pathname);
-  } catch (_) {
-    return false;
-  }
-}
-
-async function fetchBridgeJson(
-  bridgeUrl: string,
-  payload: Record<string, unknown>,
-): Promise<Record<string, unknown>> {
-  if (!isAllowedGasBridgeUrl(bridgeUrl)) {
-    return { ok: false, code: "INVALID_BRIDGE_URL", error: "連携用GAS URLの形式が不正です。顧問設定をご確認ください。" };
-  }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), GAS_TIMEOUT_MS);
-  try {
-    const res = await fetch(bridgeUrl, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(payload),
-      redirect: "follow",
-      signal: ctrl.signal,
-    });
-    if (!res.ok) {
-      return {
-        ok: false,
-        code: `HTTP_${res.status}`,
-        error: `Google連携ブリッジとの通信に失敗しました（HTTP ${res.status}）。GASのデプロイ設定（アクセスできるユーザー：全員）をご確認ください。`,
-      };
-    }
-    const txt = await res.text();
-    try {
-      const parsed = JSON.parse(txt || "{}");
-      return (parsed && typeof parsed === "object") ? parsed : { ok: false, error: "応答形式が不正です" };
-    } catch (_) {
-      return {
-        ok: false,
-        code: "NON_JSON_RESPONSE",
-        error: "GASからJSON応答を取得できませんでした。GASのデプロイ設定で「アクセスできるユーザー：全員」になっているかご確認ください。",
-      };
-    }
-  } catch (err) {
-    const isAbort = (err as Error)?.name === "AbortError";
-    return {
-      ok: false,
-      code: isAbort ? "TIMEOUT" : "NETWORK_ERROR",
-      error: isAbort
-        ? "Googleカレンダーの読み取りがタイムアウトしました。少し時間を置いて再度お試しください。"
-        : "Google連携ブリッジへ接続できませんでした。",
-    };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function getTodayJstIso(): string {
@@ -1061,19 +998,15 @@ Deno.serve(async (req: Request) => {
   const mode = String(body.mode || "sync_calendar");
   const admin = createClient(supabaseUrl, serviceRoleKey);
 
-  // 秘匿認証情報を app_secrets からサーバー内部でのみ取得（レスポンスやログには絶対に出さない）
-  const { data: secretRows } = await admin
+  // 秘匿認証情報を app_secrets からサーバー内部でのみ取得（GAS Push方式に一本化）
+  const { data: secretRow } = await admin
     .from("app_secrets")
-    .select("key, value")
-    .in("key", ["google_sync_bridge_url", "google_sync_bridge_token"]);
+    .select("value")
+    .eq("key", "google_sync_bridge_token")
+    .maybeSingle();
 
-  const secretMap: Record<string, string> = {};
-  (secretRows || []).forEach((r: { key: string; value: string }) => {
-    secretMap[r.key] = String(r.value || "").trim();
-  });
-  const bridgeUrl = secretMap["google_sync_bridge_url"] || "";
-  const bridgeToken = secretMap["google_sync_bridge_token"] || "";
-  const activeSyncMode: "pull" | "push" | "" = bridgeUrl ? "pull" : (bridgeToken ? "push" : "");
+  const bridgeToken = String(secretRow?.value || "").trim();
+  const activeSyncMode: "push" | "" = bridgeToken ? "push" : "";
 
   // ==========================================================================
   // A. 学校GASからの直接Pushエンドポイント（push_ping / push_events）
@@ -1279,12 +1212,13 @@ Deno.serve(async (req: Request) => {
     subRoles.includes("president") ||
     subRoles.includes("vicePresident")
   );
+  const canAutoTriggerCalendarSync = isStaffOrLeader || (!isRetired && prof.role === "partLeader");
 
   if (!activeSyncMode) {
     return jsonResp({
       ok: false,
       code: "NO_BRIDGE_CONFIGURED",
-      error: "Google連携が未設定です。顧問アカウントで「⚙️ 連携設定」からシークレットトークン（または連携URL）を登録してください。",
+      error: "Google連携が未設定です。顧問アカウントで「⚙️ 連携設定」からGAS Push用シークレットトークンを登録してください。",
     });
   }
 
@@ -1298,226 +1232,90 @@ Deno.serve(async (req: Request) => {
     ...DEFAULT_SYNC_CONFIG,
     ...((metaRow?.value && typeof metaRow.value === "object") ? metaRow.value : {}),
     bridgeConfigured: true,
-    syncMode: activeSyncMode,
+    syncMode: "push",
   };
 
-  // 1. 接続テスト / リソース一覧取得（顧問・運営幹部のみ）
+  // 1. 接続状態確認 / リソース一覧取得（GAS Push方式）
   if (mode === "ping") {
     if (!isStaffOrLeader) {
       return jsonResp({ ok: false, error: "接続テストの権限がありません" }, 403);
     }
-    if (activeSyncMode === "push") {
-      const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
-        ? cfg.lastSyncSummary as Record<string, unknown>
-        : {};
-      return jsonResp({
-        ok: true,
-        syncMode: "push",
-        lastSyncedAt: String(cfg.lastSyncedAt || ""),
-        calendarName: String(cfg.calendarName || ""),
-        classroomName: String(cfg.classroomName || ""),
-        totalFetched: Number(lastSum.totalFetched) || 0,
-      });
-    }
-    const resp = await fetchBridgeJson(bridgeUrl, { action: "ping", token: bridgeToken });
-    if (!resp.ok) return jsonResp({ ok: false, code: resp.code || "PING_FAILED", error: resp.error || "接続テストに失敗しました" });
+    const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
+      ? cfg.lastSyncSummary as Record<string, unknown>
+      : {};
     return jsonResp({
       ok: true,
-      syncMode: "pull",
-      classroomApiEnabled: Boolean(resp.classroomApiEnabled),
-      classroomCount: Number(resp.classroomCount) || 0,
-      calendarCount: Number(resp.calendarCount) || 0,
-      note: String(resp.note || ""),
+      syncMode: "push",
+      lastSyncedAt: String(cfg.lastSyncedAt || ""),
+      calendarName: String(cfg.calendarName || ""),
+      classroomName: String(cfg.classroomName || ""),
+      totalFetched: Number(lastSum.totalFetched) || 0,
     });
   }
 
   if (mode === "list_resources") {
-    if (!isStaffOrLeader && !isAdvisor) {
-      return jsonResp({ ok: false, error: "一覧取得の権限がありません" }, 403);
-    }
-    if (activeSyncMode === "push") {
-      if (!isAdvisor) {
-        return jsonResp({
-          ok: false,
-          code: "ADVISOR_ONLY",
-          error: "学校アカウントのGoogleカレンダー一覧表示は顧問アカウント専用です。",
-        }, 403);
-      }
-      const { data: catRow } = await admin
-        .from("app_secrets")
-        .select("value")
-        .eq("key", "google_sync_resource_catalog")
-        .maybeSingle();
-      let parsedCat: Record<string, unknown> | null = null;
-      try {
-        parsedCat = catRow?.value ? JSON.parse(String(catRow.value)) : null;
-      } catch (_) {
-        parsedCat = null;
-      }
-      if (!parsedCat || (!Array.isArray(parsedCat.calendars) && !Array.isArray(parsedCat.courses))) {
-        return jsonResp({
-          ok: false,
-          code: "PUSH_CATALOG_EMPTY",
-          error: "まだ学校GASからカレンダー一覧が届いていません。学校GASスクリプトを最新版に更新して pushCalendarToChoirLog を1回実行すると一覧から選択できます。",
-        });
-      }
+    if (!isAdvisor) {
       return jsonResp({
-        ok: true,
-        syncMode: "push",
-        catalogUpdatedAt: String(parsedCat.updatedAt || ""),
-        classroomApiEnabled: Boolean(parsedCat.classroomApiEnabled),
-        classroomNote: parsedCat.classroomApiEnabled ? "" : "Classroom API未有効（Googleカレンダー一覧から直接選択できます）",
-        courses: Array.isArray(parsedCat.courses) ? parsedCat.courses : [],
-        calendars: Array.isArray(parsedCat.calendars) ? parsedCat.calendars : [],
-      });
+        ok: false,
+        code: "ADVISOR_ONLY",
+        error: "学校アカウントのGoogleカレンダー一覧表示は顧問アカウント専用です。",
+      }, 403);
     }
-    const resp = await fetchBridgeJson(bridgeUrl, { action: "listResources", token: bridgeToken });
-    if (!resp.ok) {
-      return jsonResp({ ok: false, code: resp.code || "LIST_FAILED", error: resp.error || "一覧の取得に失敗しました" });
+    const { data: catRow } = await admin
+      .from("app_secrets")
+      .select("value")
+      .eq("key", "google_sync_resource_catalog")
+      .maybeSingle();
+    let parsedCat: Record<string, unknown> | null = null;
+    try {
+      parsedCat = catRow?.value ? JSON.parse(String(catRow.value)) : null;
+    } catch (_) {
+      parsedCat = null;
+    }
+    if (!parsedCat || (!Array.isArray(parsedCat.calendars) && !Array.isArray(parsedCat.courses))) {
+      return jsonResp({
+        ok: false,
+        code: "PUSH_CATALOG_EMPTY",
+        error: "まだ学校GASからカレンダー一覧が届いていません。学校GASスクリプトを最新版に更新して pushCalendarToChoirLog を1回実行すると一覧から選択できます。",
+      });
     }
     return jsonResp({
       ok: true,
-      classroomApiEnabled: Boolean(resp.classroomApiEnabled),
-      classroomNote: String(resp.classroomNote || ""),
-      courses: Array.isArray(resp.courses) ? resp.courses : [],
-      calendars: Array.isArray(resp.calendars) ? resp.calendars : [],
+      syncMode: "push",
+      catalogUpdatedAt: String(parsedCat.updatedAt || ""),
+      classroomApiEnabled: Boolean(parsedCat.classroomApiEnabled),
+      classroomNote: parsedCat.classroomApiEnabled ? "" : "Classroom API未有効（Googleカレンダー一覧から直接選択できます）",
+      courses: Array.isArray(parsedCat.courses) ? parsedCat.courses : [],
+      calendars: Array.isArray(parsedCat.calendars) ? parsedCat.calendars : [],
     });
   }
 
-  // 2. カレンダー予定の差分同期（mode === 'sync_calendar'）
+  // 2. カレンダー予定の最新受信状態確認（mode === 'sync_calendar' / GAS Push方式）
   if (mode !== "sync_calendar") {
     return jsonResp({ ok: false, error: "未対応のモードです" }, 400);
   }
 
   const trigger = String(body.trigger || "manual") === "auto" ? "auto" : "manual";
   if (trigger === "manual" && !isStaffOrLeader) {
-    return jsonResp({ ok: false, error: "手動同期は顧問または運営幹部のみ実行できます" }, 403);
+    return jsonResp({ ok: false, error: "手動確認は顧問または運営幹部のみ実行できます" }, 403);
   }
-
-  // Pushモード時は学校GASから定期送信されるため、アプリ側は最新のDB受信状態を返す
-  if (activeSyncMode === "push") {
-    if (trigger === "auto") {
-      return jsonResp({ ok: true, skipped: true, reason: "push_mode_passive", syncMode: "push" });
-    }
-    const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
-      ? cfg.lastSyncSummary as Record<string, unknown>
-      : {};
-    const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
-    return jsonResp({
-      ok: true,
-      syncMode: "push",
-      passiveRefresh: true,
-      pendingOutboxCount: pendingEdits.length,
-      config: cfg,
-      summary: lastSum,
-    });
-  }
-
   if (trigger === "auto") {
-    if (cfg.autoSyncOnOpen === false) {
-      return jsonResp({ ok: true, skipped: true, reason: "auto_sync_disabled" });
+    if (!canAutoTriggerCalendarSync) {
+      return jsonResp({ ok: true, skipped: true, reason: "insufficient_role_for_auto_sync" });
     }
-    const lastTs = cfg.lastSyncedAt ? Date.parse(String(cfg.lastSyncedAt)) : 0;
-    if (lastTs > 0 && Date.now() - lastTs < AUTO_SYNC_COOLDOWN_MS) {
-      return jsonResp({ ok: true, skipped: true, reason: "recent_sync", lastSyncedAt: cfg.lastSyncedAt });
-    }
+    return jsonResp({ ok: true, skipped: true, reason: "push_mode_passive", syncMode: "push" });
   }
 
-  const lockKey = "google_calendar_sync";
-  const nowIso = new Date().toISOString();
-  try {
-    const { data: existingLock } = await admin
-      .from("app_locks")
-      .select("lock_key, expires_at")
-      .eq("lock_key", lockKey)
-      .maybeSingle();
-    if (existingLock?.expires_at && Date.parse(existingLock.expires_at) > Date.now()) {
-      return jsonResp({ ok: true, skipped: true, reason: "in_progress" });
-    }
-    await admin.from("app_locks").upsert({
-      lock_key: lockKey,
-      locked_by: uid,
-      locked_at: nowIso,
-      expires_at: new Date(Date.now() + LOCK_TTL_MS).toISOString(),
-    });
-  } catch (_) {}
-
-  try {
-    const todayIso = getTodayJstIso();
-    const reqFy = Number(body.fiscalYear) || 0;
-    const ignorePast = cfg.ignorePastEvents !== false;
-    let timeMin = ignorePast
-      ? todayIso
-      : offsetIsoDate(todayIso, -(Number(cfg.syncRangePastDays) || 90));
-    let timeMax = offsetIsoDate(todayIso, Number(cfg.syncRangeFutureDays) || 370);
-
-    if (reqFy >= 2000 && reqFy <= 2100) {
-      const fyStart = `${reqFy}-04-01`;
-      const fyEnd = `${reqFy + 1}-03-31`;
-      if (!ignorePast && fyStart < timeMin) timeMin = fyStart;
-      if (fyEnd > timeMax) timeMax = fyEnd;
-    }
-
-    const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
-    const gasResp = await fetchBridgeJson(bridgeUrl, {
-      action: "fetchEvents",
-      token: bridgeToken,
-      classroomId: cfg.classroomId || "",
-      classroomName: cfg.classroomName || "",
-      calendarId: cfg.calendarId || "",
-      calendarName: cfg.calendarName || "",
-      allowClassroomCalendarFallback: Boolean(cfg.allowClassroomCalendarFallback),
-      pendingCalendarEdits: pendingEdits,
-      timeMin,
-      timeMax,
-    });
-
-    if (!gasResp.ok) {
-      return jsonResp({
-        ok: false,
-        code: gasResp.code || "FETCH_FAILED",
-        error: gasResp.error || "Googleカレンダーの取得に失敗しました",
-      });
-    }
-
-    const resolvedCal = (gasResp.resolvedCalendar && typeof gasResp.resolvedCalendar === "object")
-      ? gasResp.resolvedCalendar as { id?: string; name?: string }
-      : { id: String(cfg.calendarId || ""), name: String(cfg.calendarName || "") };
-    const resolvedCls = (gasResp.resolvedClassroom && typeof gasResp.resolvedClassroom === "object")
-      ? gasResp.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
-      : null;
-    const rawEvents = sanitizeIncomingEvents(gasResp.events);
-    const calIdForApplied = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
-    const appliedInfo = await processAppliedCalendarEdits({
-      admin,
-      calId: calIdForApplied,
-      appliedRaw: gasResp.appliedEdits,
-    });
-
-    const result = await applyCalendarEventsDiff({
-      admin,
-      cfg,
-      syncMode: "pull",
-      trigger,
-      timeMin,
-      timeMax,
-      rawEvents,
-      resolvedCal,
-      resolvedCls,
-      justPushedMap: appliedInfo.justPushedMap,
-      appliedOutboxCount: appliedInfo.appliedCount,
-    });
-    return jsonResp(result);
-  } catch (err) {
-    console.error("[google-sync] sync error:", (err as Error)?.message || "unknown");
-    return jsonResp({
-      ok: false,
-      code: "SYNC_EXCEPTION",
-      error: `カレンダー同期中にエラーが発生しました: ${(err as Error)?.message || "不明なエラー"}`,
-    });
-  } finally {
-    try {
-      await admin.from("app_locks").delete().eq("lock_key", lockKey);
-    } catch (_) {}
-  }
+  const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
+    ? cfg.lastSyncSummary as Record<string, unknown>
+    : {};
+  const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
+  return jsonResp({
+    ok: true,
+    syncMode: "push",
+    passiveRefresh: true,
+    pendingOutboxCount: pendingEdits.length,
+    config: cfg,
+    summary: lastSum,
+  });
 });

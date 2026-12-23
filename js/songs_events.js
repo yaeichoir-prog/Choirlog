@@ -245,7 +245,7 @@ function renderSongsView() {
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   const doneMsCount = milestones.filter(m => m.done).length;
   const songSubTab = ['milestones', 'tasks', 'memos'].includes(ui.songDetailTab) ? ui.songDetailTab : 'milestones';
-  const songTasks = (db.tasks || []).filter(t => t.song_id === song.id && t.review_status !== 'pending_review');
+  const songTasks = (db.tasks || []).filter(t => t.song_id === song.id && (t.review_status || 'approved') === 'approved');
   const openSongTasksCount = songTasks.filter(t => t.status === 'open').length;
   const songTaskStatus = ui.songTaskStatus || 'open';
   const songTaskSort = ui.songTaskSort || 'measure';
@@ -727,10 +727,11 @@ function renderSongsView() {
                         <div class="mt-1 space-y-1">
                           ${msTasks.map(t => {
                             const tDone = t.status === 'done';
+                            const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : canToggleTask);
                             return `
                               <div class="flex items-start gap-1.5 bg-white/90 px-2 py-1.5 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
-                                <button type="button" data-song-toggle-task="${esc(t.id)}" ${canToggleTask ? '' : 'disabled'}
-                                  class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+                                <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'}
+                                  class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
                                 <div class="min-w-0 flex-1">
                                   <div class="flex items-center gap-1 flex-wrap">
                                     ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
@@ -765,10 +766,11 @@ function renderSongsView() {
                 <div class="mt-2 space-y-1.5">
                   ${unMsTasks.map(t => {
                     const tDone = t.status === 'done';
+                    const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : canToggleTask);
                     return `
                       <div class="flex items-start gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 ${tDone ? 'opacity-70' : ''}">
-                        <button type="button" data-song-toggle-task="${esc(t.id)}" ${canToggleTask ? '' : 'disabled'}
-                          class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+                        <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'}
+                          class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1 flex-wrap">
                             ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
@@ -856,6 +858,15 @@ function renderSongsView() {
             </div>
           </div>
 
+          ${db.songMemoLoadState?.[song.id] === 'error' ? `
+            <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-bold text-rose-800">⚠️ ${esc(db.songMemoLoadError?.[song.id] || '過去のつぶやき履歴を取得できませんでした')}</span>
+              <button type="button" id="retry-song-memos-btn" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shrink-0">🔄 再試行する</button>
+            </div>
+          ` : (db.songMemoLoadState?.[song.id] === 'loading' ? `
+            <p class="text-xs font-bold text-indigo-700 px-1 animate-pulse">⏳ 過去のつぶやき履歴を読み込んでいます…</p>
+          ` : '')}
+
           <div class="grid grid-cols-1 xl:grid-cols-2 gap-2.5 items-start">
             ${shownIssues.length ? shownIssues.map(m => {
               const isCleared = m.status === 'cleared';
@@ -898,7 +909,11 @@ function renderSongsView() {
                   ${typeof renderMediaPlayerHTML === 'function' ? renderMediaPlayerHTML(m) : ''}
                 </div>
               `;
-            }).join('') : '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-4">該当するつぶやきはありません</p>'}
+            }).join('') : (db.songMemoLoadState?.[song.id] === 'loading'
+              ? '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-4 animate-pulse">過去のつぶやきを確認中…</p>'
+              : (db.songMemoLoadState?.[song.id] === 'error'
+                  ? '<p class="xl:col-span-2 text-center text-xs text-rose-600 py-4">通信エラーのため全件を表示できていません（「再試行する」を押してください）</p>'
+                  : '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-4">該当するつぶやきはありません</p>'))}
           </div>
         </section>
         ${typeof memoGoalGroupsHTML === 'function' ? memoGoalGroupsHTML(song.id) : ''}
@@ -932,12 +947,12 @@ window.rerenderSongSubtabOrFull = rerenderSongSubtabOrFull;
 
 function renderSongTaskItemHTML(t, isArchivedSong) {
   const done = t.status === 'done';
-  const edit = !isArchivedSong && canEditPartPlan();
+  const edit = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : canEditPartPlan());
   const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
   return `
     <div class="p-3 rounded-2xl border ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-slate-50/70 border-slate-200'} flex items-start gap-2">
       <button type="button" data-song-toggle-task="${esc(t.id)}" ${edit ? '' : 'disabled'}
-        class="song-toggle-task-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
+        class="song-toggle-task-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (edit ? 'bg-white border-emerald-300 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
       <div class="min-w-0 flex-1 space-y-0.5">
         <div class="flex items-center gap-1.5 flex-wrap">
           ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
@@ -1010,11 +1025,11 @@ function bindSongsEvents(opts = {}) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
 
-  // 直近300件より過去の曲別つぶやき・録音履歴をオンデマンドで自動補完
+  // 直近300件より過去の曲別つぶやき・録音履歴をオンデマンドで自動補完（#15 読込中・エラー・再試行状態も反映）
   if (song && typeof ensureSongMemosLoaded === 'function') {
-    ensureSongMemosLoaded(song.id).then(added => {
-      if (added && ui.tab === 'songs' && ui.selectedSongId === song.id) {
-        renderView();
+    ensureSongMemosLoaded(song.id).then(res => {
+      if (res && ui.tab === 'songs' && ui.selectedSongId === song.id) {
+        rerenderSongSubtabOrFull();
       }
     });
   }
@@ -1186,17 +1201,23 @@ function bindSongsEvents(opts = {}) {
   });
 
   subRoot.querySelectorAll('.song-toggle-task-btn').forEach(b => b.addEventListener('click', async () => {
-    if (!sb || !canEditPartPlan()) return;
+    if (!sb) return;
     const tid = b.dataset.songToggleTask;
     const t = (db.tasks || []).find(x => x.id === tid);
     if (!t) return;
-    const nextStatus = t.status === 'done' ? 'open' : 'done';
-    const patch = { status: nextStatus, updated_at: new Date().toISOString() };
+    if (typeof canToggleMusicalTask === 'function' ? !canToggleMusicalTask(t) : !canEditPartPlan()) return;
+    const nextDone = t.status !== 'done';
     b.disabled = true;
     try {
-      const { error } = await sb.from('tasks').update(patch).eq('id', tid);
-      if (error) { showToast(error.message, 'error'); return; }
-      Object.assign(t, patch);
+      if (typeof toggleMusicalTaskStatusInSupabase === 'function') {
+        const res = await toggleMusicalTaskStatusInSupabase(tid, nextDone);
+        if (!res.ok) { showToast(res.error || '更新に失敗しました', 'error'); return; }
+      } else {
+        const patch = { status: nextDone ? 'done' : 'open', updated_at: new Date().toISOString() };
+        const { error } = await sb.from('tasks').update(patch).eq('id', tid);
+        if (error) { showToast(error.message, 'error'); return; }
+        Object.assign(t, patch);
+      }
       rerenderSongSubtabOrFull();
     } finally {
       b.disabled = false;
@@ -1260,6 +1281,17 @@ function bindSongsEvents(opts = {}) {
       showToast(`削除エラー：${err?.message || err}`, 'error');
     }
   }));
+
+  subRoot.querySelector('#retry-song-memos-btn')?.addEventListener('click', async e => {
+    if (!song || typeof ensureSongMemosLoaded !== 'function') return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = '読込中…';
+    await ensureSongMemosLoaded(song.id, { forceRetry: true });
+    if (ui.tab === 'songs' && ui.selectedSongId === song.id) {
+      rerenderSongSubtabOrFull();
+    }
+  });
 
   subRoot.querySelectorAll('.sfilter-btn').forEach(b => b.addEventListener('click', () => {
     ui.songIssueFilter = b.dataset.sfilter;
@@ -1639,11 +1671,29 @@ function openEditMilestoneModal(msId, onSaved) {
  */
 async function deleteSongCompletely(targetSong) {
   if (!sb || !targetSong) return false;
+  if (!isAdvisor()) {
+    showToast('曲の完全削除は顧問専用です（不要な曲は「🗂️ 履歴へ」をご利用ください）', 'warn');
+    return false;
+  }
+  let usedAtomicRpc = false;
   try {
-    const { error } = await sb.from('songs').delete().eq('id', targetSong.id);
-    if (error) {
-      showToast(`削除エラー: ${error.message}`, 'error');
+    if (typeof markLocalWrite === 'function') markLocalWrite();
+    const rpcRes = await sb.rpc('delete_song_atomic', { p_song_id: targetSong.id });
+    if (!rpcRes.error && rpcRes.data) {
+      if (rpcRes.data.ok === false) {
+        showToast(`削除エラー: ${rpcRes.data.error || '権限またはDBエラー'}`, 'error');
+        return false;
+      }
+      usedAtomicRpc = true;
+    } else if (rpcRes.error && !/delete_song_atomic|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+      showToast(`削除エラー: ${rpcRes.error.message}`, 'error');
       return false;
+    } else {
+      const { error } = await sb.from('songs').delete().eq('id', targetSong.id);
+      if (error) {
+        showToast(`削除エラー: ${error.message}`, 'error');
+        return false;
+      }
     }
   } catch (err) {
     showToast(`削除エラー: ${err?.message || err}`, 'error');
@@ -1654,26 +1704,36 @@ async function deleteSongCompletely(targetSong) {
   db.milestones = (db.milestones || []).filter(m => m && m.song_id !== targetSong.id);
   db.tasks = (db.tasks || []).filter(t => t && t.song_id !== targetSong.id);
   db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d && d.song_id !== targetSong.id);
+  (db.memos || []).forEach(m => { if (m && m.song_id === targetSong.id) m.song_id = ''; });
+  if (profile?.song_parts && Object.prototype.hasOwnProperty.call(profile.song_parts, targetSong.id)) {
+    delete profile.song_parts[targetSong.id];
+  }
   if (db.fetchedSongMemoIds) delete db.fetchedSongMemoIds[targetSong.id];
 
-  // 組曲・伴奏属性のクリーンアップ（他曲の同時編集を壊さないよう単一キーマージ削除）
+  // 組曲・伴奏属性のクリーンアップ
   if (db.songAttrs && db.songAttrs[targetSong.id]) {
-    try {
-      if (typeof updateSingleSongAttrInSupabase === 'function') {
-        await updateSingleSongAttrInSupabase(targetSong.id, null);
-      } else {
-        const nextAttrs = { ...db.songAttrs };
-        delete nextAttrs[targetSong.id];
-        await saveSongAttrsToSupabase(nextAttrs);
-      }
-    } catch (_) {
+    if (usedAtomicRpc) {
       const nextAttrs = { ...db.songAttrs };
       delete nextAttrs[targetSong.id];
       db.songAttrs = nextAttrs;
+    } else {
+      try {
+        if (typeof updateSingleSongAttrInSupabase === 'function') {
+          await updateSingleSongAttrInSupabase(targetSong.id, null);
+        } else {
+          const nextAttrs = { ...db.songAttrs };
+          delete nextAttrs[targetSong.id];
+          await saveSongAttrsToSupabase(nextAttrs);
+        }
+      } catch (_) {
+        const nextAttrs = { ...db.songAttrs };
+        delete nextAttrs[targetSong.id];
+        db.songAttrs = nextAttrs;
+      }
     }
   }
 
-  // 本番ステージの演奏曲リスト・ステージ区分に含まれていればメモリ上＆DB（顧問ログイン時）から外す
+  // 本番ステージの演奏曲リスト・ステージ区分に含まれていればメモリ上＆DB（RPC未使用時）から外す
   const stripSongFromEvents = evList => (evList || []).map(ev => {
     const nextStages = Array.isArray(ev.stages)
       ? ev.stages.map(st => ({
@@ -1692,15 +1752,15 @@ async function deleteSongCompletely(targetSong) {
     return false;
   };
   if (Array.isArray(db.events) && db.events.some(eventContainsSong)) {
+    const affectedEvents = db.events.filter(eventContainsSong);
     db.events = stripSongFromEvents(db.events);
-    if (typeof canManageEvents === 'function' ? canManageEvents() : isAdvisor()) {
-      try {
-        if (typeof mutateEventInSupabase === 'function') {
-          await mutateEventInSupabase(stripSongFromEvents);
-        } else {
-          await saveEventsToSupabase(db.events);
+    if (!usedAtomicRpc && (typeof canManageEvents === 'function' ? canManageEvents() : isAdvisor())) {
+      for (const oldEv of affectedEvents) {
+        const updatedEv = db.events.find(e => e.id === oldEv.id);
+        if (updatedEv && typeof saveSingleEventInSupabase === 'function') {
+          try { await saveSingleEventInSupabase(updatedEv, { overwriteScheduleFiles: false }); } catch (_) {}
         }
-      } catch (_) {}
+      }
     }
   }
 
@@ -2768,7 +2828,7 @@ function openSongManagerModal() {
                 ${(isArchived && canManage) ? `<button type="button" data-sm-restore="${esc(s.id)}" class="sm-restore-btn px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">🔄 再表示</button>` : ''}
                 ${(!isArchived && canManage) ? `<button type="button" data-sm-archive="${esc(s.id)}" class="sm-archive-btn px-2 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold">🗂️ 履歴へ</button>` : ''}
                 <button type="button" data-sm-ed="${esc(s.id)}" class="sm-ed-btn px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[10px] font-extrabold">編集</button>
-                ${canManage ? `<button type="button" data-sm-del="${esc(s.id)}" class="sm-del-btn px-2 py-1 rounded-xl ${isConfirming ? 'bg-slate-200 text-slate-700' : 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700'} text-[10px] font-extrabold">${isConfirming ? '戻す' : '🗑️ 削除'}</button>` : ''}
+                ${isAdvisor() ? `<button type="button" data-sm-del="${esc(s.id)}" class="sm-del-btn px-2 py-1 rounded-xl ${isConfirming ? 'bg-slate-200 text-slate-700' : 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700'} text-[10px] font-extrabold">${isConfirming ? '戻す' : '🗑️ 完全削除'}</button>` : ''}
               </div>
             </div>
             ${isConfirming ? `

@@ -13,14 +13,20 @@ window.ChoirViews = window.ChoirViews || {};
 
 function ensureExDraft() {
   const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+  ui.exDraftsByDate = ui.exDraftsByDate || {};
   if (!ui.exDraft || ui.exDraft.date !== today) {
+    if (ui.exDraftsByDate[today]) {
+      ui.exDraft = ui.exDraftsByDate[today];
+      return ui.exDraft;
+    }
     const ex = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
     const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
     const baseItems = (ex && Array.isArray(ex.items) && ex.items.length)
       ? ex.items.map(it => ({ ...it }))
       : [{ id: genId('exi'), menuId: catalog[0]?.id || 'ex_stretch', name: catalog[0]?.label || '', point: '' }];
-    ui.exDraft = { date: today, items: baseItems };
+    ui.exDraft = { date: today, baseUpdatedAt: ex?.updated_at || '', items: baseItems };
   }
+  ui.exDraftsByDate[today] = ui.exDraft;
   return ui.exDraft;
 }
 
@@ -311,7 +317,8 @@ function bindCreateExerciseEvents() {
       name: it.name || '発声・体操',
       point: it.point || ''
     }));
-    ui.exDraft = { date: today, items: copied };
+    const curEx = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
+    ui.exDraft = { date: today, baseUpdatedAt: curEx?.updated_at || '', items: copied };
     ui.createExerciseSubTab = 'edit';
     renderView();
     showToast(`📋 ${formatShortDate(prev.date)} の発声メニュー（${copied.length}種目）をコピーしました`, 'success');
@@ -382,7 +389,10 @@ function bindCreateExerciseEvents() {
       picked.push({ id: genId('exi'), menuId: 'ex_stretch', name: '🧘 動的ストレッチ', point: '深いブレスと脱力を意識する' });
     }
 
-    ui.exDraft = { date: today, items: picked };
+    const curEx = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
+    ui.exDraft = { date: today, baseUpdatedAt: curEx?.updated_at || '', items: picked };
+    ui.exDraftsByDate = ui.exDraftsByDate || {};
+    ui.exDraftsByDate[today] = ui.exDraft;
     ui.createExerciseSubTab = 'edit';
     renderView();
     const dateLabel = today === getTodayISO() ? '今日' : formatJPDate(today);
@@ -421,23 +431,66 @@ function bindCreateExerciseEvents() {
     const btns = document.querySelectorAll('.cex-sub-btn');
     btns.forEach(b => { b.disabled = true; });
     try {
-      const { data: latest } = await sb.from('exercises').select('*').eq('date', today).maybeSingle();
-      const existingEx = latest || (typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise());
-      const row = {
+      const existingEx = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
+      const expectedUpdatedAt = String(draft.baseUpdatedAt || existingEx?.updated_at || '').trim() || null;
+      const payload = {
         date: today,
         status: mode,
-        updated_by: profile?.nickname || '発声担当',
-        items: draft.items,
-        advisor_comment: existingEx.advisor_comment || '',
-        updated_at: new Date().toISOString()
+        items: draft.items
       };
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { error } = await sb.from('exercises').upsert(row);
-      if (error) { showToast(error.message, 'error'); return; }
-      db.exercises[today] = row;
+      let savedEx = null;
+      const rpcRes = await sb.rpc('save_exercise_atomic', {
+        p_exercise: payload,
+        p_expected_updated_at: expectedUpdatedAt
+      });
+      if (!rpcRes.error && rpcRes.data) {
+        if (rpcRes.data.ok === false) {
+          if (rpcRes.data.code === 'CONFLICT' && rpcRes.data.current) {
+            db.exercises[today] = rpcRes.data.current;
+            if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
+            ui.exDraft = null;
+            renderView();
+          }
+          showToast(rpcRes.data.error || '発声メニューの保存に失敗しました', 'error');
+          return;
+        }
+        savedEx = rpcRes.data.exercise || null;
+      } else if (rpcRes.error && !/save_exercise_atomic|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+        showToast(rpcRes.error.message, 'error');
+        return;
+      } else {
+        const { data: latest } = await sb.from('exercises').select('*').eq('date', today).maybeSingle();
+        if (expectedUpdatedAt && latest?.updated_at && String(latest.updated_at) !== expectedUpdatedAt) {
+          db.exercises[today] = latest;
+          if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
+          ui.exDraft = null;
+          renderView();
+          showToast('他の担当者が直前にこの日の発声メニューを更新しました。最新内容を表示しました', 'error');
+          return;
+        }
+        const curRow = latest || existingEx || {};
+        const finalStatus = (!canPublishDirectly() && (mode === 'approved' || (curRow.status === 'approved' && mode === 'draft')))
+          ? 'pending'
+          : mode;
+        const row = {
+          date: today,
+          status: finalStatus,
+          updated_by: profile?.nickname || '発声担当',
+          items: draft.items,
+          advisor_comment: curRow.advisor_comment || '',
+          updated_at: new Date().toISOString()
+        };
+        const { data: upRow, error } = await sb.from('exercises').upsert(row).select('*').maybeSingle();
+        if (error) { showToast(error.message, 'error'); return; }
+        savedEx = upRow || row;
+      }
+      db.exercises[today] = savedEx;
+      if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
       ui.exDraft = null;
       renderView();
-      showToast(mode === 'approved' ? `✅ ${formatJPDate(today)}の発声・体操メニューを公開しました！` : (mode === 'pending' ? `📨 顧問へ${formatJPDate(today)}の発声メニューを申請しました！` : `💾 ${formatJPDate(today)}の発声メニュー下書きを保存しました`), 'success');
+      const effectiveMode = savedEx?.status || mode;
+      showToast(effectiveMode === 'approved' ? `✅ ${formatJPDate(today)}の発声・体操メニューを公開しました！` : (effectiveMode === 'pending' ? `📨 顧問へ${formatJPDate(today)}の発声メニューを申請しました！` : `💾 ${formatJPDate(today)}の発声メニュー下書きを保存しました`), 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');
     } finally {

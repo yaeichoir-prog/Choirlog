@@ -88,16 +88,19 @@ function renderDateAbsenceSummaryCard(dateIso, titleLabel = '🗓️ 今日の�
       </div>
       ${list.length ? `
         <div class="space-y-1.5">
-          ${list.map(a => `
+          ${list.map(a => {
+            const showNote = typeof canViewAbsenceNote === 'function' ? canViewAbsenceNote(a) : false;
+            return `
             <div class="p-2 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-start justify-between gap-2">
               <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                 ${absenceTypeBadgeHTML(a.absence_type)}
                 <span class="text-xs font-extrabold text-slate-900">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name)}</span>
                 ${getMemberMetaBadgeHTML(a.member_id)}
-                ${a.note ? `<span class="text-[11px] text-slate-600 break-words">（${esc(a.note)}）</span>` : ''}
+                ${(showNote && a.note) ? `<span class="text-[11px] text-slate-600 break-words">（${esc(a.note)}）</span>` : ''}
               </div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       ` : '<p class="text-[11px] text-slate-400">この日の欠席・遅刻・早退連絡はありません</p>'}
     </section>
@@ -130,7 +133,13 @@ function renderAbsenceView() {
   const todayWd = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
   const absDraft = (ui.absDraft && ui.absDraft.baseToday === today) ? ui.absDraft : null;
   const isStaffUser = typeof isNonSingingStaffProfile === 'function' ? isNonSingingStaffProfile() : isAdvisor();
-  const isProxyMode = absDraft ? Boolean(absDraft.isProxy) : Boolean(isStaffUser);
+  const canProxy = typeof canProxyReportAbsence === 'function'
+    ? canProxyReportAbsence()
+    : Boolean(isStaffUser || canEditPlan() || canEditPartPlan());
+  const canExportCsv = typeof canExportAbsenceCsv === 'function'
+    ? canExportAbsenceCsv()
+    : canProxy;
+  const isProxyMode = canProxy && (absDraft ? Boolean(absDraft.isProxy) : Boolean(isStaffUser));
   const proxyQuery = absDraft ? String(absDraft.proxyQuery || '') : '';
   const activeMembers = (db.members || [])
     .filter(m => m && m.is_approved !== false && !(typeof isRetiredMember === 'function' && isRetiredMember(m)) && !(typeof isNonSingingStaffProfile === 'function' && isNonSingingStaffProfile(m)))
@@ -201,19 +210,19 @@ function renderAbsenceView() {
       <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-rose-200 p-4 md:p-5 space-y-3 shadow-sm">
         <div>
           <h2 class="text-sm font-extrabold text-slate-900">🗓️ 欠席・遅刻・早退を連絡する</h2>
-          <p class="text-[10px] text-slate-500 mt-0.5">1日だけの連絡は日付タップで即切替。複数日まとめ登録や代理連絡にも対応</p>
+          <p class="text-[10px] text-slate-500 mt-0.5">1日だけの連絡は日付タップで即切替。複数日まとめ登録にも対応（備考理由は本人・顧問・役職者のみに表示されます）</p>
         </div>
         <form id="absence-form" class="space-y-2.5">
-          <!-- 対象部員（本人 / 代理入力の部員サジェスト選択） -->
+          <!-- 対象部員（本人 / 役職者・顧問のみ代理入力の部員サジェスト選択） -->
           <div class="space-y-1.5">
             <div class="flex items-center justify-between gap-2">
               <span class="text-[10px] font-extrabold text-slate-600">対象メンバー</span>
-              ${!isStaffUser ? `
+              ${(!isStaffUser && canProxy) ? `
                 <button type="button" id="abs-toggle-proxy-btn"
                   class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold transition ${isProxyMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'}">
                   ${isProxyMode ? '↩️ 自分の連絡に戻す' : '👥 他の部員を代理入力'}
                 </button>
-              ` : '<span class="text-[10px] font-bold text-indigo-700">部員リストから選択</span>'}
+              ` : (isStaffUser ? '<span class="text-[10px] font-bold text-indigo-700">部員リストから選択</span>' : '')}
             </div>
             <input id="abs-name" type="hidden" value="${esc(curAbsName)}">
             <input id="abs-member-id" type="hidden" value="${esc(curAbsMemberId)}">
@@ -327,7 +336,7 @@ function renderAbsenceView() {
               </select>
             </div>
             <div>
-              <label for="abs-note" class="block text-[10px] font-extrabold text-slate-600 mb-1">備考（理由・時間など）</label>
+              <label for="abs-note" class="block text-[10px] font-extrabold text-slate-600 mb-1">備考（理由・時間など 🔒役職・顧問限定）</label>
               <input id="abs-note" type="text" maxlength="80" value="${esc(curAbsNote)}" placeholder="例：7限のため16:35参加 / 16:30早退 / 通院"
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
             </div>
@@ -340,8 +349,11 @@ function renderAbsenceView() {
 
       <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h3 class="text-xs font-extrabold text-slate-900">📋 欠席予定一覧（全員閲覧可）</h3>
-          <button type="button" id="abs-csv-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📥 CSV出力</button>
+          <div>
+            <h3 class="text-xs font-extrabold text-slate-900">📋 欠席予定一覧</h3>
+            <p class="text-[10px] text-slate-400">※備考（理由・詳細）は本人・顧問・幹部/パーリーにのみ表示されます</p>
+          </div>
+          ${canExportCsv ? `<button type="button" id="abs-csv-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📥 CSV出力（役職専用）</button>` : ''}
         </div>
         <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl">
           <button type="button" data-abs-f="upcoming" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold ${f === 'upcoming' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">今日以降 (${upcomingCount})</button>
@@ -350,7 +362,12 @@ function renderAbsenceView() {
         </div>
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
           ${shown.length ? shown.map(a => {
-            const canDel = isActiveMemberProfile() && (Boolean(a.member_id && currentUser?.id && a.member_id === currentUser.id) || canEditPlan() || canEditPartPlan());
+            const canDel = isActiveMemberProfile() && (Boolean(a.member_id && currentUser?.id && a.member_id === currentUser.id) || canEditPlan() || canEditPartPlan() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()));
+            const showNote = typeof canViewAbsenceNote === 'function' ? canViewAbsenceNote(a) : false;
+            const isProxyRow = Boolean(a.reported_by && a.member_id && a.reported_by !== a.member_id);
+            const proxyReporterName = (isProxyRow && showNote && typeof resolveMemberDisplayName === 'function')
+              ? resolveMemberDisplayName(a.reported_by, '')
+              : '';
             return `
               <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
                 <div class="min-w-0 space-y-0.5">
@@ -359,8 +376,9 @@ function renderAbsenceView() {
                     ${absenceTypeBadgeHTML(a.absence_type)}
                     <span class="text-xs font-extrabold text-slate-900">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name)}</span>
                     ${getMemberMetaBadgeHTML(a.member_id)}
+                    ${isProxyRow ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold">代理${proxyReporterName ? `:${esc(proxyReporterName)}` : ''}</span>` : ''}
                   </div>
-                  ${a.note ? `<p class="text-[11px] text-slate-600 break-words">${esc(a.note)}</p>` : ''}
+                  ${(showNote && a.note) ? `<p class="text-[11px] text-slate-600 break-words">${esc(a.note)}</p>` : ''}
                 </div>
                 ${canDel ? `<button type="button" data-del-abs="${esc(a.id)}" class="del-abs-btn px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">削除</button>` : ''}
               </div>
@@ -575,14 +593,21 @@ function bindAbsenceEvents() {
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const btn = document.getElementById('abs-submit-btn');
     const isStaffUser = typeof isNonSingingStaffProfile === 'function' ? isNonSingingStaffProfile() : isAdvisor();
-    const isProxy = (ui.absDraft && ui.absDraft.baseToday === today && typeof ui.absDraft.isProxy === 'boolean')
+    const canProxy = typeof canProxyReportAbsence === 'function'
+      ? canProxyReportAbsence()
+      : Boolean(isStaffUser || canEditPlan() || canEditPartPlan());
+    const isProxy = canProxy && ((ui.absDraft && ui.absDraft.baseToday === today && typeof ui.absDraft.isProxy === 'boolean')
       ? ui.absDraft.isProxy
-      : Boolean(isStaffUser);
+      : Boolean(isStaffUser));
     const pickedMemberId = document.getElementById('abs-member-id')?.value.trim() || '';
     let member_name = document.getElementById('abs-name')?.value.trim() || '';
     let member_id = null;
 
     if (isProxy) {
+      if (!canProxy) {
+        showToast('代理入力は顧問・幹部・パートリーダーのみ行えます', 'warn');
+        return;
+      }
       const mem = pickedMemberId ? (db.members || []).find(m => m && m.id === pickedMemberId) : null;
       if (!mem) {
         showToast('代理入力する部員をサジェスト一覧から選択してください', 'warn');
@@ -611,20 +636,29 @@ function bindAbsenceEvents() {
 
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
     try {
-      const rows = targetDates.map(target_date => ({
+      const reporterUid = currentUser?.id || null;
+      const insertRows = targetDates.map(target_date => ({
         id: genId('abs'),
         target_date,
         member_id,
         member_name,
         absence_type,
-        note
+        note,
+        reported_by: reporterUid
       }));
-      const { error } = await sb.from('absences').insert(rows);
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      let { error } = await sb.from('absences').insert(insertRows);
+      // マイグレーション未適用時のみ reported_by なしで再試行
+      if (error && /reported_by|column|schema cache/i.test(String(error.message || ''))) {
+        const legacyRows = insertRows.map(({ reported_by: _rb, ...rest }) => rest);
+        const retry = await sb.from('absences').insert(legacyRows);
+        error = retry.error;
+      }
       if (error) {
         showToast(error.message, 'error');
         return;
       }
-      db.absences.unshift(...rows);
+      db.absences.unshift(...insertRows);
       ui.absDraft = null;
       renderView();
       const msg = targetDates.length === 1
@@ -669,16 +703,25 @@ function bindAbsenceEvents() {
   }));
 
   document.getElementById('abs-csv-btn')?.addEventListener('click', () => {
+    const canExport = typeof canExportAbsenceCsv === 'function'
+      ? canExportAbsenceCsv()
+      : (isAdvisor() || canEditPlan() || canEditPartPlan());
+    if (!canExport) {
+      showToast('CSV出力は顧問・幹部・パートリーダー専用です', 'warn');
+      return;
+    }
     const rows = [...(db.absences || [])].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
     if (!rows.length) { showToast('出力するデータがありません', 'warn'); return; }
-    const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvEsc = typeof escapeCsvCell === 'function'
+      ? escapeCsvCell
+      : (v => `"${String(v ?? '').replace(/^([\s]*[=+\-@])/, "'$1").replace(/"/g, '""')}"`);
     const lines = [
       ['名前', '日にち', '種別', '備考'].map(csvEsc).join(','),
       ...rows.map(a => [
         typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name,
         String(a.target_date || '').slice(0, 10).replace(/-/g, '/'),
         a.absence_type,
-        a.note
+        (typeof canViewAbsenceNote === 'function' ? (canViewAbsenceNote(a) ? a.note : '') : a.note)
       ].map(csvEsc).join(','))
     ];
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });

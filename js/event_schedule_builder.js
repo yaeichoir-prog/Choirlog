@@ -458,9 +458,11 @@ function buildTransitSearchLinks({ origin, destination, stationDest, dateIso, ar
   const cleanDest = String(destination || stationDest || '').trim();
   const cleanStation = String(stationDest || destination || '').trim();
 
-  const dMatch = String(dateIso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const y = dMatch ? dMatch[1] : '2026';
-  const mo = dMatch ? dMatch[2] : '08';
+  const fallbackIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const dMatch = String(dateIso || fallbackIso).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/)
+    || fallbackIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const y = dMatch ? dMatch[1] : String(new Date().getFullYear());
+  const mo = dMatch ? dMatch[2] : '04';
   const d = dMatch ? dMatch[3] : '01';
 
   const tMin = parseDayHm(arriveTimeHm);
@@ -495,13 +497,7 @@ function printEventDayScheduleSheet(ev) {
   const venueName = String(vObj?.name || ev.venue || '未定');
   const songs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
 
-  const printRoot = document.getElementById('annual-plan-print-root');
-  if (!printRoot) {
-    window.print();
-    return;
-  }
-
-  printRoot.innerHTML = `
+  const sheetHtml = `
     <div class="ap-print-sheet">
       <div class="ap-header">
         <div class="ap-header-top">
@@ -605,30 +601,36 @@ function printEventDayScheduleSheet(ev) {
     </div>
   `;
 
-  const prevTitle = document.title;
-  document.title = `${ev.date}_${ev.name}_当日しおり`;
-  const cleanup = () => {
-    document.title = prevTitle;
-    window.removeEventListener('afterprint', cleanup);
-  };
-  window.addEventListener('afterprint', cleanup);
-  setTimeout(() => {
-    window.print();
-    setTimeout(cleanup, 1500);
-  }, 60);
+  if (typeof printHtmlViaPrintRoot === 'function') {
+    printHtmlViaPrintRoot(sheetHtml, `${ev.date}_${ev.name}_当日しおり`);
+    return;
+  }
+  window.print();
 }
 window.printEventDayScheduleSheet = printEventDayScheduleSheet;
 
 /**
  * 本番カード内の「当日スケジュール・経路・配布資料」セクション描画
  */
+function rawUpdatedByMatch(rawDs, uid) {
+  if (!rawDs || typeof rawDs !== 'object' || !uid) return false;
+  return String(rawDs.updatedByUid || '') === String(uid);
+}
+
 function renderRichEventDayScheduleHTML(ev, isPast = false) {
   const files = Array.isArray(ev?.scheduleFiles) ? ev.scheduleFiles : [];
   const extUrl = String(ev?.scheduleUrl || '').trim();
-  const canEditSchedule = Boolean(profile?.is_approved && (!isPast || canManageEvents()));
+  const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
   const hasDs = hasEventDaySchedule(ev);
   const ds = normalizeEventDaySchedule(ev);
   const isDraftOnly = ds.status === 'draft';
+  const isDraftAuthor = Boolean(currentUser?.id && rawUpdatedByMatch(ev?.daySchedule, currentUser.id));
+  const canEditSchedule = Boolean(
+    isActiveMemberProfile() &&
+    profile?.is_approved &&
+    (canPublish || (!isPast && (!hasDs || isDraftOnly)))
+  );
+  const canViewDraft = Boolean(canPublish || isDraftAuthor || canEditSchedule);
 
   if (!hasDs && !files.length && !extUrl && !canEditSchedule) return '';
 
@@ -687,7 +689,7 @@ function renderRichEventDayScheduleHTML(ev, isPast = false) {
         </div>
       </div>
 
-      ${hasDs && (!isDraftOnly || canEditSchedule) ? `
+      ${hasDs && (!isDraftOnly || canViewDraft) ? `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
           <!-- ひと目サマリー（集合・必着・本番・解散） -->
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -844,13 +846,7 @@ function printPlanDayScheduleSheet(dateIso) {
   const venueName = String(vObj?.name || extInfo.venueName || ds.destinationPlace || '未定');
   const titleLabel = String(extInfo.label || 'ホール・外部会場練習');
 
-  const printRoot = document.getElementById('annual-plan-print-root');
-  if (!printRoot) {
-    window.print();
-    return;
-  }
-
-  printRoot.innerHTML = `
+  const planSheetHtml = `
     <div class="ap-print-sheet">
       <div class="ap-header">
         <div class="ap-header-top">
@@ -948,17 +944,11 @@ function printPlanDayScheduleSheet(dateIso) {
     </div>
   `;
 
-  const prevTitle = document.title;
-  document.title = `${cleanDate}_${titleLabel}_当日しおり`;
-  const cleanup = () => {
-    document.title = prevTitle;
-    window.removeEventListener('afterprint', cleanup);
-  };
-  window.addEventListener('afterprint', cleanup);
-  setTimeout(() => {
-    window.print();
-    setTimeout(cleanup, 1500);
-  }, 60);
+  if (typeof printHtmlViaPrintRoot === 'function') {
+    printHtmlViaPrintRoot(planSheetHtml, `${cleanDate}_${titleLabel}_当日しおり`);
+    return;
+  }
+  window.print();
 }
 window.printPlanDayScheduleSheet = printPlanDayScheduleSheet;
 
@@ -977,7 +967,15 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   if (!hasDs && !extInfo.isExternal) return '';
 
   const isPast = typeof daysUntil === 'function' && daysUntil(cleanDate) < 0;
-  const canEditSchedule = Boolean(profile?.is_approved && (!isPast || (typeof canEditPlan === 'function' && canEditPlan())));
+  const canPublish = typeof canPublishDaySchedule === 'function'
+    ? canPublishDaySchedule()
+    : (typeof canManageEvents === 'function' && canManageEvents());
+  const rawStatus = String(dp?.day_schedule?.status || 'published');
+  const canEditSchedule = Boolean(
+    isActiveMemberProfile() &&
+    profile?.is_approved &&
+    (canPublish || (!isPast && (!hasDs || rawStatus === 'draft')))
+  );
   const canAssignTasks = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
 
   if (!hasDs) {
@@ -1288,16 +1286,6 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     : String(ev.name || '本番ステージ');
   const draft = isPlanMode ? normalizePlanDaySchedule(dp, cleanDate) : normalizeEventDaySchedule(ev);
 
-  if (!draft.stageTime && !draft.mustArriveTime) {
-    if (isPlanMode) {
-      draft.stageTime = '09:30';
-      draft.mustArriveTime = '09:15';
-    } else {
-      draft.stageTime = '11:30';
-      draft.mustArriveTime = '10:25';
-    }
-  }
-
   const syncDomToDraft = root => {
     const val = sel => (root.querySelector(sel)?.value || '').trim();
     const numVal = (sel, fb) => {
@@ -1514,12 +1502,12 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             </div>
             <div>
               <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">⏰ 集合時刻</label>
-              <input id="dsb-gather-time" type="time" value="${esc(draft.gatherTime || preview.gatherTime)}"
+              <input id="dsb-gather-time" type="time" value="${esc(draft.gatherTime)}"
                 class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
             </div>
             <div>
               <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">🏠 解散予定時刻</label>
-              <input id="dsb-dismiss-time" type="time" value="${esc(draft.dismissTime || preview.dismissTime)}"
+              <input id="dsb-dismiss-time" type="time" value="${esc(draft.dismissTime)}"
                 class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
             </div>
           </div>
@@ -1579,9 +1567,15 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </div>
 
           <div class="p-2.5 rounded-xl bg-white border border-amber-200 flex items-center justify-between gap-2 flex-wrap">
-            <p class="text-[11px] font-extrabold text-slate-800">
-              計算結果：集合 <span class="text-indigo-700">${esc(preview.gatherTime)}</span> → 出発 ${esc(preview.departTime)} → 駅着 ${esc(preview.stationArriveTime)} → 会場必着 <span class="text-rose-700">${esc(preview.mustArriveTime)}</span> → ${stageLabelShort} <span class="text-amber-800">${esc(preview.stageTime)}</span> → 解散 ${esc(preview.dismissTime)}
-            </p>
+            ${(draft.stageTime || draft.mustArriveTime) ? `
+              <p class="text-[11px] font-extrabold text-slate-800">
+                計算結果：集合 <span class="text-indigo-700">${esc(preview.gatherTime)}</span> → 出発 ${esc(preview.departTime)} → 駅着 ${esc(preview.stationArriveTime)} → 会場必着 <span class="text-rose-700">${esc(preview.mustArriveTime)}</span> → ${stageLabelShort} <span class="text-amber-800">${esc(preview.stageTime)}</span> → 解散 ${esc(preview.dismissTime)}
+              </p>
+            ` : `
+              <p class="text-[11px] font-bold text-slate-500">
+                基準時刻（例：${isPlanMode ? '開始 09:30 / 必着 09:15' : '本番 11:30 / 必着 10:25'}）を入力すると集合〜解散時刻を自動逆算します
+              </p>
+            `}
             <button type="button" id="dsb-apply-calc-btn"
               class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shadow-sm shrink-0">
               ⚡ この逆算結果で行程表を生成
@@ -1740,23 +1734,35 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           ` : ''}
         </section>
 
-        <!-- 保存ボタン群（タスク連携時はそのまま提出・完了報告へ直行可能） -->
-        <div class="flex items-center gap-2 pt-1 flex-wrap">
-          <button type="button" data-dsb-save="draft"
-            class="dsb-save-btn py-2.5 px-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold transition">
-            💾 下書き保存
-          </button>
-          <button type="button" data-dsb-save="published"
-            class="dsb-save-btn flex-1 py-2.5 px-3.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
-            ✅ 当日予定を保存・公開する
-          </button>
-          ${linkedTask ? `
-            <button type="button" data-dsb-save="submit_task"
-              class="dsb-save-btn flex-1 py-2.5 px-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-              📨 公開してタスク提出・完了報告へ進む ›
-            </button>
-          ` : ''}
-        </div>
+        <!-- 保存ボタン群（一般公開は役職者・顧問のみ。一般部員は下書き保存＆タスク提出まで可能） -->
+        ${(() => {
+          const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
+          return `
+            ${!canPublish ? `
+              <p class="text-[10px] font-bold text-indigo-800 bg-indigo-50/80 border border-indigo-200 px-3 py-1.5 rounded-xl">
+                💡 下書き保存・タスク提出後、幹部・パートリーダーまたは顧問が確認して全体へ公開します
+              </p>
+            ` : ''}
+            <div class="flex items-center gap-2 pt-1 flex-wrap">
+              <button type="button" data-dsb-save="draft"
+                class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}py-2.5 px-3.5 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
+                💾 下書き保存
+              </button>
+              ${canPublish ? `
+                <button type="button" data-dsb-save="published"
+                  class="dsb-save-btn flex-1 py-2.5 px-3.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
+                  ✅ 当日予定を保存・公開する
+                </button>
+              ` : ''}
+              ${linkedTask ? `
+                <button type="button" data-dsb-save="submit_task"
+                  class="dsb-save-btn flex-1 py-2.5 px-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                  📨 ${canPublish ? '公開してタスク提出・完了報告へ進む ›' : '下書き保存してタスク提出・完了報告へ進む ›'}
+                </button>
+              ` : ''}
+            </div>
+          `;
+        })()}
       </div>
     `;
 
@@ -1801,18 +1807,30 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     root.querySelectorAll('.dsb-calc-trigger').forEach(el => {
       el.addEventListener('change', () => {
         syncDomToDraft(root);
-        const pv = computeReverseDayTimes(draft, venueName, { isPlanMode });
-        if (draft.calcParams.anchorMode === 'stage') {
-          draft.mustArriveTime = pv.mustArriveTime;
+        const hasAnchor = draft.calcParams.anchorMode === 'arrive'
+          ? Boolean(draft.mustArriveTime)
+          : Boolean(draft.stageTime);
+        if (hasAnchor) {
+          const pv = computeReverseDayTimes(draft, venueName, { isPlanMode });
+          if (draft.calcParams.anchorMode === 'stage') {
+            draft.mustArriveTime = pv.mustArriveTime;
+          }
+          draft.gatherTime = pv.gatherTime;
+          draft.dismissTime = pv.dismissTime;
         }
-        draft.gatherTime = pv.gatherTime;
-        draft.dismissTime = pv.dismissTime;
         renderBuilder(root);
       });
     });
 
     root.querySelector('#dsb-apply-calc-btn')?.addEventListener('click', () => {
       syncDomToDraft(root);
+      const hasAnchor = draft.calcParams.anchorMode === 'arrive'
+        ? Boolean(draft.mustArriveTime)
+        : Boolean(draft.stageTime);
+      if (!hasAnchor) {
+        showToast('先に基準となる時刻（本番時刻または会場必着時刻）を入力してください', 'warn');
+        return;
+      }
       if (draft.timeline.length > 0 && !confirm('現在のタイムラインを逆算結果で再生成（上書き）しますか？')) return;
       const pv = computeReverseDayTimes(draft, venueName, { isPlanMode });
       draft.gatherTime = pv.gatherTime;
@@ -2007,8 +2025,22 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       btn.addEventListener('click', async () => {
         if (!sb) return;
         syncDomToDraft(root);
-        const mode = btn.dataset.dsbSave || 'published';
-        draft.status = mode === 'draft' ? 'draft' : 'published';
+        const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
+        const mode = btn.dataset.dsbSave || (canPublish ? 'published' : 'draft');
+        const wantPublish = canPublish && mode !== 'draft';
+        if (wantPublish) {
+          const hasAnyExplicitTime = Boolean(
+            draft.gatherTime ||
+            draft.mustArriveTime ||
+            draft.stageTime ||
+            (Array.isArray(draft.timeline) && draft.timeline.some(r => r && r.time))
+          );
+          if (!hasAnyExplicitTime) {
+            showToast('公開する前に集合・必着・本番時刻または行程を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
+            return;
+          }
+        }
+        draft.status = wantPublish ? 'published' : 'draft';
 
         if (draft.originPlace) {
           try { localStorage.setItem('choirlog_default_origin', draft.originPlace); } catch (_) {}
@@ -2018,18 +2050,30 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
           const rpcName = isPlanMode ? 'save_plan_day_schedule' : 'save_event_day_schedule';
+          const expectedTs = isPlanMode
+            ? (dp?.updated_at || null)
+            : (curEv?.updatedAt || null);
           const rpcArgs = isPlanMode
             ? {
                 p_date: cleanDate,
                 p_day_schedule: draft,
-                p_default_origin: draft.originPlace || null
+                p_default_origin: draft.originPlace || null,
+                p_expected_updated_at: expectedTs
               }
             : {
                 p_event_id: String(curEv.id),
                 p_day_schedule: draft,
-                p_default_origin: draft.originPlace || null
+                p_default_origin: draft.originPlace || null,
+                p_expected_updated_at: expectedTs
               };
-          const { data, error } = await sb.rpc(rpcName, rpcArgs);
+          let { data, error } = await sb.rpc(rpcName, rpcArgs);
+          // 旧シグネチャ（3引数）環境への後方互換フォールバック
+          if (error && /p_expected_updated_at|function .* does not exist/i.test(String(error.message || ''))) {
+            const { p_expected_updated_at: _exp, ...legacyArgs } = rpcArgs;
+            const retry = await sb.rpc(rpcName, legacyArgs);
+            data = retry.data;
+            error = retry.error;
+          }
 
           if (error) {
             const msg = String(error.message || '');
@@ -2050,23 +2094,27 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           }
 
           const savedSchedule = data.daySchedule || draft;
+          const appliedStatus = String(data.status || savedSchedule.status || draft.status);
           if (isPlanMode) {
             db.dailyPlans = db.dailyPlans || {};
             if (data.plan && typeof data.plan === 'object') {
               db.dailyPlans[cleanDate] = data.plan;
             } else {
               const existingDp = db.dailyPlans[cleanDate] || (typeof getPlanByDate === 'function' ? getPlanByDate(cleanDate) : { date: cleanDate });
-              db.dailyPlans[cleanDate] = { ...existingDp, date: cleanDate, day_schedule: savedSchedule };
+              db.dailyPlans[cleanDate] = { ...existingDp, date: cleanDate, day_schedule: savedSchedule, updated_at: data.updatedAt || existingDp.updated_at };
             }
           } else {
             const targetEvObj = (db.events || []).find(x => String(x.id) === String(curEv.id));
-            if (targetEvObj) targetEvObj.daySchedule = savedSchedule;
+            if (targetEvObj) {
+              targetEvObj.daySchedule = savedSchedule;
+              if (data.updatedAt) targetEvObj.updatedAt = String(data.updatedAt);
+            }
           }
 
           closeModal();
           renderView();
           showToast(
-            draft.status === 'draft'
+            appliedStatus === 'draft'
               ? `💾 「${targetTitle}」の当日予定を下書き保存しました`
               : `✅ 「${targetTitle}」の当日予定を公開しました！`,
             'success'

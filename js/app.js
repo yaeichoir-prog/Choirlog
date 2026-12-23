@@ -6,6 +6,166 @@
 // ============================================================================
 
 // ----------------------------------------------------------------------------
+// 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
+// ----------------------------------------------------------------------------
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.65';
+const _loadedScriptPromises = new Map();
+let _backgroundPrefetchScheduled = false;
+
+const TAB_SCRIPT_DEPS = {
+  today: ['js/today_plans.js'],
+  createPlan: ['js/venues.js', 'js/event_schedule_builder.js', 'js/today_plans.js'],
+  record: ['js/venues.js', 'js/record_diary.js'],
+  voices: ['js/venues.js', 'js/record_diary.js'],
+  diary: ['js/venues.js', 'js/absence_advisor.js', 'js/event_schedule_builder.js', 'js/record_diary.js'],
+  songs: ['js/events.js', 'js/song_database.js', 'js/tasks.js', 'js/record_diary.js', 'js/songs_events.js'],
+  events: ['js/venues.js', 'js/event_records.js', 'js/event_schedule_builder.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/stage_history.js', 'js/events.js'],
+  manageEvents: ['js/venues.js', 'js/event_schedule_builder.js', 'js/song_database.js', 'js/events.js'],
+  stageHistory: ['js/venues.js', 'js/event_records.js', 'js/events.js', 'js/song_database.js', 'js/stage_history.js'],
+  venues: ['js/events.js', 'js/venues.js'],
+  repertoire: ['js/events.js', 'js/songs_events.js', 'js/song_database.js'],
+  library: ['js/library.js'],
+  createExercise: ['js/library.js', 'js/exercise_part.js'],
+  createPart: ['js/exercise_part.js'],
+  tasks: ['js/songs_events.js', 'js/tasks.js'],
+  adminTasks: ['js/events.js', 'js/admin_task_templates.js', 'js/admin_tasks.js'],
+  annualPlan: ['js/events.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/annual_plan.js'],
+  absence: ['js/absence_advisor.js'],
+  advisorBox: ['js/absence_advisor.js'],
+  muse: ['js/tasks.js', 'js/muse.js']
+};
+
+const TODAY_ENHANCEMENT_SCRIPTS = [
+  'js/absence_advisor.js',
+  'js/venues.js',
+  'js/event_records.js',
+  'js/event_schedule_builder.js',
+  'js/admin_task_templates.js',
+  'js/admin_tasks.js',
+  'js/events.js',
+  'js/annual_plan.js',
+  'js/record_diary.js'
+];
+
+const REMAINING_LAZY_SCRIPTS = [
+  'js/stage_history.js',
+  'js/songs_events.js',
+  'js/song_database.js',
+  'js/exercise_part.js',
+  'js/library.js',
+  'js/tasks.js',
+  'js/muse.js'
+];
+
+function renderMainSkeletonHTML(label = '画面を準備しています…') {
+  return `
+    <div class="space-y-3.5 animate-pulse">
+      <div class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[11px] font-extrabold text-indigo-700">${esc(label)}</span>
+          <div class="h-4 rounded-lg bg-slate-100" style="width:4.5rem"></div>
+        </div>
+        <div class="h-5 rounded-xl bg-slate-200" style="width:72%"></div>
+        <div class="h-3 rounded-lg bg-slate-100" style="width:48%"></div>
+      </div>
+      <div class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+        <div class="h-4 rounded-lg bg-slate-200" style="width:40%"></div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+          <div class="h-3 rounded bg-slate-200" style="width:32%"></div>
+          <div class="h-4 rounded bg-slate-200" style="width:65%"></div>
+        </div>
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-1.5">
+          <div class="h-3 rounded bg-slate-200" style="width:28%"></div>
+          <div class="h-4 rounded bg-slate-200" style="width:58%"></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function loadScriptOnce(src) {
+  const cleanSrc = String(src || '').trim();
+  if (!cleanSrc) return Promise.resolve();
+  if (_loadedScriptPromises.has(cleanSrc)) return _loadedScriptPromises.get(cleanSrc);
+
+  const existing = Array.from(document.getElementsByTagName('script')).find(el => {
+    const attr = el.getAttribute('src') || '';
+    return attr === cleanSrc || attr.startsWith(`${cleanSrc}?`) || el.dataset.choirSrc === cleanSrc;
+  });
+  if (existing && !existing.dataset.choirLoading) {
+    const done = Promise.resolve();
+    _loadedScriptPromises.set(cleanSrc, done);
+    return done;
+  }
+
+  const promise = new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = `${cleanSrc}?v=${CHOIR_SCRIPT_VERSION}`;
+    el.async = false; // 並列ダウンロードしつつ挿入順で決定論的に実行
+    el.dataset.choirSrc = cleanSrc;
+    el.dataset.choirLoading = '1';
+    el.onload = () => {
+      delete el.dataset.choirLoading;
+      resolve();
+    };
+    el.onerror = () => {
+      _loadedScriptPromises.delete(cleanSrc);
+      el.remove();
+      reject(new Error(`スクリプトを読み込めませんでした: ${cleanSrc}`));
+    };
+    document.body.appendChild(el);
+  });
+  _loadedScriptPromises.set(cleanSrc, promise);
+  return promise;
+}
+
+function ensureScriptsLoaded(scripts = []) {
+  const list = Array.isArray(scripts) ? scripts.filter(Boolean) : [];
+  if (!list.length) return Promise.resolve();
+  return Promise.all(list.map(loadScriptOnce));
+}
+
+function ensureTabScriptsLoaded(tab) {
+  const deps = TAB_SCRIPT_DEPS[tab] || [];
+  return ensureScriptsLoaded(deps);
+}
+
+function scheduleBackgroundScriptPrefetch() {
+  if (_backgroundPrefetchScheduled) return;
+  _backgroundPrefetchScheduled = true;
+  const runIdle = (fn, delay = 220) => {
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => fn(), { timeout: 1500 });
+    } else {
+      setTimeout(fn, delay);
+    }
+  };
+  runIdle(async () => {
+    try {
+      await ensureScriptsLoaded(TODAY_ENHANCEMENT_SCRIPTS);
+      if (ui.tab === 'today' && currentUser && profile?.is_approved) {
+        if (typeof isSafeForAutoRender !== 'function' || isSafeForAutoRender()) {
+          renderView();
+        } else {
+          ui.pendingBackgroundRender = true;
+        }
+      }
+      if (typeof window.updateFloatingRecBar === 'function') {
+        window.updateFloatingRecBar();
+      }
+      if (typeof maybeAutoCheckGoogleCalendarSync === 'function') {
+        setTimeout(() => { maybeAutoCheckGoogleCalendarSync(); }, 900);
+      }
+    } catch (err) {
+      console.warn('[ChoirLog background script prefetch warning]', err);
+    }
+    runIdle(() => {
+      ensureScriptsLoaded(REMAINING_LAZY_SCRIPTS).catch(() => {});
+    }, 600);
+  }, 180);
+}
+
+// ----------------------------------------------------------------------------
 // 1. ブラウザ「戻る」ボタン制御（History API ガード：Chromeホーム画面への誤離脱防止）
 // ----------------------------------------------------------------------------
 let _historyInitialized = false;
@@ -156,7 +316,29 @@ function renderView() {
   if (!root) return;
 
   if (!extView || typeof extView.render !== 'function') {
-    root.innerHTML = '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-500">画面モジュール（js/*.js）を読み込み中です…</div>';
+    const loadingTab = ui.tab;
+    root.innerHTML = renderMainSkeletonHTML('画面モジュールを読み込んでいます…');
+    ensureTabScriptsLoaded(loadingTab)
+      .then(() => {
+        if (ui.tab !== loadingTab) return;
+        const loadedView = (window.ChoirViews && window.ChoirViews[loadingTab]) || null;
+        if (loadedView && typeof loadedView.render === 'function') {
+          renderView();
+        } else {
+          root.innerHTML = '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-500">画面を準備できませんでした。再読み込みしてください。</div>';
+        }
+      })
+      .catch(err => {
+        if (ui.tab !== loadingTab) return;
+        root.innerHTML = `
+          <div class="p-5 rounded-3xl bg-amber-50 border border-amber-200 space-y-2.5 text-center">
+            <p class="text-xs font-extrabold text-amber-950">📡 画面の読み込みに失敗しました（通信状況を確認してください）</p>
+            <p class="text-[11px] text-amber-800">${esc(err?.message || '')}</p>
+            <button type="button" id="lazy-tab-retry-btn" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">🔄 再試行する</button>
+          </div>
+        `;
+        document.getElementById('lazy-tab-retry-btn')?.addEventListener('click', () => renderView());
+      });
     return;
   }
 
@@ -212,7 +394,9 @@ function bindViewEvents() {
 // 3. ナビゲーション構成 ＆ 常設デスクトップサイドバー / モバイルドロワー
 // ----------------------------------------------------------------------------
 function isNavItemActive(it) {
-  return Boolean(it.tab && it.tab === ui.tab && (!it.subTab || (ui.diarySubTab || 'diary') === it.subTab));
+  if (!it.tab) return false;
+  if (Array.isArray(it.matchTabs) && it.matchTabs.includes(ui.tab)) return true;
+  return Boolean(it.tab === ui.tab && (!it.subTab || (ui.diarySubTab || 'diary') === it.subTab));
 }
 
 function getNavMenuGroups() {
@@ -225,8 +409,13 @@ function getNavMenuGroups() {
   const myUid = currentUser?.id || '';
   const sidebarTaskCutoffISO = (() => {
     const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+    if (typeof addMonthsClampedISO === 'function') {
+      return addMonthsClampedISO(todayISO, 1);
+    }
     const p = todayISO.split('-').map(Number);
-    return p.length === 3 ? new Date(Date.UTC(p[0], p[1], p[2])).toISOString().slice(0, 10) : '';
+    if (p.length !== 3) return '';
+    const lastDay = new Date(Date.UTC(p[0], p[1] + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(p[0], p[1], Math.min(p[2], lastDay))).toISOString().slice(0, 10);
   })();
   const isDueSoon = (d) => !sidebarTaskCutoffISO || !d || String(d).slice(0, 10) <= sidebarTaskCutoffISO;
   const myOpenAdminTaskCount = (typeof window.countAdminTaskUnits === 'function')
@@ -261,21 +450,21 @@ function getNavMenuGroups() {
   const canEditAnnual = Boolean(isAdvisor() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()));
 
   const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
-  const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan() || canManageEvents());
-  const canAnySettings = Boolean(canManageMemberRoles() || canEditIg || isAdvisor());
+  const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan());
+  const canAnySettings = Boolean(canManageMemberRoles() || canEditIg || isAdvisor() || canEditAnnual);
 
   return [
     {
       id: 'daily',
-      label: '🎵 練習・日常',
+      label: '🎵 練習・本番',
       defaultCollapsed: false,
       items: [
         { tab: 'today', label: '🏠 今日の練習計画' },
         { tab: 'record', label: '✏️ つぶやく・録音' },
         { tab: 'voices', label: '💭 みんなのつぶやき' },
-        { tab: 'diary', subTab: 'diary', label: '📖 練習日誌' },
+        { tab: 'diary', label: '📖 練習日誌・検索' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
-        { tab: 'events', label: '🎤 本番・ステージ予定' },
+        { tab: 'events', matchTabs: ['events', 'stageHistory', 'manageEvents'], label: '🎤 本番・ステージ履歴' },
         { tab: 'annualPlan', label: '📆 年間指導計画', badge: gcalAttentionCount ? `確認${gcalAttentionCount}` : '', badgeTone: 'amber' }
       ]
     },
@@ -292,14 +481,12 @@ function getNavMenuGroups() {
     },
     {
       id: 'archive',
-      label: '🗄️ 書庫・検索',
+      label: '🗄️ 書庫・会場',
       defaultCollapsed: true,
       items: [
         { tab: 'repertoire', label: '🗄️ 楽曲データベース' },
         { tab: 'library', label: '📚 発声・参考資料' },
-        { tab: 'venues', label: '📍 会場データベース' },
-        { tab: 'stageHistory', label: '🏛️ 過去ステージ履歴', badge: pastStageCount ? `${pastStageCount}` : '', badgeTone: 'indigo' },
-        { tab: 'diary', subTab: 'search', label: '🔎 過去の日誌・課題検索' }
+        { tab: 'venues', label: '📍 会場データベース' }
       ]
     },
     {
@@ -310,8 +497,7 @@ function getNavMenuGroups() {
       items: [
         ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 練習予定を作る' }] : []),
         ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 発声メニューを作る' }] : []),
-        ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
-        ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番予定の作成・管理' }] : [])
+        ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : [])
       ]
     },
     {
@@ -371,8 +557,9 @@ function handleNavMenuAction(tab, subTab, action) {
   } else if (action === 'tutorial') {
     if (typeof openTutorialModal === 'function') openTutorialModal();
   } else if (action === 'instagram') {
-    if (db.instagramUrl) {
-      window.open(db.instagramUrl, '_blank', 'noopener,noreferrer');
+    const safeIgUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(db.instagramUrl) : '';
+    if (safeIgUrl) {
+      window.open(safeIgUrl, '_blank', 'noopener,noreferrer');
     } else if (typeof canEditInstagramLink === 'function' && canEditInstagramLink()) {
       openInstagramSettingModal();
     } else {
@@ -381,7 +568,9 @@ function handleNavMenuAction(tab, subTab, action) {
   } else if (action === 'instagramSetting') {
     openInstagramSettingModal();
   } else if (action === 'googleSync') {
-    if (typeof openGoogleSyncSettingModal === 'function') openGoogleSyncSettingModal();
+    ensureScriptsLoaded(TAB_SCRIPT_DEPS.annualPlan).then(() => {
+      if (typeof openGoogleSyncSettingModal === 'function') openGoogleSyncSettingModal();
+    }).catch(err => showToast(err?.message || '連携画面の読み込みに失敗しました', 'error'));
   }
 }
 
@@ -496,13 +685,8 @@ function renderDesktopSidebar() {
     handleNavMenuAction(b.dataset.stab || '', b.dataset.ssub || '', b.dataset.sact || '');
   }));
   aside.querySelector('#desk-profile-btn')?.addEventListener('click', openProfileModal);
-  aside.querySelector('#desk-logout-btn')?.addEventListener('click', async () => {
-    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
-    try { if (sb) await sb.auth.signOut(); } catch (_) {}
-    currentUser = null;
-    profile = null;
-    if (typeof resetSessionState === 'function') resetSessionState();
-    showAuthGate('login');
+  aside.querySelector('#desk-logout-btn')?.addEventListener('click', () => {
+    performAppLogout();
   });
 }
 
@@ -763,9 +947,6 @@ function openProfileModal() {
               <button type="button" id="adv-reset-exec-btn" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm">
                 🔑 この仮パスワードに再設定する
               </button>
-              <button type="button" id="adv-reset-copy-sql-btn" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">
-                📋 Supabase SQL Editor用の再設定SQLをコピー
-              </button>
             ` : '<p class="text-[11px] text-slate-400">まだ登録済みの部員がいません</p>'}
           </div>
         </div>
@@ -939,7 +1120,7 @@ function openProfileModal() {
           p_new_password: tempPw
         });
         if (error) {
-          showResetMsg(`再設定エラー：${error.message}\n（※初回のみ顧問用SQLをSupabaseに登録するか、下の「SQLをコピー」からSQL Editorで実行してください）`, false);
+          showResetMsg(`再設定エラー：${error.message}`, false);
         } else if (!data?.ok) {
           showResetMsg(data?.error || '再設定できませんでした', false);
         } else {
@@ -950,26 +1131,6 @@ function openProfileModal() {
         showResetMsg(`通信エラー：${err?.message || err}`, false);
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = '🔑 この仮パスワードに再設定する'; }
-      }
-    });
-
-    root.querySelector('#adv-reset-copy-sql-btn')?.addEventListener('click', async () => {
-      const sel = root.querySelector('#adv-reset-member');
-      const targetId = sel?.value || '';
-      const targetLabel = sel?.options?.[sel.selectedIndex]?.text || '部員';
-      const tempPw = (root.querySelector('#adv-reset-pw')?.value || '').trim() || 'choir1234';
-      if (tempPw.length < 6) {
-        showResetMsg('仮パスワードは6文字以上で入力してからコピーしてください', false);
-        return;
-      }
-      const safePw = tempPw.replace(/'/g, "''");
-      const sql = `-- ${targetLabel} の仮パスワード再設定\nUPDATE auth.users\nSET encrypted_password = extensions.crypt('${safePw}', extensions.gen_salt('bf')),\n    updated_at = NOW()\nWHERE id = '${targetId}';`;
-      const copied = typeof copyTextToClipboard === 'function' ? await copyTextToClipboard(sql) : false;
-      if (copied) {
-        showResetMsg(`📋 SQLをコピーしました！Supabase管理画面の「SQL Editor」に貼り付けて Run を押すと仮パスワードが「${tempPw}」になります。`, true);
-        showToast('📋 再設定用SQLをコピーしました', 'success');
-      } else {
-        showResetMsg(sql, true);
       }
     });
 
@@ -1011,51 +1172,102 @@ function openProfileModal() {
 }
 
 function openDriveSettingModal() {
+  if (!isAdvisor()) {
+    showToast('Drive保存先設定は顧問専用です', 'warn');
+    return;
+  }
+  const initialTokConfigured = Boolean(db.driveUploadConfig?.tokenConfigured);
   openModal(`
     <div class="space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-extrabold text-slate-900">📁 Drive保存先（録音・予定表 GAS）</h2>
+        <h2 class="text-sm font-extrabold text-slate-900">📁 Drive保存先（録音・予定表 GAS / 秘匿プロキシ）</h2>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
-      <p class="text-[11px] text-slate-500">マイク録音・本番予定表（画像/PDF）をGoogleドライブへ自動保存するGASのウェブアプリURLを設定します。</p>
+      <p class="text-[11px] text-slate-500 leading-relaxed">
+        URLと共有シークレットは Supabase の非公開領域（<code>app_secrets</code>）に秘匿保管され、生徒端末へは一切配布されません（JWT検証済みの Edge Function <code>drive-upload</code> 経由で送信）。
+      </p>
+      <div id="drv-status-box" class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700">
+        現在の設定を確認中...
+      </div>
       <div>
         <label for="drv-url-in" class="block text-[10px] font-extrabold text-slate-700 mb-1">GAS ウェブアプリURL</label>
-        <input id="drv-url-in" type="url" value="${esc(db.driveGasUrl || '')}" placeholder="https://script.google.com/macros/s/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+        <input id="drv-url-in" type="url" value="${esc(db.driveGasUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
       </div>
-      <div>
-        <label for="drv-token-in" class="block text-[10px] font-extrabold text-slate-700 mb-1">共有シークレットトークン（任意：GAS側の UPLOAD_SECRET_TOKEN と一致させる場合のみ入力）</label>
-        <input id="drv-token-in" type="password" autocomplete="off" value="${esc(db.driveGasToken || '')}" placeholder="未設定（空欄）でも既存GASはそのまま動作します" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      <div class="space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <label for="drv-token-in" class="block text-[10px] font-extrabold text-slate-700">共有シークレットトークン（16文字以上・GAS側の UPLOAD_SECRET_TOKEN と一致）</label>
+          <span id="drv-token-badge" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${initialTokConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">${initialTokConfigured ? '設定済（保護中）' : '未設定'}</span>
+        </div>
+        <input id="drv-token-in" type="password" autocomplete="new-password" value="" placeholder="変更する場合のみ新しいトークン（16文字以上）を入力（空欄で現在値を維持）" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+        <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-500 cursor-pointer pt-0.5">
+          <input id="drv-clear-tok-chk" type="checkbox" class="rounded border-slate-300 text-rose-600">
+          <span>登録済みのトークンをクリアする</span>
+        </label>
       </div>
-      <button type="button" id="drv-save-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 text-white text-xs font-extrabold">保存する</button>
+      <button type="button" id="drv-save-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">秘匿保存する</button>
     </div>
   `, root => {
+    const statusEl = root.querySelector('#drv-status-box');
+    const urlIn = root.querySelector('#drv-url-in');
+    const tokIn = root.querySelector('#drv-token-in');
+    const badgeEl = root.querySelector('#drv-token-badge');
+    const clearChk = root.querySelector('#drv-clear-tok-chk');
+
+    if (sb) {
+      sb.rpc('manage_drive_upload_config', { p_mode: 'get' }).then(({ data, error }) => {
+        if (error || !data?.ok) {
+          if (statusEl) statusEl.textContent = '※ マイグレーション（migration_phase3_1_security_privacy_v20_64.sql）適用後に秘匿設定を利用できます';
+          return;
+        }
+        if (urlIn && data.gasUrl) urlIn.value = data.gasUrl;
+        if (badgeEl) {
+          badgeEl.textContent = data.tokenConfigured ? '設定済（保護中）' : '未設定';
+          badgeEl.className = `px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${data.tokenConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`;
+        }
+        if (statusEl) {
+          statusEl.textContent = data.enabled
+            ? `✅ Driveアップロード有効（シークレットトークン: ${data.tokenConfigured ? '登録済' : '未登録'}）`
+            : '⚠️ GASウェブアプリURLが未登録です';
+        }
+      }).catch(() => {});
+    }
+
     root.querySelector('#drv-save-btn')?.addEventListener('click', async e => {
       if (!sb) { showToast('データベース未接続です', 'error'); return; }
       const btn = e.currentTarget;
-      const val = root.querySelector('#drv-url-in')?.value.trim() || '';
-      const tok = root.querySelector('#drv-token-in')?.value.trim() || '';
-      if (val && !/^https?:\/\//i.test(val)) {
-        showToast('https:// から始まるGASウェブアプリURLを入力してください', 'warn');
+      const val = urlIn?.value.trim() || '';
+      const tok = tokIn?.value.trim() || '';
+      const clearTok = Boolean(clearChk?.checked);
+      if (val && !/^https:\/\/script\.(google|googleusercontent)\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(val)) {
+        showToast('https://script.google.com/macros/s/.../exec 形式のGASウェブアプリURLを入力してください', 'warn');
+        return;
+      }
+      if (!clearTok && tok && tok.length < 16) {
+        showToast('共有シークレットトークンは16文字以上で入力してください', 'warn');
         return;
       }
       btn.disabled = true;
       btn.textContent = '保存中...';
       try {
-        const nowIso = new Date().toISOString();
-        const { error } = await sb.from('app_meta').upsert([
-          { key: 'drive_gas_url', value: val, updated_at: nowIso },
-          { key: 'drive_gas_token', value: tok, updated_at: nowIso }
-        ]);
-        if (error) { showToast(error.message, 'error'); return; }
-        db.driveGasUrl = val;
-        db.driveGasToken = tok;
+        const { data, error } = await sb.rpc('manage_drive_upload_config', {
+          p_mode: 'set',
+          p_gas_url: val,
+          p_gas_token: tok || null,
+          p_clear_token: clearTok
+        });
+        if (error || !data?.ok) {
+          showToast(error?.message || data?.error || '設定の保存に失敗しました（SQLマイグレーション適用をご確認ください）', 'error');
+          return;
+        }
+        db.driveGasUrl = '';
+        db.driveUploadConfig = data.config || { enabled: Boolean(data.enabled), tokenConfigured: Boolean(data.tokenConfigured) };
         closeModal();
-        showToast('録音保存先の設定を保存しました', 'success');
+        showToast('🔒 Drive保存先の設定を秘匿保存しました', 'success');
       } catch (err) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
       } finally {
         btn.disabled = false;
-        btn.textContent = '保存する';
+        btn.textContent = '秘匿保存する';
       }
     });
   });
@@ -1155,44 +1367,53 @@ function openPasscodeSettingModal() {
       </div>
 
       <p class="text-[11px] text-slate-600 leading-relaxed">
-        部員が生徒用合言葉で外部指導者や顧問として誤登録できないよう、<strong>3種類のパスコードを分離</strong>して管理します。年度替わりにもここから変更できます。
+        3種類の合言葉・パスコードはサーバー側で <strong>bcrypt ハッシュ化</strong> して保管されます（連続失敗時は15分自動ロック）。変更したい欄だけ新しい文字列を入力してください（空欄の項目は現在の設定を維持します）。
       </p>
 
       <form id="passcode-mgr-form" class="space-y-3">
         <div class="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <label for="pc-member-in" class="text-[11px] font-extrabold text-indigo-950">🎤 ① 部員用合言葉（一般部員・学指揮・パトリ・発声担当）</label>
-            <button type="button" data-copy-pc="pc-member-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📋 コピー</button>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="pc-member-in" class="text-[11px] font-extrabold text-indigo-950">🎤 ① 部員用合言葉（6文字以上・初回登録用）</label>
+            <div class="flex items-center gap-1.5">
+              <span id="pc-member-badge" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">確認中...</span>
+              <button type="button" data-copy-pc="pc-member-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📋 コピー</button>
+            </div>
           </div>
           <div class="relative">
-            <input id="pc-member-in" type="text" required minlength="3" maxlength="40" placeholder="読み込み中..."
+            <input id="pc-member-in" type="password" autocomplete="new-password" minlength="6" maxlength="64" placeholder="変更する場合のみ入力（6文字以上・空欄で維持）"
               class="w-full pl-3 pr-10 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-mono font-extrabold text-slate-900">
-            <button type="button" data-eye-pc="pc-member-in" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
+            <button type="button" data-eye-pc="pc-member-in" aria-label="表示切替" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
           </div>
         </div>
 
         <div class="p-3 rounded-2xl bg-teal-50/70 border border-teal-200 space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <label for="pc-staff-in" class="text-[11px] font-extrabold text-teal-950">🗣️ ② 指導・伴奏スタッフ用合言葉（ボイストレーナー・外部伴奏者）</label>
-            <button type="button" data-copy-pc="pc-staff-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-teal-200 text-teal-800 text-[10px] font-extrabold">📋 コピー</button>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="pc-staff-in" class="text-[11px] font-extrabold text-teal-950">🗣️ ② 指導・伴奏スタッフ用合言葉（8文字以上）</label>
+            <div class="flex items-center gap-1.5">
+              <span id="pc-staff-badge" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">確認中...</span>
+              <button type="button" data-copy-pc="pc-staff-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-teal-200 text-teal-800 text-[10px] font-extrabold">📋 コピー</button>
+            </div>
           </div>
           <div class="relative">
-            <input id="pc-staff-in" type="text" required minlength="4" maxlength="40" placeholder="読み込み中..."
+            <input id="pc-staff-in" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="変更する場合のみ入力（8文字以上・空欄で維持）"
               class="w-full pl-3 pr-10 py-2 rounded-xl bg-white border border-teal-200 text-xs font-mono font-extrabold text-slate-900">
-            <button type="button" data-eye-pc="pc-staff-in" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
+            <button type="button" data-eye-pc="pc-staff-in" aria-label="表示切替" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
           </div>
           <p class="text-[10px] text-teal-900/80">※顧問BOX（生徒の個別相談）は閲覧不可のまま、計画作成・発声・書庫編集が行える専用コードです。</p>
         </div>
 
         <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <label for="pc-advisor-in" class="text-[11px] font-extrabold text-amber-950">🏫 ③ 顧問専用パスワード（顧問アカウント登録用）</label>
-            <button type="button" data-copy-pc="pc-advisor-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-amber-900 text-[10px] font-extrabold">📋 コピー</button>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <label for="pc-advisor-in" class="text-[11px] font-extrabold text-amber-950">🏫 ③ 顧問専用パスワード（8文字以上）</label>
+            <div class="flex items-center gap-1.5">
+              <span id="pc-advisor-badge" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">確認中...</span>
+              <button type="button" data-copy-pc="pc-advisor-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-amber-900 text-[10px] font-extrabold">📋 コピー</button>
+            </div>
           </div>
           <div class="relative">
-            <input id="pc-advisor-in" type="password" required minlength="4" maxlength="40" placeholder="読み込み中..."
+            <input id="pc-advisor-in" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="変更する場合のみ入力（8文字以上・空欄で維持）"
               class="w-full pl-3 pr-10 py-2 rounded-xl bg-white border border-amber-200 text-xs font-mono font-extrabold text-slate-900">
-            <button type="button" data-eye-pc="pc-advisor-in" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
+            <button type="button" data-eye-pc="pc-advisor-in" aria-label="表示切替" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
           </div>
         </div>
 
@@ -1200,7 +1421,7 @@ function openPasscodeSettingModal() {
 
         <button type="submit" id="pc-save-btn"
           class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
-          💾 合言葉・パスコードを保存する
+          💾 入力した合言葉・パスコードを更新する
         </button>
       </form>
     </div>
@@ -1208,8 +1429,22 @@ function openPasscodeSettingModal() {
     const memIn = root.querySelector('#pc-member-in');
     const stfIn = root.querySelector('#pc-staff-in');
     const advIn = root.querySelector('#pc-advisor-in');
+    const memBadge = root.querySelector('#pc-member-badge');
+    const stfBadge = root.querySelector('#pc-staff-badge');
+    const advBadge = root.querySelector('#pc-advisor-badge');
     const msgEl = root.querySelector('#pc-mgr-msg');
     const saveBtn = root.querySelector('#pc-save-btn');
+
+    const applyBadge = (el, configured, hint) => {
+      if (!el) return;
+      if (configured) {
+        el.textContent = `🔒 設定済${hint ? `（${hint}）` : ''}`;
+        el.className = 'px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10px] font-extrabold';
+      } else {
+        el.textContent = '未設定';
+        el.className = 'px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-extrabold';
+      }
+    };
 
     const showMsg = (txt, ok) => {
       if (!msgEl) return;
@@ -1225,20 +1460,32 @@ function openPasscodeSettingModal() {
 
     root.querySelectorAll('.pc-copy-btn').forEach(btn => btn.addEventListener('click', async () => {
       const inp = root.querySelector(`#${btn.dataset.copyPc}`);
-      if (!inp || !inp.value) return;
+      if (!inp || !inp.value) {
+        showToast('セキュリティ保護のため保存済みの合言葉は復元表示できません。新しい合言葉を入力欄に入れた状態でコピーしてください', 'info');
+        return;
+      }
       const ok = typeof copyTextToClipboard === 'function' ? await copyTextToClipboard(inp.value) : false;
-      if (ok) showToast('📋 クリップボードにコピーしました', 'success');
+      if (ok) showToast('📋 入力中の合言葉をコピーしました', 'success');
     }));
 
     if (sb) {
       sb.rpc('manage_passcodes_for_advisor', { p_mode: 'get' }).then(({ data, error }) => {
         if (error || !data?.ok) {
-          showMsg(error?.message || data?.error || '現在の合言葉を取得できませんでした', false);
+          showMsg(error?.message || data?.error || '合言葉設定状態を取得できませんでした', false);
           return;
         }
-        if (memIn) memIn.value = data.member_passcode || '';
-        if (stfIn) stfIn.value = data.staff_passcode || '';
-        if (advIn) advIn.value = data.advisor_passcode || '';
+        if (data.hashed) {
+          applyBadge(memBadge, Boolean(data.member_configured), data.member_hint || '');
+          applyBadge(stfBadge, Boolean(data.staff_configured), data.staff_hint || '');
+          applyBadge(advBadge, Boolean(data.advisor_configured), data.advisor_hint || '');
+        } else {
+          if (memIn) memIn.value = data.member_passcode || '';
+          if (stfIn) stfIn.value = data.staff_passcode || '';
+          if (advIn) advIn.value = data.advisor_passcode || '';
+          applyBadge(memBadge, Boolean(data.member_passcode), '');
+          applyBadge(stfBadge, Boolean(data.staff_passcode), '');
+          applyBadge(advBadge, Boolean(data.advisor_passcode), '');
+        }
       }).catch(err => {
         showMsg(`通信エラー：${err?.message || err}`, false);
       });
@@ -1250,28 +1497,48 @@ function openPasscodeSettingModal() {
       const mVal = memIn?.value.trim() || '';
       const sVal = stfIn?.value.trim() || '';
       const aVal = advIn?.value.trim() || '';
-      if (mVal === sVal || mVal === aVal) {
-        showMsg('部員用合言葉とスタッフ用・顧問用パスコードは必ず別の文字列にしてください', false);
+      if (!mVal && !sVal && !aVal) {
+        showMsg('変更する合言葉・パスコードを1つ以上入力してください', false);
         return;
       }
-      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
+      if (mVal && mVal.length < 6) {
+        showMsg('部員用合言葉は6文字以上で入力してください', false);
+        return;
+      }
+      if ((sVal && sVal.length < 8) || (aVal && aVal.length < 8)) {
+        showMsg('スタッフ用合言葉・顧問専用パスワードは8文字以上で入力してください', false);
+        return;
+      }
+      if ((mVal && sVal && mVal === sVal) || (mVal && aVal && mVal === aVal) || (sVal && aVal && sVal === aVal)) {
+        showMsg('3種類の合言葉・パスコードは必ず別の文字列にしてください', false);
+        return;
+      }
+      if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'ハッシュ化して保存中...'; }
       try {
         const { data, error } = await sb.rpc('manage_passcodes_for_advisor', {
           p_mode: 'set',
-          p_member_code: mVal,
-          p_staff_code: sVal,
-          p_advisor_code: aVal
+          p_member_code: mVal || null,
+          p_staff_code: sVal || null,
+          p_advisor_code: aVal || null
         });
         if (error || !data?.ok) {
           showMsg(error?.message || data?.error || '保存に失敗しました', false);
           return;
         }
-        showMsg('✅ 3種類の合言葉・パスコードを更新しました！', true);
+        if (data.hashed) {
+          applyBadge(memBadge, Boolean(data.member_configured), data.member_hint || '');
+          applyBadge(stfBadge, Boolean(data.staff_configured), data.staff_hint || '');
+          applyBadge(advBadge, Boolean(data.advisor_configured), data.advisor_hint || '');
+          if (memIn) memIn.value = '';
+          if (stfIn) stfIn.value = '';
+          if (advIn) advIn.value = '';
+        }
+        showMsg('✅ 合言葉・パスコードを暗号化（bcrypt）して更新しました！', true);
         showToast('🔑 合言葉・パスコードを更新しました', 'success');
       } catch (err) {
         showMsg(`通信エラー：${err?.message || err}`, false);
       } finally {
-        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 合言葉・パスコードを保存する'; }
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 入力した合言葉・パスコードを更新する'; }
       }
     });
   });
@@ -1609,12 +1876,15 @@ function openMemberRosterModal() {
           const targetId = btn.dataset.rosSave;
           const targetMem = (db.members || []).find(x => x.id === targetId);
           if (!targetMem) return;
-          const roleSel = listEl.querySelector(`[data-ros-role="${targetId}"]`);
-          const statusSel = listEl.querySelector(`[data-ros-status="${targetId}"]`);
-          const nickIn = listEl.querySelector(`[data-ros-nick="${targetId}"]`);
-          const bmSel = listEl.querySelector(`[data-ros-bm="${targetId}"]`);
-          const bdSel = listEl.querySelector(`[data-ros-bd="${targetId}"]`);
-          const subChecks = [...listEl.querySelectorAll(`[data-ros-sub="${targetId}"]`)];
+          const escId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+            ? CSS.escape(String(targetId))
+            : String(targetId).replace(/["\\]/g, '\\$&');
+          const roleSel = listEl.querySelector(`[data-ros-role="${escId}"]`);
+          const statusSel = listEl.querySelector(`[data-ros-status="${escId}"]`);
+          const nickIn = listEl.querySelector(`[data-ros-nick="${escId}"]`);
+          const bmSel = listEl.querySelector(`[data-ros-bm="${escId}"]`);
+          const bdSel = listEl.querySelector(`[data-ros-bd="${escId}"]`);
+          const subChecks = [...listEl.querySelectorAll(`[data-ros-sub="${escId}"]`)];
           const rawBm = bmSel ? bmSel.value : '';
           const rawBd = bdSel ? bdSel.value : '';
           if ((rawBm && !rawBd) || (!rawBm && rawBd)) {
@@ -1709,14 +1979,162 @@ async function tryRefreshPublicCohorts() {
   } catch (_) {}
 }
 
+const PROFILE_CACHE_PREFIX = 'choirlog_cached_profile_';
+let _authStateSubscription = null;
+let _manualSignOutInProgress = false;
+let _startupPopupTimer = null;
+
+function readCachedApprovedProfile(uid) {
+  if (!uid) return null;
+  try {
+    const raw = localStorage.getItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && parsed.id === uid && parsed.is_approved) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeCachedApprovedProfile(prof) {
+  if (!prof?.id || !prof.is_approved) return;
+  try {
+    const safeProf = {
+      id: prof.id,
+      nickname: prof.nickname || '部員',
+      part: prof.part || '',
+      cohort: prof.cohort ?? null,
+      role: prof.role || 'member',
+      sub_roles: Array.isArray(prof.sub_roles) ? prof.sub_roles : [],
+      member_status: prof.member_status || 'active',
+      song_parts: (prof.song_parts && typeof prof.song_parts === 'object') ? prof.song_parts : {},
+      is_approved: true,
+      birth_month: prof.birth_month ?? null,
+      birth_day: prof.birth_day ?? null
+    };
+    localStorage.setItem(`${PROFILE_CACHE_PREFIX}${prof.id}`, JSON.stringify(safeProf));
+  } catch (_) {}
+}
+
+function clearCachedApprovedProfile(uid) {
+  if (!uid) return;
+  try { localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${uid}`); } catch (_) {}
+}
+
+async function performAppLogout() {
+  const prevUid = currentUser?.id || '';
+  _manualSignOutInProgress = true;
+  try {
+    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
+    if (sb) await sb.auth.signOut();
+  } catch (_) {
+    // 無視
+  } finally {
+    _manualSignOutInProgress = false;
+  }
+  if (prevUid) clearCachedApprovedProfile(prevUid);
+  currentUser = null;
+  profile = null;
+  if (typeof resetSessionState === 'function') resetSessionState();
+  showAuthGate('login');
+}
+
+function syncCustomConfigBanners() {
+  const isCustom = typeof isCustomSupabaseConfigActive === 'function' && isCustomSupabaseConfigActive();
+  document.getElementById('custom-cfg-gate-banner')?.classList.toggle('hidden', !isCustom);
+  document.getElementById('custom-cfg-app-banner')?.classList.toggle('hidden', !isCustom);
+}
+
+async function resetToDefaultSupabaseConfig() {
+  await performAppLogout();
+  saveStoredConfig('', '');
+  initSupabaseClient();
+  attachAuthStateListener();
+  cohortsFetchedOnAuthGate = false;
+  const applied = getStoredConfig();
+  const urlIn = document.getElementById('cfg-url');
+  const keyIn = document.getElementById('cfg-key');
+  if (urlIn) urlIn.value = applied.url;
+  if (keyIn) keyIn.value = applied.key;
+  syncCustomConfigBanners();
+  showAuthGate('login');
+  showToast('初期接続先へ戻しました', 'success');
+}
+
+function attachAuthStateListener() {
+  if (_authStateSubscription && typeof _authStateSubscription.unsubscribe === 'function') {
+    try { _authStateSubscription.unsubscribe(); } catch (_) {}
+    _authStateSubscription = null;
+  }
+  if (!sb?.auth || typeof sb.auth.onAuthStateChange !== 'function') return;
+  const res = sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT') {
+      if (_manualSignOutInProgress) return;
+      const hadActiveUser = Boolean(currentUser || profile);
+      const prevUid = currentUser?.id || '';
+      if (prevUid) clearCachedApprovedProfile(prevUid);
+      currentUser = null;
+      profile = null;
+      if (typeof resetSessionState === 'function') resetSessionState();
+      showAuthGate('login');
+      if (hadActiveUser) {
+        showToast('セッションが終了したため再ログインしてください', 'warn');
+      }
+    } else if ((event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') && session?.user) {
+      currentUser = session.user;
+    }
+  });
+  _authStateSubscription = res?.data?.subscription || null;
+}
+
+function isAnyOverlayPopupOpen() {
+  const modalOverlay = document.getElementById('modal-overlay');
+  if (modalOverlay && !modalOverlay.classList.contains('hidden')) return true;
+  if (document.getElementById('push-guide-modal')) return true;
+  const notifPanel = document.getElementById('notif-panel');
+  if (notifPanel && !notifPanel.classList.contains('hidden')) return true;
+  const drawerOverlay = document.getElementById('drawer-overlay');
+  if (drawerOverlay && !drawerOverlay.classList.contains('hidden')) return true;
+  return false;
+}
+
+function scheduleStartupPopupSequence({ skipAutoPopups = false } = {}) {
+  if (_startupPopupTimer) {
+    clearTimeout(_startupPopupTimer);
+    _startupPopupTimer = null;
+  }
+  if (skipAutoPopups) return;
+  _startupPopupTimer = setTimeout(async () => {
+    _startupPopupTimer = null;
+    if (!currentUser || !profile?.is_approved) return;
+    if (isAnyOverlayPopupOpen()) return;
+    if (typeof shouldAutoOpenWelcomeTutorial === 'function' && shouldAutoOpenWelcomeTutorial()) {
+      if (!ui._tutorialAutoChecked) {
+        ui._tutorialAutoChecked = true;
+        openTutorialModal({ autoOpen: true });
+      }
+      return;
+    }
+    if (typeof maybeShowDailyAdminTaskReminder === 'function') {
+      const openedReminder = maybeShowDailyAdminTaskReminder();
+      if (openedReminder || isAnyOverlayPopupOpen()) return;
+    }
+    if (typeof maybeAutoOpenPushPrompt === 'function') {
+      await maybeAutoOpenPushPrompt();
+    }
+  }, 650);
+}
+
 function showAuthGate(mode = 'login') {
   hideBootStatus();
+  syncCustomConfigBanners();
   document.getElementById('app-shell')?.classList.add('hidden');
   document.getElementById('auth-gate')?.classList.remove('hidden');
   document.getElementById('login-form')?.classList.toggle('hidden', mode !== 'login');
   document.getElementById('signup-form')?.classList.toggle('hidden', mode !== 'signup');
   document.getElementById('activate-form')?.classList.toggle('hidden', mode !== 'activate');
-  document.getElementById('auth-mode-tabs')?.classList.toggle('hidden', mode === 'activate');
+  document.getElementById('auth-retry-box')?.classList.toggle('hidden', mode !== 'retry');
+  document.getElementById('auth-mode-tabs')?.classList.toggle('hidden', mode === 'activate' || mode === 'retry');
 
   const loginTab = document.getElementById('tab-login-btn');
   const signupTab = document.getElementById('tab-signup-btn');
@@ -1733,24 +2151,39 @@ function showAuthGate(mode = 'login') {
 
 async function enterAppShell() {
   hideBootStatus();
+  syncCustomConfigBanners();
   document.getElementById('auth-gate')?.classList.add('hidden');
   document.getElementById('app-shell')?.classList.remove('hidden');
+  const hdrDate = document.getElementById('hdr-date');
+  const hdrDesktopDate = document.getElementById('hdr-desktop-date');
+  const hdrProf = document.getElementById('hdr-profile-btn');
+  if (hdrDate && typeof formatTodayHeader === 'function') hdrDate.textContent = formatTodayHeader();
+  if (hdrDesktopDate && typeof formatJPDate === 'function') hdrDesktopDate.textContent = `📅 ${formatJPDate(getTodayISO())}`;
+  if (hdrProf && profile?.nickname) {
+    const rIcon = typeof getRoleIcon === 'function' ? getRoleIcon(profile?.role) : '👤';
+    hdrProf.textContent = `${rIcon} ${profile.nickname}`;
+  }
+  const mainRoot = document.getElementById('main-root');
+  if (mainRoot && !mainRoot.childElementCount) {
+    mainRoot.innerHTML = renderMainSkeletonHTML('最新の練習計画を同期しています…');
+  }
   await loadAllData();
+  if (profile?.is_approved) writeCachedApprovedProfile(profile);
   let pendingNotifTarget = null;
   if (typeof setupRealtimeAndVisibilitySync === 'function') {
     setupRealtimeAndVisibilitySync();
     if (typeof initNotifications === 'function') {
-      pendingNotifTarget = initNotifications({ skipDeepLinkRender: true });
+      pendingNotifTarget = initNotifications({ skipDeepLinkRender: true, skipAutoPushPopup: true });
     }
   }
   renderView();
+  scheduleBackgroundScriptPrefetch();
   if (pendingNotifTarget && typeof scrollToNotificationTarget === 'function') {
-    scrollToNotificationTarget(pendingNotifTarget);
+    ensureTabScriptsLoaded(ui.tab).finally(() => {
+      scrollToNotificationTarget(pendingNotifTarget);
+    });
   }
-  if (typeof maybeAutoOpenTutorial === 'function') maybeAutoOpenTutorial();
-  if (!pendingNotifTarget && typeof maybeShowDailyAdminTaskReminder === 'function') {
-    setTimeout(() => { maybeShowDailyAdminTaskReminder(); }, 600);
-  }
+  scheduleStartupPopupSequence({ skipAutoPopups: Boolean(pendingNotifTarget) });
   if (typeof maybeAutoCheckGoogleCalendarSync === 'function') {
     setTimeout(() => { maybeAutoCheckGoogleCalendarSync(); }, 1500);
   }
@@ -1758,12 +2191,40 @@ async function enterAppShell() {
 
 async function loadOrPromptProfile(user) {
   currentUser = user;
-  const { data, error } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  const { data, error } = await sb
+    .from('profiles')
+    .select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, updated_at')
+    .eq('id', user.id)
+    .maybeSingle();
   if (error) {
     console.warn('[ChoirLog profile fetch warning]', error);
+    const errText = `${error.code || ''} ${error.message || ''}`;
+    if (/JWT|invalid claim|refresh_token|not authenticated|PGRST301/i.test(errText)) {
+      await performAppLogout();
+      const loginErr = document.getElementById('login-err');
+      if (loginErr) {
+        loginErr.textContent = 'セッションの有効期限が切れました。もう一度ログインしてください。';
+        loginErr.classList.remove('hidden');
+      }
+      return;
+    }
+    const cached = readCachedApprovedProfile(user.id);
+    if (cached && cached.is_approved) {
+      profile = cached;
+      showToast('通信が不安定なため前回のプロフィール情報で起動しました', 'warn');
+      await enterAppShell();
+      return;
+    }
+    const retryMsg = document.getElementById('auth-retry-msg');
+    if (retryMsg) {
+      retryMsg.textContent = '電波状況を確認して「再試行する」を押してください（オフライン時は通信回復後に再開できます）。';
+    }
+    showAuthGate('retry');
+    return;
   }
   if (data && data.is_approved) {
     profile = data;
+    writeCachedApprovedProfile(data);
     await enterAppShell();
   } else {
     profile = data || null;
@@ -1782,7 +2243,7 @@ async function loadOrPromptProfile(user) {
         const cohSel = document.getElementById('act-cohort');
         if (cohSel && data.cohort) cohSel.value = String(data.cohort);
         const roleSel = document.getElementById('act-role');
-        if (roleSel && ['member', 'conductor', 'partLeader', 'exercise'].includes(data.role)) {
+        if (roleSel && roleSel.querySelector(`option[value="${data.role}"]`)) {
           roleSel.value = data.role;
         }
       }
@@ -1837,13 +2298,22 @@ function bindAuthEvents() {
     }
     saveStoredConfig(u, k);
     initSupabaseClient();
+    attachAuthStateListener();
     cohortsFetchedOnAuthGate = false;
     const applied = getStoredConfig();
     const urlIn = document.getElementById('cfg-url');
     const keyIn = document.getElementById('cfg-key');
     if (urlIn) urlIn.value = applied.url;
     if (keyIn) keyIn.value = applied.key;
+    syncCustomConfigBanners();
     showToast(u ? '接続先を保存しました' : '初期接続先にリセットしました', 'success');
+  });
+
+  document.getElementById('reset-custom-cfg-gate-btn')?.addEventListener('click', () => {
+    resetToDefaultSupabaseConfig();
+  });
+  document.getElementById('reset-custom-cfg-app-btn')?.addEventListener('click', () => {
+    resetToDefaultSupabaseConfig();
   });
 
   document.getElementById('tab-login-btn')?.addEventListener('click', () => showAuthGate('login'));
@@ -1994,6 +2464,7 @@ function bindAuthEvents() {
       }
       currentUser = authUser;
       profile = rpcData.profile;
+      writeCachedApprovedProfile(profile);
       await enterAppShell();
     } catch (err) {
       errEl.textContent = `通信エラー：${err?.message || err}`;
@@ -2067,6 +2538,7 @@ function bindAuthEvents() {
         return;
       }
       profile = rpcData.profile;
+      writeCachedApprovedProfile(profile);
       await enterAppShell();
     } catch (err) {
       errEl.textContent = `通信エラー：${err?.message || err}`;
@@ -2076,13 +2548,28 @@ function bindAuthEvents() {
     }
   });
 
-  document.getElementById('act-logout-btn')?.addEventListener('click', async () => {
-    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
-    try { if (sb) await sb.auth.signOut(); } catch (_) {}
-    currentUser = null;
-    profile = null;
-    if (typeof resetSessionState === 'function') resetSessionState();
-    showAuthGate('login');
+  document.getElementById('act-logout-btn')?.addEventListener('click', () => {
+    performAppLogout();
+  });
+
+  document.getElementById('auth-retry-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    if (!sb) { showAuthGate('login'); return; }
+    if (btn) { btn.disabled = true; btn.textContent = '確認中...'; }
+    try {
+      const { data } = await sb.auth.getSession();
+      if (data?.session?.user) {
+        await loadOrPromptProfile(data.session.user);
+      } else {
+        showAuthGate('login');
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 再試行する'; }
+    }
+  });
+
+  document.getElementById('auth-retry-logout-btn')?.addEventListener('click', () => {
+    performAppLogout();
   });
 }
 
@@ -2119,30 +2606,89 @@ function bindShellEvents() {
       if (btn) btn.disabled = false;
     }
   });
-  document.getElementById('drawer-logout-btn')?.addEventListener('click', async () => {
+  document.getElementById('drawer-logout-btn')?.addEventListener('click', () => {
     closeDrawer();
-    if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
-    try { if (sb) await sb.auth.signOut(); } catch (_) {}
-    currentUser = null;
-    profile = null;
-    if (typeof resetSessionState === 'function') resetSessionState();
-    showAuthGate('login');
+    performAppLogout();
   });
   document.getElementById('modal-overlay')?.addEventListener('click', e => {
     if (e.target.id === 'modal-overlay') closeModal();
   });
+  // venues.js 遅延読込前でも会場バッジ遷移を即応させるフォールバック
+  document.addEventListener('click', e => {
+    if (window.ChoirViews && window.ChoirViews.venues) return;
+    const btn = e.target?.closest?.('[data-jump-venue]');
+    if (!btn) return;
+    const vid = btn.getAttribute('data-jump-venue');
+    if (vid && typeof openVenueDetailTab === 'function') {
+      e.preventDefault();
+      openVenueDetailTab(vid);
+    }
+  });
   initAppHistoryNavigation();
+}
+
+let _swUpdateBannerShown = false;
+let _swReloadingOnControllerChange = false;
+
+function promptServiceWorkerUpdate(reg) {
+  if (!reg?.waiting || _swUpdateBannerShown) return;
+  _swUpdateBannerShown = true;
+  const wrap = document.getElementById('toast-wrap');
+  if (!wrap) return;
+  const bar = document.createElement('div');
+  bar.id = 'sw-update-toast';
+  bar.className = 'pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-indigo-700 text-white shadow-xl flex items-center justify-between gap-2 text-xs font-extrabold animate-fade';
+  bar.innerHTML = `
+    <span>✨ 新しいバージョンがあります</span>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button type="button" id="sw-apply-update-btn" class="px-2.5 py-1 rounded-xl bg-white text-indigo-800 text-[11px] font-extrabold">今すぐ更新</button>
+      <button type="button" id="sw-dismiss-update-btn" aria-label="閉じる" class="w-6 h-6 rounded-lg bg-white/15 text-white text-xs font-bold">×</button>
+    </div>
+  `;
+  wrap.appendChild(bar);
+  bar.querySelector('#sw-dismiss-update-btn')?.addEventListener('click', () => bar.remove());
+  bar.querySelector('#sw-apply-update-btn')?.addEventListener('click', () => {
+    if (ui.isRecording || ui.isSubmittingRec) {
+      showToast('録音・送信が完了してから更新してください', 'warn');
+      return;
+    }
+    if ('serviceWorker' in navigator && !_swReloadingOnControllerChange) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (_swReloadingOnControllerChange) return;
+        _swReloadingOnControllerChange = true;
+        window.location.reload();
+      });
+    }
+    if (reg.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  });
+}
+
+function initServiceWorkerUpdatePrompt() {
+  window.addEventListener('choirlog:sw-waiting', e => {
+    const reg = e?.detail?.registration || window.__choirSwRegistration;
+    if (reg) promptServiceWorkerUpdate(reg);
+  });
+  if (window.__choirSwRegistration?.waiting && navigator.serviceWorker?.controller) {
+    promptServiceWorkerUpdate(window.__choirSwRegistration);
+  }
 }
 
 async function bootChoirLogApp() {
   try {
     bindShellEvents();
+    initServiceWorkerUpdatePrompt();
     if (typeof initSupabaseClient !== 'function') {
       showAuthGate('login');
       return;
     }
     initSupabaseClient();
+    attachAuthStateListener();
     bindAuthEvents();
+    syncCustomConfigBanners();
     if (!sb) {
       const cfg = getStoredConfig();
       const urlEl = document.getElementById('cfg-url');

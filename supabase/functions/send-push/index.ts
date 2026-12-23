@@ -1,5 +1,5 @@
-// ChoirLog: notifications の行から Web Push を送信（DBトリガー経由・x-cron-secret 認証・冪等ログ対応）
-import { createClient } from "npm:@supabase/supabase-js@2";
+// ChoirLog: notifications の行から Web Push を送信（DBトリガー経由・定数時間 x-cron-secret 認証・notification_reads 対応）
+import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2";
 import webpush from "npm:web-push@3.6.7";
 
 type SubRow = {
@@ -13,11 +13,54 @@ type SubRow = {
   created_at?: string | null;
 };
 
+let cachedCronSecret = "";
+let cachedCronSecretFetchedAt = 0;
+const CRON_SECRET_CACHE_TTL_MS = 5 * 60 * 1000;
+
+async function verifySecretConstantTime(expected: string, provided: string): Promise<boolean> {
+  const exp = String(expected || "").trim();
+  const prv = String(provided || "").trim();
+  if (exp.length < 8 || prv.length === 0) return false;
+  const enc = new TextEncoder();
+  const [h1, h2] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(exp)),
+    crypto.subtle.digest("SHA-256", enc.encode(prv)),
+  ]);
+  const a = new Uint8Array(h1);
+  const b = new Uint8Array(h2);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ (b[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+async function resolveExpectedCronSecret(admin: SupabaseClient): Promise<string> {
+  const envSecret = (Deno.env.get("CRON_SECRET") || "").trim();
+  if (envSecret) return envSecret;
+  if (cachedCronSecret && Date.now() - cachedCronSecretFetchedAt < CRON_SECRET_CACHE_TTL_MS) {
+    return cachedCronSecret;
+  }
+  const { data: cs } = await admin
+    .from("app_secrets")
+    .select("value")
+    .eq("key", "cron_secret")
+    .maybeSingle();
+  cachedCronSecret = String(cs?.value || "").trim();
+  cachedCronSecretFetchedAt = Date.now();
+  return cachedCronSecret;
+}
+
 Deno.serve(async (req) => {
-  const admin = createClient(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "");
-  const { data: cs } = await admin.from("app_secrets").select("value").eq("key", "cron_secret").maybeSingle();
+  const admin = createClient(
+    Deno.env.get("SUPABASE_URL") || "",
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+  );
+  const expectedSecret = await resolveExpectedCronSecret(admin);
   const hdr = req.headers.get("x-cron-secret") || "";
-  if (!cs?.value || hdr !== cs.value) return new Response("forbidden", { status: 403 });
+  if (!(await verifySecretConstantTime(expectedSecret, hdr))) {
+    return new Response("forbidden", { status: 403 });
+  }
 
   try {
     const { id } = await req.json();
@@ -43,8 +86,19 @@ Deno.serve(async (req) => {
         .filter((p: { member_status?: string | null }) => p.member_status !== "retired")
         .map((p: { id: string; role: string }) => ({ id: p.id, role: p.role || "" }));
     }
-    const read: string[] = Array.isArray(n.read_by) ? n.read_by : [];
-    targets = targets.filter((t) => !read.includes(t.id));
+
+    const legacyReadSet = new Set<string>(Array.isArray(n.read_by) ? n.read_by : []);
+    if (targets.length > 0) {
+      const { data: readRows } = await admin
+        .from("notification_reads")
+        .select("user_id")
+        .eq("notification_id", String(n.id))
+        .in("user_id", targets.map((t) => t.id));
+      for (const r of readRows || []) {
+        if (r?.user_id) legacyReadSet.add(String(r.user_id));
+      }
+    }
+    targets = targets.filter((t) => !legacyReadSet.has(t.id));
     if (!targets.length) return new Response("no targets", { status: 200 });
 
     const userIds = targets.map((t) => t.id);
@@ -56,7 +110,7 @@ Deno.serve(async (req) => {
       .order("updated_at", { ascending: false });
     if (!rawSubs?.length) return new Response("no subs", { status: 200 });
 
-    // 同一端末(user_id + device_key)または同一endpointの重複を念のため最新1件へ寄せる
+    // 同一端末(user_id + device_key)または同一endpointの重複を最新1件へ寄せる
     const seenEndpoint = new Set<string>();
     const seenDevice = new Set<string>();
     const subs: SubRow[] = [];
@@ -72,18 +126,54 @@ Deno.serve(async (req) => {
     }
     if (!subs.length) return new Response("no subs", { status: 200 });
 
-    // 各ユーザーの未読件数を算出（PWAアプリアイコンバッジ用）
-    const { data: recentNotifs } = await admin
-      .from("notifications")
-      .select("target_user_id, target_role, read_by")
-      .order("created_at", { ascending: false })
-      .limit(60);
+    // 配信対象ユーザーの未読数を宛先条件付きクエリ＋notification_reads で正確に算出
+    const subscribedUserIds = [...new Set(subs.map((s) => s.user_id))];
+    const distinctRoles = [...new Set(["all", ...subscribedUserIds.map((uid) => roleByUser.get(uid) || "").filter(Boolean)])];
+    const cutoffIso = new Date(Date.now() - 30 * 86_400_000).toISOString();
+
+    const [roleNotifsRes, directNotifsRes, readsRes] = await Promise.all([
+      admin
+        .from("notifications")
+        .select("id, target_user_id, target_role, read_by")
+        .is("target_user_id", null)
+        .in("target_role", distinctRoles)
+        .gte("created_at", cutoffIso)
+        .order("created_at", { ascending: false })
+        .limit(200),
+      admin
+        .from("notifications")
+        .select("id, target_user_id, target_role, read_by")
+        .in("target_user_id", subscribedUserIds)
+        .gte("created_at", cutoffIso)
+        .order("created_at", { ascending: false })
+        .limit(200),
+      admin
+        .from("notification_reads")
+        .select("notification_id, user_id")
+        .in("user_id", subscribedUserIds)
+        .gte("read_at", cutoffIso),
+    ]);
+
+    const candidateMap = new Map<string, { id: string; target_user_id: string | null; target_role: string; read_by: unknown }>();
+    for (const item of [...(roleNotifsRes.data || []), ...(directNotifsRes.data || [])]) {
+      if (item?.id) candidateMap.set(String(item.id), item);
+    }
+    const readPairs = new Set<string>();
+    for (const r of readsRes.data || []) {
+      if (r?.notification_id && r?.user_id) {
+        readPairs.add(`${r.user_id}:${r.notification_id}`);
+      }
+    }
+
     const unreadCountFor = (uid: string) => {
       const role = roleByUser.get(uid) || "";
       let c = 0;
-      for (const item of recentNotifs || []) {
-        const visible = item.target_user_id ? item.target_user_id === uid : (item.target_role === "all" || item.target_role === role);
+      for (const item of candidateMap.values()) {
+        const visible = item.target_user_id
+          ? item.target_user_id === uid
+          : (item.target_role === "all" || item.target_role === role);
         if (!visible) continue;
+        if (readPairs.has(`${uid}:${item.id}`)) continue;
         const rb: string[] = Array.isArray(item.read_by) ? item.read_by : [];
         if (!rb.includes(uid)) c++;
       }
@@ -96,7 +186,6 @@ Deno.serve(async (req) => {
       Deno.env.get("VAPID_PRIVATE_KEY") || "",
     );
 
-    // つぶやき投稿通知のみ source_memo_id で重複抑止し、それ以外（タスク更新・コメント・本番・同日複数欠席等）は通知行ID単位で配信
     const memoSourceId = String(n.source_memo_id || "").trim();
     const notifTag = memoSourceId ? `choirlog-memo-${memoSourceId}` : `choirlog-notif-${n.id}`;
 
@@ -107,12 +196,10 @@ Deno.serve(async (req) => {
     await Promise.all(subs.map(async (s) => {
       const subId = s.id || null;
       const subKey = subId || s.endpoint;
-      // 同一つぶやきID（または通知ID）× 同一購読ID の冪等キーで重複送信を防止
       const idempotencyKey = memoSourceId
         ? `memo:${memoSourceId}:sub:${subKey}`
         : `notif:${n.id}:sub:${subKey}`;
 
-      // 送信前に冪等ログ行を確保（既存なら 23505 で重複送信スキップ）
       const { error: lockErr } = await admin.from("push_delivery_logs").insert({
         idempotency_key: idempotencyKey,
         notification_id: String(n.id),
@@ -127,7 +214,6 @@ Deno.serve(async (req) => {
           skipped++;
           return;
         }
-        // push_delivery_logs 未作成環境でも送信自体を止めない（ただしログ出力）
         console.warn("[send-push] log insert warn:", lockErr.message);
       }
 

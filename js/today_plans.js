@@ -61,21 +61,6 @@ function getDateShortLabel(dateISO) {
   return typeof formatJPDate === 'function' ? formatJPDate(d) : d;
 }
 
-function getNowJstMinutes() {
-  try {
-    const hm = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Tokyo',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    }).format(new Date());
-    return timeToMin(hm);
-  } catch (_) {
-    const d = new Date();
-    return d.getHours() * 60 + d.getMinutes();
-  }
-}
-
 function parseSlotMinuteRange(slot) {
   if (!slot) return null;
   let st = slot.startTime || '';
@@ -244,16 +229,31 @@ function bindPracticeDateSelectorEvents() {
   const applyDate = async nextDate => {
     const clean = String(nextDate || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
-    if (ui.selectedPlanDate === clean) return;
+    const prevDate = getSelectedPlanDate();
+    if (prevDate === clean) return;
+    ui.planDraftsByDate = ui.planDraftsByDate || {};
+    ui.exDraftsByDate = ui.exDraftsByDate || {};
+    if (ui.tab === 'createPlan' && typeof syncPlanDraftFromDOM === 'function') {
+      const curPlanDraft = syncPlanDraftFromDOM();
+      if (curPlanDraft?.date) ui.planDraftsByDate[curPlanDraft.date] = curPlanDraft;
+    } else if (ui.planDraft?.date) {
+      ui.planDraftsByDate[ui.planDraft.date] = ui.planDraft;
+    }
+    if (ui.tab === 'createExercise' && typeof syncExerciseFormToState === 'function') {
+      const curExDraft = syncExerciseFormToState();
+      if (curExDraft?.date) ui.exDraftsByDate[curExDraft.date] = curExDraft;
+    } else if (ui.exDraft?.date) {
+      ui.exDraftsByDate[ui.exDraft.date] = ui.exDraft;
+    }
     ui.selectedPlanDate = clean;
-    ui.planDraft = null;
-    ui.exDraft = null;
+    ui.planDraft = ui.planDraftsByDate[clean] || null;
+    ui.exDraft = ui.exDraftsByDate[clean] || null;
     renderView();
     if (typeof ensurePracticeDateLoaded === 'function') {
       const loaded = await ensurePracticeDateLoaded(clean);
       if (loaded && ui.selectedPlanDate === clean) {
-        ui.planDraft = null;
-        ui.exDraft = null;
+        if (!ui.planDraftsByDate?.[clean]) ui.planDraft = null;
+        if (!ui.exDraftsByDate?.[clean]) ui.exDraft = null;
         renderView();
       }
     }
@@ -267,8 +267,150 @@ function bindPracticeDateSelectorEvents() {
 }
 
 // ----------------------------------------------------------------------------
-// 2. 画面①：🏠 今日の練習計画（全体予定・発声・パート練習・顧問承認）
+// 2. 画面①：🏠 今日の練習計画（今のコマ／次のコマ先頭配置・周辺カード折りたたみ）
 // ----------------------------------------------------------------------------
+
+function renderTodaySpotlightSlotHTML({ dp, today, isActualToday, isOffToday, myPart, pStart, pEnd }) {
+  if (!isActualToday || isOffToday) return '';
+  const tt = Array.isArray(dp?.timetable) ? dp.timetable : [];
+  if (!tt.length) return '';
+  const nowMin = getNowJstMinutes();
+
+  let nowSlot = null;
+  let nowRange = null;
+  let nextSlot = null;
+  let nextRange = null;
+
+  for (let i = 0; i < tt.length; i++) {
+    const r = parseSlotMinuteRange(tt[i]);
+    if (!r) continue;
+    if (!nowSlot && nowMin >= r.sMin && nowMin < r.eMin) {
+      nowSlot = tt[i];
+      nowRange = r;
+    } else if (!nextSlot && r.sMin > nowMin) {
+      nextSlot = tt[i];
+      nextRange = r;
+    }
+  }
+
+  const resolveSlotSummary = slot => {
+    if (!slot) return null;
+    const slotTime = slot.time || (slot.startTime && slot.endTime ? `${slot.startTime}-${slot.endTime}` : '');
+    const branches = normalizeSlotBranches(slot.branches);
+    if (branches.length > 0) {
+      const myBranch = (!isNonSingingStaffProfile() && myPart)
+        ? branches.find(br => isBranchMatchingMyPart(br.groupLabel, myPart))
+        : null;
+      const focusBr = myBranch || branches[0];
+      const brSong = focusBr?.songId ? (db.songs || []).find(sg => sg.id === focusBr.songId) : null;
+      const brIsEx = focusBr?.typeId === 'exercise';
+      const brIsPart = focusBr?.typeId === 'part';
+      const brTitle = focusBr
+        ? (focusBr.title || buildSlotDisplayTitle(focusBr.typeId, focusBr.songId))
+        : (slot.title || '並行コマ');
+      return {
+        time: slotTime,
+        title: myBranch ? `${myBranch.groupLabel}：${brTitle}` : `🔀 ${branches.length}分岐：${brTitle}`,
+        detail: focusBr?.detail || (focusBr?.place ? `📍 ${focusBr.place}` : ''),
+        song: brSong,
+        isEx: brIsEx,
+        isPart: brIsPart,
+        recTarget: brSong ? brSong.id : (brIsEx ? '__exercise__' : '')
+      };
+    }
+    const songObj = slot.songId ? (db.songs || []).find(sg => sg.id === slot.songId) : null;
+    const isEx = slot.typeId === 'exercise' || /体操|発声/.test(slot.title || '');
+    const isPart = slot.typeId === 'part' || /パート/.test(slot.title || '');
+    return {
+      time: slotTime,
+      title: slot.title || (songObj ? songObj.title : '練習コマ'),
+      detail: slot.detail || '',
+      song: songObj,
+      isEx,
+      isPart,
+      recTarget: songObj ? songObj.id : (isEx ? '__exercise__' : '')
+    };
+  };
+
+  if (nowSlot) {
+    const cur = resolveSlotSummary(nowSlot);
+    const nxt = resolveSlotSummary(nextSlot);
+    const remMin = nowRange ? Math.max(1, nowRange.eMin - nowMin) : 0;
+    return `
+      <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-indigo-950 to-navy-900 text-white shadow-md space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold tracking-wide animate-pulse">▶ 今のコマ</span>
+            <span class="text-xs font-extrabold text-amber-300">${esc(cur.time)}</span>
+            ${remMin ? `<span class="px-2 py-0.5 rounded-lg bg-white/15 text-[10px] font-extrabold text-indigo-100">残り約${remMin}分</span>` : ''}
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button"
+              data-slot-rec-target="${esc(cur.recTarget)}"
+              data-slot-rec-venue="${esc(dp.venue_id || '')}"
+              data-slot-rec-part="${cur.isPart ? '1' : ''}"
+              class="today-slot-rec-btn px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shadow-sm">
+              🎙️ 録音・メモ
+            </button>
+            ${cur.song ? `<button type="button" data-today-song="${esc(cur.song.id)}" class="today-song-btn px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold">🎧 曲 ›</button>` : ''}
+            ${cur.isEx ? `<button type="button" data-today-sub="exercise" class="lg:hidden today-sub-btn px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold">🤸 発声 ›</button>` : ''}
+            ${cur.isPart ? `<button type="button" data-today-sub="part" class="lg:hidden today-sub-btn px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold">🎵 パート練 ›</button>` : ''}
+          </div>
+        </div>
+        <div>
+          <h2 class="text-sm sm:text-base font-extrabold leading-snug break-words">${esc(cur.title)}</h2>
+          ${cur.detail ? `<p class="text-[11px] text-indigo-200 mt-0.5 line-clamp-2 whitespace-pre-wrap break-words">${esc(cur.detail)}</p>` : ''}
+        </div>
+        ${nxt ? `
+          <div class="pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-bold text-indigo-200 truncate">⏭️ 次（${esc(nxt.time)}）：<strong class="text-white">${esc(nxt.title)}</strong></span>
+          </div>
+        ` : ''}
+      </section>
+    `;
+  }
+
+  if (nextSlot) {
+    const nxt = resolveSlotSummary(nextSlot);
+    const waitMin = nextRange ? Math.max(1, nextRange.sMin - nowMin) : 0;
+    const waitLabel = waitMin <= 90 ? `あと${waitMin}分で開始` : `本日 ${pStart}〜${pEnd}`;
+    return `
+      <section class="p-3.5 sm:p-4 rounded-3xl bg-white border-2 border-indigo-300 shadow-sm space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">⏭️ 次のコマ</span>
+            <span class="text-xs font-extrabold text-navy-900">${esc(nxt.time)}</span>
+            <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[10px] font-extrabold">${esc(waitLabel)}</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button"
+              data-slot-rec-target="${esc(nxt.recTarget)}"
+              data-slot-rec-venue="${esc(dp.venue_id || '')}"
+              data-slot-rec-part="${nxt.isPart ? '1' : ''}"
+              class="today-slot-rec-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">
+              ✏️ メモ準備
+            </button>
+            ${nxt.song ? `<button type="button" data-today-song="${esc(nxt.song.id)}" class="today-song-btn px-2.5 py-1 rounded-xl bg-navy-900 text-white text-[10px] font-extrabold">🎧 曲 ›</button>` : ''}
+          </div>
+        </div>
+        <div>
+          <p class="text-sm font-extrabold text-slate-900 break-words">${esc(nxt.title)}</p>
+          ${nxt.detail ? `<p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2 break-words">${esc(nxt.detail)}</p>` : ''}
+        </div>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="px-3.5 py-2.5 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-between gap-2 flex-wrap">
+      <span class="text-xs font-extrabold text-slate-700">✅ 本日のタイムテーブル終了（${esc(pStart)}〜${esc(pEnd)}）</span>
+      <div class="flex items-center gap-1.5">
+        <button type="button" data-jump-tab="record" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">✏️ 振り返りメモ</button>
+        <button type="button" data-open-today-diary="${esc(today)}" class="open-today-diary-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📖 日誌 ›</button>
+      </div>
+    </section>
+  `;
+}
 
 function renderTodayView() {
   const today = getSelectedPlanDate();
@@ -341,165 +483,28 @@ function renderTodayView() {
   const myUpcomingTasks = (isActualToday && typeof getMyUpcomingAdminTaskItems === 'function')
     ? getMyUpcomingAdminTaskItems(currentUser?.id, { withinMonths: 1 })
     : [];
+  const foldState = (ui.todayFold && typeof ui.todayFold === 'object') ? ui.todayFold : {};
+  const spotlightSlotHtml = renderTodaySpotlightSlotHTML({
+    dp, today, isActualToday, isOffToday, myPart, pStart, pEnd
+  });
 
   return `
-    <div class="space-y-3.5 animate-fade">
-      <!-- 🎂 メンバー誕生日お祝いバナー -->
-      ${birthdayTodayList.length ? `
-        <section class="p-3.5 sm:p-4 rounded-3xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white shadow-md space-y-1.5">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 text-[10px] font-extrabold">🎂 Happy Birthday!</span>
-            <span class="text-[10px] font-bold text-pink-100">${esc(formatJPDate(today))}</span>
-          </div>
-          <p class="text-sm sm:text-base font-extrabold leading-snug">
-            🎉 ${esc(birthdayTodayList.map(m => `${m.nickname || '部員'}さん${m.cohort ? `（${m.cohort}期）` : ''}`).join('・'))}、お誕生日おめでとうございます！
-          </p>
-        </section>
-      ` : ''}
-      ${upcomingBirthdays.length ? `
-        <div class="px-3 py-2 rounded-2xl bg-pink-50/80 border border-pink-200 flex items-center gap-2 flex-wrap text-[11px]">
-          <span class="font-extrabold text-pink-800 shrink-0">🎈 もうすぐ誕生日:</span>
-          <div class="flex items-center gap-1.5 flex-wrap">
-            ${upcomingBirthdays.map(u => `
-              <span class="px-2 py-0.5 rounded-full bg-white border border-pink-200 text-pink-900 text-[10px] font-extrabold">
-                ${esc(u.md)} ${esc(u.member.nickname || '部員')}${u.member.cohort ? `(${u.member.cohort}期)` : ''}
-              </span>
-            `).join('')}
-          </div>
-        </div>
-      ` : ''}
-
-      <!-- 📋 自分の残り事務タスク（期限1か月以内） -->
-      ${myUpcomingTasks.length ? `
-        <section class="p-3.5 rounded-3xl bg-amber-50 border border-amber-200 shadow-sm space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-extrabold text-amber-900">📋 残っているあなたのタスク（期限1か月以内・${myUpcomingTasks.length}件）</h2>
-            <button type="button" class="jump-my-admin-tasks-btn px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shrink-0">
-              すべて見る ›
-            </button>
-          </div>
-          <div class="space-y-1.5">
-            ${myUpcomingTasks.slice(0, 3).map(it => {
-              const b = typeof formatUpcomingAdminTaskDueBadge === 'function'
-                ? formatUpcomingAdminTaskDueBadge(it)
-                : { text: it.dueDate || '期限なし', cls: 'bg-amber-100 text-amber-900' };
-              return `
-                <button type="button" class="jump-my-admin-tasks-btn w-full text-left px-2.5 py-2 rounded-2xl bg-white hover:bg-amber-100/60 border border-amber-200/80 flex items-center justify-between gap-2 transition">
-                  <div class="min-w-0 flex-1">
-                    ${it.isSubtask && it.parentTitle ? `<p class="text-[9px] font-bold text-slate-500 truncate">${esc(it.parentTitle)}</p>` : ''}
-                    <p class="text-xs font-extrabold text-slate-900 truncate">${esc(it.title)}</p>
-                  </div>
-                  <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${b.cls}">${esc(b.text)}</span>
-                </button>
-              `;
-            }).join('')}
-            ${myUpcomingTasks.length > 3 ? `
-              <p class="text-[10px] font-extrabold text-amber-800 text-right">＋ 他 ${myUpcomingTasks.length - 3}件</p>
-            ` : ''}
-          </div>
-        </section>
-      ` : ''}
-
-      <!-- 次の本番カウントダウンカード（同日に複数本番がある場合はすべて並列表示） -->
-      ${nextEvents.length > 1 ? `
-        <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${cd ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''}
-              <span class="px-2 py-0.5 rounded-lg bg-white/15 text-[10px] font-extrabold text-amber-300">🔀 同日 ${nextEvents.length}件の本番予定</span>
-              <span class="text-[11px] font-bold text-indigo-200">${esc(formatJPDate(nextEvents[0].date))}</span>
-            </div>
-            <button type="button" data-jump-tab="events" class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold shrink-0">
-              本番一覧を見る ›
-            </button>
-          </div>
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            ${nextEvents.map(evItem => {
-              const evSongs = getEventSongs(evItem);
-              const vObj = evItem.venueId && typeof getVenueById === 'function' ? getVenueById(evItem.venueId) : null;
-              const vName = vObj?.name || evItem.venue || '';
-              const ds = evItem.daySchedule && typeof evItem.daySchedule === 'object' ? evItem.daySchedule : {};
-              return `
-                <div class="p-3 rounded-2xl bg-white/10 border border-white/10 space-y-1.5 flex flex-col justify-between">
-                  <div class="space-y-1">
-                    <div class="flex items-start justify-between gap-2">
-                      <h2 class="text-sm font-extrabold break-words">🎤 ${esc(evItem.name)}</h2>
-                      <button type="button" data-today-jump-event="${esc(evItem.id)}"
-                        class="today-jump-event-btn px-2 py-0.5 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-extrabold text-white shrink-0">
-                        詳細 ›
-                      </button>
-                    </div>
-                    <div class="flex items-center gap-2 flex-wrap text-[10px] font-bold text-indigo-200">
-                      ${vName ? `<span>📍 ${esc(vName)}</span>` : ''}
-                      ${ds.gatherTime ? `<span>⏰ 集合 ${esc(ds.gatherTime)}</span>` : ''}
-                      ${ds.stageTime ? `<span>🎤 本番 ${esc(ds.stageTime)}</span>` : ''}
-                    </div>
-                  </div>
-                  ${evSongs.length ? `
-                    <div class="flex flex-wrap gap-1 pt-1 border-t border-white/10">
-                      ${evSongs.map((s, idx) => `
-                        <button type="button" data-today-song="${esc(s.id)}"
-                          class="today-song-btn px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-extrabold text-indigo-100 transition">
-                          ${idx + 1}. ${esc(s.title)}
-                        </button>
-                      `).join('')}
-                    </div>
-                  ` : ''}
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </section>
-      ` : (nextEv ? `
-        <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white shadow-md space-y-2.5">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
-                <span class="text-[10px] font-bold text-indigo-200">${esc(formatJPDate(nextEv.date))}${nextEv.venue ? `・📍${esc(nextEv.venue)}` : ''}</span>
-              </div>
-              <h2 class="text-sm font-extrabold mt-1 break-words">🎤 ${esc(nextEv.name)}</h2>
-            </div>
-            <button type="button" data-jump-tab="events" class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[10px] font-extrabold shrink-0">
-              本番一覧を見る ›
-            </button>
-          </div>
-          ${nextEvStages.length ? `
-            <div class="space-y-1.5 pt-1.5 border-t border-white/10">
-              ${nextEvStages.filter(st => st.songs.length > 0).map(st => `
-                <div class="flex items-center gap-1 flex-wrap">
-                  <span class="px-1.5 py-0.5 rounded-md bg-indigo-500/40 border border-indigo-300/30 text-[9px] font-extrabold text-indigo-100 shrink-0">${esc(st.label)}</span>
-                  ${st.songs.map((s, idx) => `
-                    <button type="button" data-today-song="${esc(s.id)}"
-                      class="today-song-btn px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-extrabold text-indigo-100 transition">
-                      ${idx + 1}. ${esc(s.title)}
-                    </button>
-                  `).join('')}
-                </div>
-              `).join('')}
-            </div>
-          ` : (nextEvSongs.length ? `
-            <div class="flex flex-wrap gap-1.5 pt-1 border-t border-white/10">
-              ${nextEvSongs.map((s, idx) => `
-                <button type="button" data-today-song="${esc(s.id)}"
-                  class="today-song-btn px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-[10px] font-extrabold text-indigo-100 transition">
-                  ${idx + 1}. ${esc(s.title)}
-                </button>
-              `).join('')}
-            </div>
-          ` : '')}
-        </section>
-      ` : (canManageEvents() ? `
-        <section class="p-3.5 rounded-3xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
-          <span class="text-xs font-extrabold text-amber-950">🎤 本番ステージ予定が未登録です</span>
-          <button type="button" data-jump-tab="manageEvents" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-amber-500 text-navy-950 text-[10px] font-extrabold shrink-0">本番を登録する</button>
-        </section>
-      ` : ''))}
-
-      <!-- 日付切替バー（今日〜数日先の予定・発声を確認＆編集へ移動） -->
+    <div class="space-y-3 animate-fade">
+      <!-- ① 最優先：対象日セレクタ ＋「今のコマ／次のコマ」スポットライト -->
       ${renderPracticeDateSelectorHTML(today)}
+      ${spotlightSlotHtml}
 
-      <!-- Googleカレンダー連携：企画予定・一部部員の予定（初詣企画・係会・一部部員練など） -->
+      <!-- 🎂 当日お誕生日（当日該当者がいる日のみコンパクトに表示） -->
+      ${birthdayTodayList.length ? `
+        <section class="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white shadow-sm flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-xs sm:text-sm font-extrabold">
+            🎂 ${esc(birthdayTodayList.map(m => `${m.nickname || '部員'}さん${m.cohort ? `(${m.cohort}期)` : ''}`).join('・'))}、お誕生日おめでとうございます！
+          </p>
+          <span class="text-[10px] font-bold text-pink-100">${esc(formatShortDate(today))}</span>
+        </section>
+      ` : ''}
+
+      <!-- Googleカレンダー連携：企画予定・一部部員の予定 -->
       ${typeof renderDateCalendarExtraActivitiesHTML === 'function' ? renderDateCalendarExtraActivitiesHTML(today) : ''}
 
       <!-- 顧問・指導者用：申請中メニューのワンタップ承認＆コメント送信ボックス -->
@@ -537,29 +542,36 @@ function renderTodayView() {
         </section>
       ` : ''}
 
-      <!-- レスポンシブ2カラム・ダッシュボード（モバイルは3タブ切替、PC・iPad横画面は全体予定＋発声＋パート練を一画面同時表示） -->
+      <!-- モバイル・タブレット縦画面専用：3サブタブ切替（全体予定を最上部で即切替） -->
+      <div class="lg:hidden grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+        <button type="button" data-today-sub="plan"
+          class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'plan' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+          📋 全体予定
+        </button>
+        <button type="button" data-today-sub="exercise"
+          class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'exercise' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+          🤸 発声${exItems.length ? `(${exItems.length})` : ''}
+        </button>
+        <button type="button" data-today-sub="part"
+          class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'part' ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+          🎵 パート練${filledPartCount ? `(${filledPartCount})` : ''}
+        </button>
+      </div>
+
+      <!-- レスポンシブ2カラム・ダッシュボード（モバイルでも全体予定タイムテーブルを先頭配置） -->
       <div class="flex flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
 
-        <!-- 右カラム（モバイルでは上部：欠席サマリー ＋ サブタブバー ＋ 発声 ＋ パート練習） -->
-        <div class="order-1 lg:order-2 lg:col-span-5 w-full space-y-3.5">
-          <!-- 今日の欠席・遅刻・早退サマリー -->
-          ${absenceCardHtml}
-
-          <!-- モバイル・タブレット縦画面専用：3サブタブ切替 -->
-          <div class="lg:hidden grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
-            <button type="button" data-today-sub="plan"
-              class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'plan' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
-              📋 全体予定
-            </button>
-            <button type="button" data-today-sub="exercise"
-              class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'exercise' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
-              🤸 発声${exItems.length ? `(${exItems.length})` : ''}
-            </button>
-            <button type="button" data-today-sub="part"
-              class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'part' ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
-              🎵 パート練${filledPartCount ? `(${filledPartCount})` : ''}
-            </button>
-          </div>
+        <!-- 右カラム（モバイルでは下部：発声 ＋ パート練習 ＋ 欠席折りたたみ） -->
+        <div class="order-2 lg:order-2 lg:col-span-5 w-full space-y-3">
+          ${absenceCardHtml ? `
+            <details data-today-fold="absence" ${foldState.absence ? 'open' : ''} class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <summary class="px-3.5 py-2.5 text-xs font-extrabold text-slate-800 cursor-pointer select-none flex items-center justify-between gap-2">
+                <span>🗓️ ${esc(dateWord)}の欠席・遅刻・早退（${typeof getAbsencesByDate === 'function' ? getAbsencesByDate(today).length : 0}名）</span>
+                <span class="text-[10px] font-bold text-indigo-600">開閉 ▾</span>
+              </summary>
+              <div class="p-3 pt-1 border-t border-slate-100">${absenceCardHtml}</div>
+            </details>
+          ` : ''}
 
           <!-- 今日の発声・体操（モバイルは exercise タブ選択時、PC/横画面は常時表示） -->
           <section class="${sub === 'exercise' ? '' : 'hidden '}lg:block bg-white rounded-3xl border ${isOffToday && !exItems.length ? 'border-emerald-200/80' : 'border-slate-200'} p-4 md:p-5 space-y-3 shadow-sm">
@@ -690,8 +702,8 @@ function renderTodayView() {
           </section>
         </div>
 
-        <!-- 左メインカラム：全体予定タイムテーブル ＋ 注目ピン留め課題 -->
-        <div class="order-2 lg:order-1 lg:col-span-7 w-full space-y-3.5 ${sub === 'plan' ? '' : 'hidden '}lg:block">
+        <!-- 左メインカラム：全体予定タイムテーブル（モバイルでも先頭 order-1） -->
+        <div class="order-1 lg:order-1 lg:col-span-7 w-full space-y-3 ${sub === 'plan' ? '' : 'hidden '}lg:block">
           <section class="bg-white rounded-3xl border ${isOffToday ? 'border-emerald-200' : 'border-slate-200'} p-4 md:p-5 space-y-3.5 shadow-sm">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-1.5 flex-wrap">
@@ -920,31 +932,126 @@ function renderTodayView() {
             ) : ''}
           </section>
 
-          <!-- 注目・ピン留め課題 -->
+          <!-- 周辺カード（初期折りたたみ：注目ポイント・自分の事務タスク・次の本番・誕生日予告） -->
           ${pinnedMemos.length ? `
-            <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-              <div class="flex items-center justify-between">
-                <h3 class="text-xs font-extrabold text-slate-900">⭐ 意識したい重点ポイント</h3>
-                <button type="button" data-jump-tab="voices" class="jump-tab-btn text-[10px] font-extrabold text-indigo-600">すべて見る ›</button>
-              </div>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                ${pinnedMemos.map(m => {
-                  const songTitle = (db.songs || []).find(s => s.id === m.song_id)?.title || '';
-                  return `
-                    <div class="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-1">
-                      <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold">
-                        <span class="px-1.5 py-0.5 rounded bg-navy-900 text-amber-300">${esc(parseMeasureInfo(m.section).badge)}</span>
-                        ${songTitle ? `<span class="text-indigo-900">${esc(songTitle)}</span>` : ''}
-                        ${m.target_part && m.target_part !== '全体' ? `<span class="text-violet-700">(${esc(m.target_part)})</span>` : ''}
+            <details data-today-fold="pinned" ${foldState.pinned ? 'open' : ''} class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <summary class="px-3.5 py-2.5 text-xs font-extrabold text-slate-800 cursor-pointer select-none flex items-center justify-between gap-2">
+                <span>⭐ 意識したい重点ポイント（${pinnedMemos.length}件）</span>
+                <span class="text-[10px] font-bold text-indigo-600">開閉 ▾</span>
+              </summary>
+              <div class="p-3.5 pt-2 border-t border-slate-100 space-y-2">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  ${pinnedMemos.map(m => {
+                    const songTitle = (db.songs || []).find(s => s.id === m.song_id)?.title || '';
+                    return `
+                      <div class="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/80 space-y-1">
+                        <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold">
+                          <span class="px-1.5 py-0.5 rounded bg-navy-900 text-amber-300">${esc(parseMeasureInfo(m.section).badge)}</span>
+                          ${songTitle ? `<span class="text-indigo-900">${esc(songTitle)}</span>` : ''}
+                          ${m.target_part && m.target_part !== '全体' ? `<span class="text-violet-700">(${esc(m.target_part)})</span>` : ''}
+                        </div>
+                        <p class="text-xs font-bold text-slate-800 whitespace-pre-wrap break-words">${esc(m.summary || m.raw_text)}</p>
                       </div>
-                      <p class="text-xs font-bold text-slate-800 whitespace-pre-wrap break-words">${esc(m.summary || m.raw_text)}</p>
-                    </div>
-                  `;
-                }).join('')}
+                    `;
+                  }).join('')}
+                </div>
+                <div class="text-right">
+                  <button type="button" data-jump-tab="voices" class="jump-tab-btn text-[10px] font-extrabold text-indigo-600">みんなのつぶやきへ ›</button>
+                </div>
               </div>
-            </section>
+            </details>
           ` : ''}
         </div>
+      </div>
+
+      <!-- 下部折りたたみ周辺情報：自分の事務タスク ／ 次の本番カウントダウン ／ もうすぐ誕生日 -->
+      <div class="space-y-2">
+        ${myUpcomingTasks.length ? `
+          <details data-today-fold="myTasks" ${foldState.myTasks ? 'open' : ''} class="rounded-2xl bg-amber-50 border border-amber-200 shadow-sm overflow-hidden">
+            <summary class="px-3.5 py-2.5 text-xs font-extrabold text-amber-950 cursor-pointer select-none flex items-center justify-between gap-2">
+              <span class="truncate">📋 あなたの事務タスク（期限1か月以内・${myUpcomingTasks.length}件）</span>
+              <span class="text-[10px] font-extrabold text-amber-800 shrink-0">詳細 ▾</span>
+            </summary>
+            <div class="p-3 pt-2 border-t border-amber-200 space-y-1.5">
+              ${myUpcomingTasks.slice(0, 3).map(it => {
+                const b = typeof formatUpcomingAdminTaskDueBadge === 'function'
+                  ? formatUpcomingAdminTaskDueBadge(it)
+                  : { text: it.dueDate || '期限なし', cls: 'bg-amber-100 text-amber-900' };
+                return `
+                  <button type="button" class="jump-my-admin-tasks-btn w-full text-left px-2.5 py-2 rounded-xl bg-white hover:bg-amber-100 border border-amber-200/80 flex items-center justify-between gap-2 transition">
+                    <div class="min-w-0 flex-1">
+                      ${it.isSubtask && it.parentTitle ? `<p class="text-[9px] font-bold text-slate-500 truncate">${esc(it.parentTitle)}</p>` : ''}
+                      <p class="text-xs font-extrabold text-slate-900 truncate">${esc(it.title)}</p>
+                    </div>
+                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${b.cls}">${esc(b.text)}</span>
+                  </button>
+                `;
+              }).join('')}
+              <div class="flex items-center justify-between pt-0.5">
+                <span class="text-[10px] font-bold text-amber-800">${myUpcomingTasks.length > 3 ? `＋ 他 ${myUpcomingTasks.length - 3}件` : ''}</span>
+                <button type="button" class="jump-my-admin-tasks-btn px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">事務タスクを開く ›</button>
+              </div>
+            </div>
+          </details>
+        ` : ''}
+
+        ${nextEv ? `
+          <details data-today-fold="nextEvent" ${foldState.nextEvent ? 'open' : ''} class="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+            <summary class="px-3.5 py-2.5 text-xs font-extrabold text-slate-800 cursor-pointer select-none flex items-center justify-between gap-2">
+              <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
+                ${cd ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${esc(cd.text)}</span>` : ''}
+                <span class="truncate">🎤 ${esc(nextEv.name)}${nextEvents.length > 1 ? `（同日他${nextEvents.length - 1}件）` : ''}</span>
+              </div>
+              <span class="text-[10px] font-bold text-indigo-600 shrink-0">曲目 ▾</span>
+            </summary>
+            <div class="p-3.5 pt-2.5 border-t border-slate-100 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-600 font-bold">
+                <span>📅 ${esc(formatJPDate(nextEv.date))}${nextEv.venue ? ` ・ 📍${esc(nextEv.venue)}` : ''}</span>
+                <button type="button" data-jump-tab="events" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">本番一覧を見る ›</button>
+              </div>
+              ${nextEvStages.length ? `
+                <div class="space-y-1.5">
+                  ${nextEvStages.filter(st => st.songs.length > 0).map(st => `
+                    <div class="flex items-center gap-1 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-900 text-[9px] font-extrabold shrink-0">${esc(st.label)}</span>
+                      ${st.songs.map((s, idx) => `
+                        <button type="button" data-today-song="${esc(s.id)}"
+                          class="today-song-btn px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-[10px] font-extrabold text-slate-800 transition">
+                          ${idx + 1}. ${esc(s.title)}
+                        </button>
+                      `).join('')}
+                    </div>
+                  `).join('')}
+                </div>
+              ` : (nextEvSongs.length ? `
+                <div class="flex flex-wrap gap-1.5">
+                  ${nextEvSongs.map((s, idx) => `
+                    <button type="button" data-today-song="${esc(s.id)}"
+                      class="today-song-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 text-[10px] font-extrabold text-slate-800 transition">
+                      ${idx + 1}. ${esc(s.title)}
+                    </button>
+                  `).join('')}
+                </div>
+              ` : '')}
+            </div>
+          </details>
+        ` : ''}
+
+        ${upcomingBirthdays.length ? `
+          <details data-today-fold="birthdays" ${foldState.birthdays ? 'open' : ''} class="rounded-2xl bg-pink-50/70 border border-pink-200 overflow-hidden">
+            <summary class="px-3.5 py-2 text-[11px] font-extrabold text-pink-900 cursor-pointer select-none flex items-center justify-between gap-2">
+              <span>🎈 もうすぐ誕生日のメンバー（${upcomingBirthdays.length}名）</span>
+              <span class="text-[10px] text-pink-800">表示 ▾</span>
+            </summary>
+            <div class="p-3 pt-1 flex items-center gap-1.5 flex-wrap">
+              ${upcomingBirthdays.map(u => `
+                <span class="px-2 py-0.5 rounded-full bg-white border border-pink-200 text-pink-900 text-[10px] font-extrabold">
+                  ${esc(u.md)} ${esc(u.member.nickname || '部員')}${u.member.cohort ? `(${u.member.cohort}期)` : ''}
+                </span>
+              `).join('')}
+            </div>
+          </details>
+        ` : ''}
       </div>
     </div>
   `;
@@ -955,10 +1062,26 @@ function bindTodayEvents() {
   bindPracticeDateSelectorEvents();
   if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
 
+  document.querySelectorAll('[data-today-fold]').forEach(det => det.addEventListener('toggle', () => {
+    const k = det.getAttribute('data-today-fold');
+    if (!k) return;
+    ui.todayFold = (ui.todayFold && typeof ui.todayFold === 'object') ? ui.todayFold : {};
+    ui.todayFold[k] = det.open;
+  }));
+
+  document.querySelectorAll('.open-today-diary-btn').forEach(b => b.addEventListener('click', () => {
+    const d = b.dataset.openTodayDiary || getSelectedPlanDate();
+    if (typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
+  }));
+
   document.querySelectorAll('.today-slot-rec-btn').forEach(b => b.addEventListener('click', () => {
     const target = String(b.dataset.slotRecTarget || '').trim();
     const venueId = String(b.dataset.slotRecVenue || '').trim();
     const isPartSlot = b.dataset.slotRecPart === '1';
+    const selDate = getSelectedPlanDate();
+    ui.recPracticeDate = selDate;
+    ui.recAutoSlotResolvedDate = selDate;
+    ui.recAutoSlotTarget = '';
     ui.recordTargets = target ? [target] : [];
     if (venueId) ui.recVenueId = venueId;
     ui.recIsDedicatedEventMemo = false;
@@ -1160,7 +1283,12 @@ function fitExistingSlotsToWindow(slots, newStartStr, newEndStr) {
 
 function ensurePlanDraft() {
   const today = getSelectedPlanDate();
+  ui.planDraftsByDate = ui.planDraftsByDate || {};
   if (!ui.planDraft || ui.planDraft.date !== today) {
+    if (ui.planDraftsByDate[today]) {
+      ui.planDraft = ui.planDraftsByDate[today];
+      return ui.planDraft;
+    }
     const dp = getPlanByDate(today);
     const defWin = typeof getDefaultPracticeWindow === 'function'
       ? getDefaultPracticeWindow(today)
@@ -1197,6 +1325,7 @@ function ensurePlanDraft() {
       timetable: rawTt
     };
   }
+  ui.planDraftsByDate[today] = ui.planDraft;
   return ui.planDraft;
 }
 
@@ -1277,7 +1406,7 @@ function renderCreatePlanView() {
   const activeMilestones = (db.milestones || [])
     .filter(ms => ms.status === 'active' && activeSongIdSet.has(ms.song_id))
     .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
-  const openTasks = (db.tasks || []).filter(t => t.status === 'open' && t.review_status !== 'pending_review');
+  const openTasks = (db.tasks || []).filter(t => t.status === 'open' && (t.review_status || 'approved') === 'approved');
   const openTasksByMs = new Map();
   openTasks.forEach(t => {
     if (!t.milestone_id) return;
@@ -1667,6 +1796,8 @@ function bindCreatePlanEvents() {
   bindPracticeDateSelectorEvents();
 
   document.getElementById('cp-reset-btn')?.addEventListener('click', () => {
+    const curDate = getSelectedPlanDate();
+    if (ui.planDraftsByDate) delete ui.planDraftsByDate[curDate];
     ui.planDraft = null;
     renderView();
     showToast('保存済みの予定データを読み込みました', 'info');
@@ -2127,10 +2258,12 @@ function bindCreatePlanEvents() {
       const partSlots = timetable.filter(s => slotMatchesType(s, 'part'));
 
       // part_plans / actual_log / advisor_comment は他メンバーの同時編集を潰さないよう RPC ペイロードに含めない
+      const baseUpdatedAt = latest?.updated_at || db.dailyPlans[today]?.updated_at || '';
       const rpcPlan = {
         date: today,
         status: mode,
         updated_by: profile?.nickname || '学指揮',
+        ...(baseUpdatedAt ? { expected_updated_at: baseUpdatedAt } : {}),
         practice_start: draft.practice_start,
         practice_end: draft.practice_end,
         goal: savedGoal,
@@ -2151,13 +2284,18 @@ function bindCreatePlanEvents() {
       if (typeof markLocalWrite === 'function') markLocalWrite();
       const { data: savedRow, error } = await sb.rpc('save_daily_plan_atomic', { p_plan: rpcPlan });
       if (error) { showToast(error.message, 'error'); return; }
-      db.dailyPlans[today] = (savedRow && typeof savedRow === 'object' && savedRow.date) ? savedRow : row;
+      const effectiveSaved = (savedRow && typeof savedRow === 'object' && savedRow.date) ? savedRow : row;
+      db.dailyPlans[today] = effectiveSaved;
+      if (ui.planDraftsByDate) delete ui.planDraftsByDate[today];
       ui.planDraft = null;
       renderView();
+      const finalStatus = String(effectiveSaved.status || mode);
       showToast(
-        mode === 'approved'
+        finalStatus === 'approved'
           ? `✅ ${formatJPDate(today)}の予定を公開しました！`
-          : (mode === 'pending' ? `📨 顧問へ${formatJPDate(today)}の予定を申請しました！` : `💾 ${formatJPDate(today)}の下書きを保存しました`),
+          : (finalStatus === 'pending'
+              ? (mode === 'draft' ? `📨 公開済みの予定を更新したため顧問確認待ちとして保存しました` : `📨 顧問へ${formatJPDate(today)}の予定を申請しました！`)
+              : `💾 ${formatJPDate(today)}の下書きを保存しました`),
         'success'
       );
     } catch (err) {

@@ -106,75 +106,29 @@ function getItemCategories(it) {
  * 登録URLからメディア種別（video / doc / note）と埋め込み用URLを判定する
  */
 function parseLibraryMediaUrl(rawUrl) {
-  const u = String(rawUrl || '').trim();
-  if (!u || !safeHttpUrl(u)) {
+  const parsed = typeof parseChoirMediaUrl === 'function' ? parseChoirMediaUrl(rawUrl) : null;
+  if (!parsed || !parsed.valid) {
     return { kind: 'note', provider: 'none', label: '📝 ノウハウメモ', embedUrl: '', openUrl: '' };
   }
-
-  // YouTube 単体動画（通常URL / 短縮URL / Shorts / Live / Embed）
-  const ytMatch = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/))([A-Za-z0-9_-]{11})/);
-  if (ytMatch) {
-    return {
-      kind: 'video',
-      provider: 'youtube',
-      label: '▶️ YouTube動画',
-      embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0`,
-      openUrl: u
-    };
+  if (parsed.provider === 'youtube') {
+    return { kind: 'video', provider: 'youtube', label: '▶️ YouTube動画', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl };
   }
-
-  // YouTube 再生リスト
-  const ytListMatch = u.match(/youtube\.com\/playlist\?.*list=([A-Za-z0-9_-]+)/);
-  if (ytListMatch) {
-    return {
-      kind: 'video',
-      provider: 'youtube',
-      label: '▶️ YouTube再生リスト',
-      embedUrl: `https://www.youtube.com/embed/videoseries?list=${ytListMatch[1]}`,
-      openUrl: u
-    };
+  if (parsed.provider === 'youtube_playlist') {
+    return { kind: 'video', provider: 'youtube', label: '▶️ YouTube再生リスト', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl };
   }
-
-  // Googleドライブ 個別ファイル（動画・音声・PDFプレビュー対応）
-  const drvFileMatch = u.match(/drive\.google\.com\/file\/d\/([^/?#]+)/) || u.match(/drive\.google\.com\/open\?id=([^&#]+)/);
-  if (drvFileMatch) {
-    const isPdf = /\.pdf(\?|$)/i.test(u);
-    return {
-      kind: isPdf ? 'doc' : 'video',
-      provider: 'drive',
-      label: '📁 Googleドライブ',
-      embedUrl: `https://drive.google.com/file/d/${drvFileMatch[1]}/preview`,
-      openUrl: u
-    };
+  if (parsed.provider === 'drive') {
+    return { kind: parsed.isPdf ? 'doc' : 'video', provider: 'drive', label: '📁 Googleドライブ', embedUrl: parsed.embedUrl, openUrl: parsed.openUrl };
   }
-
-  // Googleドキュメント / スライド / スプレッドシート / フォルダ
-  if (/docs\.google\.com\/(document|presentation|spreadsheets)\/d\//i.test(u) || /drive\.google\.com\/drive\/folders\//i.test(u)) {
-    return {
-      kind: 'doc',
-      provider: 'gdocs',
-      label: '📄 Google資料・フォルダ',
-      embedUrl: '',
-      openUrl: u
-    };
+  if (parsed.provider === 'gdocs') {
+    return { kind: 'doc', provider: 'gdocs', label: '📄 Google資料・フォルダ', embedUrl: '', openUrl: parsed.openUrl };
   }
-
-  // 直接の動画・音声ファイルリンク
-  if (/\.(mp4|webm|mov)(\?.*)?$/i.test(u)) {
-    return { kind: 'video', provider: 'direct_video', label: '🎬 動画ファイル', embedUrl: '', openUrl: u };
+  if (parsed.provider === 'direct_video') {
+    return { kind: 'video', provider: 'direct_video', label: '🎬 動画ファイル', embedUrl: '', openUrl: parsed.openUrl };
   }
-  if (/\.(mp3|m4a|wav|aac|ogg)(\?.*)?$/i.test(u)) {
-    return { kind: 'video', provider: 'direct_audio', label: '🎵 音源ファイル', embedUrl: '', openUrl: u };
+  if (parsed.provider === 'direct_audio') {
+    return { kind: 'video', provider: 'direct_audio', label: '🎵 音源ファイル', embedUrl: '', openUrl: parsed.openUrl };
   }
-
-  // その他Webページ・PDF資料リンク
-  return {
-    kind: 'doc',
-    provider: 'web',
-    label: '🔗 参考Web・資料',
-    embedUrl: '',
-    openUrl: u
-  };
+  return { kind: 'doc', provider: 'web', label: '🔗 参考Web・資料', embedUrl: '', openUrl: parsed.openUrl };
 }
 
 /**

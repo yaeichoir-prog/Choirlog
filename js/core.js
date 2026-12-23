@@ -66,159 +66,229 @@ const DEFAULT_CATALOG = [
 const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユニコーン|足あげ|リップロール|ハミング|母音|プランク/;
 
 // ----------------------------------------------------------------------------
-// 2. アプリ共有状態（全モジュールから参照）
+// 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-window.ChoirViews = window.ChoirViews || {};
+const CHOIR_APP_VERSION = '20.65';
+if (typeof window !== 'undefined') window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
+if (typeof window !== 'undefined') window.ChoirViews = window.ChoirViews || {};
 
 let sb = null;
 let currentUser = null;
 let profile = null;
 
-const db = {
-  songs: [],
-  milestones: [],
-  tasks: [],
-  milestoneDrafts: [],
-  adminTasks: [],
-  milestonesLoaded: false,
-  songAttrs: {},
-  events: [],
-  venues: [],
-  eventsInitialized: false,
-  voiceLibrary: [],
-  songDatabase: [],
-  songDatabaseInitialized: false,
-  dailyPlans: {},
-  exercises: {},
-  catalog: [],
-  catalogFromDb: false,
-  fetchedDiaryDates: {},
-  fetchedSongMemoIds: {},
-  fetchedEventMemoIds: {},
-  allMemosLoaded: false,
-  memos: [],
-  competitionRecords: [],
-  advisorLockedCompEventIds: [],
-  competitionSongs: [],
-  competitionJudges: [],
-  competitionNotes: [],
-  competitionAttachments: [],
-  postEventLinks: [],
-  postAttachments: [],
-  advisorMessages: [],
-  internalMemos: {},
-  absences: [],
-  members: [],
-  cohorts: [7, 8, 9, 10],
-  driveGasUrl: '',
-  driveGasToken: '',
-  adminTaskTemplatesCustom: null,
-  annualPlans: {},
-  calendarSyncItems: [],
-  googleSyncConfig: null,
-  _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false },
-  _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null },
-  _lazyRetryAfter: {}
-};
+function createInitialDb() {
+  return {
+    songs: [],
+    milestones: [],
+    tasks: [],
+    milestoneDrafts: [],
+    adminTasks: [],
+    milestonesLoaded: false,
+    songAttrs: {},
+    events: [],
+    venues: [],
+    eventsInitialized: false,
+    voiceLibrary: [],
+    songDatabase: [],
+    songDatabaseInitialized: false,
+    dailyPlans: {},
+    exercises: {},
+    catalog: [],
+    catalogFromDb: false,
+    fetchedDiaryDates: {},
+    fetchedSongMemoIds: {},
+    fetchedEventMemoIds: {},
+    songMemoLoadState: {},
+    songMemoLoadError: {},
+    allMemosLoaded: false,
+    archiveMemosLoadState: 'idle',
+    archiveMemosLoadError: '',
+    archiveMemosHitLimit: false,
+    memos: [],
+    competitionRecords: [],
+    advisorLockedCompEventIds: [],
+    competitionSongs: [],
+    competitionJudges: [],
+    competitionNotes: [],
+    competitionAttachments: [],
+    postEventLinks: [],
+    postAttachments: [],
+    advisorMessages: [],
+    internalMemos: {},
+    absences: [],
+    members: [],
+    _memberNameMap: null,
+    _memberNameMapRef: null,
+    _memberNameMapLen: 0,
+    _songsMapRef: null,
+    _songsMapLen: 0,
+    _songsByIdMap: null,
+    cohorts: [7, 8, 9, 10],
+    driveGasUrl: '',
+    driveUploadConfig: null,
+    instagramUrl: '',
+    nightlyBatchStatus: null,
+    adminTaskTemplatesCustom: null,
+    annualPlans: {},
+    calendarSyncItems: [],
+    googleSyncConfig: null,
+    _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false },
+    _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null },
+    _lazyRetryAfter: {},
+    _lazyErrors: {}
+  };
+}
 
-const ui = {
-  tab: 'today',
-  syncStatusIcon: '⚡',
-  todaySubTab: 'plan',
-  otherPartsOpen: false,
-  planDraft: null,
-  exDraft: null,
-  partPlanDrafts: {},
-  diaryActualDrafts: {},
-  advReplyDrafts: {},
-  advIntDrafts: {},
-  absDraft: null,
-  advStudentDraft: null,
-  recordTargets: [],
-  recDraftRaw: '',
-  recDraftSection: '',
-  recDraftDriveUrl: '',
-  recDraftScope: 'auto',
-  lastSavedMemos: [],
-  isRecording: false,
-  mediaRecorder: null,
-  recStream: null,
-  recTimer: null,
-  recSeconds: 0,
-  recBlob: null,
-  recUrl: '',
-  recMime: '',
-  recExt: 'webm',
-  pendingRecBackupMeta: null,
-  recBackupChecked: false,
-  playingMemoId: '',
-  voicesPerspective: 'all',
-  voicesEventId: '',
-  voicesEventFilter: '',
-  voicesSongFilter: '',
-  recEventTag: '',
-  recEventScope: 'all',
-  recLinkedEventId: '',
-  recVenueId: '',
-  recPendingFiles: [],
-  venueSearch: '',
-  venueTypeFilter: '',
-  selectedVenueId: '',
-  diarySubTab: 'diary',
-  diaryDate: '',
-  searchQuery: '',
-  searchSongId: '',
-  searchEventId: '',
-  searchPart: '',
-  searchOnlyMedia: false,
-  searchShowCleared: true,
-  selectedEventId: '',
-  showPastEvents: false,
-  selectedSongId: '',
-  songListScope: 'active',
-  songSortMode: 'suite',
-  songIssueFilter: 'all_view',
-  songIssueSort: 'measure',
-  songIssueStatus: 'all',
-  editingEventId: '',
-  evDraft: null,
-  createExerciseSubTab: 'edit',
-  createPartTarget: 'ソプラノ',
-  absenceFilter: 'upcoming',
-  advisorFilter: 'all',
-  libCategory: 'all',
-  libMediaType: 'all',
-  libOnlyPinned: false,
-  libQuery: '',
-  libSelectedTags: [],
-  libTagPaletteOpen: false,
-  playingLibId: '',
-  playingSongRefKey: '',
-  rosterCohortFilter: 'all',
-  rosterStatusFilter: 'active',
-  repVisibleLimit: 48,
-  voicesVisibleLimit: 40,
-  lastSyncAt: 0,
-  lastLocalWriteAt: 0,
-  realtimeChannel: null,
-  realtimeDebounceTimer: null,
-  pendingBackgroundRender: false,
-  _lastSidebarSig: '',
-  repQuery: '',
-  repUsage: 'all',
-  repVoicing: 'all',
-  repAccomp: 'all',
-  repComposer: '',
-  repOnlySheet: false,
-  repOnlyPracticeAudio: false,
-  repOnlyRefAudio: false,
-  repSort: 'default',
-  playingRepId: '',
-  drawerOpenGroup: ''
-};
+function createInitialUi() {
+  return {
+    tab: 'today',
+    syncStatusIcon: '⚡',
+    todaySubTab: 'plan',
+    selectedPlanDate: '',
+    otherPartsOpen: false,
+    planDraft: null,
+    exDraft: null,
+    planDraftsByDate: {},
+    exDraftsByDate: {},
+    partPlanDrafts: {},
+    diaryActualDrafts: {},
+    diaryEventDrafts: {},
+    diaryLoadedBase: {},
+    advReplyDrafts: {},
+    advIntDrafts: {},
+    absDraft: null,
+    advStudentDraft: null,
+    recordTargets: [],
+    recDraftRaw: '',
+    recDraftSection: '',
+    recDraftPart: '',
+    recDraftTags: [],
+    recDraftDriveUrl: '',
+    recDraftScope: 'auto',
+    recPracticeDate: '',
+    recAutoSlotResolvedDate: '',
+    recAutoSlotTarget: '',
+    recOtherSongsOpen: false,
+    recAdvOpen: false,
+    recAiEventSuggestions: [],
+    todayFold: {},
+    adminTaskTab: '',
+    adminTaskMemberFiltersOpen: false,
+    adminTaskCatFilter: 'all',
+    adminTaskEventFilter: 'all',
+    adminTaskAssigneeFilter: 'all',
+    adminTaskFyFilter: 'all',
+    adminTaskKw: '',
+    adminTaskPastOnlyDone: true,
+    adminTaskHideSeasonal: false,
+    adminTaskEventShowDone: true,
+    openAdminTaskCommentIds: new Set(),
+    openAdminTaskDoneSubIds: new Set(),
+    dismissedParentDonePrompt: {},
+    lastSavedMemos: [],
+    isRecording: false,
+    isStartingRec: false,
+    isRecPaused: false,
+    recLiveBytes: 0,
+    mediaRecorder: null,
+    recStream: null,
+    recTimer: null,
+    recSeconds: 0,
+    recBlob: null,
+    recUrl: '',
+    recMime: '',
+    recExt: 'webm',
+    isSubmittingRec: false,
+    recUploadedAudio: null,
+    recDraftRowIds: {},
+    pendingRecBackupMeta: null,
+    pendingRecBackups: [],
+    recBackupSessionId: '',
+    recLastBackupStatus: 'none',
+    recBackupChecked: false,
+    playingMemoId: '',
+    diaryFullEditOpen: false,
+    songPartEditOpen: false,
+    repFilterDrawerOpen: false,
+    voicesPerspective: 'all',
+    voicesEventId: '',
+    voicesEventFilter: '',
+    voicesSongFilter: '',
+    recEventTag: '',
+    recEventScope: 'all',
+    recLinkedEventId: '',
+    recIsDedicatedEventMemo: false,
+    recVenueId: '',
+    recPendingFiles: [],
+    venueSearch: '',
+    venueTypeFilter: '',
+    selectedVenueId: '',
+    diarySubTab: 'diary',
+    diaryDate: '',
+    searchQuery: '',
+    searchSongId: '',
+    searchEventId: '',
+    searchPart: '',
+    searchOnlyMedia: false,
+    searchShowCleared: true,
+    selectedEventId: '',
+    showPastEvents: false,
+    selectedSongId: '',
+    songListScope: 'active',
+    songSortMode: 'suite',
+    songIssueFilter: 'all_view',
+    songIssueSort: 'measure',
+    songIssueStatus: 'all',
+    editingEventId: '',
+    evDraft: null,
+    createExerciseSubTab: 'edit',
+    createPartTarget: 'ソプラノ',
+    absenceFilter: 'upcoming',
+    advisorFilter: 'all',
+    libCategory: 'all',
+    libMediaType: 'all',
+    libOnlyPinned: false,
+    libQuery: '',
+    libSelectedTags: [],
+    libTagPaletteOpen: false,
+    playingLibId: '',
+    playingSongRefKey: '',
+    rosterCohortFilter: 'all',
+    rosterStatusFilter: 'active',
+    repVisibleLimit: 48,
+    voicesVisibleLimit: 40,
+    lastSyncAt: 0,
+    lastLocalWriteAt: 0,
+    realtimeChannel: null,
+    realtimeDebounceTimer: null,
+    pendingBackgroundRender: false,
+    _lastSidebarSig: '',
+    repQuery: '',
+    repUsage: 'all',
+    repVoicing: 'all',
+    repAccomp: 'all',
+    repComposer: '',
+    repOnlySheet: false,
+    repOnlyPracticeAudio: false,
+    repOnlyRefAudio: false,
+    repSort: 'default',
+    playingRepId: '',
+    drawerOpenGroup: '',
+    annualPlanFiscalYear: null,
+    annualPlanDrafts: {},
+    annualPlanDirtyMap: {},
+    _tutorialAutoChecked: false,
+    _openPageTutorialTab: '',
+    beforeModalClose: null,
+    modalLastFocusedEl: null
+  };
+}
+
+const db = createInitialDb();
+const ui = createInitialUi();
 
 /**
- * ログアウト・アカウント切替時に前ユーザーの編集ドラフトや録音状態を安全にリセットする
+ * ログアウト・アカウント切替時に前ユーザーの編集ドラフトや録音状態をファクトリ基準で完全リセットする
  */
 function resetSessionState() {
   if (typeof teardownRealtimeSync === 'function') teardownRealtimeSync();
@@ -237,172 +307,23 @@ function resetSessionState() {
     try { ui.recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
     ui.recStream = null;
   }
-  ui.isRecording = false;
-  ui.isStartingRec = false;
-  ui.recSeconds = 0;
-
-  db.songs = [];
-  db.milestones = [];
-  db.tasks = [];
-  db.milestoneDrafts = [];
-  db.adminTasks = [];
-  db.milestonesLoaded = false;
-  db.songAttrs = {};
-  db.events = [];
-  db.venues = [];
-  db.eventsInitialized = false;
-  db.voiceLibrary = [];
-  db.songDatabase = [];
-  db.songDatabaseInitialized = false;
-  db.dailyPlans = {};
-  db.exercises = {};
-  db.catalog = [];
-  db.catalogFromDb = false;
-  db.fetchedDiaryDates = {};
-  db.fetchedSongMemoIds = {};
-  db.fetchedEventMemoIds = {};
-  db.allMemosLoaded = false;
-  db.memos = [];
-  db.competitionRecords = [];
-  db.advisorLockedCompEventIds = [];
-  db.competitionSongs = [];
-  db.competitionJudges = [];
-  db.competitionNotes = [];
-  db.competitionAttachments = [];
-  db.postEventLinks = [];
-  db.postAttachments = [];
-  db.advisorMessages = [];
-  db.internalMemos = {};
-  db.absences = [];
-  db.members = [];
-  db._memberNameMap = null;
-  db.driveGasUrl = '';
-  db.driveGasToken = '';
-  db.instagramUrl = '';
-  db.nightlyBatchStatus = null;
-  db.adminTaskTemplatesCustom = null;
-  db.annualPlans = {};
-  db.calendarSyncItems = [];
-  db.googleSyncConfig = null;
-  db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
-  db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null };
-  db._lazyRetryAfter = {};
-
-  ui.tab = 'today';
-  ui.syncStatusIcon = '⚡';
-  ui.todaySubTab = 'plan';
-  ui.otherPartsOpen = false;
-  ui.planDraft = null;
-  ui.exDraft = null;
-  ui.partPlanDrafts = {};
-  ui.diaryActualDrafts = {};
-  ui.diaryEventDrafts = {};
-  ui.diaryLoadedBase = {};
-  ui.advReplyDrafts = {};
-  ui.advIntDrafts = {};
-  ui.absDraft = null;
-  ui.advStudentDraft = null;
-  ui.evDraft = null;
-  ui.editingEventId = '';
-  ui.recordTargets = [];
-  ui.recDraftRaw = '';
-  ui.recDraftSection = '';
-  ui.recDraftDriveUrl = '';
-  ui.recDraftScope = 'auto';
-  ui.lastSavedMemos = [];
   if (ui.recUrl) {
     try { URL.revokeObjectURL(ui.recUrl); } catch (_) {}
   }
-  ui.recBlob = null;
-  ui.recUrl = '';
-  ui.recMime = '';
-  ui.isRecPaused = false;
-  ui.recLiveBytes = 0;
-  ui.recAdvOpen = false;
-  ui.pendingRecBackupMeta = null;
-  ui.recBackupChecked = false;
-  ui.playingMemoId = '';
-  ui.diaryFullEditOpen = false;
-  ui.songPartEditOpen = false;
-  ui.repFilterDrawerOpen = false;
-  ui.adminTaskEventShowDone = true;
-  ui.dismissedParentDonePrompt = {};
-  if (typeof window.updateFloatingRecBar === 'function') {
+
+  const preservedCohorts = Array.isArray(db.cohorts) && db.cohorts.length ? [...db.cohorts] : [7, 8, 9, 10];
+  const freshDb = createInitialDb();
+  freshDb.cohorts = preservedCohorts;
+  for (const k of Object.keys(db)) delete db[k];
+  Object.assign(db, freshDb);
+
+  const freshUi = createInitialUi();
+  for (const k of Object.keys(ui)) delete ui[k];
+  Object.assign(ui, freshUi);
+
+  if (typeof window !== 'undefined' && typeof window.updateFloatingRecBar === 'function') {
     window.updateFloatingRecBar();
   }
-  ui.voicesPerspective = 'all';
-  ui.voicesEventId = '';
-  ui.voicesEventFilter = '';
-  ui.voicesSongFilter = '';
-  ui.recEventTag = '';
-  ui.recEventScope = 'all';
-  ui.recLinkedEventId = '';
-  ui.recIsDedicatedEventMemo = false;
-  ui.recVenueId = '';
-  ui.recPendingFiles = [];
-  ui.venueSearch = '';
-  ui.venueTypeFilter = '';
-  ui.selectedVenueId = '';
-  ui.adminTaskTab = 'all';
-  ui.adminTaskCatFilter = 'all';
-  ui.adminTaskEventFilter = 'all';
-  ui.adminTaskAssigneeFilter = 'all';
-  ui.adminTaskFyFilter = 'all';
-  ui.adminTaskKw = '';
-  ui.adminTaskPastOnlyDone = true;
-  ui.adminTaskHideSeasonal = false;
-  ui.openAdminTaskCommentIds = new Set();
-  ui.diarySubTab = 'diary';
-  ui.diaryDate = '';
-  ui.searchQuery = '';
-  ui.searchSongId = '';
-  ui.searchEventId = '';
-  ui.searchPart = '';
-  ui.searchOnlyMedia = false;
-  ui.searchShowCleared = true;
-  ui.selectedEventId = '';
-  ui.showPastEvents = false;
-  ui.selectedSongId = '';
-  ui.songListScope = 'active';
-  ui.songSortMode = 'suite';
-  ui.songIssueFilter = 'all_view';
-  ui.songIssueSort = 'measure';
-  ui.songIssueStatus = 'all';
-  ui.createExerciseSubTab = 'edit';
-  ui.createPartTarget = 'ソプラノ';
-  ui.absenceFilter = 'upcoming';
-  ui.advisorFilter = 'all';
-  ui.libCategory = 'all';
-  ui.libMediaType = 'all';
-  ui.libOnlyPinned = false;
-  ui.libQuery = '';
-  ui.libSelectedTags = [];
-  ui.libTagPaletteOpen = false;
-  ui.playingLibId = '';
-  ui.playingSongRefKey = '';
-  ui.rosterCohortFilter = 'all';
-  ui.rosterStatusFilter = 'active';
-  ui.repVisibleLimit = 48;
-  ui.voicesVisibleLimit = 40;
-  ui.lastSyncAt = 0;
-  ui.lastLocalWriteAt = 0;
-  ui.pendingBackgroundRender = false;
-  ui._lastSidebarSig = '';
-  ui.repQuery = '';
-  ui.repUsage = 'all';
-  ui.repVoicing = 'all';
-  ui.repAccomp = 'all';
-  ui.repComposer = '';
-  ui.repOnlySheet = false;
-  ui.repOnlyPracticeAudio = false;
-  ui.repOnlyRefAudio = false;
-  ui.repSort = 'default';
-  ui.playingRepId = '';
-  ui.drawerOpenGroup = '';
-  ui.annualPlanFiscalYear = null;
-  ui.annualPlanDrafts = {};
-  ui.annualPlanDirtyMap = {};
-
   if (typeof teardownNotificationsState === 'function') teardownNotificationsState();
   if (typeof resetMuseSessionState === 'function') resetMuseSessionState();
   if (typeof resetTasksSessionState === 'function') resetTasksSessionState();
@@ -425,6 +346,18 @@ function getStoredConfig() {
     return { url, key };
   } catch (_) {
     return { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_KEY };
+  }
+}
+
+function isCustomSupabaseConfigActive() {
+  try {
+    const savedUrl = (localStorage.getItem(CFG_URL_KEY) || '').trim();
+    const savedKey = (localStorage.getItem(CFG_ANON_KEY) || '').trim();
+    const hasCustomUrl = Boolean(savedUrl && savedUrl !== DEFAULT_SUPABASE_URL);
+    const hasCustomKey = Boolean(savedKey && savedKey !== DEFAULT_SUPABASE_KEY);
+    return hasCustomUrl || hasCustomKey;
+  } catch (_) {
+    return false;
   }
 }
 
@@ -548,7 +481,8 @@ function mapEventRowToApp(r) {
     scheduleUrl: String(r.schedule_url || ''),
     daySchedule: (r.day_schedule && typeof r.day_schedule === 'object' && !Array.isArray(r.day_schedule)) ? r.day_schedule : {},
     seriesKey: String(r.series_key || ''),
-    eventType: EVENT_TYPE_META[String(r.event_type || '')] ? String(r.event_type) : ''
+    eventType: EVENT_TYPE_META[String(r.event_type || '')] ? String(r.event_type) : '',
+    updatedAt: String(r.updated_at || '')
   };
 }
 
@@ -716,6 +650,82 @@ function getScheduleImagePreviewUrl(file, width = 1200) {
   return String(file.thumbnailUrl || file.url || '').trim();
 }
 
+function isDriveUploadConfigured() {
+  if (db.driveUploadConfig && typeof db.driveUploadConfig === 'object') {
+    if (Boolean(db.driveUploadConfig.enabled)) return true;
+  }
+  const legacyUrl = String(db.driveGasUrl || '').trim();
+  return Boolean(legacyUrl && !legacyUrl.includes('placeholder'));
+}
+
+async function uploadMediaViaDriveEdge({
+  blob,
+  fileName,
+  mimeType = 'application/octet-stream',
+  category = 'recording',
+  eventId = '',
+  eventName = ''
+}) {
+  if (!sb) throw new Error('データベース未接続です');
+  if (!blob) throw new Error('アップロード対象のファイルがありません');
+
+  const { data: sessData } = await sb.auth.getSession();
+  const accessToken = sessData?.session?.access_token || '';
+  if (!accessToken) {
+    throw new Error('ログインセッションが確認できません。再ログインしてから再度お試しください');
+  }
+
+  const cfg = getStoredConfig();
+  const endpoint = `${String(cfg.url || '').replace(/\/+$/, '')}/functions/v1/drive-upload`;
+  const safeName = String(fileName || `choir_${Date.now()}`).trim();
+  const fileObj = (typeof File !== 'undefined' && blob instanceof File)
+    ? blob
+    : new Blob([blob], { type: mimeType || blob.type || 'application/octet-stream' });
+
+  const form = new FormData();
+  form.append('file', fileObj, safeName);
+  form.append('category', category === 'schedule' ? 'schedule' : 'recording');
+  form.append('fileName', safeName);
+  form.append('mimeType', mimeType || blob.type || 'application/octet-stream');
+  if (eventId) form.append('eventId', String(eventId));
+  if (eventName) form.append('eventName', String(eventName));
+
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 55000) : null;
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        apikey: cfg.key
+      },
+      body: form,
+      ...(ctrl ? { signal: ctrl.signal } : {})
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Googleドライブ送信がタイムアウトしました（電波の良い場所で再送してください）');
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const text = await res.text();
+  let json = {};
+  try {
+    json = JSON.parse(text || '{}');
+  } catch (_) {
+    throw new Error(`Googleドライブ連携サーバー応答エラー (HTTP ${res.status})`);
+  }
+
+  if (!res.ok || !json.ok || !json.fileUrl) {
+    throw new Error(json.error || `Googleドライブ保存失敗 (HTTP ${res.status})`);
+  }
+  return json;
+}
+
 async function uploadEventScheduleFile(eventId, file, eventName = '') {
   if (!sb) throw new Error('データベース未接続です');
   if (!file) throw new Error('ファイルが選択されていません');
@@ -724,54 +734,19 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
   const origName = String(file.name || 'schedule').trim();
   const mime = String(file.type || '');
 
-  // Googleドライブ（GAS）が設定済みの場合は録音と同じ個人ドライブの「本番予定表」フォルダへ保存
-  const gasUrl = String(db.driveGasUrl || '').trim();
-  if (gasUrl && !gasUrl.includes('placeholder')) {
-    const base64Data = await new Promise((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
-      r.onerror = () => reject(new Error('ファイルの読み込みに失敗しました'));
-      r.readAsDataURL(file);
-    });
+  // Googleドライブ連携（JWT検証 Edge Function プロキシ経由）が有効な場合は「本番予定表」フォルダへ保存
+  if (isDriveUploadConfigured()) {
     const cleanEv = String(eventName || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 30);
     const stamp = getTodayISO().replace(/-/g, '');
     const uploadName = cleanEv ? `${stamp}_${cleanEv}_${origName}` : `${stamp}_${origName}`;
-    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
-    let res;
-    try {
-      res = await fetch(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          action: 'uploadMedia',
-          category: 'schedule',
-          token: db.driveGasToken || '',
-          eventId: String(eventId || ''),
-          eventName: String(eventName || ''),
-          fileName: uploadName,
-          mimeType: mime || 'application/octet-stream',
-          base64Data
-        }),
-        ...(ctrl ? { signal: ctrl.signal } : {})
-      });
-    } catch (err) {
-      if (err?.name === 'AbortError') {
-        throw new Error('Googleドライブ送信がタイムアウトしました（電波の良い場所で再送してください）');
-      }
-      throw err;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-    if (!res.ok) throw new Error(`Googleドライブ送信失敗 (HTTP ${res.status})`);
-    const text = await res.text();
-    let json = {};
-    try { json = JSON.parse(text || '{}'); } catch (_) {
-      throw new Error('GASからの応答を解析できませんでした（デプロイ設定を確認してください）');
-    }
-    if (!json.fileUrl) {
-      throw new Error(`Googleドライブ保存失敗: ${json.error || 'URL未取得'}`);
-    }
+    const json = await uploadMediaViaDriveEdge({
+      blob: file,
+      fileName: uploadName,
+      mimeType: mime || 'application/octet-stream',
+      category: 'schedule',
+      eventId: String(eventId || ''),
+      eventName: String(eventName || '')
+    });
     const driveFileId = String(json.fileId || '').trim() || extractGoogleDriveFileId(json.fileUrl);
     const thumbnailUrl = String(json.thumbnailUrl || '').trim()
       || (driveFileId && mime.startsWith('image/') ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(driveFileId)}&sz=w1600` : '');
@@ -863,9 +838,10 @@ function splitRepVoicingAccomp(voicingRaw, accompRaw) {
 
 function mapRepertoireRowToApp(r) {
   const sp = splitRepVoicingAccomp(r.voicing, r.accompaniment);
+  const parsedSort = Number(r.sort_index);
   return {
     id: String(r.id),
-    sortIndex: Number(r.sort_index) || 0,
+    sortIndex: Number.isFinite(parsedSort) ? parsedSort : 1000,
     usage: String(r.usage || ''),
     voicing: sp.voicing,
     accompaniment: sp.accompaniment,
@@ -884,9 +860,10 @@ function mapRepertoireRowToApp(r) {
 
 function mapRepertoireAppToRow(it, idx, nowIso) {
   const sp = splitRepVoicingAccomp(it.voicing, it.accompaniment);
+  const hasExplicitSort = it.sortIndex !== undefined && it.sortIndex !== null && it.sortIndex !== '' && Number.isFinite(Number(it.sortIndex));
   return {
     id: String(it.id || genId('rep')),
-    sort_index: idx + 1,
+    sort_index: hasExplicitSort ? Math.trunc(Number(it.sortIndex)) : ((idx + 1) * 10),
     usage: String(it.usage || ''),
     voicing: sp.voicing,
     accompaniment: sp.accompaniment,
@@ -978,7 +955,7 @@ async function fetchAndCacheRepertoireFromSupabase() {
       .select('*')
       .order('sort_index', { ascending: true })
       .limit(2000);
-    if (error || !Array.isArray(data) || data.length === 0) return false;
+    if (error || !Array.isArray(data)) return false;
     const mapped = data.map(mapRepertoireRowToApp);
     let maxUpd = '';
     data.forEach(r => {
@@ -992,6 +969,50 @@ async function fetchAndCacheRepertoireFromSupabase() {
   } catch (_) {
     return false;
   }
+}
+
+function sanitizeAbsenceRowForCurrentUser(row, prevRow = null) {
+  if (!row || typeof row !== 'object') return row;
+  const merged = prevRow ? { ...prevRow, ...row } : { ...row };
+  const canSee = typeof canViewAbsenceNote === 'function' ? canViewAbsenceNote(merged) : false;
+  if (!canSee) {
+    merged.note = '';
+    return merged;
+  }
+  if (!String(row.note || '').trim() && prevRow && String(prevRow.note || '').trim()) {
+    merged.note = String(prevRow.note);
+  } else {
+    merged.note = String(merged.note || '');
+  }
+  return merged;
+}
+
+async function fetchAbsencesSecurely(limit = 120) {
+  if (!sb) return { data: [], error: null };
+  try {
+    const rpcRes = await sb.rpc('list_absences_for_member', { p_limit: limit });
+    if (!rpcRes?.error && Array.isArray(rpcRes?.data)) {
+      return {
+        data: rpcRes.data.map(r => sanitizeAbsenceRowForCurrentUser(r)),
+        error: null
+      };
+    }
+    const errMsg = String(rpcRes?.error?.message || '');
+    if (rpcRes?.error && !/list_absences_for_member|does not exist|schema cache/i.test(errMsg)) {
+      return { data: null, error: rpcRes.error };
+    }
+  } catch (_) {}
+
+  // マイグレーション適用前の後方互換フォールバック（クライアント側でも権限外の備考をマスク）
+  const cols = (typeof canViewAllAbsenceNotes === 'function' && canViewAllAbsenceNotes())
+    ? '*'
+    : 'id, target_date, member_id, member_name, absence_type, note, created_at';
+  const fbRes = await sb.from('absences').select(cols).order('target_date', { ascending: false }).limit(limit);
+  if (fbRes?.error || !Array.isArray(fbRes?.data)) return fbRes;
+  return {
+    data: fbRes.data.map(r => sanitizeAbsenceRowForCurrentUser(r)),
+    error: null
+  };
 }
 
 /**
@@ -1042,7 +1063,7 @@ async function loadAllData(options = {}) {
         sb.from('exercises').select('*').gte('date', offsetDateISO(-14)).lte('date', offsetDateISO(45)).order('date', { ascending: true }),
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(DELTA_MEMO_LIMIT),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
-        sb.from('absences').select('*').order('target_date', { ascending: false }).limit(DELTA_ABS_LIMIT),
+        fetchAbsencesSecurely(DELTA_ABS_LIMIT),
         sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
         sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
         sb.from('choir_events').select('*').order('date', { ascending: true }),
@@ -1052,7 +1073,16 @@ async function loadAllData(options = {}) {
         sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-14)).lte('target_date', offsetDateISO(45)).order('target_date', { ascending: true })
       ]);
 
-      if (Array.isArray(songsRes?.data)) db.songs = songsRes.data;
+      const deltaResults = [
+        songsRes, plansRes, exRes, memosRes, advRes, absRes, profRes,
+        adminTasksRes, eventsRes, msRes, tkRes, drRes, calSyncRes
+      ];
+      const deltaErr = deltaResults.find(r => r && r.error)?.error;
+      if (deltaErr) {
+        console.warn('[ChoirLog delta sync partial warning]', deltaErr);
+      }
+
+      if (!songsRes?.error && Array.isArray(songsRes?.data)) db.songs = songsRes.data;
       if (!calSyncRes?.error && Array.isArray(calSyncRes?.data)) {
         const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
         calSyncRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
@@ -1067,10 +1097,14 @@ async function loadAllData(options = {}) {
       if (!tkRes?.error && Array.isArray(tkRes?.data)) db.tasks = tkRes.data;
       if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
       rebuildSongMilestones();
-      (plansRes?.data || []).forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
-      (exRes?.data || []).forEach(e => { db.exercises[String(e.date).slice(0, 10)] = e; });
+      if (!plansRes?.error && Array.isArray(plansRes?.data)) {
+        plansRes.data.forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
+      }
+      if (!exRes?.error && Array.isArray(exRes?.data)) {
+        exRes.data.forEach(e => { db.exercises[String(e.date).slice(0, 10)] = e; });
+      }
 
-      if (Array.isArray(memosRes?.data)) {
+      if (!memosRes?.error && Array.isArray(memosRes?.data)) {
         const freshMemos = memosRes.data;
         const freshById = new Map(freshMemos.map(m => [m.id, m]));
         const allReturned = freshMemos.length < DELTA_MEMO_LIMIT;
@@ -1093,8 +1127,8 @@ async function loadAllData(options = {}) {
         );
       }
 
-      if (Array.isArray(advRes?.data)) db.advisorMessages = advRes.data;
-      if (Array.isArray(absRes?.data)) {
+      if (!advRes?.error && Array.isArray(advRes?.data)) db.advisorMessages = advRes.data;
+      if (!absRes?.error && Array.isArray(absRes?.data)) {
         const freshAbs = absRes.data;
         if (freshAbs.length < DELTA_ABS_LIMIT) {
           db.absences = freshAbs;
@@ -1107,7 +1141,7 @@ async function loadAllData(options = {}) {
           db.absences = [...freshAbs, ...keptOld];
         }
       }
-      if (Array.isArray(profRes?.data)) {
+      if (!profRes?.error && Array.isArray(profRes?.data)) {
         db.members = profRes.data.filter(m => m.is_approved);
         db._memberNameMap = null;
         if (currentUser?.id) {
@@ -1116,14 +1150,14 @@ async function loadAllData(options = {}) {
         }
       }
       ui.lastSyncAt = Date.now();
-      setSyncIcon('⚡');
+      setSyncIcon(deltaErr ? '⚠️' : '⚡');
       return;
     }
 
-    // app_meta は肥大化しない設定キーのみピンポイント取得
+    // app_meta は肥大化しない設定キーのみピンポイント取得（共有シークレット drive_gas_token は取得禁止）
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_gas_url', 'drive_gas_token', 'instagram_url', 'nightly_batch_status', 'google_sync_config']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_upload_config', 'drive_gas_url', 'instagram_url', 'nightly_batch_status', 'google_sync_config']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -1160,7 +1194,7 @@ async function loadAllData(options = {}) {
       sb.from('memos').select('*').order('created_at', { ascending: false }).limit(180),
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
-      sb.from('absences').select('*').order('target_date', { ascending: false }).limit(120),
+      fetchAbsencesSecurely(120),
       sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }),
@@ -1174,89 +1208,98 @@ async function loadAllData(options = {}) {
       sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-30)).lte('target_date', offsetDateISO(75)).order('target_date', { ascending: true })
     ]);
 
-    const coreResults = [songsRes, plansRes, exRes, memosRes, advRes, intRes, absRes, profRes, metaRes];
-    const firstErr = coreResults.find(r => r && r.error)?.error;
+    const allFullResults = [
+      songsRes, plansRes, exRes, memosRes, advRes, intRes, absRes, profRes, metaRes,
+      eventsTableRes, repHeadRes, songAttrTableRes, adminTasksTableRes, venuesRes, msRes, tkRes, drRes, calSyncRes
+    ];
+    const firstErr = allFullResults.find(r => r && r.error)?.error;
     if (firstErr) {
       console.warn('[ChoirLog loadAllData partial warning]', firstErr);
     }
 
-    db.songs = songsRes.data || [];
+    if (!songsRes?.error && Array.isArray(songsRes?.data)) {
+      db.songs = songsRes.data;
+    }
     if (!msRes?.error && Array.isArray(msRes?.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
     if (!tkRes?.error && Array.isArray(tkRes?.data)) db.tasks = tkRes.data;
     if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
     rebuildSongMilestones();
 
-    const nextPlans = preserveHistory ? { ...db.dailyPlans } : {};
-    (plansRes.data || []).forEach(p => { nextPlans[String(p.date).slice(0, 10)] = p; });
-    db.dailyPlans = nextPlans;
+    if (!plansRes?.error && Array.isArray(plansRes?.data)) {
+      const nextPlans = preserveHistory ? { ...db.dailyPlans } : {};
+      plansRes.data.forEach(p => { nextPlans[String(p.date).slice(0, 10)] = p; });
+      db.dailyPlans = nextPlans;
+    }
 
-    const nextEx = preserveHistory ? { ...db.exercises } : {};
-    (exRes.data || []).forEach(e => { nextEx[String(e.date).slice(0, 10)] = e; });
-    db.exercises = nextEx;
+    if (!exRes?.error && Array.isArray(exRes?.data)) {
+      const nextEx = preserveHistory ? { ...db.exercises } : {};
+      exRes.data.forEach(e => { nextEx[String(e.date).slice(0, 10)] = e; });
+      db.exercises = nextEx;
+    }
 
     if (!db._lazyLoaded?.voiceCatalog) {
       db.catalogFromDb = false;
       db.catalog = DEFAULT_CATALOG.map(c => ({ ...c }));
     }
 
-    const freshMemos = memosRes.data || [];
-    if (preserveHistory && prevMemos.length) {
-      const freshById = new Map(freshMemos.map(m => [m.id, m]));
-      const allReturned = freshMemos.length < 180;
-      const oldestFreshTs = !allReturned && freshMemos.length
-        ? String(freshMemos[freshMemos.length - 1]?.created_at || '')
-        : '';
-      const merged = [...freshMemos];
-      if (!allReturned) {
-        prevMemos.forEach(oldM => {
-          if (!oldM || freshById.has(oldM.id)) return;
-          const oldTs = String(oldM.created_at || '');
-          if (oldestFreshTs && oldTs && oldTs < oldestFreshTs) {
-            merged.push(oldM);
-          }
-        });
-      }
-      db.memos = merged.sort((a, b) =>
-        String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
-      );
-      db.allMemosLoaded = prevAllLoaded || allReturned;
-      db.fetchedSongMemoIds = prevSongMemoIds;
-      db.fetchedDiaryDates = prevDiaryDates;
-    } else {
-      db.fetchedDiaryDates = {};
-      db.fetchedSongMemoIds = {};
-      db.memos = freshMemos;
-      db.allMemosLoaded = freshMemos.length < 180;
-    }
-
-    db.advisorMessages = advRes.data || [];
-
-    db.internalMemos = {};
-    (intRes.data || []).forEach(r => { db.internalMemos[r.message_id] = r.memo || ''; });
-
-    db.absences = absRes.data || [];
-    db.members = (profRes.data || []).filter(m => m.is_approved);
-    db._memberNameMap = null;
-    if (currentUser?.id) {
-      const freshMe = db.members.find(m => m.id === currentUser.id);
-      if (freshMe && profile) {
-        profile = { ...profile, ...freshMe };
+    if (!memosRes?.error && Array.isArray(memosRes?.data)) {
+      const freshMemos = memosRes.data;
+      if (preserveHistory && prevMemos.length) {
+        const freshById = new Map(freshMemos.map(m => [m.id, m]));
+        const allReturned = freshMemos.length < 180;
+        const oldestFreshTs = !allReturned && freshMemos.length
+          ? String(freshMemos[freshMemos.length - 1]?.created_at || '')
+          : '';
+        const merged = [...freshMemos];
+        if (!allReturned) {
+          prevMemos.forEach(oldM => {
+            if (!oldM || freshById.has(oldM.id)) return;
+            const oldTs = String(oldM.created_at || '');
+            if (oldestFreshTs && oldTs && oldTs < oldestFreshTs) {
+              merged.push(oldM);
+            }
+          });
+        }
+        db.memos = merged.sort((a, b) =>
+          String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
+        );
+        db.allMemosLoaded = prevAllLoaded || allReturned;
+        db.fetchedSongMemoIds = prevSongMemoIds;
+        db.fetchedDiaryDates = prevDiaryDates;
+      } else {
+        db.fetchedDiaryDates = {};
+        db.fetchedSongMemoIds = {};
+        db.memos = freshMemos;
+        db.allMemosLoaded = freshMemos.length < 180;
       }
     }
 
-    // メタ情報の初期化（アカウント切替時の残留防止）
-    db.events = [];
-    db.eventsInitialized = false;
-    db.songDatabase = [];
-    db.songDatabaseInitialized = false;
-    db.songAttrs = {};
-    db.driveGasUrl = '';
-    db.driveGasToken = '';
-    db.instagramUrl = '';
-    db.googleSyncConfig = null;
+    if (!advRes?.error && Array.isArray(advRes?.data)) {
+      db.advisorMessages = advRes.data;
+    }
+
+    if (!intRes?.error && Array.isArray(intRes?.data)) {
+      db.internalMemos = {};
+      intRes.data.forEach(r => { db.internalMemos[r.message_id] = r.memo || ''; });
+    }
+
+    if (!absRes?.error && Array.isArray(absRes?.data)) {
+      db.absences = absRes.data;
+    }
+    if (!profRes?.error && Array.isArray(profRes?.data)) {
+      db.members = profRes.data.filter(m => m.is_approved);
+      db._memberNameMap = null;
+      if (currentUser?.id) {
+        const freshMe = db.members.find(m => m.id === currentUser.id);
+        if (freshMe && profile) {
+          profile = { ...profile, ...freshMe };
+        }
+      }
+    }
+
     if (!preserveHistory || forceFull) {
       db.annualPlans = {};
-      db.calendarSyncItems = [];
+      if (!calSyncRes?.error) db.calendarSyncItems = [];
       db.voiceLibrary = [];
       db.competitionRecords = [];
       db.advisorLockedCompEventIds = [];
@@ -1276,14 +1319,22 @@ async function loadAllData(options = {}) {
       db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
     }
 
-    const metaMap = {};
-    (metaRes.data || []).forEach(r => { metaMap[r.key] = r.value; });
-    if (Array.isArray(metaMap.cohorts) && metaMap.cohorts.length) db.cohorts = metaMap.cohorts;
-    if (typeof metaMap.drive_gas_url === 'string') db.driveGasUrl = metaMap.drive_gas_url;
-    if (typeof metaMap.drive_gas_token === 'string') db.driveGasToken = metaMap.drive_gas_token;
-    if (typeof metaMap.instagram_url === 'string') db.instagramUrl = metaMap.instagram_url;
-    if (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object') db.nightlyBatchStatus = metaMap.nightly_batch_status;
-    if (metaMap.google_sync_config && typeof metaMap.google_sync_config === 'object') db.googleSyncConfig = metaMap.google_sync_config;
+    if (!metaRes?.error && Array.isArray(metaRes?.data)) {
+      const metaMap = {};
+      metaRes.data.forEach(r => { metaMap[r.key] = r.value; });
+      if (Array.isArray(metaMap.cohorts) && metaMap.cohorts.length) db.cohorts = metaMap.cohorts;
+      db.driveGasUrl = typeof metaMap.drive_gas_url === 'string' ? metaMap.drive_gas_url : '';
+      db.driveUploadConfig = (metaMap.drive_upload_config && typeof metaMap.drive_upload_config === 'object')
+        ? metaMap.drive_upload_config
+        : null;
+      db.instagramUrl = typeof metaMap.instagram_url === 'string' ? metaMap.instagram_url : '';
+      db.nightlyBatchStatus = (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object')
+        ? metaMap.nightly_batch_status
+        : null;
+      db.googleSyncConfig = (metaMap.google_sync_config && typeof metaMap.google_sync_config === 'object')
+        ? metaMap.google_sync_config
+        : null;
+    }
 
     if (!eventsTableRes?.error && Array.isArray(eventsTableRes?.data)) {
       db.events = eventsTableRes.data.map(mapEventRowToApp);
@@ -1292,13 +1343,13 @@ async function loadAllData(options = {}) {
 
     if (!adminTasksTableRes?.error && Array.isArray(adminTasksTableRes?.data)) {
       db.adminTasks = adminTasksTableRes.data;
-    } else if (!preserveHistory) {
+    } else if (!preserveHistory && !Array.isArray(db.adminTasks)) {
       db.adminTasks = [];
     }
 
     if (!venuesRes?.error && Array.isArray(venuesRes?.data)) {
       db.venues = venuesRes.data.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
-    } else if (!preserveHistory) {
+    } else if (!preserveHistory && !Array.isArray(db.venues)) {
       db.venues = [];
     }
 
@@ -1306,11 +1357,16 @@ async function loadAllData(options = {}) {
       await ensureTabDataLoaded(ui.tab, { force: true });
     }
 
-    // 書庫データのキャッシュヒット判定（一致時は0Bで即復元、差分がある場合のみバックグラウンドまたは即時取得）
-    const latestRepUpd = Array.isArray(repHeadRes?.data) && repHeadRes.data[0]?.updated_at
+    // 書庫データのキャッシュヒット判定（ヘッダ取得失敗時もローカルキャッシュがあればフォールバック復元）
+    const latestRepUpd = !repHeadRes?.error && Array.isArray(repHeadRes?.data) && repHeadRes.data[0]?.updated_at
       ? String(repHeadRes.data[0].updated_at)
       : '';
-    if (cachedRep && latestRepUpd && cachedRep.maxUpdatedAt === latestRepUpd) {
+    if (repHeadRes?.error) {
+      if (cachedRep && !db.songDatabaseInitialized) {
+        db.songDatabase = cachedRep.items;
+        db.songDatabaseInitialized = true;
+      }
+    } else if (cachedRep && latestRepUpd && cachedRep.maxUpdatedAt === latestRepUpd) {
       db.songDatabase = cachedRep.items;
       db.songDatabaseInitialized = true;
     } else if (latestRepUpd) {
@@ -1327,6 +1383,9 @@ async function loadAllData(options = {}) {
           }
         });
       }
+    } else {
+      db.songDatabase = [];
+      db.songDatabaseInitialized = true;
     }
 
     if (!songAttrTableRes?.error && Array.isArray(songAttrTableRes?.data)) {
@@ -1494,8 +1553,168 @@ async function syncNormalizedTableDiff(tableName, prevList, nextList, toRowFn) {
   }
 }
 
+function cleanupStorageFilesPostCommit(storageFiles) {
+  if (!sb || !Array.isArray(storageFiles) || !storageFiles.length) return;
+  const byBucket = new Map();
+  storageFiles.forEach(f => {
+    const b = String(f?.bucket || '').trim();
+    const p = String(f?.path || '').trim();
+    if (!b || !p) return;
+    if (!byBucket.has(b)) byBucket.set(b, []);
+    byBucket.get(b).push(p);
+  });
+  byBucket.forEach((paths, bucket) => {
+    const uniq = [...new Set(paths)];
+    if (uniq.length) {
+      sb.storage.from(bucket).remove(uniq).catch(() => {});
+    }
+  });
+}
+
 /**
- * 本番・ステージ構成一覧を正規化テーブル choir_events へ保存する
+ * 単一の本番データを1行のみアトミック保存する（day_schedule / 他本番の上書き防止＋expected_updated_at楽観ロック）
+ */
+async function saveSingleEventInSupabase(eventObj, { expectedUpdatedAt = null, overwriteScheduleFiles = false } = {}) {
+  if (!sb) throw new Error('データベース未接続です');
+  const nowIso = new Date().toISOString();
+  const rowPayload = mapEventAppToRow(eventObj, nowIso);
+  markLocalWrite();
+
+  const { data, error } = await sb.rpc('save_choir_event_atomic', {
+    p_event: rowPayload,
+    p_expected_updated_at: expectedUpdatedAt || null,
+    p_overwrite_schedule_files: Boolean(overwriteScheduleFiles)
+  });
+
+  if (!error && data) {
+    if (data.ok === false) {
+      if (data.code === 'CONFLICT' && data.current) {
+        const freshApp = mapEventRowToApp(data.current);
+        db.events = upsertByIdInArray(db.events || [], freshApp, 'id', false)
+          .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      }
+      const err = new Error(data.error || '本番データの保存に失敗しました');
+      if (data.code) err.code = data.code;
+      throw err;
+    }
+    const savedApp = data.event ? mapEventRowToApp(data.event) : mapEventRowToApp(rowPayload);
+    db.events = upsertByIdInArray(db.events || [], savedApp, 'id', false)
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    db.eventsInitialized = true;
+    return savedApp;
+  }
+
+  if (error && !/save_choir_event_atomic|PGRST202|42883|schema cache/i.test(String(error.message || error.code || ''))) {
+    throw error;
+  }
+
+  // マイグレーション適用前の単一行フォールバック（全行 syncNormalizedTableDiff は使わず対象1行のみ保存）
+  const { data: existingRow, error: selErr } = await sb
+    .from('choir_events')
+    .select('*')
+    .eq('id', rowPayload.id)
+    .maybeSingle();
+  if (selErr) throw selErr;
+
+  if (existingRow) {
+    if (expectedUpdatedAt && existingRow.updated_at && String(existingRow.updated_at) !== String(expectedUpdatedAt)) {
+      const freshApp = mapEventRowToApp(existingRow);
+      db.events = upsertByIdInArray(db.events || [], freshApp, 'id', false)
+        .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+      const err = new Error('他のメンバーが直前にこの本番データを更新しました。画面を最新状態に更新してから再度保存してください');
+      err.code = 'CONFLICT';
+      throw err;
+    }
+    const patch = { ...rowPayload };
+    delete patch.day_schedule;
+    if (!overwriteScheduleFiles) delete patch.schedule_files;
+    const { data: updRow, error: updErr } = await sb
+      .from('choir_events')
+      .update(patch)
+      .eq('id', rowPayload.id)
+      .select('*')
+      .single();
+    if (updErr) throw updErr;
+    const savedApp = mapEventRowToApp(updRow);
+    db.events = upsertByIdInArray(db.events || [], savedApp, 'id', false)
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    db.eventsInitialized = true;
+    return savedApp;
+  }
+
+  const { data: insRow, error: insErr } = await sb
+    .from('choir_events')
+    .insert(rowPayload)
+    .select('*')
+    .single();
+  if (insErr) throw insErr;
+  const savedApp = mapEventRowToApp(insRow);
+  db.events = upsertByIdInArray(db.events || [], savedApp, 'id', false)
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  db.eventsInitialized = true;
+  return savedApp;
+}
+
+/**
+ * 単一の本番データと関連リンク・カレンダー再取込ブロックをアトミックに削除する
+ */
+async function deleteSingleEventInSupabase(eventId) {
+  if (!sb) throw new Error('データベース未接続です');
+  const id = String(eventId || '').trim();
+  if (!id) return false;
+  const target = (db.events || []).find(e => String(e?.id) === id) || null;
+
+  markLocalWrite();
+  const { data, error } = await sb.rpc('delete_choir_event_atomic', { p_event_id: id });
+  if (!error && data) {
+    if (data.ok === false) throw new Error(data.error || '本番の削除に失敗しました');
+    cleanupStorageFilesPostCommit(data.storageFiles);
+  } else if (error && !/delete_choir_event_atomic|PGRST202|42883|schema cache/i.test(String(error.message || error.code || ''))) {
+    throw error;
+  } else {
+    if (target && typeof markGcalSyncItemsIgnoredForEvents === 'function') {
+      await markGcalSyncItemsIgnoredForEvents([target]);
+    }
+    const { error: delErr } = await sb.from('choir_events').delete().eq('id', id);
+    if (delErr) throw delErr;
+  }
+
+  const nowIso = new Date().toISOString();
+  db.events = (db.events || []).filter(ev => String(ev?.id) !== id);
+  db.calendarSyncItems = (db.calendarSyncItems || []).map(it => {
+    if (!it) return it;
+    const hitById = it.linked_event_id && String(it.linked_event_id) === id;
+    const hitByName = target && it.item_kind === 'event'
+      && String(it.target_date || '').slice(0, 10) === String(target.date || '').slice(0, 10)
+      && String(it.summary || '').trim().toLowerCase() === String(target.name || '').trim().toLowerCase();
+    if (!hitById && !hitByName) return it;
+    return { ...it, sync_state: 'ignored', linked_event_id: '', change_summary: '本番予定から削除済（再取込しない）', updated_at: nowIso };
+  });
+  (db.memos || []).forEach(m => { if (String(m?.event_id || '') === id) m.event_id = null; });
+  (db.dailyPlans ? Object.values(db.dailyPlans) : []).forEach(p => { if (p && String(p.event_id || '') === id) p.event_id = ''; });
+  db.competitionRecords = (db.competitionRecords || []).filter(r => String(r?.event_id || '') !== id);
+  db.competitionSongs = (db.competitionSongs || []).filter(s => String(s?.event_id || '') !== id);
+  db.competitionJudges = (db.competitionJudges || []).filter(j => String(j?.event_id || '') !== id);
+  db.competitionNotes = (db.competitionNotes || []).filter(n => String(n?.event_id || '') !== id);
+  db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a?.event_id || '') !== id);
+  db.postEventLinks = (db.postEventLinks || []).filter(l => String(l?.event_id || '') !== id);
+  db.adminTasks = (db.adminTasks || []).map(t => {
+    if (!t) return t;
+    const hadArr = Array.isArray(t.event_ids) && t.event_ids.some(eid => String(eid) === id);
+    const hadSingle = String(t.event_id || '') === id;
+    if (!hadArr && !hadSingle) return t;
+    const nextIds = Array.isArray(t.event_ids) ? t.event_ids.filter(eid => String(eid) !== id) : [];
+    return {
+      ...t,
+      event_ids: nextIds,
+      event_id: nextIds[0] || (hadSingle ? null : t.event_id)
+    };
+  });
+  return true;
+}
+
+/**
+ * 本番・ステージ構成一覧を正規化テーブル choir_events へ保存する（複数行一括操作用）
  */
 async function saveEventsToSupabase(nextList) {
   if (!sb) throw new Error('データベース未接続です');
@@ -1507,18 +1726,17 @@ async function saveEventsToSupabase(nextList) {
 }
 
 /**
- * 単一の本番データを最新の choir_events とマージして保存・削除する
+ * 本番データを最新の choir_events とマージして保存する（取得失敗時は誤削除を防ぐため中断）
  */
 async function mutateEventInSupabase(mutator) {
   if (!sb) throw new Error('データベース未接続です');
-  let baseList = getEventsList();
-  try {
-    const { data, error } = await sb.from('choir_events').select('*').order('date', { ascending: true });
-    if (!error && Array.isArray(data) && (data.length > 0 || db.eventsInitialized)) {
-      baseList = data.map(mapEventRowToApp);
-      db.events = baseList;
-    }
-  } catch (_) {}
+  const { data, error } = await sb.from('choir_events').select('*').order('date', { ascending: true });
+  if (error || !Array.isArray(data)) {
+    throw new Error(`最新の本番一覧を取得できなかったため保存を中止しました: ${error?.message || '通信エラー'}`);
+  }
+  const baseList = data.map(mapEventRowToApp);
+  db.events = baseList;
+  db.eventsInitialized = true;
   const nextList = mutator([...baseList]);
   await saveEventsToSupabase(nextList);
 }
@@ -1629,12 +1847,15 @@ function getSongDatabaseList() {
 }
 
 /**
- * 楽曲データベース（デジタル書庫）を正規化テーブル repertoire_items へ差分保存する
+ * 楽曲データベース（デジタル書庫）を正規化テーブル repertoire_items へ差分保存する（一括CSV取込・復元用）
  */
 async function saveSongDatabaseToSupabase(nextList) {
   if (!sb) throw new Error('データベース未接続です');
+  if (!db.songDatabaseInitialized) {
+    throw new Error('書庫データの初期同期が完了していないため一括保存を中止しました（誤上書き防止）');
+  }
   const safeList = Array.isArray(nextList) ? nextList : [];
-  const prevInDb = db.songDatabaseInitialized ? (db.songDatabase || []) : [];
+  const prevInDb = Array.isArray(db.songDatabase) ? db.songDatabase : [];
   const nowIso = new Date().toISOString();
   await syncNormalizedTableDiff('repertoire_items', prevInDb, safeList, mapRepertoireAppToRow);
   db.songDatabase = safeList;
@@ -1643,28 +1864,120 @@ async function saveSongDatabaseToSupabase(nextList) {
 }
 
 /**
- * 楽曲データベース（デジタル書庫）を最新の repertoire_items とマージして差分行のみ保存・削除する
+ * 楽曲データベース（デジタル書庫）を最新の repertoire_items と照合して保存する
+ * ※取得失敗時にローカル既定147曲（DEFAULT_SONG_DATABASE）を誤ってDBへupsertする事故を完全遮断
  */
 async function mutateSongDatabaseInSupabase(mutator) {
   if (!sb) throw new Error('データベース未接続です');
-  let baseList = getSongDatabaseList().map(item => ({ ...item }));
-  try {
-    const { data, error } = await sb.from('repertoire_items').select('*').order('sort_index', { ascending: true }).limit(2000);
-    if (!error && Array.isArray(data) && data.length > 0) {
-      baseList = data.map(mapRepertoireRowToApp);
-      db.songDatabase = baseList;
-      db.songDatabaseInitialized = true;
+  const { data, error } = await sb
+    .from('repertoire_items')
+    .select('*')
+    .order('sort_index', { ascending: true })
+    .limit(2000);
+  if (error || !Array.isArray(data)) {
+    throw new Error(`書庫データの最新状態を取得できなかったため保存を中止しました（既定データの誤上書き防止）: ${error?.message || '通信エラー'}`);
+  }
+  const baseList = data.map(mapRepertoireRowToApp);
+  db.songDatabase = baseList;
+  db.songDatabaseInitialized = true;
+  const nextList = mutator(baseList.map(item => ({ ...item })));
+  // 既存アイテムで sortIndex が欠落していなければそのまま維持し、新規追加分のみ末尾/先頭用の sortIndex を補完
+  let minSort = baseList.reduce((mn, x) => Math.min(mn, Number.isFinite(Number(x?.sortIndex)) ? Number(x.sortIndex) : 1000), 1000);
+  let maxSort = baseList.reduce((mx, x) => Math.max(mx, Number.isFinite(Number(x?.sortIndex)) ? Number(x.sortIndex) : 1000), 1000);
+  const baseMap = new Map(baseList.map(x => [String(x.id), x]));
+  nextList.forEach((it, idx) => {
+    if (!it) return;
+    const old = baseMap.get(String(it.id));
+    if (old && Number.isFinite(Number(old.sortIndex))) {
+      it.sortIndex = Number(old.sortIndex);
+    } else if (!Number.isFinite(Number(it.sortIndex))) {
+      if (idx === 0 && baseList.length > 0) {
+        minSort -= 10;
+        it.sortIndex = minSort;
+      } else {
+        maxSort += 10;
+        it.sortIndex = maxSort;
+      }
     }
-  } catch (_) {}
-  const nextList = mutator([...baseList]);
+  });
   await saveSongDatabaseToSupabase(nextList);
+}
+
+/**
+ * 書庫の単一楽曲を1行のみUPSERTする（全147+行の sort_index 再書込を回避＆未取得時の147曲誤upsertを防止）
+ */
+async function upsertSingleRepertoireItemInSupabase(entry, { prepend = false } = {}) {
+  if (!sb) throw new Error('データベース未接続です');
+  if (!entry || !entry.id) throw new Error('楽曲IDが指定されていません');
+  if (!db.songDatabaseInitialized) {
+    const ok = await fetchAndCacheRepertoireFromSupabase();
+    if (!ok || !db.songDatabaseInitialized) {
+      throw new Error('書庫データを取得できなかったため保存を中止しました（通信環境を確認してください）');
+    }
+  }
+  const curList = Array.isArray(db.songDatabase) ? db.songDatabase : [];
+  const existing = curList.find(x => String(x?.id) === String(entry.id)) || null;
+  let sortIndex;
+  if (existing && Number.isFinite(Number(existing.sortIndex))) {
+    sortIndex = Number(existing.sortIndex);
+  } else if (entry.sortIndex !== undefined && Number.isFinite(Number(entry.sortIndex))) {
+    sortIndex = Number(entry.sortIndex);
+  } else if (prepend && curList.length > 0) {
+    const minSort = curList.reduce((mn, x) => Math.min(mn, Number.isFinite(Number(x?.sortIndex)) ? Number(x.sortIndex) : 1000), 1000);
+    sortIndex = minSort - 10;
+  } else {
+    const maxSort = curList.reduce((mx, x) => Math.max(mx, Number.isFinite(Number(x?.sortIndex)) ? Number(x.sortIndex) : 0), 0);
+    sortIndex = maxSort + 10;
+  }
+
+  const nowIso = new Date().toISOString();
+  const itemWithSort = { ...entry, sortIndex };
+  const row = mapRepertoireAppToRow(itemWithSort, 0, nowIso);
+  markLocalWrite();
+  const { data, error } = await sb
+    .from('repertoire_items')
+    .upsert(row)
+    .select('*')
+    .single();
+  if (error) throw error;
+
+  const savedApp = data ? mapRepertoireRowToApp(data) : itemWithSort;
+  const nextList = upsertByIdInArray(curList, savedApp, 'id', Boolean(prepend && !existing))
+    .sort((a, b) => (Number(a?.sortIndex) || 0) - (Number(b?.sortIndex) || 0));
+  db.songDatabase = nextList;
+  db.songDatabaseInitialized = true;
+  writeRepertoireLocalCache(nextList, data?.updated_at || nowIso);
+  return savedApp;
+}
+
+/**
+ * 書庫の単一楽曲を1行のみDELETEする
+ */
+async function deleteSingleRepertoireItemInSupabase(itemId) {
+  if (!sb) throw new Error('データベース未接続です');
+  const id = String(itemId || '').trim();
+  if (!id) return false;
+  if (!db.songDatabaseInitialized) {
+    const ok = await fetchAndCacheRepertoireFromSupabase();
+    if (!ok || !db.songDatabaseInitialized) {
+      throw new Error('書庫データを取得できなかったため削除を中止しました');
+    }
+  }
+  markLocalWrite();
+  const { error } = await sb.from('repertoire_items').delete().eq('id', id);
+  if (error) throw error;
+  const nextList = (db.songDatabase || []).filter(x => String(x?.id) !== id);
+  db.songDatabase = nextList;
+  db.songDatabaseInitialized = true;
+  writeRepertoireLocalCache(nextList, new Date().toISOString());
+  return true;
 }
 
 // ----------------------------------------------------------------------------
 // 3.8 Realtime O(1) インメモリ差分パッチ ＆ 画面復帰時（visibilitychange）の軽量同期
 // ----------------------------------------------------------------------------
 function isSafeForAutoRender() {
-  if (ui.isRecording) return false;
+  if (ui.isRecording || ui.isSubmittingRec) return false;
   if (ui.playingMemoId || ui.playingLibId || ui.playingRepId || ui.playingSongRefKey) return false;
   const modalOverlay = document.getElementById('modal-overlay');
   if (modalOverlay && !modalOverlay.classList.contains('hidden')) return false;
@@ -1781,7 +2094,21 @@ function applyRealtimePayloadToLocalDb(payload) {
         return true;
       }
       if (newRow?.id) {
-        db.absences = upsertByIdInArray(db.absences, newRow, 'id', true);
+        const prevAbs = (db.absences || []).find(a => a && a.id === newRow.id) || null;
+        const sanitized = sanitizeAbsenceRowForCurrentUser(newRow, prevAbs);
+        db.absences = upsertByIdInArray(db.absences, sanitized, 'id', true);
+        // 役職者または本人宛ての他端末登録で秘匿テーブル側の備考がある可能性がある場合は非同期補完
+        if (canViewAbsenceNote(sanitized) && !sanitized.note && (Date.now() - (ui.lastLocalWriteAt || 0) > 1500)) {
+          fetchAbsencesSecurely(40).then(res => {
+            if (!res?.error && Array.isArray(res?.data)) {
+              const hit = res.data.find(x => x && x.id === newRow.id);
+              if (hit && hit.note) {
+                db.absences = upsertByIdInArray(db.absences, hit, 'id', true);
+                scheduleSafeRenderFromRealtime();
+              }
+            }
+          });
+        }
         return true;
       }
       return false;
@@ -1851,13 +2178,15 @@ function applyRealtimePayloadToLocalDb(payload) {
         return true;
       }
       if (newRow?.id) {
-        if (newRow.is_approved) {
-          db.members = upsertByIdInArray(db.members, newRow, 'id', false);
+        const safeProfRow = { ...newRow };
+        delete safeProfRow.email;
+        if (safeProfRow.is_approved) {
+          db.members = upsertByIdInArray(db.members, safeProfRow, 'id', false);
         } else {
-          db.members = (db.members || []).filter(m => m.id !== newRow.id);
+          db.members = (db.members || []).filter(m => m.id !== safeProfRow.id);
         }
-        if (currentUser?.id === newRow.id && profile) {
-          profile = { ...profile, ...newRow };
+        if (currentUser?.id === safeProfRow.id && profile) {
+          profile = { ...profile, ...safeProfRow };
         }
         return true;
       }
@@ -2041,7 +2370,59 @@ async function runBackgroundSyncSafely() {
   }
 }
 
-function scheduleSafeRenderFromRealtime() {
+// [#35] テーブル変更がどの画面タブに影響するかのマッピング（関係ないタブ表示中の全体再描画を抑制）
+const REALTIME_TABLE_RELEVANT_TABS = {
+  daily_plans: new Set(['today', 'createPlan', 'createPart', 'diary', 'record', 'events', 'stageHistory', 'annualPlan']),
+  exercises: new Set(['today', 'createExercise', 'diary', 'annualPlan']),
+  memos: new Set(['record', 'voices', 'diary', 'songs', 'tasks', 'events', 'stageHistory', 'venues', 'muse']),
+  absences: new Set(['today', 'absence', 'diary']),
+  songs: new Set(['today', 'createPlan', 'record', 'voices', 'diary', 'songs', 'events', 'manageEvents', 'repertoire', 'tasks', 'muse']),
+  milestones: new Set(['today', 'createPlan', 'createPart', 'songs', 'tasks', 'events', 'muse']),
+  tasks: new Set(['today', 'createPlan', 'songs', 'tasks', 'muse']),
+  milestone_drafts: new Set(['tasks', 'songs']),
+  admin_tasks: new Set(['today', 'adminTasks', 'events', 'annualPlan']),
+  profiles: null,
+  advisor_messages: new Set(['advisorBox']),
+  choir_events: new Set(['today', 'createPlan', 'record', 'voices', 'diary', 'songs', 'events', 'manageEvents', 'stageHistory', 'venues', 'repertoire', 'adminTasks', 'annualPlan']),
+  voice_library_items: new Set(['library', 'createExercise']),
+  repertoire_items: new Set(['repertoire', 'songs', 'manageEvents', 'stageHistory']),
+  song_attributes: new Set(['songs', 'repertoire', 'events', 'today', 'createPlan']),
+  competition_records: new Set(['events', 'stageHistory', 'venues', 'repertoire']),
+  competition_songs: new Set(['events', 'stageHistory', 'repertoire']),
+  competition_judges: new Set(['events', 'stageHistory']),
+  competition_notes: new Set(['events', 'stageHistory', 'venues']),
+  competition_attachments: new Set(['events', 'stageHistory']),
+  post_event_links: new Set(['voices', 'events', 'stageHistory', 'diary', 'venues']),
+  post_attachments: new Set(['voices', 'diary', 'songs', 'events', 'stageHistory']),
+  venues: new Set(['venues', 'events', 'manageEvents', 'stageHistory', 'today', 'createPlan', 'record', 'diary', 'annualPlan']),
+  annual_teaching_plans: new Set(['annualPlan']),
+  calendar_sync_items: new Set(['today', 'createPlan', 'diary', 'annualPlan', 'events'])
+};
+
+const REALTIME_SIDEBAR_BADGE_TABLES = new Set([
+  'advisor_messages',
+  'absences',
+  'admin_tasks',
+  'tasks',
+  'calendar_sync_items',
+  'choir_events',
+  'profiles'
+]);
+
+function isRealtimeTableRelevantToCurrentTab(tbl) {
+  if (!tbl) return true;
+  const set = REALTIME_TABLE_RELEVANT_TABS[tbl];
+  if (!set) return true;
+  return set.has(ui.tab || 'today');
+}
+
+function scheduleSafeRenderFromRealtime(changedTable = '') {
+  if (changedTable && !isRealtimeTableRelevantToCurrentTab(changedTable)) {
+    if (REALTIME_SIDEBAR_BADGE_TABLES.has(changedTable) && typeof renderDesktopSidebar === 'function') {
+      renderDesktopSidebar();
+    }
+    return;
+  }
   if (ui.realtimeDebounceTimer) clearTimeout(ui.realtimeDebounceTimer);
   const runDeferredRender = () => {
     ui.realtimeDebounceTimer = null;
@@ -2077,16 +2458,34 @@ function setupRealtimeAndVisibilitySync() {
   teardownRealtimeSync();
   if (sb && typeof sb.channel === 'function') {
     try {
+      let hasSubscribedOnce = false;
+      let wasDisconnected = false;
       ui.realtimeChannel = sb
         .channel('choirlog-live-sync')
         .on('postgres_changes', { event: '*', schema: 'public' }, payload => {
           const changed = applyRealtimePayloadToLocalDb(payload);
           if (changed) {
             ui.lastSyncAt = Date.now();
-            scheduleSafeRenderFromRealtime();
+            scheduleSafeRenderFromRealtime(payload?.table || '');
           }
         })
-        .subscribe();
+        .subscribe(status => {
+          if (status === 'SUBSCRIBED') {
+            ui.syncStatusIcon = '⚡';
+            if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
+            if (hasSubscribedOnce && wasDisconnected) {
+              wasDisconnected = false;
+              runBackgroundSyncSafely();
+            }
+            hasSubscribedOnce = true;
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            if (hasSubscribedOnce) {
+              wasDisconnected = true;
+              ui.syncStatusIcon = '⚠️';
+              if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
+            }
+          }
+        });
     } catch (_) {}
   }
 
@@ -2167,6 +2566,24 @@ function canManageMemberRoles(p = profile) {
 function canEditInstagramLink(p = profile) {
   return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || p?.role === 'conductor' || isPresidentOrVice(p));
 }
+function canViewAllAbsenceNotes(p = profile) {
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['conductor', 'partLeader'].includes(p?.role) || isPresidentOrVice(p));
+}
+function canViewAbsenceNote(absRow, p = profile) {
+  if (canViewAllAbsenceNotes(p)) return true;
+  const uid = currentUser?.id || '';
+  if (!uid || !absRow) return false;
+  return Boolean(absRow.member_id === uid || absRow.reported_by === uid);
+}
+function canProxyReportAbsence(p = profile) {
+  return canViewAllAbsenceNotes(p);
+}
+function canExportAbsenceCsv(p = profile) {
+  return canViewAllAbsenceNotes(p);
+}
+function canPublishDaySchedule(p = profile) {
+  return canManageEvents(p);
+}
 function getSubRoleLabels(p = profile) {
   const subs = getSubRoles(p);
   return SUB_ROLE_DEFS.filter(d => subs.includes(d.id)).map(d => d.label);
@@ -2209,6 +2626,7 @@ function isMemoVisibleToCurrentUser(m) {
   if (m.scope === 'personal') return Boolean(currentUser?.id && m.author_id === currentUser.id);
   return true;
 }
+const canViewMemo = isMemoVisibleToCurrentUser;
 
 /**
  * メモを全体公開の練習予定・パート練メニュー・共有グループ表示へ引用可能か判定する（personal / advisor_only を完全除外）
@@ -2261,33 +2679,69 @@ function normalizeSchoolEmail(raw) {
 }
 
 // ----------------------------------------------------------------------------
-// 5. 日付・時刻ユーティリティ
+// 5. 日付・時刻ユーティリティ（#21 Asia/Tokyo 基準へ完全統一・月末オーバーフロー防止）
 // ----------------------------------------------------------------------------
-function getTodayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const JST_OFFSET_MS = 9 * 3600 * 1000;
+
+function getJstNowParts(nowMs = Date.now()) {
+  const baseMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const jst = new Date(baseMs + JST_OFFSET_MS);
+  return {
+    year: jst.getUTCFullYear(),
+    month: jst.getUTCMonth() + 1,
+    day: jst.getUTCDate(),
+    hours: jst.getUTCHours(),
+    minutes: jst.getUTCMinutes(),
+    seconds: jst.getUTCSeconds(),
+    weekday: jst.getUTCDay()
+  };
 }
 
-function offsetDateISO(days) {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + Number(days || 0));
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function getTodayISO(nowMs = Date.now()) {
+  const p = getJstNowParts(nowMs);
+  return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
 }
 
-function formatTodayHeader() {
-  const d = new Date();
-  const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
-  return `${d.getMonth() + 1}/${d.getDate()}(${w})`;
+function offsetDateISO(days, baseIso = null) {
+  const base = String(baseIso || getTodayISO()).slice(0, 10);
+  const parts = base.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return getTodayISO();
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Math.trunc(Number(days) || 0)));
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * 月単位の加減算で月末日クランプを行う（例: 2026-01-31 + 1ヶ月 -> 2026-02-28、3/3への繰り上がり防止）
+ */
+function addMonthsClampedISO(baseIso, deltaMonths) {
+  const base = String(baseIso || getTodayISO()).slice(0, 10);
+  const parts = base.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return '';
+  const mDelta = Math.trunc(Number(deltaMonths) || 0);
+  const totalMonths = (parts[0] * 12) + (parts[1] - 1) + mDelta;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonthIndex = ((totalMonths % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(targetYear, targetMonthIndex + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(parts[2], lastDay);
+  return `${targetYear}-${String(targetMonthIndex + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+function formatTodayHeader(nowMs = Date.now()) {
+  const p = getJstNowParts(nowMs);
+  const w = ['日', '月', '火', '水', '木', '金', '土'][p.weekday];
+  return `${p.month}/${p.day}(${w})`;
 }
 
 function toLocalDateISO(iso) {
   if (!iso) return '';
   const s = String(iso).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}[T\s]/.test(s) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    return s.slice(0, 10);
+  }
   const d = new Date(s);
   if (!Number.isNaN(d.getTime())) {
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return getTodayISO(d.getTime());
   }
   return s.slice(0, 10);
 }
@@ -2300,24 +2754,39 @@ function formatShortDate(iso) {
 
 function formatJPDate(iso) {
   if (!iso) return '日付未定';
-  const d = new Date(toLocalDateISO(iso) + 'T00:00:00');
-  if (Number.isNaN(d.getTime())) return String(iso);
-  const w = ['日', '月', '火', '水', '木', '金', '土'][d.getDay()];
-  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日(${w})`;
+  const clean = toLocalDateISO(iso);
+  const parts = clean.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return String(iso);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  if (Number.isNaN(dt.getTime())) return String(iso);
+  const w = ['日', '月', '火', '水', '木', '金', '土'][dt.getUTCDay()];
+  return `${dt.getUTCFullYear()}年${dt.getUTCMonth() + 1}月${dt.getUTCDate()}日(${w})`;
 }
 
-function nowTimeStr() {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+function nowTimeStr(nowMs = Date.now()) {
+  const p = getJstNowParts(nowMs);
+  return `${String(p.hours).padStart(2, '0')}:${String(p.minutes).padStart(2, '0')}`;
+}
+
+function getNowJstMinutes(nowMs = Date.now()) {
+  const p = getJstNowParts(nowMs);
+  return p.hours * 60 + p.minutes;
+}
+
+function daysUntilFromBase(iso, baseTodayIso = null) {
+  if (!iso) return 999;
+  const targetClean = toLocalDateISO(iso);
+  const baseClean = String(baseTodayIso || getTodayISO()).slice(0, 10);
+  const t = targetClean.split('-').map(Number);
+  const b = baseClean.split('-').map(Number);
+  if (t.length !== 3 || b.length !== 3 || t.some(n => !Number.isFinite(n)) || b.some(n => !Number.isFinite(n))) {
+    return 999;
+  }
+  return Math.round((Date.UTC(t[0], t[1] - 1, t[2]) - Date.UTC(b[0], b[1] - 1, b[2])) / 86400000);
 }
 
 function daysUntil(iso) {
-  if (!iso) return 999;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const target = new Date(String(iso).slice(0, 10) + 'T00:00:00');
-  if (Number.isNaN(target.getTime())) return 999;
-  return Math.round((target - today) / 86400000);
+  return daysUntilFromBase(iso, getTodayISO());
 }
 
 function countdownBadge(days) {
@@ -2332,6 +2801,21 @@ function timeToMin(hhmm) {
   if (!hhmm || !/^\d{1,2}:\d{2}$/.test(String(hhmm))) return 0;
   const [h, m] = String(hhmm).split(':').map(Number);
   return h * 60 + m;
+}
+
+function getFiscalYearFromISO(dateISO) {
+  const m = /^(\d{4})-(\d{2})-\d{2}/.exec(String(dateISO || '').trim());
+  if (!m) return getCurrentFiscalYear();
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  return mo >= 4 ? y : y - 1;
+}
+
+function getCurrentFiscalYear() {
+  const parts = getTodayISO().split('-').map(Number);
+  const y = parts[0] || new Date().getFullYear();
+  const mo = parts[1] || (new Date().getMonth() + 1);
+  return mo >= 4 ? y : y - 1;
 }
 
 function minToTime(totalMin) {
@@ -2448,13 +2932,55 @@ async function ensureEventMemosLoaded(eventId) {
 }
 
 /**
- * 初期ロード枠（直近300件）より過去の曲別つぶやき・録音をオンデマンドで全件取得してマージする
+ * [#15] 英語のSupabase/ネットワーク生エラーをユーザー向けの分かりやすい日本語へ変換する
  */
-async function ensureSongMemosLoaded(songId) {
+function formatErrorJP(err, fallback = '通信または処理に失敗しました') {
+  if (!err) return fallback;
+  const raw = typeof err === 'string' ? err : String(err?.message || err?.error_description || err?.error || '');
+  const s = raw.trim();
+  if (!s) return fallback;
+  if (/[\u3040-\u30ff\u4e00-\u9faf]/.test(s) && !/^TypeError:|^SyntaxError:/i.test(s)) {
+    return s;
+  }
+  if (/Failed to fetch|NetworkError|Load failed|fetch failed|ERR_INTERNET_DISCONNECTED|ERR_NETWORK/i.test(s)) {
+    return '通信できませんでした。電波状況を確認してもう一度お試しください。';
+  }
+  if (/AbortError|timed?\s*out|504|522|524/i.test(s)) {
+    return 'サーバーからの応答がタイムアウトしました。少し待ってから再試行してください。';
+  }
+  if (/JWT expired|invalid claim|refresh_token_not_found|not authenticated|PGRST301/i.test(s)) {
+    return 'ログインの有効期限が切れました。再度ログインしてください。';
+  }
+  if (/row-level security|permission denied|insufficient_privilege|42501/i.test(s)) {
+    return 'この操作を行う権限がありません。';
+  }
+  if (/duplicate key|unique constraint|23505/i.test(s)) {
+    return '同じデータがすでに登録されています。';
+  }
+  if (/Invalid login credentials/i.test(s)) {
+    return 'メールアドレス（ID）またはパスワードが正しくありません。';
+  }
+  if (/User already registered/i.test(s)) {
+    return 'このメールアドレス（ID）はすでに登録されています。ログイン画面からお入りください。';
+  }
+  return `${fallback}（${s.slice(0, 100)}）`;
+}
+
+/**
+ * 初期ロード枠（直近300件）より過去の曲別つぶやき・録音をオンデマンドで全件取得してマージする
+ * [#15] 読込中・失敗（再試行可能）・完了の3状態を db.songMemoLoadState に保持
+ */
+async function ensureSongMemosLoaded(songId, { forceRetry = false } = {}) {
   if (!sb || !songId || db.allMemosLoaded) return false;
   db.fetchedSongMemoIds = db.fetchedSongMemoIds || {};
-  if (db.fetchedSongMemoIds[songId]) return false;
-  db.fetchedSongMemoIds[songId] = true;
+  db.songMemoLoadState = db.songMemoLoadState || {};
+  db.songMemoLoadError = db.songMemoLoadError || {};
+  if (!forceRetry && (db.fetchedSongMemoIds[songId] === true || db.fetchedSongMemoIds[songId] === 'loading')) {
+    return false;
+  }
+  db.fetchedSongMemoIds[songId] = 'loading';
+  db.songMemoLoadState[songId] = 'loading';
+  delete db.songMemoLoadError[songId];
   try {
     const { data, error } = await sb
       .from('memos')
@@ -2462,45 +2988,68 @@ async function ensureSongMemosLoaded(songId) {
       .eq('song_id', songId)
       .order('created_at', { ascending: false })
       .limit(1500);
-    if (error || !Array.isArray(data) || !data.length) return false;
+    if (error || !Array.isArray(data)) {
+      delete db.fetchedSongMemoIds[songId];
+      db.songMemoLoadState[songId] = 'error';
+      db.songMemoLoadError[songId] = formatErrorJP(error, '過去のつぶやきを取得できませんでした');
+      return 'error';
+    }
+    db.fetchedSongMemoIds[songId] = true;
+    db.songMemoLoadState[songId] = 'loaded';
+    if (!data.length) return false;
     const known = new Set((db.memos || []).map(m => m.id));
-    const added = data.filter(m => m && !known.has(m.id));
+    const added = data.filter(m => m && !known.has(m.id) && isMemoVisibleToCurrentUser(m));
     if (!added.length) return false;
     db.memos = [...(db.memos || []), ...added].sort((a, b) =>
       String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
     );
     return true;
-  } catch (_) {
-    return false;
+  } catch (err) {
+    delete db.fetchedSongMemoIds[songId];
+    db.songMemoLoadState[songId] = 'error';
+    db.songMemoLoadError[songId] = formatErrorJP(err, '過去のつぶやきを取得できませんでした');
+    return 'error';
   }
 }
 
 /**
  * 過去つぶやき・録音アーカイブ検索を開いた際、直近300件より古い履歴も一括補完する
+ * [#15] 2000件上限到達フラグ（archiveMemosHitLimit）と3状態（loading/loaded/error）を記録
  */
-async function ensureAllArchiveMemosLoaded() {
-  if (!sb || db.allMemosLoaded) return false;
-  db.allMemosLoaded = true;
+const ARCHIVE_MEMOS_FETCH_LIMIT = 2000;
+async function ensureAllArchiveMemosLoaded({ forceRetry = false } = {}) {
+  if (!sb) return false;
+  if (!forceRetry && (db.allMemosLoaded || db.archiveMemosLoadState === 'loading')) return false;
+  db.archiveMemosLoadState = 'loading';
+  db.archiveMemosLoadError = '';
   try {
     const { data, error } = await sb
       .from('memos')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(2000);
+      .limit(ARCHIVE_MEMOS_FETCH_LIMIT);
     if (error || !Array.isArray(data)) {
       db.allMemosLoaded = false;
-      return false;
+      db.archiveMemosLoadState = 'error';
+      db.archiveMemosLoadError = formatErrorJP(error, '過去アーカイブの取得に失敗しました');
+      return 'error';
     }
+    db.allMemosLoaded = true;
+    db.archiveMemosLoadState = 'loaded';
+    db.archiveMemosHitLimit = data.length >= ARCHIVE_MEMOS_FETCH_LIMIT;
+    if (!data.length) return false;
     const known = new Set((db.memos || []).map(m => m.id));
-    const added = data.filter(m => m && !known.has(m.id));
-    if (!added.length) return false;
+    const added = data.filter(m => m && !known.has(m.id) && isMemoVisibleToCurrentUser(m));
+    if (!added.length) return db.archiveMemosHitLimit;
     db.memos = [...(db.memos || []), ...added].sort((a, b) =>
       String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
     );
     return true;
-  } catch (_) {
+  } catch (err) {
     db.allMemosLoaded = false;
-    return false;
+    db.archiveMemosLoadState = 'error';
+    db.archiveMemosLoadError = formatErrorJP(err, '過去アーカイブの取得に失敗しました');
+    return 'error';
   }
 }
 
@@ -2646,7 +3195,101 @@ function getDefaultMilestoneDueDate(songId) {
   return ev?.date ? String(ev.date).slice(0, 10) : '';
 }
 
-function getEventSongs(ev) {
+function doesMusicalPartMatchTarget(memberPart, targetPart) {
+  const mp = String(memberPart || '').trim();
+  const tp = String(targetPart || '').trim();
+  if (!mp || mp === '__none__') return false;
+  if (!tp || tp === '全体') return true;
+  if (mp === tp || mp.startsWith(tp) || tp.startsWith(mp)) return true;
+  if (tp.startsWith('メゾ') && (mp.startsWith('メゾ') || mp.startsWith('ソプラノ') || mp.startsWith('アルト'))) return true;
+  if (mp.startsWith('メゾ') && ['ソプラノ', 'アルト', '女声'].includes(tp)) return true;
+  if (tp.startsWith('バリトン') && (mp.startsWith('バリトン') || mp.startsWith('テノール') || mp.startsWith('バス'))) return true;
+  if (mp.startsWith('バリトン') && ['テノール', 'バス', '男声'].includes(tp)) return true;
+  if (tp === '女声' && (mp.startsWith('ソプラノ') || mp.startsWith('メゾ') || mp.startsWith('アルト'))) return true;
+  if (tp === '男声' && (mp.startsWith('テノール') || mp.startsWith('バリトン') || mp.startsWith('バス'))) return true;
+  return false;
+}
+
+function canToggleMusicalTask(task, opts = {}) {
+  if (!task || !profile?.is_approved) return false;
+  if ((profile.member_status || 'active') !== 'active') return false;
+  const rev = String(task.review_status || 'approved');
+  if (rev !== 'approved') return false;
+  const isLeaderOrStaff = (typeof canEditPartPlan === 'function' && canEditPartPlan())
+    || (typeof canManageAdminTasks === 'function' && canManageAdminTasks());
+  if (isLeaderOrStaff) return true;
+  if (opts.isArchivedSong) return false;
+  const songObj = task.song_id ? (db.songs || []).find(s => String(s.id) === String(task.song_id)) : null;
+  if (songObj && songObj.active === false) return false;
+
+  const songParts = (profile.song_parts && typeof profile.song_parts === 'object') ? profile.song_parts : {};
+  const sp = (task.song_id && Object.prototype.hasOwnProperty.call(songParts, task.song_id))
+    ? String(songParts[task.song_id] || '').trim()
+    : '';
+  if (sp === '__none__') return false;
+
+  const targetPart = String(task.part || '').trim() || '全体';
+  if (targetPart === '全体') return true;
+  if (sp) return doesMusicalPartMatchTarget(sp, targetPart);
+  if (profile.part) return doesMusicalPartMatchTarget(profile.part, targetPart);
+  return Object.values(songParts).some(val => doesMusicalPartMatchTarget(val, targetPart));
+}
+
+async function toggleMusicalTaskStatusInSupabase(taskId, nextDone) {
+  if (!sb || !taskId) return { ok: false, error: '未接続です' };
+  const target = (db.tasks || []).find(x => String(x.id) === String(taskId));
+  if (!target) return { ok: false, error: '課題が見つかりません' };
+  if (!canToggleMusicalTask(target)) {
+    return { ok: false, error: '自分の担当パート（または全体）の課題のみ完了チェックできます' };
+  }
+  const desiredStatus = nextDone ? 'done' : 'open';
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const rpcRes = await sb.rpc('toggle_musical_task_status', {
+    p_task_id: taskId,
+    p_done: Boolean(nextDone)
+  });
+  if (!rpcRes.error && rpcRes.data) {
+    if (rpcRes.data.ok === false) {
+      return { ok: false, error: rpcRes.data.error || '課題の更新に失敗しました' };
+    }
+    if (rpcRes.data.task && typeof rpcRes.data.task === 'object') {
+      Object.assign(target, rpcRes.data.task);
+    } else {
+      target.status = desiredStatus;
+      target.updated_at = new Date().toISOString();
+    }
+    return { ok: true, task: target };
+  }
+  const errText = String(rpcRes.error?.message || rpcRes.error?.code || '');
+  if (rpcRes.error && !/toggle_musical_task_status|PGRST202|42883|schema cache/i.test(errText)) {
+    return { ok: false, error: rpcRes.error.message || '更新に失敗しました' };
+  }
+  const patch = { status: desiredStatus, updated_at: new Date().toISOString() };
+  const { error } = await sb.from('tasks').update(patch).eq('id', taskId);
+  if (error) {
+    return { ok: false, error: error.message || '権限がないかDBマイグレーション未適用です' };
+  }
+  Object.assign(target, patch);
+  return { ok: true, task: target };
+}
+
+function getSongByIdMap() {
+  const list = Array.isArray(db.songs) ? db.songs : [];
+  if (db._songsMapRef === list && db._songsMapLen === list.length && db._songsByIdMap instanceof Map) {
+    return db._songsByIdMap;
+  }
+  const map = new Map();
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (s && s.id != null) map.set(String(s.id), s);
+  }
+  db._songsMapRef = list;
+  db._songsMapLen = list.length;
+  db._songsByIdMap = map;
+  return map;
+}
+
+function getEventSongs(ev, songsById = null) {
   if (!ev) return [];
   let ids = Array.isArray(ev.songIds) ? ev.songIds : [];
   if (!ids.length && Array.isArray(ev.stages) && ev.stages.length) {
@@ -2658,15 +3301,16 @@ function getEventSongs(ev) {
       });
     });
   }
-  const all = db.songs || [];
-  return ids.map(id => all.find(s => s.id === id)).filter(Boolean);
+  const songMap = songsById instanceof Map ? songsById : getSongByIdMap();
+  return ids.map(id => songMap.get(String(id))).filter(Boolean);
 }
 
 function getWeekdayIndex(dateIso = getTodayISO()) {
   const clean = String(dateIso || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return -1;
-  const d = new Date(`${clean}T00:00:00`);
-  return Number.isNaN(d.getTime()) ? -1 : d.getDay();
+  const p = clean.split('-').map(Number);
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  return Number.isNaN(d.getTime()) ? -1 : d.getUTCDay();
 }
 
 function getWeekdayJP(dateIso = getTodayISO()) {
@@ -3055,10 +3699,64 @@ function resolvePlanLinkedEvent(dp, dateISO) {
 }
 
 /**
+ * 本番一覧描画用：dailyPlans を1回だけ走査して event_id 別・日付別のO(1)索引を構築する
+ */
+function buildDiariesByEventIndex() {
+  const byEventId = new Map();
+  const contentByDate = new Map();
+  const plans = Object.values(db.dailyPlans || {});
+  for (let i = 0; i < plans.length; i++) {
+    const p = plans[i];
+    if (!p || !p.date) continue;
+    const pd = String(p.date).slice(0, 10);
+    const evId = String(p.event_id || '');
+    if (evId) {
+      let arr = byEventId.get(evId);
+      if (!arr) { arr = []; byEventId.set(evId, arr); }
+      arr.push(p);
+    }
+    const hasContent = Boolean(
+      String(p.actual_log || '').trim() ||
+      String(p.goal || '').trim() ||
+      (Array.isArray(p.timetable) && p.timetable.length > 0)
+    );
+    if (hasContent && pd) {
+      let dArr = contentByDate.get(pd);
+      if (!dArr) { dArr = []; contentByDate.set(pd, dArr); }
+      dArr.push(p);
+    }
+  }
+  return {
+    getForEvent(ev) {
+      if (!ev || !ev.id) return [];
+      const evId = String(ev.id);
+      const evDate = String(ev.date || '').slice(0, 10);
+      const a = byEventId.get(evId) || [];
+      const b = evDate ? (contentByDate.get(evDate) || []) : [];
+      if (!a.length && !b.length) return [];
+      const seen = new Set();
+      const merged = [];
+      for (let i = 0; i < a.length; i++) {
+        const key = String(a[i].date || '');
+        if (!seen.has(key)) { seen.add(key); merged.push(a[i]); }
+      }
+      for (let i = 0; i < b.length; i++) {
+        const key = String(b[i].date || '');
+        if (!seen.has(key)) { seen.add(key); merged.push(b[i]); }
+      }
+      return merged.sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
+    }
+  };
+}
+
+/**
  * 指定本番に紐づく練習日誌（event_id一致 または 本番当日）を日付降順で返す
  */
-function getDiaryPlansForEvent(ev) {
+function getDiaryPlansForEvent(ev, diaryIndex = null) {
   if (!ev || !ev.id) return [];
+  if (diaryIndex && typeof diaryIndex.getForEvent === 'function') {
+    return diaryIndex.getForEvent(ev);
+  }
   const evDate = String(ev.date || '').slice(0, 10);
   const plans = Object.values(db.dailyPlans || {});
   return plans
@@ -3188,6 +3886,19 @@ function safeHttpUrl(raw) {
   }
 }
 
+/**
+ * CSV出力時のセルエスケープ ＆ 数式インジェクション（= + - @ 先頭等）無害化
+ */
+function escapeCsvCell(val) {
+  let s = String(val ?? '');
+  if (/^[\s]*[=+\-@]/.test(s) && !/^-[0-9]+(?:\.[0-9]+)?$/.test(s.trim())) {
+    s = `'${s}`;
+  } else if (/^[\t\r]/.test(s)) {
+    s = `'${s}`;
+  }
+  return `"${s.replace(/"/g, '""')}"`;
+}
+
 function genId(prefix = 'id') {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -3214,6 +3925,7 @@ function showToast(msg, type = 'info') {
   }[type] || 'bg-navy-900 text-white';
   const durationMs = (type === 'error' || type === 'warn') ? 5000 : 2600;
   const el = document.createElement('div');
+  el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.className = `pointer-events-auto cursor-pointer px-4 py-2.5 rounded-2xl shadow-lg text-xs font-extrabold text-center animate-fade ${cls}`;
   el.title = 'タップして閉じる';
   el.textContent = msg;
@@ -3231,28 +3943,244 @@ function showToast(msg, type = 'info') {
   el.addEventListener('click', dismiss);
 }
 
+/**
+ * [#13] Undo（元に戻す）や保存直後の次アクションを confirm() で遮らず提示するアクション付きトースト
+ */
+function showActionToast(msg, { actionLabel = '実行', onAction = null, type = 'info', durationMs = 6500 } = {}) {
+  const wrap = document.getElementById('toast-wrap');
+  if (!wrap) return;
+  const cls = {
+    success: 'bg-emerald-700 text-white',
+    warn: 'bg-amber-500 text-navy-950',
+    error: 'bg-rose-700 text-white',
+    info: 'bg-navy-900 text-white'
+  }[type] || 'bg-navy-900 text-white';
+  const el = document.createElement('div');
+  el.setAttribute('role', 'status');
+  el.className = `pointer-events-auto px-3.5 py-2.5 rounded-2xl shadow-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-fade ${cls}`;
+  el.innerHTML = `
+    <span class="min-w-0 flex-1 text-left leading-snug">${esc(msg)}</span>
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button type="button" data-toast-act="1" class="px-2.5 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-[11px] font-extrabold shadow-sm">${esc(actionLabel)}</button>
+      <button type="button" data-toast-close="1" aria-label="閉じる" class="w-7 h-7 rounded-xl bg-black/15 hover:bg-black/25 text-current text-xs font-bold flex items-center justify-center">×</button>
+    </div>
+  `;
+  wrap.appendChild(el);
+  let closed = false;
+  const dismiss = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(timer);
+    el.remove();
+  };
+  const timer = setTimeout(dismiss, durationMs);
+  el.querySelector('[data-toast-close="1"]')?.addEventListener('click', dismiss);
+  el.querySelector('[data-toast-act="1"]')?.addEventListener('click', async () => {
+    dismiss();
+    if (typeof onAction === 'function') await onAction();
+  });
+}
+
+/**
+ * [#13, #14] 破壊的操作や重要確認のための共通アクセシブル確認シート（Promise<boolean>）
+ */
+function openConfirmDialog({
+  title = '確認',
+  message = '',
+  confirmLabel = '実行する',
+  cancelLabel = 'キャンセル',
+  tone = 'danger'
+} = {}) {
+  return new Promise(resolve => {
+    document.getElementById('confirm-sheet-overlay')?.remove();
+    const prevFocus = typeof document !== 'undefined' ? document.activeElement : null;
+    const overlay = document.createElement('div');
+    overlay.id = 'confirm-sheet-overlay';
+    overlay.className = 'fixed inset-0 z-[58] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-5';
+    const btnCls = tone === 'danger'
+      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+      : 'bg-indigo-600 hover:bg-indigo-700 text-white';
+    overlay.innerHTML = `
+      <div id="confirm-sheet-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-sheet-title" aria-describedby="confirm-sheet-desc"
+        class="w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl space-y-3.5 animate-fade">
+        <div class="flex items-start justify-between gap-2">
+          <h3 id="confirm-sheet-title" class="text-sm font-extrabold text-slate-900">${esc(title)}</h3>
+          <button type="button" data-confirm-cancel="1" aria-label="閉じる" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0">×</button>
+        </div>
+        <p id="confirm-sheet-desc" class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(message)}</p>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button type="button" data-confirm-cancel="1" class="min-h-[44px] py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">${esc(cancelLabel)}</button>
+          <button type="button" id="confirm-sheet-ok-btn" class="min-h-[44px] py-2.5 px-3 rounded-2xl ${btnCls} text-xs font-extrabold shadow-sm transition">${esc(confirmLabel)}</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      overlay.remove();
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus({ preventScroll: true }); } catch (_) {}
+      }
+      resolve(Boolean(result));
+    };
+    overlay._confirmCancel = () => finish(false);
+    overlay.addEventListener('click', e => { if (e.target === overlay) finish(false); });
+    overlay.querySelectorAll('[data-confirm-cancel="1"]').forEach(b => b.addEventListener('click', () => finish(false)));
+    const okBtn = overlay.querySelector('#confirm-sheet-ok-btn');
+    okBtn?.addEventListener('click', () => finish(true));
+    requestAnimationFrame(() => { try { okBtn?.focus({ preventScroll: true }); } catch (_) {} });
+  });
+}
+
+/**
+ * [#11] 日本語IME変換を途切れさせず結果領域のみを部分更新する共通検索バインダー
+ */
+function bindImeSafeSearchInput(inputEl, { clearBtnEl = null, debounceMs = 100, onSearch } = {}) {
+  if (!inputEl || typeof onSearch !== 'function') return;
+  let isComposing = false;
+  let timer = null;
+  const syncClear = val => {
+    if (clearBtnEl) clearBtnEl.classList.toggle('hidden', !val);
+  };
+  const emit = (val, immediate = false) => {
+    syncClear(val);
+    if (timer) clearTimeout(timer);
+    if (immediate || debounceMs <= 0) {
+      onSearch(val);
+    } else {
+      timer = setTimeout(() => onSearch(val), debounceMs);
+    }
+  };
+  inputEl.addEventListener('compositionstart', () => { isComposing = true; });
+  inputEl.addEventListener('compositionend', e => {
+    isComposing = false;
+    emit(e.target.value, true);
+  });
+  inputEl.addEventListener('input', e => {
+    if (isComposing || e.isComposing) return;
+    emit(e.target.value, false);
+  });
+  if (clearBtnEl) {
+    if (!clearBtnEl.getAttribute('aria-label')) clearBtnEl.setAttribute('aria-label', '検索語をクリア');
+    clearBtnEl.addEventListener('click', () => {
+      if (timer) clearTimeout(timer);
+      inputEl.value = '';
+      syncClear('');
+      onSearch('');
+      try { inputEl.focus({ preventScroll: true }); } catch (_) {}
+    });
+  }
+}
+
+let _modalA11yKeybound = false;
+function ensureModalA11yKeyListener() {
+  if (_modalA11yKeybound || typeof document === 'undefined') return;
+  _modalA11yKeybound = true;
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      const confirmEl = document.getElementById('confirm-sheet-overlay');
+      if (confirmEl && typeof confirmEl._confirmCancel === 'function') {
+        e.preventDefault();
+        confirmEl._confirmCancel();
+        return;
+      }
+      const pushModal = document.getElementById('push-guide-modal');
+      if (pushModal) {
+        e.preventDefault();
+        if (typeof closePushGuideModal === 'function') closePushGuideModal();
+        else pushModal.remove();
+        return;
+      }
+      const notifPanel = document.getElementById('notif-panel');
+      if (notifPanel) {
+        e.preventDefault();
+        if (typeof closeNotifPanel === 'function') closeNotifPanel();
+        else notifPanel.remove();
+        return;
+      }
+      const modalOverlay = document.getElementById('modal-overlay');
+      if (modalOverlay && !modalOverlay.classList.contains('hidden')) {
+        e.preventDefault();
+        closeModal();
+        return;
+      }
+      const drawerOverlay = document.getElementById('drawer-overlay');
+      if (drawerOverlay && !drawerOverlay.classList.contains('hidden') && typeof closeDrawer === 'function') {
+        e.preventDefault();
+        closeDrawer();
+      }
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      const confirmBox = document.getElementById('confirm-sheet-box');
+      const modalOverlay = document.getElementById('modal-overlay');
+      const activeDialog = confirmBox || ((modalOverlay && !modalOverlay.classList.contains('hidden')) ? document.getElementById('modal-box') : null);
+      if (!activeDialog) return;
+      const focusables = Array.from(
+        activeDialog.querySelectorAll('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter(el => el.offsetParent !== null);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
+}
+
 function openModal(html, onReady, options = {}) {
   const overlay = document.getElementById('modal-overlay');
   const box = document.getElementById('modal-box');
   const body = document.getElementById('modal-body');
   if (!overlay || !body) return;
+  ensureModalA11yKeyListener();
+  if (overlay.classList.contains('hidden')) {
+    ui.modalLastFocusedEl = document.activeElement || null;
+  }
   ui.beforeModalClose = typeof options.beforeClose === 'function' ? options.beforeClose : null;
   if (box) {
     const wideCls = options.wide
       ? 'w-full max-w-md md:max-w-2xl lg:max-w-4xl'
       : 'w-full max-w-md md:max-w-xl lg:max-w-2xl';
-    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos`;
+    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos focus:outline-none`;
     box.scrollTop = 0;
   }
   body.innerHTML = html;
+  const heading = body.querySelector('h1, h2, h3');
+  if (box) {
+    if (heading) {
+      if (!heading.id) heading.id = 'modal-dynamic-heading';
+      box.setAttribute('aria-labelledby', heading.id);
+    } else {
+      box.removeAttribute('aria-labelledby');
+      box.setAttribute('aria-label', 'ダイアログ');
+    }
+  }
   overlay.classList.remove('hidden');
   overlay.classList.add('flex');
   document.body.style.overflow = 'hidden';
 
   body.querySelectorAll('[data-close-modal="1"]').forEach(btn => {
+    if (!btn.getAttribute('aria-label')) btn.setAttribute('aria-label', '閉じる');
     btn.addEventListener('click', () => closeModal());
   });
   if (typeof onReady === 'function') onReady(body);
+
+  requestAnimationFrame(() => {
+    if (!box || overlay.classList.contains('hidden')) return;
+    if (box.contains(document.activeElement) && document.activeElement !== document.body) return;
+    const firstInput = body.querySelector('input:not([type="hidden"]):not([type="file"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([data-close-modal="1"]):not([disabled])');
+    const targetFocus = firstInput || body.querySelector('[data-close-modal="1"]') || box;
+    try { targetFocus.focus({ preventScroll: true }); } catch (_) {}
+  });
 }
 
 function closeModal(force = false) {
@@ -3266,6 +4194,11 @@ function closeModal(force = false) {
   overlay.classList.add('hidden');
   overlay.classList.remove('flex');
   document.body.style.overflow = '';
+  const prev = ui.modalLastFocusedEl;
+  ui.modalLastFocusedEl = null;
+  if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
+    try { prev.focus({ preventScroll: true }); } catch (_) {}
+  }
   if (ui.pendingBackgroundRender && typeof isSafeForAutoRender === 'function' && isSafeForAutoRender()) {
     ui.pendingBackgroundRender = false;
     if (typeof renderView === 'function') renderView();
@@ -3450,6 +4383,186 @@ function openVenueDetailTab(venueId) {
   ui.tab = 'venues';
   if (typeof renderView === 'function') renderView();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// ----------------------------------------------------------------------------
+// 8. 共通メディアURL解析・曲名正規化・印刷ヘルパー（#20 重複集約）＆ 純粋関数エクスポート（#19, #23）
+// ----------------------------------------------------------------------------
+
+function normalizeSongTitleKey(title) {
+  return String(title || '')
+    .toLowerCase()
+    .replace(/[\s　・．.、,「」『』（）()\-〜~]/g, '');
+}
+
+function parseYoutubeStartSeconds(urlStr) {
+  const s = String(urlStr || '');
+  const hms = s.match(/[?&](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(\d+)s?(?:&|#|$)/i);
+  if (hms && (hms[1] || hms[2] || hms[3])) {
+    return (parseInt(hms[1] || '0', 10) * 3600) +
+           (parseInt(hms[2] || '0', 10) * 60) +
+           parseInt(hms[3] || '0', 10);
+  }
+  return 0;
+}
+
+/**
+ * YouTube（単体・開始秒指定・再生リスト）/ Googleドライブ / Google資料 / 直音声・直動画URLを一元解析する
+ */
+function parseChoirMediaUrl(rawUrl) {
+  const u = safeHttpUrl(rawUrl);
+  if (!u) {
+    return {
+      valid: false,
+      provider: 'none',
+      mediaType: 'none',
+      embedUrl: '',
+      openUrl: '',
+      startSec: 0,
+      isPdf: false
+    };
+  }
+
+  const ytMatch = u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/))([A-Za-z0-9_-]{11})/);
+  if (ytMatch) {
+    const startSec = parseYoutubeStartSeconds(u);
+    const startQuery = startSec > 0 ? `&start=${startSec}` : '';
+    return {
+      valid: true,
+      provider: 'youtube',
+      mediaType: 'iframe',
+      embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0${startQuery}`,
+      openUrl: u,
+      startSec,
+      isPdf: false
+    };
+  }
+
+  const ytListMatch = u.match(/youtube\.com\/playlist\?.*list=([A-Za-z0-9_-]+)/);
+  if (ytListMatch) {
+    return {
+      valid: true,
+      provider: 'youtube_playlist',
+      mediaType: 'iframe',
+      embedUrl: `https://www.youtube.com/embed/videoseries?list=${ytListMatch[1]}`,
+      openUrl: u,
+      startSec: 0,
+      isPdf: false
+    };
+  }
+
+  const drvFile = u.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i)
+    || (u.match(/drive\.google\.com/i) ? u.match(/[?&]id=([^&#]+)/i) : null);
+  if (drvFile && !/drive\.google\.com\/drive\/folders\//i.test(u)) {
+    const isPdf = /\.pdf(\?|$)/i.test(u);
+    return {
+      valid: true,
+      provider: 'drive',
+      mediaType: 'iframe',
+      embedUrl: `https://drive.google.com/file/d/${drvFile[1]}/preview`,
+      openUrl: u,
+      startSec: 0,
+      isPdf
+    };
+  }
+
+  if (/docs\.google\.com\/(document|presentation|spreadsheets)\/d\//i.test(u) || /drive\.google\.com\/drive\/folders\//i.test(u)) {
+    return {
+      valid: true,
+      provider: 'gdocs',
+      mediaType: 'link',
+      embedUrl: '',
+      openUrl: u,
+      startSec: 0,
+      isPdf: false
+    };
+  }
+
+  if (/\.(mp3|m4a|wav|aac|ogg)(\?.*)?$/i.test(u)) {
+    return {
+      valid: true,
+      provider: 'direct_audio',
+      mediaType: 'audio',
+      embedUrl: u,
+      openUrl: u,
+      startSec: 0,
+      isPdf: false
+    };
+  }
+
+  if (/\.(mp4|webm|mov)(\?.*)?$/i.test(u)) {
+    return {
+      valid: true,
+      provider: 'direct_video',
+      mediaType: 'video',
+      embedUrl: u,
+      openUrl: u,
+      startSec: 0,
+      isPdf: false
+    };
+  }
+
+  return {
+    valid: true,
+    provider: 'web',
+    mediaType: 'link',
+    embedUrl: '',
+    openUrl: u,
+    startSec: 0,
+    isPdf: /\.pdf(\?|$)/i.test(u)
+  };
+}
+
+/**
+ * 印刷専用コンテナ（#annual-plan-print-root）を用いた共通A4/しおり印刷ヘルパー
+ */
+function printHtmlViaPrintRoot(html, docTitle = '') {
+  const printRoot = typeof document !== 'undefined' ? document.getElementById('annual-plan-print-root') : null;
+  if (!printRoot) {
+    if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
+    return false;
+  }
+  printRoot.innerHTML = String(html || '');
+  const prevTitle = document.title;
+  if (docTitle) document.title = String(docTitle);
+
+  const cleanup = () => {
+    document.title = prevTitle;
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => {
+    window.print();
+    setTimeout(cleanup, 1500);
+  }, 60);
+  return true;
+}
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    CHOIR_APP_VERSION,
+    createInitialDb,
+    createInitialUi,
+    getJstNowParts,
+    getTodayISO,
+    offsetDateISO,
+    addMonthsClampedISO,
+    toLocalDateISO,
+    formatJPDate,
+    getWeekdayIndex,
+    nowTimeStr,
+    getNowJstMinutes,
+    daysUntilFromBase,
+    getFiscalYearFromISO,
+    normalizeSongTitleKey,
+    parseChoirMediaUrl,
+    escapeCsvCell,
+    safeHttpUrl,
+    formatErrorJP,
+    detectSection,
+    parseMeasureInfo,
+    doesMusicalPartMatchTarget
+  });
 }
 
 // ============================================================================

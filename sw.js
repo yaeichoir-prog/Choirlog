@@ -1,20 +1,62 @@
-// ChoirLog Service Worker v20.62（静的アセットCache-First高速化・HTML更新検知・Web Push遷移）
-const CACHE_VERSION = 'choirlog-cache-v20.62';
+// ChoirLog Service Worker v20.65（ビルド番号一元化・全JSプリキャッシュ・新旧JS混在防止・更新通知連携・Web Push遷移）
+const ASSET_VERSION = '20.65';
+const CACHE_VERSION = `choirlog-cache-v${ASSET_VERSION}`;
+const SUPABASE_CDN_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js';
+
+const JS_MODULES = [
+  'core.js',
+  'memo_tags.js',
+  'today_plans.js',
+  'notify.js',
+  'tutorial.js',
+  'app.js',
+  'absence_advisor.js',
+  'event_records.js',
+  'event_schedule_builder.js',
+  'events.js',
+  'venues.js',
+  'stage_history.js',
+  'songs_events.js',
+  'song_database.js',
+  'record_diary.js',
+  'exercise_part.js',
+  'library.js',
+  'tasks.js',
+  'admin_task_templates.js',
+  'admin_tasks.js',
+  'annual_plan.js',
+  'muse.js'
+];
+
 const PRECACHE_URLS = [
   './',
   './index.html',
-  './css/tailwind.css?v=20.57',
+  `./css/tailwind.css?v=${ASSET_VERSION}`,
   './manifest.webmanifest',
-  './icons/icon-192.png'
+  './icons/icon-192.png',
+  SUPABASE_CDN_URL,
+  ...JS_MODULES.map(name => `./js/${name}?v=${ASSET_VERSION}`)
 ];
+
 const ALLOWED_CDN_HOSTS = new Set(['cdn.jsdelivr.net']);
 
 self.addEventListener('install', e => {
   e.waitUntil(
     caches.open(CACHE_VERSION)
       .then(c => Promise.allSettled(PRECACHE_URLS.map(u => c.add(u))))
-      .then(() => self.skipWaiting())
+      .then(() => {
+        // 初回導入時（既存アクティブSWなし）は即時有効化し、更新時はクライアント側の「今すぐ更新」トーストまたはタブ再起動を待って新旧JS混在を防ぐ
+        if (!self.registration.active) {
+          return self.skipWaiting();
+        }
+      })
   );
+});
+
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', e => {
@@ -36,12 +78,15 @@ self.addEventListener('fetch', e => {
   // Service Worker 本体へのリクエストはブラウザ標準の更新チェックに任せる
   if (isSameOrigin && url.pathname.endsWith('/sw.js')) return;
 
-  // 固定CDN および 自サイトの静的アセット（?v= 付きJS/CSS・アイコン画像）は Cache-First で起動通信待ちを解消
-  const isStaticAsset = isSameOrigin
+  const isVersionedCodeAsset = isSameOrigin
     && req.mode !== 'navigate'
-    && /\.(?:js|css|png|jpg|jpeg|gif|svg|webp|ico|woff2?)$/i.test(url.pathname);
+    && /\.(?:js|css)$/i.test(url.pathname);
 
-  if (isPinnedCdn || isStaticAsset) {
+  const isStaticMediaAsset = isSameOrigin
+    && req.mode !== 'navigate'
+    && /\.(?:png|jpg|jpeg|gif|svg|webp|ico|woff2?)$/i.test(url.pathname);
+
+  if (isPinnedCdn || isVersionedCodeAsset || isStaticMediaAsset) {
     e.respondWith(
       caches.match(req).then(cached => {
         if (cached) return cached;
@@ -52,15 +97,19 @@ self.addEventListener('fetch', e => {
           }
           return res;
         }).catch(async () => {
-          const fallback = await caches.match(req, { ignoreSearch: true });
-          return fallback || Response.error();
+          // [#24] JS/CSSで ignoreSearch フォールバックを使うと旧バージョンのスクリプトが混入するため画像系のみ許可
+          if (isStaticMediaAsset) {
+            const imgFallback = await caches.match(req, { ignoreSearch: true });
+            if (imgFallback) return imgFallback;
+          }
+          return Response.error();
         });
       })
     );
     return;
   }
 
-  // HTMLナビゲーション・manifest等はNetwork-Firstで更新を即時検知、オフライン時は ignoreSearch で確実にヒットさせる
+  // HTMLナビゲーション・manifest等はNetwork-Firstで更新を即時検知、オフライン時はキャッシュHTMLを返す
   e.respondWith(
     fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then(res => {

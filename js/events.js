@@ -462,8 +462,11 @@ function bindEventsEvents() {
   }));
 
   document.querySelectorAll('.ev-jump-edit-btn').forEach(b => b.addEventListener('click', () => {
-    ui.editingEventId = b.dataset.evJumpEdit;
+    const eid = b.dataset.evJumpEdit;
+    ui.editingEventId = eid;
     ui.evDraft = null;
+    const target = getEventsList().find(ev => ev.id === eid);
+    if (target && daysUntil(target.date) < 0) ui.showManagePastEvents = true;
     ui.tab = 'manageEvents';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1144,72 +1147,100 @@ function renderManageEventsView() {
         </form>
       </section>
 
-      <!-- 登録済みの本番一覧 -->
-      <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h3 class="text-xs font-extrabold text-slate-900">📅 登録済みの本番一覧（${events.length}件）</h3>
-          ${typeof isGcalImportedEvent === 'function' && events.some(isGcalImportedEvent) ? `
-            <button type="button" id="mg-open-gcal-cleanup-btn" class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">
-              🧹 カレンダー取込を整理
-            </button>
-          ` : ''}
-        </div>
-        <div class="space-y-2.5">
-          ${events.length ? events.map(ev => {
-            const cd = countdownBadge(daysUntil(ev.date));
-            const useStg = hasEventStages(ev);
-            const stgList = useStg ? getEventStagesWithSongs(ev) : [];
-            const evSongs = getEventSongs(ev);
-            const fromGcal = typeof isGcalImportedEvent === 'function' && isGcalImportedEvent(ev);
-            return `
-              <article class="p-3.5 rounded-2xl border ${editingEv?.id === ev.id ? 'bg-amber-50/70 border-amber-400' : 'bg-slate-50 border-slate-200'} space-y-2">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
-                      <span class="text-[10px] font-bold text-slate-500">${esc(formatJPDate(ev.date))}</span>
-                      ${fromGcal ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">📅 カレンダー取込</span>' : ''}
-                      ${useStg ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${stgList.length}ステージ制</span>` : ''}
-                    </div>
-                    <p class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(ev.name)}</p>
-                    ${(() => {
-                      const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-                      const vName = vObj?.name || ev.venue || '';
-                      if (!vName) return '';
-                      return `<p class="text-[10px] text-slate-600 break-words">📍 ${esc(vName)}${vObj ? ' <span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-extrabold">会場DB連携済</span>' : ''}</p>`;
-                    })()}
-                    ${ev.note ? `<p class="text-[10px] text-slate-500 break-words">📝 ${esc(ev.note)}</p>` : ''}
+      <!-- 登録済みの本番一覧（今後の本番を初期表示・過去分は初期折りたたみ） -->
+      ${(() => {
+        const upcomingEvents = events.filter(ev => daysUntil(ev.date) >= 0);
+        const pastEvents = events.filter(ev => daysUntil(ev.date) < 0).reverse();
+        const editingIsPast = Boolean(editingEv && pastEvents.some(ev => ev.id === editingEv.id));
+        const isManagePastOpen = ui.showManagePastEvents === undefined ? editingIsPast : Boolean(ui.showManagePastEvents);
+        const renderManageEventCard = (ev, isPast = false) => {
+          const cd = countdownBadge(daysUntil(ev.date));
+          const useStg = hasEventStages(ev);
+          const stgList = useStg ? getEventStagesWithSongs(ev) : [];
+          const evSongs = getEventSongs(ev);
+          const fromGcal = typeof isGcalImportedEvent === 'function' && isGcalImportedEvent(ev);
+          return `
+            <article class="p-3.5 rounded-2xl border ${editingEv?.id === ev.id ? 'bg-amber-50/70 border-amber-400' : (isPast ? 'bg-slate-50 border-slate-200 opacity-85' : 'bg-slate-50 border-slate-200')} space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
+                    <span class="text-[10px] font-bold text-slate-500">${esc(formatJPDate(ev.date))}</span>
+                    ${fromGcal ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">📅 カレンダー取込</span>' : ''}
+                    ${useStg ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${stgList.length}ステージ制</span>` : ''}
                   </div>
-                  <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                    <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn px-2 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🗓️ 当日予定</button>
-                    <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[10px] font-extrabold">編集・構成</button>
-                    <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
-                  </div>
+                  <p class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(ev.name)}</p>
+                  ${(() => {
+                    const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+                    const vName = vObj?.name || ev.venue || '';
+                    if (!vName) return '';
+                    return `<p class="text-[10px] text-slate-600 break-words">📍 ${esc(vName)}${vObj ? ' <span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-extrabold">会場DB連携済</span>' : ''}</p>`;
+                  })()}
+                  ${ev.note ? `<p class="text-[10px] text-slate-500 break-words">📝 ${esc(ev.note)}</p>` : ''}
                 </div>
-                ${useStg ? `
-                  <div class="space-y-1 pt-1.5 border-t border-slate-200/70">
-                    ${stgList.map(st => `
-                      <div class="flex items-center gap-1 flex-wrap text-[10px]">
-                        <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-extrabold">${esc(st.label)}</span>
-                        ${st.title ? `<span class="font-extrabold text-slate-700 mr-1">${esc(st.title)}：</span>` : ''}
-                        ${st.songs.length
-                          ? st.songs.map((s, i) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-800 font-bold">${i + 1}. ${esc(s.title)}</span>`).join('')
-                          : '<span class="text-slate-400">曲未設定</span>'}
-                      </div>
-                    `).join('')}
+                <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                  <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn px-2 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🗓️ 当日予定</button>
+                  <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[10px] font-extrabold">編集・構成</button>
+                  <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+                </div>
+              </div>
+              ${useStg ? `
+                <div class="space-y-1 pt-1.5 border-t border-slate-200/70">
+                  ${stgList.map(st => `
+                    <div class="flex items-center gap-1 flex-wrap text-[10px]">
+                      <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-extrabold">${esc(st.label)}</span>
+                      ${st.title ? `<span class="font-extrabold text-slate-700 mr-1">${esc(st.title)}：</span>` : ''}
+                      ${st.songs.length
+                        ? st.songs.map((s, i) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-800 font-bold">${i + 1}. ${esc(s.title)}</span>`).join('')
+                        : '<span class="text-slate-400">曲未設定</span>'}
+                    </div>
+                  `).join('')}
+                </div>
+              ` : `
+                <div class="flex flex-wrap gap-1 pt-1 border-t border-slate-200/70">
+                  ${evSongs.length
+                    ? evSongs.map((s, i) => `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">${i + 1}. ${esc(s.title)}</span>`).join('')
+                    : '<span class="text-[10px] text-slate-400">※演奏曲はまだ未選択です</span>'}
+                </div>
+              `}
+            </article>
+          `;
+        };
+        return `
+          <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h3 class="text-xs font-extrabold text-slate-900">📅 今後の本番一覧（${upcomingEvents.length}件）</h3>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${typeof isGcalImportedEvent === 'function' && events.some(isGcalImportedEvent) ? `
+                  <button type="button" id="mg-open-gcal-cleanup-btn" class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">
+                    🧹 カレンダー取込を整理
+                  </button>
+                ` : ''}
+                <button type="button" data-jump-tab="stageHistory" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
+                  🏛️ 過去ステージ履歴 ›
+                </button>
+              </div>
+            </div>
+            <div class="space-y-2.5">
+              ${upcomingEvents.length
+                ? upcomingEvents.map(ev => renderManageEventCard(ev, false)).join('')
+                : `<p class="text-center text-xs text-slate-400 py-4">${pastEvents.length ? '予定されている今後の本番はありません' : '本番はまだ登録されていません'}</p>`}
+            </div>
+            ${pastEvents.length ? `
+              <div class="pt-2 border-t border-slate-200/70 space-y-2">
+                <button type="button" id="mg-toggle-past-ev-btn" class="w-full py-2 rounded-2xl bg-slate-200/80 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
+                  ${isManagePastOpen ? `▲ 終了した本番を閉じる（${pastEvents.length}件）` : `▼ 終了した本番を表示（${pastEvents.length}件）`}
+                </button>
+                ${isManagePastOpen ? `
+                  <div class="space-y-2.5">
+                    ${pastEvents.map(ev => renderManageEventCard(ev, true)).join('')}
                   </div>
-                ` : `
-                  <div class="flex flex-wrap gap-1 pt-1 border-t border-slate-200/70">
-                    ${evSongs.length
-                      ? evSongs.map((s, i) => `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">${i + 1}. ${esc(s.title)}</span>`).join('')
-                      : '<span class="text-[10px] text-slate-400">※演奏曲はまだ未選択です</span>'}
-                  </div>
-                `}
-              </article>
-            `;
-          }).join('') : '<p class="text-center text-xs text-slate-400 py-6">本番はまだ登録されていません</p>'}
-        </div>
-      </section>
+                ` : ''}
+              </div>
+            ` : ''}
+          </section>
+        `;
+      })()}
     </div>
   `;
 }
@@ -1219,6 +1250,15 @@ function bindManageEventsEvents() {
 
   document.getElementById('mg-open-gcal-cleanup-btn')?.addEventListener('click', () => {
     if (typeof openGcalEventsCleanupModal === 'function') openGcalEventsCleanupModal();
+  });
+
+  document.getElementById('mg-toggle-past-ev-btn')?.addEventListener('click', () => {
+    syncEventDraftInputs();
+    const curOpen = ui.showManagePastEvents === undefined
+      ? Boolean(ui.editingEventId && getEventsList().some(ev => ev.id === ui.editingEventId && daysUntil(ev.date) < 0))
+      : Boolean(ui.showManagePastEvents);
+    ui.showManagePastEvents = !curOpen;
+    renderView();
   });
 
   document.getElementById('cancel-edit-ev-btn')?.addEventListener('click', () => {

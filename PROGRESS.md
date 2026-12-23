@@ -263,3 +263,5 @@
 - 次（①SQL適用完了済・残り②③から即時実行）: ①本番Supabase（`hcqthvfcmbhyrhqacqwx`）で `docs/migration_gcal_filter_v20_60.sql` 適用完了済 → ②`npx supabase functions deploy google-sync --project-ref hcqthvfcmbhyrhqacqwx --no-verify-jwt` デプロイ（ユーザー承認済） → ③`git commit & push`（ユーザー承認済）＆公開URL実機確認（学校GAS貼り替え案内）。
 - 反映・確認済(2026-12-22 v20.60.1): `google-sync` 本番デプロイ（bulk upsert `defaultToNull: false` ＆ `ical_uid` 補完修正込み）、GitHub Pages 反映（`?v=20.60` 全7JS HTTP 200）、学校GAS（`無題のプロジェクト` / `コード.gs` 全771行・既存トークン保持）更新＆`pushCalendarToChoirLog` 双方向同期成功（カレンダー「R.8年度　合唱部 2026」取得98件・更新2件）を確認完了。
 - 次: 公開URL実機で ①Googleカレンダー設定＆不要取込整理・練習計画/7日バー連動、②本番当日スケジュール逆算ビルダー（経路検索・資料・事務タスク直結）の通常運用確認（未対応バックログ0件）。
+- 完了(2026-12-23 v20.61): 「本番の予定作成・管理」右側一覧を今後の本番のみ初期表示に整理し、終了済みの本番を新しい順の初期折りたたみ（過去分編集中のみ自動展開）＋「過去ステージ履歴」導線に変更（`js/events.js`, `index.html`, `sw.js`）。JS構文検証済。
+- 次: ユーザー確認後に `git commit & push` し、公開URLで本番管理一覧の折りたたみ表示および通常運用（カレンダー連動・当日逆算ビルダー）を確認。

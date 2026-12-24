@@ -354,6 +354,7 @@ function renderMilestonesList() {
       ${edit ? `
         <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
           <span class="text-[10px] font-bold text-slate-500">未達成課題 ${openTasks.length}件（未割当 ${unassigned.filter(t => t.status === 'open').length}件）</span>
+          ${song && tkFindMilestoneDupGroups(song.id).length ? `<button type="button" data-tk="msmerge" class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🧹 類似を統合 (${tkFindMilestoneDupGroups(song.id).length}組)</button>` : ''}
           <button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">
             ${hasDraft ? '🌙 Muse提案を確認' : `⚡ 未割当課題からMS提案 (${openTasks.length})`}
           </button>
@@ -774,6 +775,72 @@ async function tkAssign(taskIds, milestoneId) {
   return true;
 }
 
+// ---- マイルストーン類似判定（重複作成防止・統合） ----
+function tkNormTitle(s) {
+  return String(s || '').toLowerCase().replace(/[\s\u3000、。・,.!！?？「」『』()（）\[\]【】~〜ー\-_:：]/g, '')
+    .replace(/(の)?(重点|集中)?(課題|仕上げ|チェック項目|確認|改善)?(を)?(揃える|整える|仕上げる)?$/, '');
+}
+function tkBigrams(s) {
+  const set = new Set();
+  for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+  return set;
+}
+function tkTitleSimilar(a, b) {
+  const x = tkNormTitle(a), y = tkNormTitle(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x))) return true;
+  const bx = tkBigrams(x), by = tkBigrams(y);
+  if (!bx.size || !by.size) return false;
+  let inter = 0;
+  bx.forEach(g => { if (by.has(g)) inter++; });
+  return (2 * inter) / (bx.size + by.size) >= 0.6;
+}
+function tkFindSimilarMilestone(songId, title) {
+  return (db.milestones || []).find(m => m.song_id === songId && m.status === 'active' && tkTitleSimilar(m.title, title)) || null;
+}
+/** 同一曲の類似アクティブマイルストーンをグループ化（2件以上のグループのみ） */
+function tkFindMilestoneDupGroups(songId) {
+  const list = (db.milestones || []).filter(m => m.song_id === songId && m.status === 'active')
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const used = new Set();
+  const groups = [];
+  list.forEach(m => {
+    if (used.has(m.id)) return;
+    const g = [m];
+    used.add(m.id);
+    list.forEach(o => {
+      if (!used.has(o.id) && g.some(x => tkTitleSimilar(x.title, o.title))) { g.push(o); used.add(o.id); }
+    });
+    if (g.length > 1) groups.push(g);
+  });
+  return groups;
+}
+async function tkMergeSimilarMilestones() {
+  const song = tkCurrentSong();
+  if (!song || !sb || !tkCanEdit()) return;
+  const groups = tkFindMilestoneDupGroups(song.id);
+  if (!groups.length) { showToast('統合できる類似マイルストーンはありません', 'info'); return; }
+  const lines = groups.map(g => `・${g.map(m => `「${m.title}」`).join(' + ')}`).join('\n');
+  if (!window.confirm(`次の類似マイルストーンを統合します（残りはアーカイブ。課題は最も古い1件へ移動）：\n${lines}\n\nよろしいですか？`)) return;
+  const stamp = new Date().toISOString();
+  let merged = 0;
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  for (const g of groups) {
+    const keeper = g[0];
+    const dupIds = g.slice(1).map(m => m.id);
+    const moveIds = (db.tasks || []).filter(t => dupIds.includes(t.milestone_id)).map(t => t.id);
+    if (moveIds.length && !(await tkAssign(moveIds, keeper.id))) continue;
+    const { error } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', dupIds);
+    if (error) { showToast(error.message, 'error'); continue; }
+    (db.milestones || []).forEach(m => { if (dupIds.includes(m.id)) { m.status = 'archived'; m.updated_at = stamp; } });
+    merged += dupIds.length;
+  }
+  rebuildSongMilestones();
+  tkRerender();
+  showToast(`🧹 ${merged}件のマイルストーンを統合しました`, 'success');
+}
+
 async function tkCreateMilestone(songId, title, due, desc) {
   const finalDue = due || (typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(songId) : '') || null;
   const { data, error } = await sb.from('milestones').insert({
@@ -825,8 +892,10 @@ function tkOpenMakeMilestoneModal() {
         if (mode === 'new') {
           const title = root.querySelector('#tk-m-title').value.trim();
           if (!title) { showToast('タイトルを入力してください', 'warn'); return; }
-          const ms = await tkCreateMilestone(song.id, title, root.querySelector('#tk-m-due').value, root.querySelector('#tk-m-desc').value.trim());
+          const dupMs = tkFindSimilarMilestone(song.id, title);
+          const ms = dupMs || await tkCreateMilestone(song.id, title, root.querySelector('#tk-m-due').value, root.querySelector('#tk-m-desc').value.trim());
           if (!ms) return;
+          if (dupMs) showToast(`類似の「${dupMs.title}」に統合しました`, 'info');
           msId = ms.id;
         } else {
           msId = root.querySelector('#tk-m-exist').value;
@@ -1042,7 +1111,8 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
           const p = proposals[Number(el.dataset.prop)];
           const title = el.querySelector('.tk-p-title').value.trim();
           if (!title) continue;
-          const ms = await tkCreateMilestone(song.id, title, el.querySelector('.tk-p-due').value, p.description);
+          const dupMs = tkFindSimilarMilestone(song.id, title);
+          const ms = dupMs || await tkCreateMilestone(song.id, title, el.querySelector('.tk-p-due').value, p.description);
           if (!ms) continue;
           if (await tkAssign(p.task_ids, ms.id)) made++;
         }
@@ -1089,6 +1159,7 @@ function bindTasksView() {
       tkRerender();
     }
     else if (act === 'msback') { TK.msId = ''; tkRerender(); }
+    else if (act === 'msmerge') { await tkMergeSimilarMilestones(); }
     else if (act === 'msedit') {
       if (typeof openEditMilestoneModal === 'function') openEditMilestoneModal(id, tkRerender);
     }

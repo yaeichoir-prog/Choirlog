@@ -191,6 +191,32 @@ async function museCreateClassifyRequest() {
   museRerender();
 
   try {
+    // 待機中・処理中（リース有効）の分類依頼があれば新規作成しない
+    const { data: activeReqs } = await sb
+      .from('muse_requests')
+      .select('id, status, claim_expires_at')
+      .eq('type', 'classify_posts')
+      .in('status', ['pending', 'processing'])
+      .limit(5);
+    const nowMs = Date.now();
+    const alive = (activeReqs || []).find(r => r.status === 'pending'
+      || !r.claim_expires_at || new Date(r.claim_expires_at).getTime() > nowMs);
+    if (alive) {
+      showToast(`分類依頼が既に${MUSE_STATUS_META[alive.status]?.label || alive.status}です。完了を待ってください`, 'info');
+      MUSE.subTab = 'requests';
+      await museLoadAll();
+      return;
+    }
+
+    // 承認待ち候補を持つつぶやきは再依頼しない
+    const { data: pendSugg } = await sb
+      .from('muse_suggestions')
+      .select('post_id')
+      .eq('status', 'pending_review')
+      .not('post_id', 'is', null)
+      .limit(1000);
+    const excludeIds = new Set((pendSugg || []).map(s => s.post_id).filter(Boolean));
+
     const { data: memos, error: mErr } = await sb
       .from('memos')
       .select('id')
@@ -198,12 +224,12 @@ async function museCreateClassifyRequest() {
       .neq('scope', 'personal')
       .neq('scope', 'advisor_only')
       .order('created_at', { ascending: true })
-      .limit(MUSE_BATCH_LIMIT);
+      .limit(MUSE_BATCH_LIMIT + excludeIds.size);
 
     if (mErr) throw mErr;
-    const ids = (memos || []).map(m => m.id).filter(Boolean);
+    const ids = (memos || []).map(m => m.id).filter(id => id && !excludeIds.has(id)).slice(0, MUSE_BATCH_LIMIT);
     if (!ids.length) {
-      showToast('未分類はありません', 'info');
+      showToast(excludeIds.size ? '未分類は候補レビュー待ちのみです（先にレビューしてください）' : '未分類はありません', 'info');
       MUSE.unclassifiedCount = 0;
       return;
     }

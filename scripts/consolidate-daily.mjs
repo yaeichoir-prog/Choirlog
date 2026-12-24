@@ -173,6 +173,11 @@ async function main() {
         'tasks?select=id,song_id,title,detail,measure,measure_sort,part,tags,milestone_id,created_at,updated_at&status=eq.open&review_status=eq.approved'
       )) || [];
 
+      const activeMs = (await rest(
+        'GET',
+        'milestones?select=id,song_id,title,due_date&status=eq.active'
+      )) || [];
+
       const dateTag = getJstDateISO();
       const candidateKeys = [];
       const songCandidates = [];
@@ -217,6 +222,9 @@ async function main() {
             song_id: song.id,
             song_title: song.title || song.id,
             task_count: sTasks.length,
+            existing_milestones: activeMs
+              .filter(m => m.song_id === song.id)
+              .map(m => ({ id: m.id, title: m.title, due_date: m.due_date || null })),
             tasks: sTasks.map(t => ({
               id: t.id,
               title: t.title,

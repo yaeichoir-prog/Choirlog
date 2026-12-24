@@ -348,6 +348,19 @@ Deno.serve(async (req: Request) => {
           `Request is already in status '${existing.status}'.`,
         );
       }
+      // マイルストーン提案依頼には既存の有効マイルストーンを同梱（Muse側で重複案を避けるため）
+      if (claimed.type === "suggest_milestones") {
+        const sid = String((claimed.payload as Record<string, unknown>)?.song_id || "").trim();
+        if (sid) {
+          const { data: exMs } = await admin
+            .from("milestones")
+            .select("id, title, due_date, status")
+            .eq("song_id", sid)
+            .eq("status", "active")
+            .limit(50);
+          (claimed as Record<string, unknown>).existing_milestones = exMs || [];
+        }
+      }
       return await respond(200, { request: claimed });
     }
 
@@ -446,8 +459,8 @@ Deno.serve(async (req: Request) => {
           .limit(150),
         admin
           .from("milestones")
-          .select("id, song_id, title, due_date, done")
-          .eq("done", false)
+          .select("id, song_id, title, due_date, status")
+          .eq("status", "active")
           .order("due_date", { ascending: true })
           .limit(100),
         admin

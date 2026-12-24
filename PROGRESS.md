@@ -285,3 +285,6 @@
 
 - 完了(2026-12-24 v20.66→v20.67): マイルストーン類似判定（曲名除去・数字一致必須）で重複作成防止＋「🧹類似を統合」（archived化）、Muse分類依頼の重複防止（待機/処理中ガード・承認待ち候補の除外を手動/夜間/`muse-api` suggestionsの3層）、MS提案依頼へ既存MS同梱・`/context` の `open_milestones` 列誤り修正。v20.66で `core.js` の `CHOIR_APP_VERSION` 更新漏れ（遅延読込JSが旧版になる）とBOM混入を v20.67 で修正。検証: 単体/モック計26項目＋`npm test` 12件PASS（`tasks.js`, `muse.js`, `consolidate-daily.mjs`, `muse-api/index.ts`, `core.js`, `app.js`, `index.html`, `sw.js`）。
 - 次: v20.67 を push → `npx supabase functions deploy muse-api --project-ref hcqthvfcmbhyrhqacqwx --no-verify-jwt` → 実機で「類似を統合」と分類依頼の連打時の挙動を確認。バージョン更新時は `core.js`/`app.js`/`sw.js`/`index.html` の4か所を必ず揃え、PowerShellではBOMなしで保存する。
+
+- 完了(2026-12-24 v20.68): 当日予定ビルダーを練習予定タイムテーブルと同じ手動方式に変更(各行の開始/終了を選択・他行は自動で動かない・先頭/末尾へのワンタップ行程追加・標準行程は明示ボタンのみ)＋本番日の練習日予定作成を本番側へ誘導(js/event_schedule_builder.js のみ、DB変更なし)。
+- 次: 実機でUI確認。任意で「今日」画面に本番の当日予定を表示(today_plans.js)。

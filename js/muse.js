@@ -191,16 +191,15 @@ async function museCreateClassifyRequest() {
   museRerender();
 
   try {
-    // 待機中・処理中（リース有効）の分類依頼があれば新規作成しない
-    const { data: activeReqs } = await sb
+    // 待機中・処理中の分類依頼があれば新規作成しない（リース切れの処理中もMuseが再claimするため重複扱い）
+    const { data: activeReqs, error: aErr } = await sb
       .from('muse_requests')
-      .select('id, status, claim_expires_at')
+      .select('id, status')
       .eq('type', 'classify_posts')
       .in('status', ['pending', 'processing'])
-      .limit(5);
-    const nowMs = Date.now();
-    const alive = (activeReqs || []).find(r => r.status === 'pending'
-      || !r.claim_expires_at || new Date(r.claim_expires_at).getTime() > nowMs);
+      .limit(1);
+    if (aErr) throw aErr;
+    const alive = (activeReqs || [])[0];
     if (alive) {
       showToast(`分類依頼が既に${MUSE_STATUS_META[alive.status]?.label || alive.status}です。完了を待ってください`, 'info');
       MUSE.subTab = 'requests';

@@ -116,11 +116,17 @@ async function main() {
 
     // 1. 未分類つぶやき（classify_posts）の起票（個人メモ・顧問専用メモは完全除外）
     if (!hasActiveType('classify_posts')) {
+      // 顧問の承認待ち候補が残っているつぶやきは再依頼しない（候補の重複防止）
+      const pendSugg = (await rest(
+        'GET',
+        'muse_suggestions?select=post_id&status=eq.pending_review&post_id=not.is.null&limit=1000'
+      )) || [];
+      const excludeIds = new Set(pendSugg.map(s => s.post_id).filter(Boolean));
       const unclsMemos = (await rest(
         'GET',
-        `memos?select=id&muse_classified_at=is.null&scope=not.in.(personal,advisor_only)&order=created_at.asc&limit=${BATCH_LIMIT}`
+        `memos?select=id&muse_classified_at=is.null&scope=not.in.(personal,advisor_only)&order=created_at.asc&limit=${BATCH_LIMIT + excludeIds.size}`
       )) || [];
-      const ids = unclsMemos.map(m => m.id).filter(Boolean);
+      const ids = unclsMemos.map(m => m.id).filter(id => id && !excludeIds.has(id)).slice(0, BATCH_LIMIT);
       if (ids.length > 0) {
         const digest = sha256Hex('classify_posts:' + [...ids].sort().join(',')).slice(0, 32);
         const idemKey = `classify_posts:${digest}`;

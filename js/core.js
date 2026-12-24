@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.65';
+const CHOIR_APP_VERSION = '20.67';
 if (typeof window !== 'undefined') window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
 if (typeof window !== 'undefined') window.ChoirViews = window.ChoirViews || {};
 

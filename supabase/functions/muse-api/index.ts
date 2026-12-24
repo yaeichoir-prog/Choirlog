@@ -358,7 +358,7 @@ Deno.serve(async (req: Request) => {
             .eq("song_id", sid)
             .eq("status", "active")
             .limit(50);
-          (claimed as Record<string, unknown>).existing_milestones = exMs || [];
+          return await respond(200, { request: { ...claimed, existing_milestones: exMs || [] } });
         }
       }
       return await respond(200, { request: claimed });
@@ -552,6 +552,22 @@ Deno.serve(async (req: Request) => {
       const existingPostIds = new Set(
         (existingRows || []).map((r) => r.post_id).filter(Boolean),
       );
+      // 別依頼で既に顧問レビュー待ちの候補があるつぶやきも冪等スキップ（連打・夜間重複起票時の候補二重化防止）
+      const batchPostIds = [...new Set(
+        items
+          .map((it) => (it && typeof it === "object" ? String((it as Record<string, unknown>).post_id || "").trim() : ""))
+          .filter(Boolean),
+      )].slice(0, 100);
+      if (batchPostIds.length) {
+        const { data: pendRows } = await admin
+          .from("muse_suggestions")
+          .select("post_id")
+          .in("post_id", batchPostIds)
+          .eq("status", "pending_review");
+        for (const r of pendRows || []) {
+          if (r.post_id) existingPostIds.add(r.post_id);
+        }
+      }
 
       const toInsert: Record<string, unknown>[] = [];
       let skipped = 0;

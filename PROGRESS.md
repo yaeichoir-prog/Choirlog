@@ -282,3 +282,6 @@
 - 次: ユーザー承認後に本番DB・Edge Functions・GitHub Pagesへの順番反映と実機受け入れ確認（および任意でGitHub Secrets `SUPABASE_DB_URL`/`BACKUP_PASSPHRASE` 登録）。
 - 反映済(2026-12-23 v20.65): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `v20.63`〜`v20.65` 全5マイグレーション適用＆RLS/bcrypt移行検証、Edge Functions 4種デプロイ＆旧 `gemini-assist` 削除、`origin/main` への `git push` を完了。
 - 次: 公開URL実機（スマホ/PWA）での v20.65 受け入れ確認、録音/予定表GAS（`docs/drive_upload_gas.gs`）更新確認、任意でGitHub Secrets（`SUPABASE_DB_URL`/`BACKUP_PASSPHRASE`）登録と旧 `GEMINI_API_KEY` 削除。
+
+- 完了(2026-12-24 v20.66→v20.67): マイルストーン類似判定（曲名除去・数字一致必須）で重複作成防止＋「🧹類似を統合」（archived化）、Muse分類依頼の重複防止（待機/処理中ガード・承認待ち候補の除外を手動/夜間/`muse-api` suggestionsの3層）、MS提案依頼へ既存MS同梱・`/context` の `open_milestones` 列誤り修正。v20.66で `core.js` の `CHOIR_APP_VERSION` 更新漏れ（遅延読込JSが旧版になる）とBOM混入を v20.67 で修正。検証: 単体/モック計26項目＋`npm test` 12件PASS（`tasks.js`, `muse.js`, `consolidate-daily.mjs`, `muse-api/index.ts`, `core.js`, `app.js`, `index.html`, `sw.js`）。
+- 次: v20.67 を push → `npx supabase functions deploy muse-api --project-ref hcqthvfcmbhyrhqacqwx --no-verify-jwt` → 実機で「類似を統合」と分類依頼の連打時の挙動を確認。バージョン更新時は `core.js`/`app.js`/`sw.js`/`index.html` の4か所を必ず揃え、PowerShellではBOMなしで保存する。

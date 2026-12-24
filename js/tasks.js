@@ -776,8 +776,11 @@ async function tkAssign(taskIds, milestoneId) {
 }
 
 // ---- マイルストーン類似判定（重複作成防止・統合） ----
-function tkNormTitle(s) {
-  return String(s || '').toLowerCase().replace(/[\s\u3000、。・,.!！?？「」『』()（）\[\]【】~〜ー\-_:：]/g, '')
+function tkNormTitle(s, songTitle = '') {
+  let t = String(s || '').normalize('NFKC');
+  const st = String(songTitle || '').normalize('NFKC').trim();
+  if (st) t = t.split(st).join('');
+  return t.toLowerCase().replace(/[\s\u3000、。・,.!！?？「」『』()（）\[\]【】~〜ー\-_:：]/g, '')
     .replace(/(の)?(重点|集中)?(課題|仕上げ|チェック項目|確認|改善)?(を)?(揃える|整える|仕上げる)?$/, '');
 }
 function tkBigrams(s) {
@@ -785,8 +788,11 @@ function tkBigrams(s) {
   for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
   return set;
 }
-function tkTitleSimilar(a, b) {
-  const x = tkNormTitle(a), y = tkNormTitle(b);
+function tkDigits(s) { return (String(s || '').normalize('NFKC').match(/\d+/g) || []).join(','); }
+function tkTitleSimilar(a, b, songTitle = '') {
+  // 小節番号などの数字が異なるものは別目標として扱う
+  if (tkDigits(a) !== tkDigits(b)) return false;
+  const x = tkNormTitle(a, songTitle), y = tkNormTitle(b, songTitle);
   if (!x || !y) return false;
   if (x === y) return true;
   if (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x))) return true;
@@ -796,13 +802,16 @@ function tkTitleSimilar(a, b) {
   bx.forEach(g => { if (by.has(g)) inter++; });
   return (2 * inter) / (bx.size + by.size) >= 0.6;
 }
+function tkSongTitleOf(songId) { return ((db.songs || []).find(s => s.id === songId) || {}).title || ''; }
 function tkFindSimilarMilestone(songId, title) {
-  return (db.milestones || []).find(m => m.song_id === songId && m.status === 'active' && tkTitleSimilar(m.title, title)) || null;
+  const st = tkSongTitleOf(songId);
+  return (db.milestones || []).find(m => m.song_id === songId && m.status === 'active' && tkTitleSimilar(m.title, title, st)) || null;
 }
 /** 同一曲の類似アクティブマイルストーンをグループ化（2件以上のグループのみ） */
 function tkFindMilestoneDupGroups(songId) {
   const list = (db.milestones || []).filter(m => m.song_id === songId && m.status === 'active')
     .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const st = tkSongTitleOf(songId);
   const used = new Set();
   const groups = [];
   list.forEach(m => {
@@ -810,7 +819,7 @@ function tkFindMilestoneDupGroups(songId) {
     const g = [m];
     used.add(m.id);
     list.forEach(o => {
-      if (!used.has(o.id) && g.some(x => tkTitleSimilar(x.title, o.title))) { g.push(o); used.add(o.id); }
+      if (!used.has(o.id) && g.some(x => tkTitleSimilar(x.title, o.title, st))) { g.push(o); used.add(o.id); }
     });
     if (g.length > 1) groups.push(g);
   });
@@ -1106,6 +1115,7 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
       btn.disabled = true;
       try {
         let made = 0;
+        let mergedCnt = 0;
         for (const el of root.querySelectorAll('[data-prop]')) {
           if (!el.querySelector('.tk-p-chk').checked) continue;
           const p = proposals[Number(el.dataset.prop)];
@@ -1114,13 +1124,13 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
           const dupMs = tkFindSimilarMilestone(song.id, title);
           const ms = dupMs || await tkCreateMilestone(song.id, title, el.querySelector('.tk-p-due').value, p.description);
           if (!ms) continue;
-          if (await tkAssign(p.task_ids, ms.id)) made++;
+          if (await tkAssign(p.task_ids, ms.id)) { if (dupMs) mergedCnt++; else made++; }
         }
-        if (opts.draft && made > 0) await tkMarkDraftStatus(song.id, 'applied');
+        if (opts.draft && (made + mergedCnt) > 0) await tkMarkDraftStatus(song.id, 'applied');
         rebuildSongMilestones();
         closeModal();
         tkRerender();
-        if (made) showToast(`🚩 マイルストーンを${made}件作成しました`, 'success');
+        if (made || mergedCnt) showToast(`🚩 新規${made}件作成${mergedCnt ? `・既存の類似マイルストーンへ${mergedCnt}件統合` : ''}しました`, 'success');
       } finally { btn.disabled = false; }
     });
   }, { wide: true });

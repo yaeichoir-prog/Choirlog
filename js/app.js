@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.82';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.83';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -1554,30 +1554,38 @@ function openMemberRosterModal() {
     return;
   }
   let bulkRetireConfirmCohort = '';
+  let expandedMemberId = '';
+  let rosterSearchQuery = '';
+  let summaryExpanded = false;
 
   openModal(`
-    <div class="space-y-3">
+    <div class="space-y-2.5">
       <div class="flex items-center justify-between gap-2">
-        <div>
-          <h2 class="text-sm font-extrabold text-slate-900">👥 部員・指導者名簿 ＆ 役職・引退管理（代交代対応）</h2>
+        <div class="min-w-0">
+          <h2 class="text-sm font-extrabold text-slate-900">👥 部員・指導者名簿 ＆ 役職・引退管理</h2>
           <p class="text-[10px] text-slate-500 mt-0.5">
             ${isAdvisor()
-              ? '代交代時の役職変更・引退（OB・OG）切り替え・登録名の実名修正が行えます（引退者は現役曲の未選択から自動で外れ、過去曲の履歴には残ります）'
-              : '代交代や引退に伴う役職変更および現役／引退・OBの切り替えが行えます'}
+              ? '各メンバーの「編集」から役職・引退・誕生日・実名修正を行えます'
+              : '各メンバーの「編集」から役職変更・現役／引退の切替を行えます'}
           </p>
         </div>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
       </div>
 
-      <div id="roster-officers-summary" class="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-1 text-[11px]"></div>
+      <div id="roster-officers-summary" class="rounded-2xl bg-indigo-50/70 border border-indigo-200 overflow-hidden text-[11px]"></div>
       <div id="roster-status-bar" class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl"></div>
+      <div class="flex items-center gap-1.5">
+        <input type="search" id="roster-search-input" placeholder="🔍 氏名・パート・役職で検索..."
+          class="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+      </div>
       <div id="roster-filter-bar" class="flex flex-wrap gap-1"></div>
       <div id="roster-bulk-cohort-box"></div>
-      <div id="roster-list-wrap" class="space-y-2 max-h-[50vh] overflow-y-auto pr-0.5"></div>
+      <div id="roster-list-wrap" class="space-y-3 pt-0.5"></div>
     </div>
   `, root => {
     const summaryEl = root.querySelector('#roster-officers-summary');
     const statusBarEl = root.querySelector('#roster-status-bar');
+    const searchInputEl = root.querySelector('#roster-search-input');
     const filterEl = root.querySelector('#roster-filter-bar');
     const bulkBoxEl = root.querySelector('#roster-bulk-cohort-box');
     const listEl = root.querySelector('#roster-list-wrap');
@@ -1609,22 +1617,31 @@ function openMemberRosterModal() {
 
       if (summaryEl) {
         summaryEl.innerHTML = `
-          <p class="text-[10px] font-extrabold text-indigo-900">📌 現在の現役役職・指導体制（現役・スタッフ ${activeMembers.length}名${retiredMembers.length ? ` ／ 🎓引退・OB ${retiredMembers.length}名` : ''}）</p>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-slate-700">
-            <p><strong class="text-amber-900">👑 部長：</strong>${esc(presidents.join('、') || '未設定')}</p>
-            <p><strong class="text-amber-800">⭐ 副部長：</strong>${esc(vicePresidents.join('、') || '未設定')}</p>
-            <p><strong class="text-indigo-950">🎼 学指揮：</strong>${esc(conductors.join('、') || '未設定')}</p>
-            <p><strong class="text-violet-950">🎵 パーリー：</strong>${esc(partLeaders.join('、') || '未設定')}</p>
-            <p><strong class="text-emerald-950">🤸 発声担当：</strong>${esc(exLeaders.join('、') || '未設定')}</p>
-            <p><strong class="text-sky-950">🎹 伴奏者：</strong>${esc(accompanists.join('、') || '未設定')}</p>
-            ${trainers.length ? `<p class="sm:col-span-2"><strong class="text-teal-950">🗣️ ボイトレ：</strong>${esc(trainers.join('、'))}</p>` : ''}
-          </div>
+          <button type="button" id="ros-summary-toggle" class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-indigo-50 transition">
+            <span class="text-[11px] font-extrabold text-indigo-900 truncate">📌 現役役職・指導体制（現役 ${activeMembers.length}名${retiredMembers.length ? ` ／ 引退 ${retiredMembers.length}名` : ''}）</span>
+            <span class="text-[10px] font-extrabold text-indigo-700 shrink-0 whitespace-nowrap">${summaryExpanded ? '閉じる ▲' : '表示 ▼'}</span>
+          </button>
+          ${summaryExpanded ? `
+            <div class="px-3 pb-2.5 pt-1 border-t border-indigo-200 grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 text-[11px] text-slate-700">
+              <p><strong class="text-amber-900">👑 部長：</strong>${esc(presidents.join('、') || '未設定')}</p>
+              <p><strong class="text-amber-800">⭐ 副部長：</strong>${esc(vicePresidents.join('、') || '未設定')}</p>
+              <p><strong class="text-indigo-950">🎼 学指揮：</strong>${esc(conductors.join('、') || '未設定')}</p>
+              <p><strong class="text-violet-950">🎵 パーリー：</strong>${esc(partLeaders.join('、') || '未設定')}</p>
+              <p><strong class="text-emerald-950">🤸 発声担当：</strong>${esc(exLeaders.join('、') || '未設定')}</p>
+              <p><strong class="text-sky-950">🎹 伴奏者：</strong>${esc(accompanists.join('、') || '未設定')}</p>
+              ${trainers.length ? `<p class="sm:col-span-2"><strong class="text-teal-950">🗣️ ボイトレ：</strong>${esc(trainers.join('、'))}</p>` : ''}
+            </div>
+          ` : ''}
         `;
+        summaryEl.querySelector('#ros-summary-toggle')?.addEventListener('click', () => {
+          summaryExpanded = !summaryExpanded;
+          drawRoster();
+        });
       }
 
       if (statusBarEl) {
         const stTabs = [
-          { id: 'active', label: `🔥 現役・スタッフ (${activeMembers.length})` },
+          { id: 'active', label: `🔥 現役 (${activeMembers.length})` },
           { id: 'retired', label: `🎓 引退・OB (${retiredMembers.length})` },
           { id: 'all', label: `📋 全員 (${members.length})` }
         ];
@@ -1637,6 +1654,7 @@ function openMemberRosterModal() {
         statusBarEl.querySelectorAll('.ros-st-btn').forEach(b => b.addEventListener('click', () => {
           ui.rosterStatusFilter = b.dataset.rosSt || 'active';
           bulkRetireConfirmCohort = '';
+          expandedMemberId = '';
           drawRoster();
         }));
       }
@@ -1670,11 +1688,12 @@ function openMemberRosterModal() {
 
       const cohortsInDb = [...new Set(members.map(m => Number(m.cohort)).filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
       const curF = ui.rosterCohortFilter || 'all';
+      const staffCountInPool = statusFilteredPool.filter(m => isNonSingingStaffProfile(m) || m.role === 'accompanist').length;
       const filterTabs = [
         { id: 'all', label: `すべて (${statusFilteredPool.length})` },
         ...(dupMembersInPool.length ? [{ id: 'duplicates', label: `⚠️ 重複候補 (${dupMembersInPool.length})` }] : []),
-        { id: 'staff', label: '🏫 顧問・指導・伴奏' },
-        ...cohortsInDb.map(c => ({ id: String(c), label: `${c}期生 (${statusFilteredPool.filter(m => Number(m.cohort) === c).length})` }))
+        { id: 'staff', label: `🏫 指導・伴奏 (${staffCountInPool})` },
+        ...cohortsInDb.map(c => ({ id: String(c), label: `${c}期 (${statusFilteredPool.filter(m => Number(m.cohort) === c).length})` }))
       ];
 
       if (filterEl) {
@@ -1687,6 +1706,7 @@ function openMemberRosterModal() {
         filterEl.querySelectorAll('.ros-f-btn').forEach(b => b.addEventListener('click', () => {
           ui.rosterCohortFilter = b.dataset.rosF || 'all';
           bulkRetireConfirmCohort = '';
+          expandedMemberId = '';
           drawRoster();
         }));
       }
@@ -1704,7 +1724,7 @@ function openMemberRosterModal() {
           const isConfirming = bulkRetireConfirmCohort === curF;
           bulkBoxEl.innerHTML = `
             <div class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-              <span class="font-extrabold text-amber-950">🎓 ${pickedCohortNum}期生の一括ステータス切替（現役${cohortActive.length}名・引退${cohortRetired.length}名）</span>
+              <span class="font-extrabold text-amber-950">🎓 ${pickedCohortNum}期生の一括切替（現役${cohortActive.length}・引退${cohortRetired.length}）</span>
               <div class="flex items-center gap-1.5">
                 ${cohortActive.length > 0 ? `
                   <button type="button" id="ros-bulk-retire-btn"
@@ -1800,11 +1820,16 @@ function openMemberRosterModal() {
         }
       }
 
+      const normQuery = normRosterName(rosterSearchQuery);
       const filtered = statusFilteredPool.filter(m => {
-        if (curF === 'all') return true;
-        if (curF === 'duplicates') return isDuplicateMember(m);
-        if (curF === 'staff') return isNonSingingStaffProfile(m) || m.role === 'accompanist';
-        return String(m.cohort || '') === curF;
+        if (curF === 'duplicates' && !isDuplicateMember(m)) return false;
+        if (curF === 'staff' && !(isNonSingingStaffProfile(m) || m.role === 'accompanist')) return false;
+        if (curF !== 'all' && curF !== 'duplicates' && curF !== 'staff' && String(m.cohort || '') !== curF) return false;
+        if (normQuery) {
+          const hay = normRosterName(`${m.nickname || ''} ${m.part || ''} ${getRoleLabel(m.role)} ${getSubRoleLabels(m).join(' ')} ${m.cohort ? `${m.cohort}期` : ''}`);
+          if (!hay.includes(normQuery)) return false;
+        }
+        return true;
       });
 
       const advisorMode = isAdvisor();
@@ -1821,94 +1846,180 @@ function openMemberRosterModal() {
         { val: 'advisor', label: '🏫 顧問' }
       ];
 
-      if (listEl) {
-        listEl.innerHTML = filtered.length ? filtered.map(m => {
-          const isMe = Boolean(currentUser?.id && m.id === currentUser.id);
-          const retired = isRet(m);
-          const isFixedStaff = isNonSingingStaffProfile(m);
-          const canEditThisRow = advisorMode
-            ? true
-            : !isFixedStaff;
-          const roleOpts = advisorMode ? advisorRoleOptions : studentRoleOptions;
+      const roleBadgeCls = r => {
+        if (r === 'advisor') return 'bg-amber-100 border-amber-300 text-amber-950';
+        if (r === 'trainer') return 'bg-teal-50 border-teal-200 text-teal-900';
+        if (r === 'conductor') return 'bg-indigo-100 border-indigo-200 text-indigo-900';
+        if (r === 'partLeader') return 'bg-violet-100 border-violet-200 text-violet-900';
+        if (r === 'exercise') return 'bg-emerald-50 border-emerald-200 text-emerald-900';
+        if (r === 'accompanist') return 'bg-sky-50 border-sky-200 text-sky-900';
+        return 'bg-slate-100 border-slate-200 text-slate-600';
+      };
 
-          const isDup = isDuplicateMember(m);
-          const actStat = (advisorMode && (isDup || curF === 'duplicates')) ? countMemberActivity(m.id) : null;
-          const canDeleteThisRow = Boolean(advisorMode && !isMe && m.role !== 'advisor');
-          const songPartCount = (m.song_parts && typeof m.song_parts === 'object') ? Object.keys(m.song_parts).length : 0;
+      const renderMemberCard = m => {
+        const isMe = Boolean(currentUser?.id && m.id === currentUser.id);
+        const retired = isRet(m);
+        const isFixedStaff = isNonSingingStaffProfile(m);
+        const canEditThisRow = advisorMode ? true : !isFixedStaff;
+        const roleOpts = advisorMode ? advisorRoleOptions : studentRoleOptions;
+        const isDup = isDuplicateMember(m);
+        const isExpanded = expandedMemberId === m.id && canEditThisRow;
+        const actStat = (advisorMode && (isDup || curF === 'duplicates')) ? countMemberActivity(m.id) : null;
+        const canDeleteThisRow = Boolean(advisorMode && !isMe && m.role !== 'advisor');
+        const songPartCount = (m.song_parts && typeof m.song_parts === 'object') ? Object.keys(m.song_parts).length : 0;
+        const bdayStr = (typeof formatBirthdayMD === 'function') ? formatBirthdayMD(m) : '';
+        const subLabels = getSubRoleLabels(m);
 
-          return `
-            <div data-ros-row="${esc(m.id)}" class="p-3 rounded-2xl ${isDup ? 'bg-amber-50/70 border-amber-300' : (retired ? 'bg-slate-100/90 border-slate-300' : 'bg-slate-50 border-slate-200')} border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        const cardCls = isExpanded
+          ? 'bg-white border-indigo-300 shadow-sm'
+          : (isDup
+            ? 'bg-amber-50/70 border-amber-300'
+            : (retired ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200 hover:border-slate-300'));
+
+        return `
+          <div data-ros-row="${esc(m.id)}" class="p-2.5 sm:px-3 rounded-2xl border transition ${cardCls}">
+            <div class="flex items-center justify-between gap-2">
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  ${m.cohort ? `<span class="px-1.5 py-0.5 rounded ${retired ? 'bg-slate-300 text-slate-800' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold">${esc(m.cohort)}期生</span>` : '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 text-[10px] font-extrabold">指導・外部</span>'}
-                  ${retired ? '<span class="px-1.5 py-0.5 rounded bg-slate-600 text-white text-[9px] font-extrabold">🎓 引退・OB</span>' : ''}
-                  ${m.part ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">${esc(m.part)}</span>` : ''}
-                  ${(typeof formatBirthdayMD === 'function' && formatBirthdayMD(m)) ? `<span class="px-1.5 py-0.5 rounded bg-pink-50 border border-pink-200 text-pink-800 text-[10px] font-extrabold">🎂 ${esc(formatBirthdayMD(m))}</span>` : ''}
-                  ${getSubRoleLabels(m).map(lb => `<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
-                  ${isDup ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-extrabold">⚠️ 重複候補</span>' : ''}
-                  ${actStat ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 text-[9px] font-bold">曲パート${songPartCount} / 投稿${actStat.memos} / タスク${actStat.tasks}</span>` : ''}
+                  <span class="text-sm font-extrabold ${retired ? 'text-slate-600' : 'text-slate-900'} break-words">${esc(m.nickname || '未設定')}</span>
                   ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[9px] font-extrabold">あなた</span>' : ''}
+                  ${retired ? '<span class="px-1.5 py-0.5 rounded bg-slate-600 text-white text-[9px] font-extrabold">🎓 引退・OB</span>' : ''}
+                  ${isDup ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-extrabold">⚠️ 重複候補</span>' : ''}
                 </div>
-                ${advisorMode ? `
-                  <input type="text" data-ros-nick="${esc(m.id)}" maxlength="24" value="${esc(m.nickname || '')}"
-                    placeholder="氏名（実名フルネーム）"
-                    class="w-full sm:max-w-[220px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900">
-                ` : `
-                  <p class="text-xs font-extrabold text-slate-900 break-words">${esc(m.nickname || '未設定')}</p>
-                `}
+                <div class="flex items-center gap-1 flex-wrap">
+                  ${m.part ? `<span class="px-1.5 py-0.5 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">${esc(m.part)}</span>` : ''}
+                  <span class="px-1.5 py-0.5 rounded-lg border text-[10px] font-extrabold ${roleBadgeCls(m.role)}">${esc(getRoleLabel(m.role))}</span>
+                  ${subLabels.map(lb => `<span class="px-1.5 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
+                  ${bdayStr ? `<span class="px-1.5 py-0.5 rounded-lg bg-pink-50 border border-pink-200 text-pink-800 text-[10px] font-bold">🎂 ${esc(bdayStr)}</span>` : ''}
+                  ${actStat ? `<span class="px-1.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[9px] font-bold">曲${songPartCount} / 投稿${actStat.memos} / タスク${actStat.tasks}</span>` : ''}
+                </div>
               </div>
+              ${canEditThisRow ? `
+                <button type="button" data-ros-toggle="${esc(m.id)}"
+                  class="ros-toggle-btn shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${isExpanded ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-slate-50 hover:bg-indigo-50 border-slate-200 text-indigo-700'}">
+                  ${isExpanded ? '閉じる' : '✏️ 編集'}
+                </button>
+              ` : ''}
+            </div>
 
-              <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
-                ${canEditThisRow ? `
-                  ${!isFixedStaff ? `
-                    <select data-ros-status="${esc(m.id)}"
-                      class="px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700">
-                      <option value="active" ${!retired ? 'selected' : ''}>🔥 現役</option>
-                      <option value="retired" ${retired ? 'selected' : ''}>🎓 引退・OB</option>
-                    </select>
-                  ` : ''}
-                  <select data-ros-role="${esc(m.id)}" ${(!advisorMode && m.role === 'advisor') ? 'disabled' : ''}
-                    class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-800">
-                    ${roleOpts.map(opt => `<option value="${opt.val}" ${m.role === opt.val ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
-                  </select>
-                  ${!isFixedStaff ? `
-                    <div class="flex items-center gap-1 bg-amber-50/80 border border-amber-200 rounded-xl px-2 py-1">
-                      ${SUB_ROLE_DEFS.map(sr => `
-                        <label class="inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-950 cursor-pointer select-none">
-                          <input type="checkbox" data-ros-sub="${esc(m.id)}" value="${esc(sr.id)}" ${hasSubRole(sr.id, m) ? 'checked' : ''} class="rounded border-amber-300 text-amber-600">
-                          <span>${esc(sr.short)}</span>
-                        </label>
-                      `).join('')}
+            ${isExpanded ? `
+              <div class="mt-2.5 pt-2.5 border-t border-slate-200 space-y-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  ${advisorMode ? `
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-500 mb-1">氏名（実名フルネーム）</label>
+                      <input type="text" data-ros-nick="${esc(m.id)}" maxlength="24" value="${esc(m.nickname || '')}"
+                        placeholder="氏名（実名フルネーム）"
+                        class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900">
                     </div>
                   ` : ''}
-                  <div class="inline-flex items-center gap-1 bg-pink-50/70 border border-pink-200 rounded-xl px-1.5 py-1">
-                    <span class="text-[10px]">🎂</span>
-                    <select data-ros-bm="${esc(m.id)}" aria-label="誕生月" class="bg-white border border-pink-200 rounded-lg px-1 py-0.5 text-[10px] font-bold text-slate-700">
-                      <option value="">月</option>
-                      ${Array.from({ length: 12 }, (_, i) => i + 1).map(mo => `<option value="${mo}" ${Number(m.birth_month) === mo ? 'selected' : ''}>${mo}月</option>`).join('')}
-                    </select>
-                    <select data-ros-bd="${esc(m.id)}" aria-label="誕生日" class="bg-white border border-pink-200 rounded-lg px-1 py-0.5 text-[10px] font-bold text-slate-700">
-                      <option value="">日</option>
-                      ${Array.from({ length: 31 }, (_, i) => i + 1).map(dy => `<option value="${dy}" ${Number(m.birth_day) === dy ? 'selected' : ''}>${dy}日</option>`).join('')}
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-slate-500 mb-1">役職・係</label>
+                    <select data-ros-role="${esc(m.id)}" ${(!advisorMode && m.role === 'advisor') ? 'disabled' : ''}
+                      class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800">
+                      ${roleOpts.map(opt => `<option value="${opt.val}" ${m.role === opt.val ? 'selected' : ''}>${esc(opt.label)}</option>`).join('')}
                     </select>
                   </div>
-                  <button type="button" data-ros-save="${esc(m.id)}"
-                    class="ros-save-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
-                    保存
-                  </button>
-                  ${canDeleteThisRow ? `
-                    <button type="button" data-ros-del="${esc(m.id)}" title="重複・誤登録アカウントを削除（顧問専用）"
-                      class="ros-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
-                      🗑️ 削除
-                    </button>
+                  ${!isFixedStaff ? `
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-500 mb-1">在籍ステータス</label>
+                      <select data-ros-status="${esc(m.id)}"
+                        class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800">
+                        <option value="active" ${!retired ? 'selected' : ''}>🔥 現役</option>
+                        <option value="retired" ${retired ? 'selected' : ''}>🎓 引退・OB</option>
+                      </select>
+                    </div>
                   ` : ''}
-                ` : `
-                  <span class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-600">${esc(getRoleLabel(m.role))}</span>
-                `}
+                  <div>
+                    <label class="block text-[10px] font-extrabold text-slate-500 mb-1">🎂 誕生日（任意）</label>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <select data-ros-bm="${esc(m.id)}" aria-label="誕生月" class="w-full bg-pink-50/70 border border-pink-200 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-700">
+                        <option value="">月（未設定）</option>
+                        ${Array.from({ length: 12 }, (_, i) => i + 1).map(mo => `<option value="${mo}" ${Number(m.birth_month) === mo ? 'selected' : ''}>${mo}月</option>`).join('')}
+                      </select>
+                      <select data-ros-bd="${esc(m.id)}" aria-label="誕生日" class="w-full bg-pink-50/70 border border-pink-200 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-700">
+                        <option value="">日（未設定）</option>
+                        ${Array.from({ length: 31 }, (_, i) => i + 1).map(dy => `<option value="${dy}" ${Number(m.birth_day) === dy ? 'selected' : ''}>${dy}日</option>`).join('')}
+                      </select>
+                    </div>
+                  </div>
+                  ${!isFixedStaff ? `
+                    <div class="sm:col-span-2">
+                      <label class="block text-[10px] font-extrabold text-slate-500 mb-1">兼任役職（部長・副部長）</label>
+                      <div class="flex items-center gap-3 flex-wrap bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-1.5">
+                        ${SUB_ROLE_DEFS.map(sr => `
+                          <label class="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-950 cursor-pointer select-none">
+                            <input type="checkbox" data-ros-sub="${esc(m.id)}" value="${esc(sr.id)}" ${hasSubRole(sr.id, m) ? 'checked' : ''} class="rounded border-amber-300 text-amber-600">
+                            <span>${esc(sr.short)}</span>
+                          </label>
+                        `).join('')}
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1">
+                  <div>
+                    ${canDeleteThisRow ? `
+                      <button type="button" data-ros-del="${esc(m.id)}" title="重複・誤登録アカウントを削除（顧問専用）"
+                        class="ros-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
+                        🗑️ 削除
+                      </button>
+                    ` : ''}
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-ros-toggle="${esc(m.id)}"
+                      class="ros-toggle-btn px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
+                      キャンセル
+                    </button>
+                    <button type="button" data-ros-save="${esc(m.id)}"
+                      class="ros-save-btn px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
+                      💾 保存
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
-          `;
-        }).join('') : '<p class="text-center text-xs text-slate-400 py-5">該当するメンバーはいません</p>';
+            ` : ''}
+          </div>
+        `;
+      };
+
+      if (listEl) {
+        if (!filtered.length) {
+          listEl.innerHTML = '<p class="text-center text-xs text-slate-400 py-6">該当するメンバーはいません</p>';
+        } else {
+          // 指導・外部スタッフ / 期生ごとにグルーピングして見出し付きで表示
+          const groups = [];
+          const groupMap = new Map();
+          filtered.forEach(m => {
+            const isStaffGrp = isNonSingingStaffProfile(m) || !m.cohort;
+            const key = isStaffGrp ? 'staff' : `cohort-${m.cohort}`;
+            const label = isStaffGrp ? '🏫 指導・外部スタッフ' : `🎓 ${m.cohort}期生`;
+            if (!groupMap.has(key)) {
+              const g = { key, label, items: [] };
+              groupMap.set(key, g);
+              groups.push(g);
+            }
+            groupMap.get(key).items.push(m);
+          });
+
+          listEl.innerHTML = groups.map(g => `
+            <section class="space-y-1.5">
+              <div class="flex items-center justify-between px-1">
+                <h3 class="text-[11px] font-extrabold text-slate-600">${esc(g.label)}</h3>
+                <span class="text-[10px] font-bold text-slate-400">${g.items.length}名</span>
+              </div>
+              <div class="space-y-1.5">
+                ${g.items.map(renderMemberCard).join('')}
+              </div>
+            </section>
+          `).join('');
+        }
+
+        listEl.querySelectorAll('.ros-toggle-btn').forEach(btn => btn.addEventListener('click', () => {
+          const targetId = btn.dataset.rosToggle || '';
+          expandedMemberId = (expandedMemberId === targetId) ? '' : targetId;
+          drawRoster();
+        }));
 
         listEl.querySelectorAll('.ros-save-btn').forEach(btn => btn.addEventListener('click', async () => {
           if (!sb) return;
@@ -1960,7 +2071,7 @@ function openMemberRosterModal() {
             if (error || !updatedRows?.length) {
               showToast(`更新エラー：${error?.message || '権限不足またはDBポリシー未適用により更新されませんでした'}`, 'error');
               btn.disabled = false;
-              btn.textContent = '保存';
+              btn.textContent = '💾 保存';
               return;
             }
             Object.assign(targetMem, patch);
@@ -1968,12 +2079,13 @@ function openMemberRosterModal() {
             if (currentUser?.id === targetId && profile) {
               profile = { ...profile, ...patch };
             }
+            expandedMemberId = '';
             drawRoster();
             renderView();
             showToast(`✅ ${nextNick} さんの設定（${nextStatus === 'retired' ? '🎓引退・OB / ' : ''}${getRoleLabel(nextRole)}）を保存しました`, 'success');
           } catch (err) {
             btn.disabled = false;
-            btn.textContent = '保存';
+            btn.textContent = '💾 保存';
             showToast(`通信エラー：${err?.message || err}`, 'error');
           }
         }));
@@ -2102,6 +2214,11 @@ function openMemberRosterModal() {
         }));
       }
     };
+
+    searchInputEl?.addEventListener('input', () => {
+      rosterSearchQuery = searchInputEl.value || '';
+      drawRoster();
+    });
 
     drawRoster();
   }, { wide: true });

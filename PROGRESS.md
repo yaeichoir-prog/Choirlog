@@ -320,5 +320,6 @@
 - 次: 公開URL実機で ①27日の宣伝予定除外・ホーム種別変更、②名簿の重複メンバー削除、③進行表「＋下に作成」・進行内タスク完了チェック・定演複数テンプレを確認し、新規要望へ対応。
 
 - 完了・反映済(2026-12-25 v20.81): 公開URLで v20.80 全機能を確認し、残存していた 12/27 宣伝日の自動生成練習枠（`reclassify_promo_calendar_items` 文分離修正＋フロント孤児ガード：`js/core.js`, `js/today_plans.js`, `js/annual_plan.js`）と新規サブタスク旧表記1箇所（`js/admin_tasks.js`）を修正・本番DB＆Pages反映（`npm test` 全21件PASS）。
-- 完了(2026-12-26 v20.82): ①進行内タスクの `▲`/`▼` 順序入れ替え＆縦2段コンパクトカードUI化（横はみ出し解消）、②係分担プルダウン連動（進行表担当・分岐対象・タスク担当・プログラム進行行）＋同時刻の係/兼任重複自動検出＋A4配布用「係別時間割シート」印刷/PDF出力（`js/event_schedule_builder.js`, `js/concert_sheet.js`, `tests/pure.test.mjs` 全22件PASS）、③`advisor_delete_member_profile` の `advisor_box`→`advisor_messages` 修正SQL作成（`supabase/migrations/20261226010000_v20_82_fix_advisor_delete_rpc.sql`）。
-- 次: Supabase SQL Editor で `20261226010000_v20_82_fix_advisor_delete_rpc.sql` 実行 → `藤嶋千陽`（スペースなし）統合削除＆`山川愛禮` の利用中確認・削除、および公開URLで v20.82（タスク順序入れ替え・係プルダウン・重複チェック・係別時間割PDF）の実機確認。
+- 完了・確認済(2026-12-26 v20.82 / `ee5e359`): ①進行内タスクの `▲`/`▼` 順序入れ替え＆縦2段コンパクトカードUI化（横はみ出し0）、②係分担プルダウン連動＋同時刻の係/兼任重複チェック＋A4配布用「係別時間割シート」印刷/PDF出力を公開URL（HTTP 200・エラー0件）で確認済、③`advisor_delete_member_profile` 本番適用後に `藤嶋千陽`（スペースなし）→ `藤嶋 千陽` 統合削除を完了（重複候補は `山川愛禮`×2 のみ）。
+- 完了・反映済(2026-12-26 v20.83): 名簿一覧モーダル（`js/app.js` `openMemberRosterModal`）の視認性改善（常時フォーム露出を廃止し「コンパクト閲覧カード＋編集ボタンでインライン展開」化、指導/期生グループ見出し・氏名/パート/役職検索・役職サマリー折りたたみ・二重スクロール解消、`index.html`/`sw.js`/`js/core.js`/`js/app.js` `v20.83` 更新、`npm test` 全22件PASS、`origin/main` push済）。
+- 次: 公開URL実機で名簿一覧の表示・操作を確認、`山川愛禮`×2の統合削除や追加要望へ対応。

@@ -876,6 +876,100 @@ test('v20.81: 宣伝・一部部員予定のみ残った日の未編集GCal自�
   assert.equal(P.hasActivePracticePlan('2026-12-28'), true);
 });
 
+test('v20.82: 定期演奏会の係分担連動（係マッチ・重複/兼任チェック・係別時間割抽出＆A4出力）', () => {
+  const P = loadChoirPureContext();
+  const roles = [
+    {
+      id: 'r_rec',
+      name: '受付',
+      gatherTime: '12:50',
+      gatherPlace: 'ホワイエ',
+      teacher: '佐藤先生',
+      prepTasks: 'プログラム配置',
+      showTasks: '遅刻者案内',
+      cleanupTasks: '受付机撤収',
+      shifts: [{ id: 's1', label: '開場前', members: ['山田花子', '鈴木一郎'] }]
+    },
+    {
+      id: 'r_door',
+      name: 'ドアマン',
+      gatherTime: '13:00',
+      gatherPlace: '客席扉',
+      shifts: [{ id: 's2', label: '第1部', members: ['山田花子', '高橋健'] }] // 山田花子が受付と兼任
+    },
+    {
+      id: 'r_ann',
+      name: 'アナウンス',
+      gatherTime: '13:15',
+      gatherPlace: '下手袖',
+      shifts: [{ id: 's3', label: '全体', members: ['田中美咲'] }]
+    }
+  ];
+
+  // 1. 係名リストとマッチ（「係」あり/なし・全員対応）
+  assert.deepEqual([...P.getConcertRoleNames(roles)], ['受付', 'ドアマン', 'アナウンス']);
+  const m1 = P.matchAssigneeToConcertRoles('アナウンス係', roles);
+  assert.equal(m1.isAll, false);
+  assert.deepEqual([...m1.matchedRoleNames], ['アナウンス']);
+  const m2 = P.matchAssigneeToConcertRoles('全員', roles);
+  assert.equal(m2.isAll, true);
+
+  // 2. 同時刻重複チェック（同係の別行重複 ＋ 別係の兼任メンバー重複）
+  const timeline = [
+    { id: 't1', time: '13:00', endTime: '13:30', title: '開場・受付対応', staff: '受付', kind: 'normal', checks: [{ id: 'c1', text: 'プログラム手渡し', assignee: '受付', done: false }] },
+    { id: 't2', time: '13:10', endTime: '13:25', title: '客席扉スタンバイ', staff: 'ドアマン', kind: 'normal', checks: [] },
+    {
+      id: 't3',
+      time: '13:20',
+      endTime: '13:30',
+      title: '並行作業',
+      branches: [
+        { id: 'b1', groupLabel: '受付', title: '当日券精算', checks: [] },
+        { id: 'b2', groupLabel: 'アナウンス', title: 'マイクテスト', checks: [] }
+      ]
+    },
+    { id: 't4', time: '13:30', endTime: '14:00', title: '開演・本ベル【第1部】', staff: '全員', kind: 'stage', checks: [] }
+  ];
+
+  const conflicts = P.detectConcertRoleConflicts(timeline, roles);
+  assert.ok(conflicts.some(c => c.type === 'role' && c.label === '受付'), '同一係（受付）の重複を検出');
+  assert.ok(conflicts.some(c => c.type === 'member' && c.label.includes('山田花子')), '兼任メンバー（山田花子：受付×ドアマン）の重複を検出');
+  assert.ok(!conflicts.some(c => c.label === '全員'), '全員は重複扱いしない');
+
+  // 3. 係別時間割の抽出とA4出力（受付のみ指定）
+  const ds = {
+    timeline,
+    roles,
+    program: {
+      startTime: '13:30',
+      items: [
+        { id: 'a1', rowType: 'action', part: '第1部', title: '1ベル影アナ', actor: 'アナウンス係', moveFrom: '下手袖', moveTo: '袖マイク', durationSec: 30, cue: '3分前' },
+        { id: 'i1', rowType: 'item', part: '第1部', title: '合唱曲1', durationSec: 240, changeoverSec: 0 }
+      ]
+    }
+  };
+  const recEntries = P.buildConcertRoleTimetableEntries(ds, '受付');
+  assert.equal(recEntries[0].badge, '係集合');
+  assert.ok(recEntries.some(e => e.title === '開場・受付対応' && e.category === 'direct'));
+  assert.ok(recEntries.some(e => e.title.includes('当日券精算') && e.category === 'direct'));
+  assert.ok(!recEntries.some(e => e.title.includes('マイクテスト')), '他係の分岐は含めない');
+  assert.ok(!recEntries.some(e => e.title.includes('1ベル影アナ')), '他係のプログラム進行は含めない');
+
+  const annEntries = P.buildConcertRoleTimetableEntries(ds, 'アナウンス');
+  assert.ok(annEntries.some(e => e.title.includes('1ベル影アナ') && e.badge === '舞台進行'), '自係のプログラム進行行が含まれる');
+
+  const pages = P.buildConcertSheetPagesHTML(
+    { id: 'ev_rt', name: '第38回定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' },
+    ds,
+    { timeline: false, program: false, stageMaps: false, roles: false, packing: false, roleTimetables: true, roleTimetableTargets: ['受付'] }
+  );
+  assert.equal(pages.length, 1);
+  assert.ok(pages[0].includes('係別時間割｜受付'));
+  assert.ok(pages[0].includes('山田花子、鈴木一郎'));
+  assert.ok(pages[0].includes('プログラム手渡し'));
+});
+
+
 
 
 

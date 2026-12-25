@@ -1930,8 +1930,23 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     return row;
   };
 
+  const getRoleNamesForPicker = () => (
+    (!isPlanMode && typeof getConcertRoleNames === 'function')
+      ? getConcertRoleNames(draft.roles)
+      : []
+  );
+
+  const renderRoleOrTextInput = (opts) => {
+    if (typeof renderConcertRolePickerHTML === 'function') {
+      return renderConcertRolePickerHTML(opts);
+    }
+    const padCls = opts.compact ? 'px-2 py-1 text-[10px] rounded-lg' : 'px-2.5 py-1.5 text-[11px] rounded-xl';
+    return `<input type="text" value="${esc(opts.value || '')}" placeholder="${esc(opts.placeholder || '')}" class="${esc(opts.inputCls || '')} w-full min-w-0 ${padCls} bg-white border border-slate-200">`;
+  };
+
   const renderChecksEditorHTML = (checks, idx, bIdx = -1) => {
     const list = Array.isArray(checks) ? checks : [];
+    const roleNames = getRoleNamesForPicker();
     const addAttr = bIdx >= 0
       ? `data-dsb-add-chk-row="${idx}" data-dsb-add-chk-br="${bIdx}"`
       : `data-dsb-add-chk-row="${idx}"`;
@@ -1945,17 +1960,38 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </button>
         </div>
         ${list.length ? `
-          <div class="space-y-1">
+          <div class="space-y-1.5">
             ${list.map((chk, cIdx) => `
-              <div data-chk-id="${esc(chk.id)}" class="dsb-chk-item flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-                <input type="checkbox" title="完了チェック" class="dsb-chk-done rounded accent-indigo-600 shrink-0" ${chk.done ? 'checked' : ''}>
-                <input type="text" value="${esc(chk.text)}" placeholder="当日やること（例：受付設営 / 音源チェック / 鍵返却）"
-                  data-dsb-chk-enter-row="${idx}" data-dsb-chk-enter-br="${bIdx}"
-                  class="dsb-chk-text flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-bold text-slate-900">
-                <input type="text" value="${esc(chk.assignee || '')}" placeholder="👤担当（任意）" style="width:7.5rem;"
-                  class="dsb-chk-asg px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px]">
-                <button type="button" data-dsb-rm-chk-row="${idx}" data-dsb-rm-chk-br="${bIdx}" data-dsb-rm-chk-idx="${cIdx}"
-                  class="dsb-rm-chk-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
+              <div data-chk-id="${esc(chk.id)}" class="dsb-chk-item p-2 rounded-xl bg-white border border-emerald-200/90 space-y-1.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <input type="checkbox" title="完了チェック" class="dsb-chk-done rounded accent-indigo-600 shrink-0" ${chk.done ? 'checked' : ''}>
+                  <span class="text-[9px] font-extrabold text-emerald-700 shrink-0">${cIdx + 1}.</span>
+                  <input type="text" value="${esc(chk.text)}" placeholder="当日やること（例：受付設営 / 音源チェック / 鍵返却）"
+                    data-dsb-chk-enter-row="${idx}" data-dsb-chk-enter-br="${bIdx}"
+                    class="dsb-chk-text flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-emerald-200 text-[11px] font-bold text-slate-900">
+                  <div class="flex items-center gap-0.5 shrink-0">
+                    <button type="button" title="上へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="-1" ${cIdx === 0 ? 'disabled' : ''}
+                      class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▲</button>
+                    <button type="button" title="下へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="1" ${cIdx === list.length - 1 ? 'disabled' : ''}
+                      class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === list.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼</button>
+                    <button type="button" title="タスクを削除" data-dsb-rm-chk-row="${idx}" data-dsb-rm-chk-br="${bIdx}" data-dsb-rm-chk-idx="${cIdx}"
+                      class="dsb-rm-chk-btn w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
+                  </div>
+                </div>
+                <div class="flex items-start gap-1.5 pl-5 min-w-0">
+                  <span class="text-[10px] font-bold text-slate-500 shrink-0 pt-1">👤担当</span>
+                  <div class="flex-1 min-w-0">
+                    ${renderRoleOrTextInput({
+                      inputCls: 'dsb-chk-asg',
+                      value: chk.assignee || '',
+                      roleNames,
+                      placeholder: roleNames.length ? '係を選択（任意）' : '担当・係（任意）',
+                      allowAll: true,
+                      compact: true,
+                      ariaLabel: 'タスク担当・係'
+                    })}
+                  </div>
+                </div>
               </div>
             `).join('')}
           </div>
@@ -1965,6 +2001,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
   };
 
   const renderRowHTML = (row, idx, rows) => {
+    const roleNames = getRoleNamesForPicker();
     const brs = Array.isArray(row.branches) ? row.branches : [];
     const hasBrs = brs.length > 0;
     const s = parseDayHm(row.time);
@@ -2013,10 +2050,19 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         ${hasBrs ? `
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             ${brs.map((br, bIdx) => `
-              <div data-tl-br-id="${esc(br.id)}" class="dsb-tl-branch-card p-2 rounded-xl bg-white border border-violet-200 space-y-1">
-                <div class="flex items-center gap-1.5">
-                  <input type="text" value="${esc(br.groupLabel)}" placeholder="対象（例：先発係 / Aチーム）"
-                    class="dsb-br-group flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-900">
+              <div data-tl-br-id="${esc(br.id)}" class="dsb-tl-branch-card p-2 rounded-xl bg-white border border-violet-200 space-y-1.5">
+                <div class="flex items-start gap-1.5">
+                  <div class="flex-1 min-w-0">
+                    ${renderRoleOrTextInput({
+                      inputCls: 'dsb-br-group',
+                      value: br.groupLabel,
+                      roleNames,
+                      placeholder: roleNames.length ? '🏷️ 対象係を選択' : '対象（例：先発係 / Aチーム）',
+                      allowAll: false,
+                      compact: true,
+                      ariaLabel: '分岐の対象係・グループ'
+                    })}
+                  </div>
                   ${brs.length > 2 ? `<button type="button" data-dsb-br-rm-row="${idx}" data-dsb-br-rm-idx="${bIdx}" class="dsb-br-rm-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>` : ''}
                 </div>
                 <input type="text" value="${esc(br.title)}" placeholder="行動（例：楽器搬入・受付 / 全体集合）"
@@ -2034,11 +2080,18 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         ` : `
           <input type="text" value="${esc(row.title)}" placeholder="行動（例：集合・点呼 / 会場受付）"
             class="dsb-tl-title w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-start">
             <input type="text" value="${esc(row.place)}" placeholder="📍場所（例：ホール / リハ室A）"
               class="dsb-tl-place w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
-            <input type="text" value="${esc(row.staff || '')}" placeholder="👤担当者（例：顧問 / アナウンス係）"
-              class="dsb-tl-staff w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
+            ${renderRoleOrTextInput({
+              inputCls: 'dsb-tl-staff',
+              value: row.staff || '',
+              roleNames,
+              placeholder: roleNames.length ? '👤 担当係を選択（任意）' : '👤担当者（例：顧問 / アナウンス係）',
+              allowAll: true,
+              compact: false,
+              ariaLabel: '行程の担当・係'
+            })}
             <input type="text" value="${esc(row.note)}" placeholder="補足メモ（任意）"
               class="dsb-tl-note w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
           </div>
@@ -2167,6 +2220,33 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
               </div>
             </div>
           ` : ''}
+
+          ${(() => {
+            const roleNames = getRoleNamesForPicker();
+            if (isPlanMode || !roleNames.length || !rows.length) return '';
+            const conflicts = typeof detectConcertRoleConflicts === 'function'
+              ? detectConcertRoleConflicts(rows, draft.roles)
+              : [];
+            if (!conflicts.length) {
+              return `
+                <div class="px-2.5 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] font-bold text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
+                  <span>✅ 係分担（${roleNames.length}係）と連動中・同時刻の係重複なし</span>
+                  <span class="text-emerald-700">※「🖨️ シート印刷/PDF」から各係ごとの時間割を配布できます</span>
+                </div>
+              `;
+            }
+            return `
+              <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 space-y-1">
+                <p class="text-[11px] font-extrabold text-rose-900">⚠️ 係・兼任メンバーの同時刻重複を検出（${conflicts.length}件）</p>
+                <ul class="space-y-0.5 text-[10px] font-bold text-rose-800">
+                  ${conflicts.slice(0, 6).map(cf => `
+                    <li>・<span class="px-1 py-0.2 rounded bg-white border border-rose-200">${esc(cf.timeRange)}</span> ${cf.type === 'member' ? '👤兼任重複' : '🏷️係重複'} <strong>${esc(cf.label)}</strong>：「${esc(cf.items[0])}」と「${esc(cf.items[1])}」</li>
+                  `).join('')}
+                  ${conflicts.length > 6 ? `<li class="text-rose-600">…ほか ${conflicts.length - 6} 件</li>` : ''}
+                </ul>
+              </div>
+            `;
+          })()}
 
           ${summaryItems.length ? `
             <div class="p-2.5 rounded-xl bg-slate-900 text-white flex items-center gap-1.5 flex-wrap">
@@ -2494,7 +2574,10 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     const appendCheckToRowOrBranch = (rIdx, bIdx = -1) => {
       const row = draft.timeline[rIdx];
       if (!row) return null;
-      const newChk = { id: genId('dtc'), text: '', assignee: row.staff || '', done: false, doneBy: '', doneAt: '' };
+      const defaultAsg = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx])
+        ? String(row.branches[bIdx].groupLabel || '')
+        : String(row.staff || '');
+      const newChk = { id: genId('dtc'), text: '', assignee: defaultAsg, done: false, doneBy: '', doneAt: '' };
       if (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) {
         if (!Array.isArray(row.branches[bIdx].checks)) row.branches[bIdx].checks = [];
         row.branches[bIdx].checks.push(newChk);
@@ -2530,6 +2613,23 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         }
       });
     });
+    root.querySelectorAll('.dsb-mv-chk-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        const rIdx = Number(btn.dataset.dsbMvChkRow);
+        const bIdx = Number(btn.dataset.dsbMvChkBr);
+        const cIdx = Number(btn.dataset.dsbMvChkIdx);
+        const dir = Number(btn.dataset.dsbMvChkDir) || 0;
+        const to = cIdx + dir;
+        const row = draft.timeline[rIdx];
+        if (!row) return;
+        const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
+        if (Array.isArray(arr) && cIdx >= 0 && to >= 0 && to < arr.length) {
+          const [moved] = arr.splice(cIdx, 1);
+          arr.splice(to, 0, moved);
+          rerender();
+        }
+      }));
+    });
     root.querySelectorAll('.dsb-rm-chk-btn').forEach(btn => {
       btn.addEventListener('click', withSync(() => {
         const rIdx = Number(btn.dataset.dsbRmChkRow);
@@ -2544,6 +2644,9 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         }
       }));
     });
+    if (typeof bindConcertRolePickerEvents === 'function') {
+      bindConcertRolePickerEvents(root, withSync(rerender));
+    }
 
     // 各行の時刻：開始を動かしたらその行の所要時間を保って終了も追従（他の行は動かさない）
     root.querySelectorAll('.dsb-tl-row').forEach(rowEl => {

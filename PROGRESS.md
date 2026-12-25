@@ -320,4 +320,5 @@
 - 次: 公開URL実機で ①27日の宣伝予定除外・ホーム種別変更、②名簿の重複メンバー削除、③進行表「＋下に作成」・進行内タスク完了チェック・定演複数テンプレを確認し、新規要望へ対応。
 
 - 完了・反映済(2026-12-25 v20.81): 公開URLで v20.80 全機能を確認し、残存していた 12/27 宣伝日の自動生成練習枠（`reclassify_promo_calendar_items` 文分離修正＋フロント孤児ガード：`js/core.js`, `js/today_plans.js`, `js/annual_plan.js`）と新規サブタスク旧表記1箇所（`js/admin_tasks.js`）を修正・本番DB＆Pages反映（`npm test` 全21件PASS）。
-- 次: 名簿の重複候補2組（`山川愛禮`×2・`藤嶋千陽`×2）の顧問確認・引継ぎ削除、`定期演奏会` の「＋12時間一括補正」本番保存確定、および新規要望への対応。
+- 完了(2026-12-26 v20.82): ①進行内タスクの `▲`/`▼` 順序入れ替え＆縦2段コンパクトカードUI化（横はみ出し解消）、②係分担プルダウン連動（進行表担当・分岐対象・タスク担当・プログラム進行行）＋同時刻の係/兼任重複自動検出＋A4配布用「係別時間割シート」印刷/PDF出力（`js/event_schedule_builder.js`, `js/concert_sheet.js`, `tests/pure.test.mjs` 全22件PASS）、③`advisor_delete_member_profile` の `advisor_box`→`advisor_messages` 修正SQL作成（`supabase/migrations/20261226010000_v20_82_fix_advisor_delete_rpc.sql`）。
+- 次: Supabase SQL Editor で `20261226010000_v20_82_fix_advisor_delete_rpc.sql` 実行 → `藤嶋千陽`（スペースなし）統合削除＆`山川愛禮` の利用中確認・削除、および公開URLで v20.82（タスク順序入れ替え・係プルダウン・重複チェック・係別時間割PDF）の実機確認。

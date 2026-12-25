@@ -729,6 +729,37 @@ function renderTodayView() {
               ` : ''}
             </div>
 
+            ${(() => {
+              const gcalPracticeItems = (typeof getCalendarSyncActivitiesOnDate === 'function' && typeof canManageEvents === 'function' && canManageEvents())
+                ? getCalendarSyncActivitiesOnDate(today, ['practice'])
+                : [];
+              if (!gcalPracticeItems.length) return '';
+              return `
+                <div class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-1.5">
+                  ${gcalPracticeItems.map(it => `
+                    <div class="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                      <span class="font-extrabold text-sky-950 min-w-0 break-words">📅 カレンダー連携中：「${esc(it.summary || '練習予定')}」</span>
+                      <div class="flex items-center gap-1 shrink-0 flex-wrap">
+                        <span class="text-[10px] font-bold text-slate-500">練習でない場合：</span>
+                        <button type="button" data-quick-cal-btn="${esc(it.id)}" data-quick-cal-to="partial"
+                          class="quick-cal-kind-btn px-2 py-0.5 rounded-lg bg-white hover:bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
+                          👥 宣伝・一部部員へ（練習除外）
+                        </button>
+                        <button type="button" data-quick-cal-btn="${esc(it.id)}" data-quick-cal-to="project"
+                          class="quick-cal-kind-btn px-2 py-0.5 rounded-lg bg-white hover:bg-pink-100 border border-pink-200 text-pink-900 text-[10px] font-extrabold">
+                          🎉 企画へ
+                        </button>
+                        <button type="button" data-quick-cal-btn="${esc(it.id)}" data-quick-cal-to="other"
+                          class="quick-cal-kind-btn px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-extrabold">
+                          📌 その他へ
+                        </button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              `;
+            })()}
+
             ${linkedEvItems.length ? `
               <div class="${linkedEvItems.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'space-y-2'}">
                 ${linkedEvItems.map((item, idx) => `
@@ -779,7 +810,9 @@ function renderTodayView() {
               const hasSameDayEv = linkedEvItems.some(item => item.isSameDay && item.event);
               const hasExplicitPlanDs = typeof hasPlanDaySchedule === 'function' && hasPlanDaySchedule(dp);
               if (hasSameDayEv && !hasExplicitPlanDs) return '';
-              return !isOffToday && typeof renderRichPlanDayScheduleHTML === 'function'
+              const hasProjectToday = typeof getCalendarSyncActivitiesOnDate === 'function'
+                && getCalendarSyncActivitiesOnDate(today, ['project']).length > 0;
+              return (!isOffToday || hasExplicitPlanDs || hasProjectToday) && typeof renderRichPlanDayScheduleHTML === 'function'
                 ? renderRichPlanDayScheduleHTML(dp, today, { isDiary: false })
                 : '';
             })()}
@@ -1086,6 +1119,26 @@ function bindTodayEvents() {
   bindPracticeDateSelectorEvents();
   if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
   if (typeof bindEventDayScheduleActions === 'function') bindEventDayScheduleActions(document);
+
+  document.querySelectorAll('.quick-cal-kind-sel').forEach(sel => sel.addEventListener('change', async () => {
+    const id = sel.dataset.quickCalKind || '';
+    const nextKind = sel.value || '';
+    if (!id || !nextKind || typeof changeCalendarSyncItemKind !== 'function') return;
+    sel.disabled = true;
+    const ok = await changeCalendarSyncItemKind(id, nextKind);
+    if (ok) renderView();
+    else sel.disabled = false;
+  }));
+
+  document.querySelectorAll('.quick-cal-kind-btn').forEach(btn => btn.addEventListener('click', async () => {
+    const id = btn.dataset.quickCalBtn || '';
+    const nextKind = btn.dataset.quickCalTo || '';
+    if (!id || !nextKind || typeof changeCalendarSyncItemKind !== 'function') return;
+    btn.disabled = true;
+    const ok = await changeCalendarSyncItemKind(id, nextKind);
+    if (ok) renderView();
+    else btn.disabled = false;
+  }));
 
   document.querySelectorAll('[data-today-fold]').forEach(det => det.addEventListener('toggle', () => {
     const k = det.getAttribute('data-today-fold');
@@ -1589,11 +1642,11 @@ function renderCreatePlanView() {
                 return `
                   <div class="p-2.5 rounded-2xl ${extDraftInfo.isExternal ? 'bg-amber-50/80 border-amber-300' : 'bg-slate-50 border-slate-200'} border flex items-center justify-between gap-2 flex-wrap">
                     <span class="text-[10px] font-extrabold ${extDraftInfo.isExternal ? 'text-amber-950' : 'text-slate-700'}">
-                      🏛️ 外部会場・ホール練習の移動予定${hasDs ? '（作成済）' : ''}
+                      🗓️ 外部練習・企画行事の当日進行・移動予定${hasDs ? '（作成済）' : ''}
                     </span>
                     <button type="button" data-plan-open-day-builder="${esc(today)}"
                       class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl ${hasDs ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
-                      ${hasDs ? '✏️ 当日予定・経路を編集' : '🗓️ 当日予定・経路をつくる'}
+                      ${hasDs ? '✏️ 当日予定・進行を編集' : '🗓️ 当日予定・進行をつくる'}
                     </button>
                   </div>
                 `;

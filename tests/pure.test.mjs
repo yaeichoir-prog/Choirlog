@@ -91,7 +91,7 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
@@ -740,6 +740,92 @@ test('Concert program song import (st.label, a cappella), timeline dedupe/replac
   assert.ok(pages.length >= 3); // 進行表1ページ + 40行プログラムが2ページ以上に分割される
   assert.ok(!pages[0].includes('05:30〜06:55')); // PDF出力側でも旧重複行が排除されている
 });
+
+test('v20.80: 定演複数テンプレート・進行内タスクチェックリスト・企画日判定', () => {
+  const P = loadChoirPureContext();
+
+  // 1. 定演プログラム4構成テンプレート＆係2種テンプレート
+  assert.equal(P.CONCERT_PROGRAM_TEMPLATE_CATALOG.length, 4);
+  for (const cat of P.CONCERT_PROGRAM_TEMPLATE_CATALOG) {
+    const tpl = P.buildConcertProgramTemplateByKey(cat.key, null);
+    assert.ok(Array.isArray(tpl.items) && tpl.items.length >= 5, `${cat.key} should generate items`);
+    const calc = P.computeConcertProgramSchedule(tpl);
+    assert.ok(calc.rows.length === tpl.items.length);
+  }
+  const fullTpl = P.buildConcertProgramTemplateByKey('detailed_full', null);
+  assert.ok(fullTpl.items.some(it => it.rowType === 'action'), 'detailed_full includes stage actions');
+
+  const roles6 = P.buildDefaultConcertRolesTemplate('standard_6');
+  const roles10 = P.buildDefaultConcertRolesTemplate('full_10');
+  assert.equal(roles6.length, 6);
+  assert.equal(roles10.length, 10);
+
+  // 2. 当日の進行内タスク（checks）の正規化・進捗集計・A4進行表印刷への出力
+  const normEvDs = P.normalizeEventDaySchedule({
+    id: 'ev_chk',
+    name: '定期演奏会',
+    venue: '市民文化会館',
+    daySchedule: {
+      timeline: [
+        {
+          id: 'r1',
+          time: '09:00',
+          endTime: '09:30',
+          title: '受付・ホワイエ設営',
+          checks: [
+            { id: 'c1', text: 'ポスター掲示', assignee: '受付係', done: true, doneBy: '佐藤', doneAt: '09:12' },
+            { id: 'c2', text: 'プログラム挟み込み最終確認', assignee: '広報係', done: false },
+            { id: 'c3', text: '   ' } // 空行は除外される
+          ]
+        },
+        {
+          id: 'r2',
+          time: '09:30',
+          endTime: '10:00',
+          title: '並行準備',
+          branches: [
+            {
+              id: 'b1',
+              groupLabel: '舞台班',
+              title: 'ひな壇設営',
+              checks: [{ id: 'bc1', text: 'バミリ貼り', assignee: '舞台係', done: true }]
+            },
+            {
+              id: 'b2',
+              groupLabel: '楽屋班',
+              title: '楽屋掲示',
+              checks: [{ id: 'bc2', text: '案内貼り出し', done: false }]
+            }
+          ]
+        }
+      ]
+    }
+  });
+  assert.equal(normEvDs.timeline[0].checks.length, 2);
+  const stat = P.summarizeDayTimelineChecks(normEvDs.timeline);
+  assert.deepEqual({ ...stat }, { total: 4, done: 2, remaining: 2 });
+
+  const tlPages = P.buildConcertSheetPagesHTML(
+    { id: 'ev_chk', name: '定期演奏会', date: '2026-03-28', venue: '市民文化会館' },
+    normEvDs,
+    { timeline: true, program: false, roles: false, packing: false }
+  );
+  assert.ok(tlPages[0].includes('☑ ポスター掲示(受付係)'));
+  assert.ok(tlPages[0].includes('□ プログラム挟み込み最終確認(広報係)'));
+  assert.ok(tlPages[0].includes('☑ バミリ貼り(舞台係)'));
+
+  // 3. Googleカレンダーの企画日（item_kind === 'project'）でも当日予定対象（isProject: true）として検知される
+  P.__setTestDb({
+    calendarSyncItems: [
+      { id: 'cal_p1', target_date: '2026-12-28', item_kind: 'project', sync_state: 'synced', summary: '年末お楽しみ企画・大掃除' }
+    ]
+  });
+  const extProj = P.getExternalOrHallPracticeInfo('2026-12-28', null);
+  assert.equal(extProj.isExternal, true);
+  assert.equal(extProj.isProject, true);
+  assert.equal(extProj.label, '年末お楽しみ企画・大掃除');
+});
+
 
 
 

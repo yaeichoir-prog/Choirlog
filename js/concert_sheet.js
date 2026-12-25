@@ -28,7 +28,7 @@ const CONCERT_STAGE_POSITIONS = [
   '下手扉', '上手扉', '舞台中央', '舞台中央（指揮台）',
   'ピアノ位置', 'ひな壇', 'ひな壇・立ち位置', '舞台上', '客席・通路', 'ホワイエ'
 ];
-const CS_UI_STATE = { showActions: true, showImportPanel: false };
+const CS_UI_STATE = { showActions: true, showImportPanel: false, showTplPanel: false, showRoleTplPanel: false };
 
 function isConcertBell1Action(it) {
   if (!it || it.rowType !== 'action') return false;
@@ -600,27 +600,149 @@ function shiftConcertProgramHours(program, deltaHours = 12) {
 }
 
 // ----------------------------------------------------------------------------
-// 2. 合唱部 定期演奏会向けテンプレート
+// 2. 合唱部 定期演奏会向け複数テンプレート（プログラム4種・係分担2種・積込）
 // ----------------------------------------------------------------------------
-function buildDefaultConcertProgramTemplate(ev) {
-  const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);
-  const items = [];
-  // 本番に登録されているステージ・曲があれば取り込む
-  const imported = extractEventSongsForProgram(ev);
-  if (imported.length) {
-    return { startTime: '13:30', items: imported };
+const CONCERT_PROGRAM_TEMPLATE_CATALOG = [
+  {
+    key: 'standard_3part',
+    label: '🎼 標準3部構成（定番）',
+    desc: '第1部:合唱 ／ 第2部:企画・ポップス ／ 第3部:メインステージ ＋ アンコール'
+  },
+  {
+    key: 'detailed_full',
+    label: '🎯 細かい進行入りフル3部構成',
+    desc: '1ベル・影アナ・入退場・司会MC・花束/挨拶・お見送りまで最初から組まれた詳細版'
+  },
+  {
+    key: 'compact_2part',
+    label: '✨ 2部構成（コンパクト・ミニ定演）',
+    desc: '第1部:アカペラ・合唱曲 ／ 休憩 ／ 第2部:企画・愛唱曲ステージ ＋ アンコール'
+  },
+  {
+    key: 'grand_4part',
+    label: '🏛️ 4部構成（OBOG合同・大規模定演）',
+    desc: '第1部:コンクール・古典 ／ 第2部:企画劇・ポップス ／ 第3部:OBOG合同 ／ 第4部:メイン組曲'
   }
-  items.push(
-    { id: mkId('cp'), rowType: 'item', part: '第1部', orderLabel: '', title: '混声合唱ステージ 1曲目', composer: '', conductor: '', accompanist: '', durationSec: 240, changeoverSec: 30, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '半開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' } },
-    { id: mkId('cp'), rowType: 'item', part: '第1部', orderLabel: '', title: '混声合唱ステージ 2曲目', composer: '', conductor: '', accompanist: '', durationSec: 300, changeoverSec: 30, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '半開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' } },
-    { id: mkId('cp'), rowType: 'break', part: '全体', orderLabel: '休憩', title: '休憩', composer: '', conductor: '', accompanist: '', durationSec: 600, changeoverSec: 0, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '', pianoStand: false, pageTurnChair: false, riser: '', soloStand: '', mic: '', memo: '' } },
-    { id: mkId('cp'), rowType: 'item', part: '第2部', orderLabel: '', title: '企画・ポップスステージ', composer: '', conductor: '', accompanist: '', durationSec: 900, changeoverSec: 60, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '全開', pianoStand: true, pageTurnChair: false, riser: '平舞台', soloStand: '', mic: 'MC用2本', memo: '' } },
-    { id: mkId('cp'), rowType: 'break', part: '全体', orderLabel: '休憩', title: '休憩', composer: '', conductor: '', accompanist: '', durationSec: 900, changeoverSec: 0, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '', pianoStand: false, pageTurnChair: false, riser: '', soloStand: '', mic: '', memo: '' } },
-    { id: mkId('cp'), rowType: 'item', part: '第3部', orderLabel: '', title: 'メイン合唱ステージ', composer: '', conductor: '', accompanist: '', durationSec: 1200, changeoverSec: 60, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '全開', pianoStand: true, pageTurnChair: true, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' } },
-    { id: mkId('cp'), rowType: 'item', part: 'アンコール', orderLabel: 'En', title: 'アンコール（全体合唱）', composer: '', conductor: '', accompanist: '', durationSec: 300, changeoverSec: 0, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '全開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' } },
-    { id: mkId('cp'), rowType: 'ending', part: '全体', orderLabel: '終演', title: '終演・お見送り', composer: '', conductor: '', accompanist: '', durationSec: 0, changeoverSec: 0, timeMode: 'auto', manualTime: '', stageSetup: { pianoLid: '', pianoStand: false, pageTurnChair: false, riser: '', soloStand: '', mic: '', memo: '' } }
-  );
-  return { startTime: '13:30', items };
+];
+
+function buildConcertProgramTemplateByKey(tplKey = 'standard_3part', ev = null) {
+  const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);
+  const mkSetup = (pianoLid = '半開', pianoStand = true, pageTurnChair = false, riser = 'ひな壇3段', mic = '', memo = '') => ({
+    pianoLid, pianoStand, pageTurnChair, riser, soloStand: '', mic, memo
+  });
+  const mkSong = (part, title, durSec, chgSec, setup) => ({
+    id: mkId('cp'), rowType: 'item', part, orderLabel: '', title,
+    composer: '', conductor: '', accompanist: '', actor: '', moveFrom: '', moveTo: '', cue: '',
+    durationSec: durSec, changeoverSec: chgSec, changeoverMemo: '', timeMode: 'auto', manualTime: '',
+    stageSetup: setup || mkSetup()
+  });
+  const mkAct = (part, title, actor, moveFrom, moveTo, durSec, cue = '') => ({
+    id: mkId('cp'), rowType: 'action', part, orderLabel: '', title,
+    composer: '', conductor: '', accompanist: '', actor, moveFrom, moveTo, cue,
+    durationSec: durSec, changeoverSec: 0, changeoverMemo: '', timeMode: 'auto', manualTime: '',
+    stageSetup: mkSetup('', false, false, '')
+  });
+  const mkBreak = (min = 15, title = '休憩') => ({
+    id: mkId('cp'), rowType: 'break', part: '全体', orderLabel: '休憩', title,
+    composer: '', conductor: '', accompanist: '', actor: '', moveFrom: '', moveTo: '', cue: '',
+    durationSec: min * 60, changeoverSec: 0, changeoverMemo: '', timeMode: 'auto', manualTime: '',
+    stageSetup: mkSetup('', false, false, '')
+  });
+  const mkEnding = (title = '終演・お見送り') => ({
+    id: mkId('cp'), rowType: 'ending', part: '全体', orderLabel: '終演', title,
+    composer: '', conductor: '', accompanist: '', actor: '', moveFrom: '', moveTo: '', cue: '',
+    durationSec: 0, changeoverSec: 0, changeoverMemo: '', timeMode: 'auto', manualTime: '',
+    stageSetup: mkSetup('', false, false, '')
+  });
+
+  if (ev) {
+    const imported = extractEventSongsForProgram(ev);
+    if (imported.length) return { startTime: '13:30', items: imported };
+  }
+
+  if (tplKey === 'compact_2part') {
+    return {
+      startTime: '14:00',
+      items: [
+        mkSong('第1部', 'オープニング・アカペラ曲', 180, 30, mkSetup('ピアノなし', false, false, 'ひな壇3段')),
+        mkSong('第1部', '混声/女声合唱ステージ 1曲目', 240, 30, mkSetup('半開', true, false, 'ひな壇3段')),
+        mkSong('第1部', '混声/女声合唱ステージ 2曲目', 300, 30, mkSetup('半開', true, true, 'ひな壇3段')),
+        mkBreak(15),
+        mkSong('第2部', '企画・ポップスステージ 1曲目', 240, 45, mkSetup('全開', true, false, '平舞台', 'MC用2本')),
+        mkSong('第2部', '企画・ポップスステージ 2曲目', 300, 45, mkSetup('全開', true, false, 'ひな壇3段', 'MC用1本')),
+        mkSong('第2部', 'フィナーレ合唱曲', 330, 30, mkSetup('全開', true, true, 'ひな壇3段')),
+        mkSong('アンコール', 'アンコール（全体合唱）', 240, 0, mkSetup('全開', true, false, 'ひな壇3段')),
+        mkEnding()
+      ]
+    };
+  }
+
+  if (tplKey === 'grand_4part') {
+    return {
+      startTime: '13:30',
+      items: [
+        mkSong('第1部', 'コンクール課題曲・アカペラステージ', 240, 30, mkSetup('ピアノなし', false, false, 'ひな壇3段')),
+        mkSong('第1部', 'コンクール自由曲', 300, 40, mkSetup('全開', true, true, 'ひな壇3段')),
+        mkBreak(10, '休憩①'),
+        mkSong('第2部', '企画劇・ミュージカル/ポップス前半', 600, 45, mkSetup('半開', true, false, '平舞台', 'ワイヤレス2本')),
+        mkSong('第2部', '企画劇・ポップス後半', 600, 60, mkSetup('半開', true, false, '平舞台', 'ワイヤレス2本')),
+        mkBreak(15, '休憩②'),
+        mkSong('第3部', 'OB・OG合同ステージ 1曲目', 270, 30, mkSetup('全開', true, true, 'ひな壇3段', '挨拶用1本')),
+        mkSong('第3部', 'OB・OG合同ステージ 2曲目', 300, 60, mkSetup('全開', true, true, 'ひな壇3段')),
+        mkSong('第4部', 'メイン合唱組曲 第1曲〜第2曲', 540, 20, mkSetup('全開', true, true, 'ひな壇3段')),
+        mkSong('第4部', 'メイン合唱組曲 終曲', 420, 40, mkSetup('全開', true, true, 'ひな壇3段')),
+        mkSong('アンコール', 'アンコール（部長挨拶・全体合唱）', 360, 0, mkSetup('全開', true, false, 'ひな壇3段', '挨拶用1本')),
+        mkEnding()
+      ]
+    };
+  }
+
+  if (tplKey === 'detailed_full') {
+    return {
+      startTime: '13:27',
+      items: [
+        mkAct('第1部', '1ベル・開演前影アナ', 'アナウンス係', '下手袖', '袖マイク', 180, '開演3分前合図で影アナ開始'),
+        mkAct('第1部', '本ベル・部員入場', '部員全員', '下手袖', 'ひな壇・立ち位置', 45, '客電半減→入場'),
+        mkAct('第1部', '指揮者・伴奏者入場', '指揮者・伴奏者', '下手袖', '舞台中央・ピアノ', 20, '拍手で入場・一礼'),
+        mkSong('第1部', '混声合唱ステージ 1曲目', 240, 25, mkSetup('半開', true, false, 'ひな壇3段')),
+        mkSong('第1部', '混声合唱ステージ 2曲目', 300, 20, mkSetup('半開', true, true, 'ひな壇3段')),
+        mkAct('第1部', '第1部終了・一礼・退場', '全員', '舞台上', '下手袖へ捌ける', 45, '指揮者→伴奏者→部員の順に下手へ捌ける'),
+        mkBreak(10, '休憩①'),
+        mkAct('第2部', '1ベル（休憩終了3分前）', 'アナウンス係', '下手袖', '袖マイク', 180, '扉閉め準備'),
+        mkAct('第2部', '企画オープニングMC・入場', '企画係・部員', '下手/上手袖', '平舞台', 60, 'BGMきっかけ'),
+        mkSong('第2部', '企画・ポップスステージ', 900, 45, mkSetup('全開', true, false, '平舞台', 'MC用2本', '企画転換あり')),
+        mkAct('第2部', '第2部退場・ひな壇復帰転換', '舞台転換係', '下手袖', '舞台上→下手袖', 60, '客電点灯前にマイク回収'),
+        mkBreak(15, '休憩②'),
+        mkAct('第3部', '1ベル（休憩終了3分前）', 'アナウンス係', '下手袖', '袖マイク', 180, ''),
+        mkAct('第3部', '部員・指揮者・伴奏者入場', '全員', '下手袖', 'ひな壇・定位置', 60, ''),
+        mkSong('第3部', 'メイン合唱ステージ', 1200, 30, mkSetup('全開', true, true, 'ひな壇3段')),
+        mkAct('アンコール', '部長挨拶・花束贈呈', '部長・代表', 'ひな壇', '舞台前方マイク', 180, '下手からマイク・花束出し'),
+        mkSong('アンコール', 'アンコール（全体合唱）', 300, 0, mkSetup('全開', true, false, 'ひな壇3段')),
+        mkAct('アンコール', '終演一礼・退場・終演影アナ', '全員・アナウンス係', '舞台上', '下手袖→ホワイエ移動', 60, '拍手の中退場→ホワイエお見送りへ'),
+        mkEnding()
+      ]
+    };
+  }
+
+  return {
+    startTime: '13:30',
+    items: [
+      mkSong('第1部', '混声合唱ステージ 1曲目', 240, 30, mkSetup('半開', true, false, 'ひな壇3段')),
+      mkSong('第1部', '混声合唱ステージ 2曲目', 300, 30, mkSetup('半開', true, false, 'ひな壇3段')),
+      mkBreak(10),
+      mkSong('第2部', '企画・ポップスステージ', 900, 60, mkSetup('全開', true, false, '平舞台', 'MC用2本')),
+      mkBreak(15),
+      mkSong('第3部', 'メイン合唱ステージ', 1200, 60, mkSetup('全開', true, true, 'ひな壇3段')),
+      mkSong('アンコール', 'アンコール（全体合唱）', 300, 0, mkSetup('全開', true, false, 'ひな壇3段')),
+      mkEnding()
+    ]
+  };
+}
+window.CONCERT_PROGRAM_TEMPLATE_CATALOG = CONCERT_PROGRAM_TEMPLATE_CATALOG;
+window.buildConcertProgramTemplateByKey = buildConcertProgramTemplateByKey;
+
+function buildDefaultConcertProgramTemplate(ev) {
+  return buildConcertProgramTemplateByKey('standard_3part', ev);
 }
 
 function extractEventSongsForProgram(ev, songPool = null, repPool = null) {
@@ -816,9 +938,9 @@ function mergeImportedSongsIntoProgram(existingItems, importedItems, mode = 'syn
   });
 }
 
-function buildDefaultConcertRolesTemplate() {
+function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
   const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);
-  return [
+  const base6 = [
     {
       id: mkId('cr'), name: '受付', gatherTime: '12:50', gatherPlace: 'ホワイエ', gatherNote: '開場前準備〜（以降は担当時間帯ごとに集合）',
       teacher: '',
@@ -880,6 +1002,42 @@ function buildDefaultConcertRolesTemplate() {
       prepTasks: '□各楽屋・リハ室に案内掲示を貼る\n□GP・リハの計時（ストップウォッチ準備）',
       showTasks: '【持ち物】ストップウォッチ・楽屋掲示・養生テープ\n・演奏中の楽屋鍵を下手で管理',
       cleanupTasks: '□楽屋掲示を剥がす\n□全楽屋の原状復帰・忘れ物確認後に施錠し鍵を返却',
+      shifts: [{ id: mkId('cs'), label: '担当者', members: [] }]
+    }
+  ];
+  if (mode !== 'full_10') return base6;
+  return [
+    ...base6,
+    {
+      id: mkId('cr'), name: 'ステージマネージャー・袖進行', gatherTime: 'GP15分前', gatherPlace: '下手袖', gatherNote: 'ホール舞台担当・指揮者・アナウンス連携',
+      teacher: '',
+      prepTasks: '□進行表・転換表を袖に掲示\n□ホール舞台スタッフとベル・照明きっかけ確認',
+      showTasks: '【持ち物】進行表・ペンライト・インカム(会場借用時)\n・入退場キュー出し、袖の静粛管理',
+      cleanupTasks: '□袖掲示の撤去・忘れ物最終点検',
+      shifts: [{ id: mkId('cs'), label: '下手チーフ・上手担当', members: [] }]
+    },
+    {
+      id: mkId('cr'), name: '花束・差し入れ受付', gatherTime: '12:50', gatherPlace: 'ホワイエ受付横', gatherNote: '受付係と連携',
+      teacher: '',
+      prepTasks: '□預かり札・マジック・長机と保管場所（楽屋）を準備',
+      showTasks: '・宛先部員名と差出人様氏名を札に記入して貼り付け\n・休憩中・終演後に楽屋へ運搬し本人渡し漏れを防ぐ',
+      cleanupTasks: '□渡し残しがないか最終確認・机の片付け',
+      shifts: [{ id: mkId('cs'), label: '開場〜終演', members: [] }]
+    },
+    {
+      id: mkId('cr'), name: '客席誘導・ロビー案内', gatherTime: '12:50', gatherPlace: 'ホワイエ', gatherNote: '車椅子・招待席・満席時誘導',
+      teacher: '',
+      prepTasks: '□招待席・関係者席・親子室の位置を確認\n□お手洗い案内ルートを確認',
+      showTasks: '・空席へのご案内、ベビーカー預かり案内、終演後の規制退場・お見送り整列誘導',
+      cleanupTasks: '□関係者席札の回収・ロビー忘れ物点検',
+      shifts: [{ id: mkId('cs'), label: '開場前〜休憩', members: [] }]
+    },
+    {
+      id: mkId('cr'), name: '記録撮影・広報（写真・動画）', gatherTime: 'GP開始前', gatherPlace: '客席後方', gatherNote: 'カメラ・三脚・SD容量・充電確認',
+      teacher: '',
+      prepTasks: '□固定ビデオカメラの画角・音声レベル・バッテリー電源接続を確認\n□GP/舞台裏オフショット撮影',
+      showTasks: '【持ち物】カメラ・三脚・予備バッテリー・延長コード\n・各部開始前に録画RECランプ点灯を必ず再確認',
+      cleanupTasks: '□集合写真撮影準備・機材撤収・データバックアップ',
       shifts: [{ id: mkId('cs'), label: '担当者', members: [] }]
     }
   ];
@@ -1052,8 +1210,8 @@ function renderConcertProgramTabHTML(draft, ev) {
               🎵 本番登録曲を取込
             </button>
             <button type="button" id="cs-prog-load-tpl"
-              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-extrabold">
-              📋 定演テンプレ読込
+              class="px-2.5 py-1.5 rounded-xl ${CS_UI_STATE.showTplPanel ? 'bg-navy-900 text-white border-navy-900' : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700'} border text-[10px] font-extrabold">
+              📋 定演テンプレ選択 ▾
             </button>
             ${rows.length ? `
               <button type="button" id="cs-prog-sync-timeline"
@@ -1073,6 +1231,24 @@ function renderConcertProgramTabHTML(draft, ev) {
               class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-navy-950 text-[10px] font-extrabold shadow-sm">
               🕔 午後（${esc(shiftedAfternoonHm)}開演）へ＋12時間一括補正
             </button>
+          </div>
+        ` : ''}
+
+        ${CS_UI_STATE.showTplPanel ? `
+          <div class="p-3 rounded-xl bg-white border-2 border-indigo-300 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-[11px] font-extrabold text-indigo-950">📋 定期演奏会プログラム構成テンプレートを選択（${CONCERT_PROGRAM_TEMPLATE_CATALOG.length}種）</p>
+              <button type="button" id="cs-tpl-cancel" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">閉じる</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              ${CONCERT_PROGRAM_TEMPLATE_CATALOG.map(t => `
+                <button type="button" data-cs-tpl-key="${esc(t.key)}"
+                  class="cs-tpl-pick-btn p-2.5 rounded-xl bg-indigo-50/50 hover:bg-indigo-100 border border-indigo-200 text-left space-y-0.5 transition">
+                  <p class="text-xs font-extrabold text-slate-900">${esc(t.label)}</p>
+                  <p class="text-[10px] text-slate-600 leading-snug">${esc(t.desc)}</p>
+                </button>
+              `).join('')}
+            </div>
           </div>
         ` : ''}
 
@@ -1155,6 +1331,8 @@ function renderConcertProgramTabHTML(draft, ev) {
                   ${r.timeMode === 'manual' ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">手動固定</span>' : ''}
                 </div>
                 <div class="flex items-center gap-1 flex-wrap">
+                  <button type="button" data-cp-ins-item="${idx + 1}" title="この行のすぐ下に新しい曲・演目を作成"
+                    class="cs-cp-ins-item px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">＋下に曲作成</button>
                   <button type="button" data-cp-ins="${idx}" title="この行の直前に細かい進行を挿入"
                     class="cs-cp-ins px-1.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">＋上へ進行</button>
                   <button type="button" data-cp-ins="${idx + 1}" title="この行の直後に細かい進行を挿入"
@@ -1362,9 +1540,13 @@ function renderConcertRolesTabHTML(draft) {
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <p class="text-xs font-extrabold text-slate-900">👥 係分担表（${roles.length}係）</p>
         <div class="flex items-center gap-1.5 flex-wrap">
-          <button type="button" id="cs-roles-load-tpl"
-            class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
-            📋 定期演奏会 標準係テンプレ読込
+          <button type="button" data-roles-tpl="standard_6"
+            class="cs-roles-load-tpl-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
+            📋 標準6係テンプレ
+          </button>
+          <button type="button" data-roles-tpl="full_10"
+            class="cs-roles-load-tpl-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
+            🏛️ 大規模10係フルテンプレ
           </button>
           <button type="button" id="cs-roles-add-btn"
             class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
@@ -1894,14 +2076,63 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   root.querySelector('#cs-prog-load-tpl')?.addEventListener('click', withSync(() => {
-    if (draft.program.items.length && !confirm('定期演奏会の標準プログラム構成で置き換えますか？')) return;
-    const tpl = buildDefaultConcertProgramTemplate(null);
-    draft.program.startTime = draft.program.startTime || tpl.startTime;
-    draft.program.items = tpl.items;
+    CS_UI_STATE.showTplPanel = !CS_UI_STATE.showTplPanel;
     CS_UI_STATE.showImportPanel = false;
     onRerender();
-    showToast('📋 定期演奏会プログラムのたたき台を読み込みました', 'success');
   }));
+  root.querySelector('#cs-tpl-cancel')?.addEventListener('click', withSync(() => {
+    CS_UI_STATE.showTplPanel = false;
+    onRerender();
+  }));
+  root.querySelectorAll('.cs-tpl-pick-btn').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const tplKey = btn.dataset.csTplKey || 'standard_3part';
+      const meta = CONCERT_PROGRAM_TEMPLATE_CATALOG.find(x => x.key === tplKey);
+      if (draft.program.items.length && !confirm(`「${meta?.label || 'テンプレート'}」の構成で現在のプログラムを置き換えますか？`)) return;
+      const tpl = buildConcertProgramTemplateByKey(tplKey, null);
+      if (tplKey === 'detailed_full') CS_UI_STATE.showActions = true;
+      draft.program.startTime = tpl.startTime || draft.program.startTime || '13:30';
+      draft.program.items = tpl.items;
+      CS_UI_STATE.showTplPanel = false;
+      CS_UI_STATE.showImportPanel = false;
+      onRerender();
+      showToast(`📋 「${meta?.label || '定演テンプレート'}」を読み込みました`, 'success');
+    }));
+  });
+
+  root.querySelectorAll('.cs-cp-ins-item').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const insIdx = Number(btn.dataset.cpInsItem);
+      if (!Number.isFinite(insIdx) || insIdx < 0 || insIdx > draft.program.items.length) return;
+      const refPrev = [...draft.program.items.slice(0, insIdx)].reverse().find(x => x.rowType === 'item')
+        || draft.program.items[Math.max(0, insIdx - 1)]
+        || null;
+      const partName = (refPrev && (refPrev.rowType === 'item' || refPrev.rowType === 'action') && refPrev.part) ? refPrev.part : '第1部';
+      const newItem = {
+        id: mkId('cp'),
+        rowType: 'item',
+        part: partName,
+        orderLabel: '',
+        title: '',
+        composer: '',
+        conductor: refPrev?.conductor || String(ev?.conductor || ''),
+        accompanist: refPrev?.accompanist || String(ev?.accompanist || ''),
+        actor: '',
+        moveFrom: '',
+        moveTo: '',
+        cue: '',
+        durationSec: 240,
+        changeoverSec: 30,
+        changeoverMemo: '',
+        timeMode: 'auto',
+        manualTime: '',
+        stageSetup: cloneConcertStageSetup(refPrev?.stageSetup)
+      };
+      draft.program.items.splice(insIdx, 0, newItem);
+      onRerender();
+      root.querySelector(`[data-cp-id="${String(newItem.id).replace(/"/g, '')}"] .cs-cp-title`)?.focus();
+    }));
+  });
 
   root.querySelector('#cs-prog-sync-timeline')?.addEventListener('click', withSync(() => {
     const generated = buildConcertTimelineRowsFromProgram(draft.program, venueName);
@@ -2009,12 +2240,16 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   // --- 係分担表 ---
-  root.querySelector('#cs-roles-load-tpl')?.addEventListener('click', withSync(() => {
-    if (draft.roles.length && !confirm('定期演奏会の標準係テンプレート（6係）を追加・読込しますか？（OKで置き換え）')) return;
-    draft.roles = buildDefaultConcertRolesTemplate();
-    onRerender();
-    showToast('📋 定期演奏会の標準係分担表を読み込みました', 'success');
-  }));
+  root.querySelectorAll('.cs-roles-load-tpl-btn').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const mode = btn.dataset.rolesTpl === 'full_10' ? 'full_10' : 'standard_6';
+      const label = mode === 'full_10' ? '大規模10係フルテンプレート' : '標準6係テンプレート';
+      if (draft.roles.length && !confirm(`定期演奏会の「${label}」で現在の係分担表を置き換えますか？`)) return;
+      draft.roles = buildDefaultConcertRolesTemplate(mode);
+      onRerender();
+      showToast(`📋 定期演奏会の${label}を読み込みました`, 'success');
+    }));
+  });
 
   root.querySelector('#cs-roles-add-btn')?.addEventListener('click', withSync(() => {
     draft.roles.push({
@@ -2676,6 +2911,11 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
       });
     }
 
+    const fmtConcertTlChecks = chks => {
+      const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+      if (!list.length) return '';
+      return `<div style="margin-top:2px;font-size:8.8px;color:#334155;font-weight:700;">${list.map(c => `${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? `(${esc(c.assignee)})` : ''}`).join(' ／ ')}</div>`;
+    };
     const tlTableRows = [];
     if (tl.length) {
       tl.forEach(r => {
@@ -2683,11 +2923,11 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
         const timeRange = `${esc(r.time || '')}${r.endTime ? `〜${esc(r.endTime)}` : ''}`;
         if (brs.length) {
           tlTableRows.push({
-            estHeight: 34 * brs.length,
+            estHeight: 38 * brs.length,
             html: brs.map((br, bIdx) => `
               <tr>
                 ${bIdx === 0 ? `<td class="cs-center cs-bold cs-num" rowspan="${brs.length}">${timeRange}<div style="font-size:8.5px;color:#64748b;font-weight:700;">同時並行</div></td>` : ''}
-                <td class="cs-bold"><span class="cs-kbadge cs-kb-gather">${esc(br.groupLabel)}</span>${esc(br.title)}</td>
+                <td class="cs-bold"><span class="cs-kbadge cs-kb-gather">${esc(br.groupLabel)}</span>${esc(br.title)}${fmtConcertTlChecks(br.checks)}</td>
                 <td>${esc(br.place || '')}</td>
                 <td>${wrapNowrapConcertTokens(br.note || '')}</td>
               </tr>
@@ -2699,12 +2939,13 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
         const staffHtml = r.staff ? `<span class="cs-bold">${esc(r.staff)}</span>` : '';
         const noteHtml = r.note ? wrapNowrapConcertTokens(r.note) : '';
         const combinedNote = [staffHtml, noteHtml].filter(Boolean).join('<span style="color:#94a3b8;"> ／ </span>');
+        const chkCount = Array.isArray(r.checks) ? r.checks.filter(c => c && String(c.text || '').trim()).length : 0;
         tlTableRows.push({
-          estHeight: 34,
+          estHeight: 34 + (chkCount ? 14 : 0),
           html: `
             <tr class="${info.cls}">
               <td class="cs-center cs-bold cs-num">${timeRange}</td>
-              <td class="cs-bold">${info.badge}${esc(r.title || '')}</td>
+              <td class="cs-bold">${info.badge}${esc(r.title || '')}${fmtConcertTlChecks(r.checks)}</td>
               <td>${esc(r.place || '')}</td>
               <td>${combinedNote}</td>
             </tr>
@@ -3334,6 +3575,9 @@ if (typeof globalThis !== 'undefined') {
     shiftConcertProgramHours,
     extractEventSongsForProgram,
     mergeImportedSongsIntoProgram,
+    CONCERT_PROGRAM_TEMPLATE_CATALOG,
+    buildConcertProgramTemplateByKey,
+    buildDefaultConcertRolesTemplate,
     buildConcertSheetPagesHTML
   });
 }

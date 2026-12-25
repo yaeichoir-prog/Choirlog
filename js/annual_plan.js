@@ -1520,6 +1520,12 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
             </button>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
+            ${canEdit ? `
+              <button type="button" id="rev-reclassify-promo-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">
+                🧹 宣伝・挟み込み等の誤練習判定を再整理
+              </button>
+            ` : ''}
             ${canEdit && (db.events || []).some(isGcalImportedEvent) ? `
               <button type="button" id="rev-open-cleanup-btn"
                 class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
@@ -1651,54 +1657,48 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       renderModalContent(root);
     }));
 
-    root.querySelectorAll('.change-sync-kind-sel').forEach(sel => sel.addEventListener('change', async () => {
+    root.querySelector('#rev-reclassify-promo-btn')?.addEventListener('click', async e => {
       if (!sb) return;
-      const id = sel.dataset.changeSyncKind;
-      const nextKind = sel.value;
-      const target = (db.calendarSyncItems || []).find(x => x && x.id === id);
-      if (!id || !nextKind || !target) return;
-      sel.disabled = true;
+      const btn = e.currentTarget;
+      btn.disabled = true;
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        const nowIso = new Date().toISOString();
-        const dateStr = String(target.target_date || '').slice(0, 10);
-        const clearPlanLink = nextKind !== 'practice' && nextKind !== 'off';
-        const patch = {
-          item_kind: nextKind,
-          kind_locked: true,
-          ...(clearPlanLink ? { linked_plan_date: null } : { linked_plan_date: dateStr || null }),
-          updated_at: nowIso
-        };
-        const { error } = await sb.from('calendar_sync_items').update(patch).eq('id', id);
+        const { data, error } = await sb.rpc('reclassify_promo_calendar_items');
         if (error) throw error;
-        patchLocalSyncItem(id, patch);
-
-        // 練習→企画/一部部員へ変更した際、同日に他の通常練習がなく未編集の自動生成練習枠があれば整理
-        if (clearPlanLink && dateStr) {
-          const otherPracticeExists = (db.calendarSyncItems || []).some(x =>
-            x && x.id !== id &&
-            String(x.target_date || '').slice(0, 10) === dateStr &&
-            x.sync_state !== 'ignored' && x.sync_state !== 'calendar_deleted' &&
-            (x.item_kind === 'practice' || x.item_kind === 'off')
-          );
-          const dp = db.dailyPlans && db.dailyPlans[dateStr];
-          const hasUserEdits = dp && (
-            String(dp.updated_by || '') !== 'Googleカレンダー連携' ||
-            (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
-            String(dp.actual_log || '').trim() !== '' ||
-            (dp.part_plans && Object.values(dp.part_plans).some(v => String(v || '').trim() !== ''))
-          );
-          if (dp && !otherPracticeExists && !hasUserEdits) {
-            await sb.from('daily_plans').delete().eq('date', dateStr);
-            delete db.dailyPlans[dateStr];
-          }
-        }
+        if (!data?.ok) throw new Error(data?.error || '再分類に失敗しました');
+        if (typeof pullFromSupabase === 'function') await pullFromSupabase();
         renderModalContent(root);
         renderView();
-        const meta = (window.CALENDAR_ITEM_KIND_META && window.CALENDAR_ITEM_KIND_META[nextKind]) || { label: nextKind };
-        showToast(`🔒 「${target.summary || '予定'}」の種別を「${meta.label}」に固定しました`, 'success');
+        const cnt = Number(data.reclassifiedCount || 0);
+        const pCnt = Number(data.cleanedPlanCount || 0);
+        showToast(
+          cnt > 0
+            ? `🧹 宣伝・挟み込み等 ${cnt}件 を「一部部員（練習カウント外）」へ変更しました${pCnt ? `（自動練習枠 ${pCnt}日分整理）` : ''}`
+            : '宣伝・挟み込み等の誤練習判定データはありませんでした',
+          cnt > 0 ? 'success' : 'info'
+        );
       } catch (err) {
-        showToast(`種別変更エラー：${err?.message || err}`, 'error');
+        const msg = String(err?.message || err);
+        if (/reclassify_promo_calendar_items|does not exist|schema cache/i.test(msg)) {
+          showToast('先に Supabase SQL Editor で v20.80 マイグレーションを実行してください', 'error');
+        } else {
+          showToast(`再整理エラー：${msg}`, 'error');
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    root.querySelectorAll('.change-sync-kind-sel').forEach(sel => sel.addEventListener('change', async () => {
+      const id = sel.dataset.changeSyncKind;
+      const nextKind = sel.value;
+      if (!id || !nextKind) return;
+      sel.disabled = true;
+      const ok = await changeCalendarSyncItemKind(id, nextKind);
+      if (ok) {
+        renderModalContent(root);
+        renderView();
+      } else {
         sel.disabled = false;
       }
     }));
@@ -3392,6 +3392,12 @@ function renderAnnualPlanView() {
               class="px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-extrabold transition">
               📋 取込履歴
             </button>
+            ${canEdit ? `
+              <button type="button" id="rev-reclassify-promo-btn"
+                class="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">
+                🧹 宣伝・挟み込み等の誤練習判定を再整理
+              </button>
+            ` : ''}
             ${canEdit && (db.events || []).some(isGcalImportedEvent) ? `
               <button type="button" id="ap-open-gcal-cleanup-btn"
                 class="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">

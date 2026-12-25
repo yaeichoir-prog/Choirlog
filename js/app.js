@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.79';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.80';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -1645,10 +1645,34 @@ function openMemberRosterModal() {
         ? retiredMembers
         : (statusF === 'all' ? members : activeMembers);
 
+      const normRosterName = s => String(s || '').normalize('NFKC').replace(/[\s　]+/g, '').trim().toLowerCase();
+      const nameBuckets = new Map();
+      members.forEach(m => {
+        const k = normRosterName(m.nickname);
+        if (!k) return;
+        nameBuckets.set(k, (nameBuckets.get(k) || 0) + 1);
+      });
+      const isDuplicateMember = m => {
+        const k = normRosterName(m.nickname);
+        return Boolean(k && (nameBuckets.get(k) || 0) > 1);
+      };
+      const countMemberActivity = uid => {
+        const idStr = String(uid || '');
+        if (!idStr) return { memos: 0, tasks: 0 };
+        const memos = (db.memos || []).filter(x => String(x?.author_id || '') === idStr).length;
+        const tasks = (db.adminTasks || []).filter(t => {
+          if (Array.isArray(t?.assignee_ids) && t.assignee_ids.includes(idStr)) return true;
+          return Array.isArray(t?.subtasks) && t.subtasks.some(s => Array.isArray(s?.assignee_ids) && s.assignee_ids.includes(idStr));
+        }).length;
+        return { memos, tasks };
+      };
+      const dupMembersInPool = statusFilteredPool.filter(isDuplicateMember);
+
       const cohortsInDb = [...new Set(members.map(m => Number(m.cohort)).filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
       const curF = ui.rosterCohortFilter || 'all';
       const filterTabs = [
         { id: 'all', label: `すべて (${statusFilteredPool.length})` },
+        ...(dupMembersInPool.length ? [{ id: 'duplicates', label: `⚠️ 重複候補 (${dupMembersInPool.length})` }] : []),
         { id: 'staff', label: '🏫 顧問・指導・伴奏' },
         ...cohortsInDb.map(c => ({ id: String(c), label: `${c}期生 (${statusFilteredPool.filter(m => Number(m.cohort) === c).length})` }))
       ];
@@ -1778,6 +1802,7 @@ function openMemberRosterModal() {
 
       const filtered = statusFilteredPool.filter(m => {
         if (curF === 'all') return true;
+        if (curF === 'duplicates') return isDuplicateMember(m);
         if (curF === 'staff') return isNonSingingStaffProfile(m) || m.role === 'accompanist';
         return String(m.cohort || '') === curF;
       });
@@ -1806,8 +1831,13 @@ function openMemberRosterModal() {
             : !isFixedStaff;
           const roleOpts = advisorMode ? advisorRoleOptions : studentRoleOptions;
 
+          const isDup = isDuplicateMember(m);
+          const actStat = (advisorMode && (isDup || curF === 'duplicates')) ? countMemberActivity(m.id) : null;
+          const canDeleteThisRow = Boolean(advisorMode && !isMe && m.role !== 'advisor');
+          const songPartCount = (m.song_parts && typeof m.song_parts === 'object') ? Object.keys(m.song_parts).length : 0;
+
           return `
-            <div data-ros-row="${esc(m.id)}" class="p-3 rounded-2xl ${retired ? 'bg-slate-100/90 border-slate-300' : 'bg-slate-50 border-slate-200'} border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div data-ros-row="${esc(m.id)}" class="p-3 rounded-2xl ${isDup ? 'bg-amber-50/70 border-amber-300' : (retired ? 'bg-slate-100/90 border-slate-300' : 'bg-slate-50 border-slate-200')} border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   ${m.cohort ? `<span class="px-1.5 py-0.5 rounded ${retired ? 'bg-slate-300 text-slate-800' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold">${esc(m.cohort)}期生</span>` : '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 text-[10px] font-extrabold">指導・外部</span>'}
@@ -1815,6 +1845,8 @@ function openMemberRosterModal() {
                   ${m.part ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">${esc(m.part)}</span>` : ''}
                   ${(typeof formatBirthdayMD === 'function' && formatBirthdayMD(m)) ? `<span class="px-1.5 py-0.5 rounded bg-pink-50 border border-pink-200 text-pink-800 text-[10px] font-extrabold">🎂 ${esc(formatBirthdayMD(m))}</span>` : ''}
                   ${getSubRoleLabels(m).map(lb => `<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
+                  ${isDup ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-extrabold">⚠️ 重複候補</span>' : ''}
+                  ${actStat ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 text-[9px] font-bold">曲パート${songPartCount} / 投稿${actStat.memos} / タスク${actStat.tasks}</span>` : ''}
                   ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[9px] font-extrabold">あなた</span>' : ''}
                 </div>
                 ${advisorMode ? `
@@ -1864,6 +1896,12 @@ function openMemberRosterModal() {
                     class="ros-save-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
                     保存
                   </button>
+                  ${canDeleteThisRow ? `
+                    <button type="button" data-ros-del="${esc(m.id)}" title="重複・誤登録アカウントを削除（顧問専用）"
+                      class="ros-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
+                      🗑️ 削除
+                    </button>
+                  ` : ''}
                 ` : `
                   <span class="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-600">${esc(getRoleLabel(m.role))}</span>
                 `}
@@ -1938,6 +1976,129 @@ function openMemberRosterModal() {
             btn.textContent = '保存';
             showToast(`通信エラー：${err?.message || err}`, 'error');
           }
+        }));
+
+        listEl.querySelectorAll('.ros-del-btn').forEach(btn => btn.addEventListener('click', () => {
+          if (!sb || !advisorMode) return;
+          const targetId = btn.dataset.rosDel;
+          const targetMem = (db.members || []).find(x => x.id === targetId);
+          if (!targetMem) return;
+          const sameNamePeers = members.filter(x => x.id !== targetMem.id && normRosterName(x.nickname) === normRosterName(targetMem.nickname));
+          const otherPeers = members.filter(x => x.id !== targetMem.id);
+          const defaultMergeId = sameNamePeers[0]?.id || '';
+          const tStat = countMemberActivity(targetMem.id);
+          const tSongCnt = (targetMem.song_parts && typeof targetMem.song_parts === 'object') ? Object.keys(targetMem.song_parts).length : 0;
+
+          openModal(`
+            <div class="space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="text-sm font-extrabold text-rose-800">🗑️ 重複・不要アカウントの削除確認</h2>
+                <button type="button" id="ros-del-cancel-top" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+              </div>
+              <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1 text-xs">
+                <p class="font-extrabold text-slate-900">削除対象：${esc(targetMem.nickname || '未設定')}${targetMem.cohort ? `（${esc(targetMem.cohort)}期生）` : ''}${targetMem.part ? ` / ${esc(targetMem.part)}` : ''}</p>
+                <p class="text-[11px] text-slate-600">紐づくデータ：曲パート選択 ${tSongCnt}曲 ／ つぶやき投稿 ${tStat.memos}件 ／ 事務タスク担当 ${tStat.tasks}件</p>
+                <p class="text-[10px] font-bold text-rose-700 pt-0.5">※削除するとログインアカウント自体も消去され元に戻せません。普段使っていない方の重複アカウントかご確認ください。</p>
+              </div>
+              <div class="space-y-1">
+                <label class="block text-[11px] font-extrabold text-slate-800">🔄 投稿・欠席連絡・タスク担当の引き継ぎ先（任意・重複統合時に推奨）</label>
+                <select id="ros-del-merge-sel" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                  <option value="">引き継がずに削除（空の誤登録アカウントなど）</option>
+                  ${sameNamePeers.map(p => {
+                    const ps = countMemberActivity(p.id);
+                    const psc = (p.song_parts && typeof p.song_parts === 'object') ? Object.keys(p.song_parts).length : 0;
+                    return `<option value="${esc(p.id)}" ${p.id === defaultMergeId ? 'selected' : ''}>⭐ 同名：${esc(p.nickname)}${p.cohort ? `(${p.cohort}期)` : ''}［曲${psc}/投稿${ps.memos}/タスク${ps.tasks}］へ統合</option>`;
+                  }).join('')}
+                  ${otherPeers.filter(p => !sameNamePeers.some(sp => sp.id === p.id)).map(p => (
+                    `<option value="${esc(p.id)}">${esc(p.nickname || '未設定')}${p.cohort ? `(${p.cohort}期)` : ''}</option>`
+                  )).join('')}
+                </select>
+              </div>
+              <div class="flex items-center gap-2 pt-1">
+                <button type="button" id="ros-del-back-btn"
+                  class="flex-1 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
+                  名簿へ戻る
+                </button>
+                <button type="button" id="ros-del-exec-btn"
+                  class="flex-1 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
+                  🗑️ アカウントを削除する
+                </button>
+              </div>
+            </div>
+          `, dRoot => {
+            const backToRoster = () => {
+              closeModal(true);
+              openMemberRosterModal();
+            };
+            dRoot.querySelector('#ros-del-cancel-top')?.addEventListener('click', backToRoster);
+            dRoot.querySelector('#ros-del-back-btn')?.addEventListener('click', backToRoster);
+            dRoot.querySelector('#ros-del-exec-btn')?.addEventListener('click', async e => {
+              const execBtn = e.currentTarget;
+              const mergeUid = (dRoot.querySelector('#ros-del-merge-sel')?.value || '').trim() || null;
+              execBtn.disabled = true;
+              execBtn.textContent = '削除中...';
+              try {
+                if (typeof markLocalWrite === 'function') markLocalWrite();
+                const { data, error } = await sb.rpc('advisor_delete_member_profile', {
+                  p_target_uid: targetMem.id,
+                  p_merge_into_uid: mergeUid
+                });
+                if (error) {
+                  const msg = String(error.message || '');
+                  if (/advisor_delete_member_profile|does not exist|schema cache/i.test(msg)) {
+                    showToast('先に Supabase SQL Editor で v20.80 マイグレーションを実行してください', 'error');
+                  } else {
+                    showToast(`削除エラー：${msg}`, 'error');
+                  }
+                  execBtn.disabled = false;
+                  execBtn.textContent = '🗑️ アカウントを削除する';
+                  return;
+                }
+                if (!data?.ok) {
+                  showToast(data?.error || '削除に失敗しました', 'error');
+                  execBtn.disabled = false;
+                  execBtn.textContent = '🗑️ アカウントを削除する';
+                  return;
+                }
+                db.members = (db.members || []).filter(x => x.id !== targetMem.id);
+                db._memberNameMap = null;
+                if (mergeUid) {
+                  (db.memos || []).forEach(mm => { if (mm.author_id === targetMem.id) mm.author_id = mergeUid; });
+                  (db.absences || []).forEach(ab => {
+                    if (ab.member_id === targetMem.id) ab.member_id = mergeUid;
+                    if (ab.reported_by === targetMem.id) ab.reported_by = mergeUid;
+                  });
+                }
+                (db.adminTasks || []).forEach(tk => {
+                  const replaceArr = arr => {
+                    if (!Array.isArray(arr)) return [];
+                    const next = arr.map(uid => (uid === targetMem.id ? mergeUid : uid)).filter(Boolean);
+                    return [...new Set(next)];
+                  };
+                  tk.assignee_ids = replaceArr(tk.assignee_ids);
+                  if (Array.isArray(tk.subtasks)) {
+                    tk.subtasks.forEach(st => { st.assignee_ids = replaceArr(st.assignee_ids); });
+                  }
+                });
+                if (ui.rosterCohortFilter === 'duplicates') {
+                  const remNames = new Map();
+                  (db.members || []).forEach(x => {
+                    const k = normRosterName(x.nickname);
+                    if (k) remNames.set(k, (remNames.get(k) || 0) + 1);
+                  });
+                  if (![...remNames.values()].some(v => v > 1)) ui.rosterCohortFilter = 'all';
+                }
+                closeModal(true);
+                renderView();
+                openMemberRosterModal();
+                showToast(`🗑️ 「${targetMem.nickname || 'メンバー'}」の重複・不要アカウントを削除しました`, 'success');
+              } catch (err) {
+                execBtn.disabled = false;
+                execBtn.textContent = '🗑️ アカウントを削除する';
+                showToast(`通信エラー：${err?.message || err}`, 'error');
+              }
+            });
+          });
         }));
       }
     };

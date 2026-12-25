@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.79';
+const CHOIR_APP_VERSION = '20.80';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -3538,8 +3538,10 @@ function getPlanByDate(dateISO) {
 const HALL_PRACTICE_KEYWORD_RE = /(ホール練|外部練|外部会場|会場練|会館|さくらプラザ|リリス|かなっく|フィリア|音楽堂|県民ホール|関内ホール|みなとみらいホール|サルビア|サンハート|フォンテ|アートパーク|ひまわりの郷|杉田劇場|長浜ホール|ミズキー|あじさいプラザ|市民プラザ|公会堂|地区センター|文化センター|コミュニティハウス|青少年育成センター|芸術劇場|ホール)/i;
 const SCHOOL_INTERNAL_VENUE_RE = /(音楽室|合唱室|視聴覚室|多目的室|普通教室|特別教室|体育館|講堂|校内|本校|部室)/i;
 
+const PROJECT_DAY_KEYWORD_RE = /(企画|新歓|歓迎会|三送会|3送会|卒部|お別れ会|送別会|初詣|クリスマス|クリパ|ハロウィン|花見|BBQ|バーベキュー|打ち上げ|打上げ|親睦会|懇親会|交流会|茶話会|レク|レクリエーション|お楽しみ会|合宿|遠足|鑑賞会|体験入部|部活見学)/i;
+
 /**
- * 指定日が「ホール練習・外部会場練習日」かどうかを判定し、会場ヒント情報を返す
+ * 指定日が「外部会場・ホール練習 または 企画行事日」かどうかを判定し、会場・種別ヒント情報を返す
  */
 function getExternalOrHallPracticeInfo(dateISO, dpArg = null) {
   const d = String(dateISO || '').slice(0, 10);
@@ -3560,21 +3562,28 @@ function getExternalOrHallPracticeInfo(dateISO, dpArg = null) {
   let venueObj = (dp?.venue_id && typeof getVenueById === 'function') ? getVenueById(dp.venue_id) : null;
   const isExternalVenueId = Boolean(venueObj && !SCHOOL_INTERNAL_VENUE_RE.test(String(venueObj.name || '')));
 
-  const calItems = (!isOff && d && typeof getCalendarSyncActivitiesOnDate === 'function')
+  const calItems = (d && typeof getCalendarSyncActivitiesOnDate === 'function')
     ? getCalendarSyncActivitiesOnDate(d, ['practice', 'project', 'partial'])
     : [];
+  const projectCalItem = calItems.find(it => it.item_kind === 'project') || null;
   let calMatched = null;
   for (const it of calItems) {
+    if (isOff && it.item_kind !== 'project') continue;
     const loc = String(it.location || '').trim();
     const sum = String(it.summary || '').trim();
-    if ((loc && !SCHOOL_INTERNAL_VENUE_RE.test(loc)) || HALL_PRACTICE_KEYWORD_RE.test(`${sum} ${loc}`)) {
+    if (it.item_kind === 'project' || (loc && !SCHOOL_INTERNAL_VENUE_RE.test(loc)) || HALL_PRACTICE_KEYWORD_RE.test(`${sum} ${loc}`)) {
       calMatched = it;
       break;
     }
   }
 
   const planText = !isOff ? `${String(dp?.goal || '')} ${String(dp?.source_note || '')}`.trim() : '';
-  const isPlanTextMatch = Boolean(planText && HALL_PRACTICE_KEYWORD_RE.test(planText));
+  const isPlanTextMatch = Boolean(planText && (HALL_PRACTICE_KEYWORD_RE.test(planText) || PROJECT_DAY_KEYWORD_RE.test(planText)));
+  const isProject = Boolean(
+    projectCalItem ||
+    (calMatched && PROJECT_DAY_KEYWORD_RE.test(String(calMatched.summary || ''))) ||
+    (planText && PROJECT_DAY_KEYWORD_RE.test(planText))
+  );
 
   if (!venueObj && Array.isArray(db.venues) && db.venues.length) {
     const hintHay = `${String(calMatched?.location || '')} ${String(calMatched?.summary || '')} ${planText}`.trim();
@@ -3594,21 +3603,24 @@ function getExternalOrHallPracticeInfo(dateISO, dpArg = null) {
     ''
   ).trim();
 
+  const defaultKindLabel = isProject ? '企画・行事' : '外部練習・企画';
   const label = String(
+    projectCalItem?.summary ||
     calMatched?.summary ||
-    (venueName ? `${venueName} ホール・外部練習` : '') ||
+    (venueName ? (isProject ? `${venueName} 企画・行事` : `${venueName} 外部・ホール練習`) : '') ||
     (isPlanTextMatch ? String(dp?.goal || '').trim().slice(0, 40) : '') ||
-    'ホール・外部会場練習'
+    defaultKindLabel
   ).trim();
 
-  const isExternal = !isOff && Boolean(hasSchedule || isExternalVenueId || calMatched || isPlanTextMatch);
+  const isExternal = Boolean(hasSchedule || projectCalItem || (!isOff && (isExternalVenueId || calMatched || isPlanTextMatch)));
   return {
     isExternal,
+    isProject,
     hasSchedule,
     venueObj,
     venueName,
     label,
-    calendarItem: calMatched
+    calendarItem: projectCalItem || calMatched
   };
 }
 window.getExternalOrHallPracticeInfo = getExternalOrHallPracticeInfo;
@@ -3659,6 +3671,61 @@ function getCalendarSyncActivitiesOnDate(dateISO, kinds = null) {
 window.getCalendarSyncActivitiesOnDate = getCalendarSyncActivitiesOnDate;
 
 /**
+ * Googleカレンダー同期予定の種別を手動変更して固定し、練習外へ変更した際は未編集の自動生成 daily_plans を自動整理する
+ */
+async function changeCalendarSyncItemKind(syncItemId, nextKind) {
+  if (!sb) return false;
+  const id = String(syncItemId || '').trim();
+  const target = (db.calendarSyncItems || []).find(x => x && String(x.id) === id);
+  if (!id || !nextKind || !target || !CALENDAR_ITEM_KIND_META[nextKind]) return false;
+  try {
+    if (typeof markLocalWrite === 'function') markLocalWrite();
+    const nowIso = new Date().toISOString();
+    const dateStr = String(target.target_date || '').slice(0, 10);
+    const clearPlanLink = nextKind !== 'practice' && nextKind !== 'off';
+    const patch = {
+      item_kind: nextKind,
+      kind_locked: true,
+      ...(clearPlanLink ? { linked_plan_date: null } : { linked_plan_date: dateStr || null }),
+      updated_at: nowIso
+    };
+    const { error } = await sb.from('calendar_sync_items').update(patch).eq('id', id);
+    if (error) throw error;
+    db.calendarSyncItems = (db.calendarSyncItems || []).map(x => (String(x?.id) === id ? { ...x, ...patch } : x));
+
+    if (clearPlanLink && dateStr) {
+      const otherPracticeExists = (db.calendarSyncItems || []).some(x =>
+        x && String(x.id) !== id &&
+        String(x.target_date || '').slice(0, 10) === dateStr &&
+        x.sync_state !== 'ignored' && x.sync_state !== 'calendar_deleted' &&
+        (x.item_kind === 'practice' || x.item_kind === 'off')
+      );
+      const dp = db.dailyPlans && db.dailyPlans[dateStr];
+      const hasDs = dp && dp.day_schedule && typeof dp.day_schedule === 'object' && Object.keys(dp.day_schedule).length > 0;
+      const hasUserEdits = dp && (
+        String(dp.updated_by || '') !== 'Googleカレンダー連携' ||
+        (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+        String(dp.actual_log || '').trim() !== '' ||
+        hasDs ||
+        (dp.part_plans && Object.values(dp.part_plans).some(v => String(v || '').trim() !== ''))
+      );
+      if (dp && !otherPracticeExists && !hasUserEdits) {
+        await sb.from('daily_plans').delete().eq('date', dateStr);
+        delete db.dailyPlans[dateStr];
+      }
+    }
+    const meta = CALENDAR_ITEM_KIND_META[nextKind] || { label: nextKind };
+    const countNote = clearPlanLink ? '（練習日数カウント対象外）' : '';
+    showToast(`🔒 「${target.summary || '予定'}」を「${meta.label}」に変更・固定しました${countNote}`, 'success');
+    return true;
+  } catch (err) {
+    showToast(`種別変更エラー：${err?.message || err}`, 'error');
+    return false;
+  }
+}
+window.changeCalendarSyncItemKind = changeCalendarSyncItemKind;
+
+/**
  * ホーム・練習日誌で表示する「その日の企画予定・一部部員の予定（Googleカレンダー連携）」並列カードHTML
  */
 function renderDateCalendarExtraActivitiesHTML(dateISO) {
@@ -3675,13 +3742,15 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
   });
   if (!items.length) return '';
 
+  const canChangeKind = typeof canManageEvents === 'function' && canManageEvents();
+  const hasDsOnDate = typeof hasPlanDaySchedule === 'function' && hasPlanDaySchedule(db.dailyPlans?.[d]);
   const hasProject = items.some(x => x.item_kind === 'project');
   const hasPartial = items.some(x => x.item_kind === 'partial');
   const heading = hasProject && hasPartial
     ? `📅 ${formatShortDate(d)} の企画・一部部員の予定（${items.length}件）`
     : (hasProject
         ? `🎉 ${formatShortDate(d)} の企画予定（${items.length}件）`
-        : `👥 ${formatShortDate(d)} の一部部員・個別予定（${items.length}件）`);
+        : `👥 ${formatShortDate(d)} の一部部員・個別予定（${items.length}件・練習カウント外）`);
 
   return `
     <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
@@ -3696,14 +3765,35 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
             ? `${it.start_time}${it.end_time ? `〜${it.end_time}` : ''}`
             : '終日・時間未定';
           return `
-            <div class="p-3 rounded-2xl border ${meta.cardCls} space-y-1">
+            <div class="p-3 rounded-2xl border ${meta.cardCls} space-y-1.5">
               <div class="flex items-center justify-between gap-1.5 flex-wrap">
                 <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.badgeCls}">${meta.icon} ${esc(meta.label)}</span>
-                <span class="text-[11px] font-extrabold text-slate-700">🕒 ${esc(timeText)}</span>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] font-extrabold text-slate-700">🕒 ${esc(timeText)}</span>
+                  ${canChangeKind ? `
+                    <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
+                      class="quick-cal-kind-sel px-1.5 py-0.5 rounded-lg bg-white border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                      <option value="practice" ${it.item_kind === 'practice' ? 'selected' : ''}>🎵 練習</option>
+                      <option value="project" ${it.item_kind === 'project' ? 'selected' : ''}>🎉 企画</option>
+                      <option value="partial" ${it.item_kind === 'partial' ? 'selected' : ''}>👥 一部部員(宣伝・係)</option>
+                      <option value="event" ${it.item_kind === 'event' ? 'selected' : ''}>🎤 本番</option>
+                      <option value="off" ${it.item_kind === 'off' ? 'selected' : ''}>🌿 休み</option>
+                      <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📌 その他</option>
+                    </select>
+                  ` : ''}
+                </div>
               </div>
               <p class="text-xs sm:text-base font-extrabold text-slate-900 break-words">${esc(it.summary || '予定')}</p>
               ${it.location ? `<p class="text-[11px] font-bold text-slate-600 break-words">📍 ${esc(it.location)}</p>` : ''}
               ${it.description ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words leading-relaxed">${esc(it.description)}</p>` : ''}
+              ${(it.item_kind === 'project' && profile?.is_approved && isActiveMemberProfile()) ? `
+                <div class="pt-0.5">
+                  <button type="button" data-plan-open-day-builder="${esc(d)}"
+                    class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
+                    ${hasDsOnDate ? '✏️ 企画の当日進行・予定を編集' : '🗓️ 企画の当日進行・予定をつくる'}
+                  </button>
+                </div>
+              ` : ''}
             </div>
           `;
         }).join('')}

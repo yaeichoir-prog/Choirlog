@@ -51,6 +51,201 @@ function getDefaultClubOriginPlace() {
   return '';
 }
 
+function normalizeDayTimelineChecks(rawChecks, prefix = 'dtc') {
+  if (!Array.isArray(rawChecks)) return [];
+  return rawChecks
+    .filter(c => c && typeof c === 'object')
+    .map((c, idx) => ({
+      id: String(c.id || `${prefix}_${idx + 1}`),
+      text: String(c.text ?? c.title ?? '').trim(),
+      assignee: String(c.assignee || '').trim(),
+      done: Boolean(c.done),
+      doneBy: String(c.doneBy || '').trim(),
+      doneAt: String(c.doneAt || '').trim()
+    }))
+    .filter(c => c.text !== '');
+}
+window.normalizeDayTimelineChecks = normalizeDayTimelineChecks;
+
+function summarizeDayTimelineChecks(timeline) {
+  const rows = Array.isArray(timeline) ? timeline : [];
+  let total = 0;
+  let done = 0;
+  rows.forEach(r => {
+    if (!r || typeof r !== 'object') return;
+    const brs = Array.isArray(r.branches) ? r.branches : [];
+    if (brs.length > 0) {
+      brs.forEach(b => {
+        const bChks = Array.isArray(b?.checks) ? b.checks.filter(c => c && String(c.text || '').trim()) : [];
+        total += bChks.length;
+        done += bChks.filter(c => c.done).length;
+      });
+    } else {
+      const chks = Array.isArray(r.checks) ? r.checks.filter(c => c && String(c.text || '').trim()) : [];
+      total += chks.length;
+      done += chks.filter(c => c.done).length;
+    }
+  });
+  return { total, done, remaining: Math.max(0, total - done) };
+}
+window.summarizeDayTimelineChecks = summarizeDayTimelineChecks;
+
+function renderDayTimelineCheckProgressHTML(timeline) {
+  const st = summarizeDayTimelineChecks(timeline);
+  if (!st.total) return '';
+  const pct = Math.round((st.done / st.total) * 100);
+  const allDone = st.done >= st.total;
+  return `
+    <div class="p-2.5 rounded-xl ${allDone ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-indigo-200'} border space-y-1.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] font-extrabold">
+        <span class="${allDone ? 'text-emerald-900' : 'text-indigo-950'}">
+          ${allDone ? '🎉 当日の進行内タスクすべて完了！' : `✅ 当日進行タスク進捗：完了 ${st.done} / ${st.total} 件`}
+        </span>
+        <span class="px-2 py-0.5 rounded-lg ${allDone ? 'bg-emerald-600 text-white' : 'bg-amber-100 text-amber-950'} text-[10px]">
+          ${allDone ? '100% 完了' : `残り ${st.remaining} 件`}
+        </span>
+      </div>
+      <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+        <div class="h-full transition-all ${allDone ? 'bg-emerald-600' : 'bg-indigo-600'}" style="width:${pct}%;"></div>
+      </div>
+    </div>
+  `;
+}
+
+function renderDayTimelineChecksListHTML(checks, { targetType, targetId, rowId, branchId = '', canCheck = false }) {
+  const list = Array.isArray(checks) ? checks.filter(c => c && String(c.text || '').trim()) : [];
+  if (!list.length) return '';
+  return `
+    <div class="pt-1.5 mt-1 border-t border-slate-100 space-y-1">
+      ${list.map(chk => `
+        <label class="flex items-start gap-2 px-2 py-1.5 rounded-lg border transition ${chk.done ? 'bg-emerald-50/80 border-emerald-200 text-slate-500' : 'bg-amber-50/50 hover:bg-amber-50 border-amber-200 text-slate-900'} ${canCheck ? 'cursor-pointer' : ''}">
+          <input type="checkbox"
+            class="ds-live-task-chk mt-0.5 rounded accent-indigo-600 shrink-0"
+            data-ds-chk-type="${esc(targetType)}"
+            data-ds-chk-tid="${esc(targetId)}"
+            data-ds-chk-rid="${esc(rowId)}"
+            data-ds-chk-bid="${esc(branchId)}"
+            data-ds-chk-cid="${esc(chk.id)}"
+            ${chk.done ? 'checked' : ''}
+            ${canCheck ? '' : 'disabled'}>
+          <span class="min-w-0 flex-1 text-[11px] leading-snug break-words">
+            <span class="font-extrabold ${chk.done ? 'line-through text-slate-500' : 'text-slate-900'}">${esc(chk.text)}</span>
+            ${chk.assignee ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-bold text-indigo-800">👤${esc(chk.assignee)}</span>` : ''}
+            ${(chk.done && (chk.doneBy || chk.doneAt)) ? `<span class="ml-1 text-[10px] font-bold text-emerald-700">✓${esc(chk.doneAt ? ` ${chk.doneAt}` : '')}${esc(chk.doneBy ? ` ${chk.doneBy}` : '')}</span>` : ''}
+          </span>
+        </label>
+      `).join('')}
+    </div>
+  `;
+}
+
+async function toggleDayScheduleCheckRemote({ targetType, targetId, rowId, branchId = '', checkId, done }) {
+  if (!sb || !profile?.is_approved || !isActiveMemberProfile()) {
+    showToast('現役の承認済みメンバーのみチェックできます', 'warn');
+    return;
+  }
+  const cleanType = targetType === 'plan' ? 'plan' : 'event';
+  const cleanTid = String(targetId || '').trim();
+  const cleanRid = String(rowId || '').trim();
+  const cleanBid = String(branchId || '').trim();
+  const cleanCid = String(checkId || '').trim();
+  if (!cleanTid || !cleanRid || !cleanCid) return;
+
+  const myName = String(profile?.nickname || '部員').trim();
+  const nowJst = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+
+  const applyLocalToggle = (dsObj, nextDone) => {
+    if (!dsObj || !Array.isArray(dsObj.timeline)) return false;
+    const row = dsObj.timeline.find(r => String(r?.id) === cleanRid);
+    if (!row) return false;
+    const list = cleanBid
+      ? (Array.isArray(row.branches) ? row.branches.find(b => String(b?.id) === cleanBid)?.checks : null)
+      : row.checks;
+    if (!Array.isArray(list)) return false;
+    const chk = list.find(c => String(c?.id) === cleanCid);
+    if (!chk) return false;
+    chk.done = Boolean(nextDone);
+    chk.doneBy = nextDone ? myName : '';
+    chk.doneAt = nextDone ? nowJst : '';
+    return true;
+  };
+
+  let targetHolder = null;
+  if (cleanType === 'event') {
+    targetHolder = (db.events || []).find(e => String(e.id) === cleanTid) || null;
+    if (targetHolder) {
+      targetHolder.daySchedule = normalizeEventDaySchedule(targetHolder);
+      applyLocalToggle(targetHolder.daySchedule, done);
+    }
+  } else {
+    db.dailyPlans = db.dailyPlans || {};
+    targetHolder = db.dailyPlans[cleanTid] || null;
+    if (targetHolder) {
+      targetHolder.day_schedule = normalizePlanDaySchedule(targetHolder, cleanTid);
+      applyLocalToggle(targetHolder.day_schedule, done);
+    }
+  }
+
+  const y = window.scrollY;
+  renderView();
+  window.scrollTo(0, y);
+
+  try {
+    if (typeof markLocalWrite === 'function') markLocalWrite();
+    const { data, error } = await sb.rpc('toggle_day_schedule_task_check', {
+      p_target_type: cleanType,
+      p_target_id: cleanTid,
+      p_row_id: cleanRid,
+      p_check_id: cleanCid,
+      p_done: Boolean(done),
+      p_branch_id: cleanBid || null
+    });
+    if (error) throw new Error(error.message);
+    if (!data?.ok) throw new Error(data?.error || 'チェックの保存に失敗しました');
+
+    if (cleanType === 'event' && targetHolder && data.daySchedule) {
+      targetHolder.daySchedule = data.daySchedule;
+      if (data.updatedAt) targetHolder.updatedAt = String(data.updatedAt);
+    } else if (cleanType === 'plan' && targetHolder && data.daySchedule) {
+      targetHolder.day_schedule = data.daySchedule;
+      if (data.updatedAt) targetHolder.updated_at = String(data.updatedAt);
+    }
+    const y2 = window.scrollY;
+    renderView();
+    window.scrollTo(0, y2);
+  } catch (err) {
+    if (cleanType === 'event' && targetHolder?.daySchedule) applyLocalToggle(targetHolder.daySchedule, !done);
+    if (cleanType === 'plan' && targetHolder?.day_schedule) applyLocalToggle(targetHolder.day_schedule, !done);
+    const yErr = window.scrollY;
+    renderView();
+    window.scrollTo(0, yErr);
+    const msg = String(err?.message || err);
+    if (/toggle_day_schedule_task_check|does not exist|schema cache/i.test(msg)) {
+      showToast('先に Supabase SQL Editor で v20.80 マイグレーションを実行してください', 'error');
+    } else {
+      showToast(`チェック更新エラー：${msg}`, 'error');
+    }
+  }
+}
+
+function bindDayScheduleCheckActions(scopeEl = document) {
+  if (!scopeEl) return;
+  scopeEl.querySelectorAll('.ds-live-task-chk').forEach(chk => {
+    if (chk.dataset.boundDsLiveChk) return;
+    chk.dataset.boundDsLiveChk = '1';
+    chk.addEventListener('change', () => {
+      toggleDayScheduleCheckRemote({
+        targetType: chk.dataset.dsChkType || 'event',
+        targetId: chk.dataset.dsChkTid || '',
+        rowId: chk.dataset.dsChkRid || '',
+        branchId: chk.dataset.dsChkBid || '',
+        checkId: chk.dataset.dsChkCid || '',
+        done: Boolean(chk.checked)
+      });
+    });
+  });
+}
+
 function hasEventDaySchedule(ev) {
   const ds = ev?.daySchedule;
   if (!ds || typeof ds !== 'object') return false;
@@ -150,6 +345,10 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
           staff: String(row?.staff || '').trim(),
           note: String(row?.note || '').trim(),
           kind: String(row?.kind || 'normal'),
+          done: Boolean(row?.done),
+          doneBy: String(row?.doneBy || '').trim(),
+          doneAt: String(row?.doneAt || '').trim(),
+          checks: normalizeDayTimelineChecks(row?.checks, `dstc_${idx + 1}`),
           branches: Array.isArray(row?.branches)
             ? row.branches
                 .filter(b => b && typeof b === 'object')
@@ -158,7 +357,11 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
                   groupLabel: String(b.groupLabel || '').trim() || `グループ${bIdx + 1}`,
                   title: String(b.title || '').trim(),
                   place: String(b.place || '').trim(),
-                  note: String(b.note || '').trim()
+                  note: String(b.note || '').trim(),
+                  done: Boolean(b.done),
+                  doneBy: String(b.doneBy || '').trim(),
+                  doneAt: String(b.doneAt || '').trim(),
+                  checks: normalizeDayTimelineChecks(b.checks, `dstbc_${idx + 1}_${bIdx + 1}`)
                 }))
             : []
         }))
@@ -239,6 +442,10 @@ function normalizeEventDaySchedule(ev) {
           staff: String(row?.staff || '').trim(),
           note: String(row?.note || '').trim(),
           kind: String(row?.kind || 'normal'),
+          done: Boolean(row?.done),
+          doneBy: String(row?.doneBy || '').trim(),
+          doneAt: String(row?.doneAt || '').trim(),
+          checks: normalizeDayTimelineChecks(row?.checks, `dstc_${idx + 1}`),
           branches: Array.isArray(row?.branches)
             ? row.branches
                 .filter(b => b && typeof b === 'object')
@@ -247,7 +454,11 @@ function normalizeEventDaySchedule(ev) {
                   groupLabel: String(b.groupLabel || '').trim() || `グループ${bIdx + 1}`,
                   title: String(b.title || '').trim(),
                   place: String(b.place || '').trim(),
-                  note: String(b.note || '').trim()
+                  note: String(b.note || '').trim(),
+                  done: Boolean(b.done),
+                  doneBy: String(b.doneBy || '').trim(),
+                  doneAt: String(b.doneAt || '').trim(),
+                  checks: normalizeDayTimelineChecks(b.checks, `dstbc_${idx + 1}_${bIdx + 1}`)
                 }))
             : []
         }))
@@ -586,11 +797,14 @@ function printEventDayScheduleSheet(ev) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
+                const fmtPrintChks = chks => Array.isArray(chks) && chks.length
+                  ? `<div class="ap-subtext">${chks.map(c => `${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? `(${esc(c.assignee)})` : ''}`).join(' ／ ')}</div>`
+                  : '';
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
                       ${bIdx === 0 ? `<td class="ap-td ap-td-center ap-font-bold" rowspan="${brs.length}">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">同時並行</div></td>` : ''}
-                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}</td>
+                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}${fmtPrintChks(br.checks)}</td>
                       <td class="ap-td">${esc(br.place)}</td>
                       <td class="ap-td">${esc(br.note)}</td>
                     </tr>
@@ -599,7 +813,7 @@ function printEventDayScheduleSheet(ev) {
                 return `
                   <tr class="ap-avoid-break">
                     <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
-                    <td class="ap-td ap-font-bold">${esc(r.title)}</td>
+                    <td class="ap-td ap-font-bold">${esc(r.title)}${fmtPrintChks(r.checks)}</td>
                     <td class="ap-td">${esc(r.place)}</td>
                     <td class="ap-td">${esc(r.note)}</td>
                   </tr>
@@ -691,7 +905,12 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
   });
 
   if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
-  const isTlOpen = Boolean(ui.openEventTimelineIds[ev.id]);
+  const evChkStat = summarizeDayTimelineChecks(ds.timeline);
+  const canCheckTasks = Boolean(profile?.is_approved && isActiveMemberProfile());
+  const isNearEventDay = typeof daysUntil === 'function' && Math.abs(daysUntil(ev.date)) <= 1;
+  const isTlOpen = ui.openEventTimelineIds[ev.id] !== undefined
+    ? Boolean(ui.openEventTimelineIds[ev.id])
+    : Boolean(evChkStat.total > 0 && isNearEventDay);
 
   const kindBadgeCls = k => {
     if (k === 'stage') return 'bg-amber-400 text-navy-950';
@@ -792,12 +1011,13 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
             </div>
           ` : ''}
 
-          <!-- 時系列タイムライン＆持ち物（初期折りたたみで視認性向上、1タップで展開） -->
+          <!-- 時系列タイムライン＆持ち物（初期折りたたみで視認性向上、当日タスクあり時は進捗バー＆1タップ展開） -->
+          ${renderDayTimelineCheckProgressHTML(ds.timeline)}
           ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
             <div class="space-y-2">
               <button type="button" data-ev-toggle-tl="${esc(ev.id)}"
                 class="ev-toggle-tl-btn w-full py-1.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
-                <span>${isTlOpen ? '▲ 詳細タイムスケジュール・持ち物を閉じる' : `▼ 詳細タイムスケジュール・持ち物を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
+                <span>${isTlOpen ? '▲ 詳細タイムスケジュール・当日タスクを閉じる' : `▼ 詳細タイムスケジュール${evChkStat.total ? `・当日タスク(${evChkStat.done}/${evChkStat.total})` : '・持ち物'}を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
                 <span class="text-[10px] text-indigo-600">${isTlOpen ? '閉じる' : '開く ›'}</span>
               </button>
               ${isTlOpen ? `
@@ -823,6 +1043,7 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                                   </div>
                                   <p class="text-xs font-extrabold text-slate-900 break-words">${esc(br.title)}</p>
                                   ${br.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(br.note)}</p>` : ''}
+                                  ${renderDayTimelineChecksListHTML(br.checks, { targetType: 'event', targetId: ev.id, rowId: r.id, branchId: br.id, canCheck: canCheckTasks })}
                                 </div>
                               `).join('')}
                             </div>
@@ -837,6 +1058,7 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                           <div class="min-w-0 flex-1">
                             <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}${r.staff ? ` <span class="text-[10px] font-bold text-emerald-800">👤${esc(r.staff)}</span>` : ''}</p>
                             ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
+                            ${renderDayTimelineChecksListHTML(r.checks, { targetType: 'event', targetId: ev.id, rowId: r.id, canCheck: canCheckTasks })}
                           </div>
                         </div>
                       `;
@@ -950,17 +1172,22 @@ function bindEventDayScheduleActions(scopeEl = document) {
       const eid = btn.dataset.evToggleTl || '';
       if (!eid) return;
       if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
-      ui.openEventTimelineIds[eid] = !ui.openEventTimelineIds[eid];
+      const curEvObj = (db.events || []).find(x => String(x.id) === String(eid));
+      const curOpen = ui.openEventTimelineIds[eid] !== undefined
+        ? Boolean(ui.openEventTimelineIds[eid])
+        : Boolean(curEvObj && summarizeDayTimelineChecks(curEvObj.daySchedule?.timeline).total > 0 && typeof daysUntil === 'function' && Math.abs(daysUntil(curEvObj.date)) <= 1);
+      ui.openEventTimelineIds[eid] = !curOpen;
       const y = window.scrollY;
       renderView();
       window.scrollTo(0, y);
     });
   });
+  bindDayScheduleCheckActions(scopeEl);
 }
 window.bindEventDayScheduleActions = bindEventDayScheduleActions;
 
 /**
- * ホール練習・外部会場練習日の当日しおり印刷／PDF保存出力
+ * 外部練習・ホール練習・企画行事日の当日しおり印刷／PDF保存出力
  */
 function printPlanDayScheduleSheet(dateIso) {
   const cleanDate = String(dateIso || '').slice(0, 10);
@@ -969,16 +1196,18 @@ function printPlanDayScheduleSheet(dateIso) {
   const ds = normalizePlanDaySchedule(dp, cleanDate);
   const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
     ? getExternalOrHallPracticeInfo(cleanDate, dp)
-    : { venueObj: null, venueName: '', label: 'ホール・外部会場練習' };
+    : { venueObj: null, venueName: '', isProject: false, label: '外部練習・企画' };
+  const isProj = Boolean(extInfo.isProject);
   const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
   const venueName = String(vObj?.name || extInfo.venueName || ds.destinationPlace || '未定');
-  const titleLabel = String(extInfo.label || 'ホール・外部会場練習');
+  const titleLabel = String(extInfo.label || (isProj ? '企画・行事' : '外部練習・企画'));
+  const startWord = isProj ? '開始時刻' : '練習・企画開始';
 
   const planSheetHtml = `
     <div class="ap-print-sheet">
       <div class="ap-header">
         <div class="ap-header-top">
-          <span>合唱部 外部会場・ホール練習 当日行動予定表（しおり）</span>
+          <span>合唱部 ${isProj ? '企画・行事' : '外部練習・企画'} 当日行動予定表（しおり）</span>
           <span>期日：${esc(formatJPDate(cleanDate))}</span>
         </div>
         <h1 class="ap-title">${esc(titleLabel)}　当日スケジュール</h1>
@@ -987,7 +1216,7 @@ function printPlanDayScheduleSheet(dateIso) {
       <table class="ap-table ap-meta-table">
         <tbody>
           <tr>
-            <th class="ap-th" style="width:14%;">練習会場</th>
+            <th class="ap-th" style="width:14%;">場所・会場</th>
             <td class="ap-td ap-font-bold" style="width:36%;">${esc(venueName)}${vObj?.access_info ? `<div class="ap-subtext">${esc(vObj.access_info)}</div>` : ''}</td>
             <th class="ap-th" style="width:14%;">集合</th>
             <td class="ap-td ap-font-bold" style="width:36%;">${esc(ds.gatherTime || '未定')}　${esc(ds.gatherPlace || '')}</td>
@@ -995,8 +1224,8 @@ function printPlanDayScheduleSheet(dateIso) {
           <tr>
             <th class="ap-th">会場必着・入館</th>
             <td class="ap-td">${esc(ds.mustArriveTime || '—')}　${esc(ds.mustArrivePlace || '')}</td>
-            <th class="ap-th">練習開始 / 解散</th>
-            <td class="ap-td">練習開始 ${esc(ds.stageTime || '—')} ／ 解散予定 ${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
+            <th class="ap-th">${startWord} / 解散</th>
+            <td class="ap-td">${startWord} ${esc(ds.stageTime || '—')} ／ 解散予定 ${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
           </tr>
           ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
             <tr>
@@ -1022,11 +1251,14 @@ function printPlanDayScheduleSheet(dateIso) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
+                const fmtPrintChks = chks => Array.isArray(chks) && chks.length
+                  ? `<div class="ap-subtext">${chks.map(c => `${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? `(${esc(c.assignee)})` : ''}`).join(' ／ ')}</div>`
+                  : '';
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
                       ${bIdx === 0 ? `<td class="ap-td ap-td-center ap-font-bold" rowspan="${brs.length}">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">同時並行</div></td>` : ''}
-                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}</td>
+                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}${fmtPrintChks(br.checks)}</td>
                       <td class="ap-td">${esc(br.place)}</td>
                       <td class="ap-td">${esc(br.note)}</td>
                     </tr>
@@ -1035,7 +1267,7 @@ function printPlanDayScheduleSheet(dateIso) {
                 return `
                   <tr class="ap-avoid-break">
                     <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
-                    <td class="ap-td ap-font-bold">${esc(r.title)}</td>
+                    <td class="ap-td ap-font-bold">${esc(r.title)}${fmtPrintChks(r.checks)}</td>
                     <td class="ap-td">${esc(r.place)}</td>
                     <td class="ap-td">${esc(r.note)}</td>
                   </tr>
@@ -1090,7 +1322,8 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   if (!cleanDate) return '';
   const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
     ? getExternalOrHallPracticeInfo(cleanDate, dp)
-    : { isExternal: false, hasSchedule: false, venueObj: null, venueName: '', label: 'ホール・外部会場練習' };
+    : { isExternal: false, isProject: false, hasSchedule: false, venueObj: null, venueName: '', label: '外部練習・企画' };
+  const isProj = Boolean(extInfo.isProject);
   const hasDs = hasPlanDaySchedule(dp);
   if (!hasDs && !extInfo.isExternal) return '';
 
@@ -1109,28 +1342,29 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   if (!hasDs) {
     if (isPast && isDiary) return '';
     return `
-      <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-300 space-y-2">
+      <div class="p-3.5 rounded-2xl ${isProj ? 'bg-pink-50/80 border-pink-200' : 'bg-amber-50/80 border-amber-300'} border space-y-2">
         <div class="flex items-start justify-between gap-2 flex-wrap">
           <div class="min-w-0 space-y-0.5">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="px-2 py-0.5 rounded-lg bg-amber-400 text-navy-950 text-[10px] font-extrabold">🏛️ 外部会場・ホール練習日</span>
-              ${extInfo.venueName ? `<span class="text-[11px] font-extrabold text-amber-950">📍 ${esc(extInfo.venueName)}</span>` : ''}
+              <span class="px-2 py-0.5 rounded-lg ${isProj ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-400 text-navy-950'} text-[10px] font-extrabold">${isProj ? '🎉 企画・行事日' : '🏛️ 外部会場・ホール練習・企画日'}</span>
+              ${extInfo.label ? `<span class="text-[11px] font-extrabold text-slate-800">${esc(extInfo.label)}</span>` : ''}
+              ${extInfo.venueName ? `<span class="text-[11px] font-extrabold text-indigo-900">📍 ${esc(extInfo.venueName)}</span>` : ''}
             </div>
             <p class="text-xs font-extrabold text-slate-900 break-words">
-              外部会場のため、集合時刻・乗換経路・持ち物の当日予定（しおり）が未作成です
+              ${isProj ? '企画の当日進行・集合時刻・持ち物・当日タスクが未作成です' : '集合時刻・乗換経路・当日進行・持ち物の当日予定（しおり）が未作成です'}
             </p>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap shrink-0">
             ${canEditSchedule ? `
               <button type="button" data-plan-open-day-builder="${esc(cleanDate)}"
                 class="plan-open-day-builder-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
-                🗓️ 当日予定・経路をつくる
+                🗓️ 当日予定・進行をつくる
               </button>
             ` : ''}
-            ${(!isPast && canAssignTasks) ? `
+            ${(!isPast && canAssignTasks && !isProj) ? `
               <button type="button" data-plan-open-hall-task="${esc(cleanDate)}" data-plan-hall-label="${esc(extInfo.label)}"
                 class="plan-open-hall-task-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold">
-                🧩 ホール練習タスクを割当
+                🧩 準備タスクを割当
               </button>
             ` : ''}
           </div>
@@ -1158,7 +1392,12 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   });
 
   if (!ui.openPlanTimelineDates) ui.openPlanTimelineDates = {};
-  const isTlOpen = Boolean(ui.openPlanTimelineDates[cleanDate]);
+  const planChkStat = summarizeDayTimelineChecks(ds.timeline);
+  const canCheckTasks = Boolean(profile?.is_approved && isActiveMemberProfile());
+  const isNearPlanDay = typeof daysUntil === 'function' && Math.abs(daysUntil(cleanDate)) <= 1;
+  const isTlOpen = ui.openPlanTimelineDates[cleanDate] !== undefined
+    ? Boolean(ui.openPlanTimelineDates[cleanDate])
+    : Boolean(planChkStat.total > 0 && isNearPlanDay);
 
   const kindBadgeCls = k => {
     if (k === 'stage') return 'bg-amber-400 text-navy-950';
@@ -1172,10 +1411,10 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   };
 
   return `
-    <div class="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2.5">
+    <div class="p-3.5 rounded-2xl ${isProj ? 'bg-pink-50/80 border-pink-200' : 'bg-sky-50/70 border-sky-200'} border space-y-2.5">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-1.5 flex-wrap">
-          <p class="text-xs font-extrabold text-slate-900">🏛️ 外部会場・ホール練習 当日スケジュール・経路</p>
+          <p class="text-xs font-extrabold text-slate-900">${isProj ? '🎉 企画・行事 当日スケジュール・進行' : '🗓️ 外部練習・企画 当日スケジュール・経路'}</p>
           ${isDraftOnly
             ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">下書き</span>'
             : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">公開中</span>'}
@@ -1188,7 +1427,7 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
           ${canEditSchedule ? `
             <button type="button" data-plan-open-day-builder="${esc(cleanDate)}"
               class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-              ✏️ 当日予定・経路を編集
+              ✏️ 当日予定・進行を編集
             </button>
           ` : ''}
         </div>
@@ -1201,12 +1440,12 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
           ${ds.gatherPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.gatherPlace)}</p>` : ''}
         </div>
         <div class="p-2 rounded-xl bg-white border border-rose-200">
-          <p class="text-[9px] font-extrabold text-rose-700">📍 会場必着・入館</p>
+          <p class="text-[9px] font-extrabold text-rose-700">📍 会場必着・受付</p>
           <p class="text-xs font-extrabold text-slate-900">${esc(ds.mustArriveTime || '—')}</p>
           ${ds.mustArrivePlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.mustArrivePlace)}</p>` : ''}
         </div>
         <div class="p-2 rounded-xl bg-white border border-amber-300">
-          <p class="text-[9px] font-extrabold text-amber-900">🏛️ 練習開始</p>
+          <p class="text-[9px] font-extrabold text-amber-900">${isProj ? '🎉 企画開始' : '🏛️ 開始'}</p>
           <p class="text-xs font-extrabold text-slate-900">${esc(ds.stageTime || '—')}</p>
           ${venueName ? `<p class="text-[10px] text-slate-600 truncate">${esc(venueName)}</p>` : ''}
         </div>
@@ -1247,11 +1486,12 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
         </div>
       ` : ''}
 
+      ${renderDayTimelineCheckProgressHTML(ds.timeline)}
       ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
         <div class="space-y-2">
           <button type="button" data-plan-toggle-tl="${esc(cleanDate)}"
             class="plan-toggle-tl-btn w-full py-1.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
-            <span>${isTlOpen ? '▲ 当日移動タイムライン・持ち物を閉じる' : `▼ 当日移動タイムライン・持ち物を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
+            <span>${isTlOpen ? '▲ 当日タイムライン・進行タスクを閉じる' : `▼ 当日タイムライン${planChkStat.total ? `・当日タスク(${planChkStat.done}/${planChkStat.total})` : '・持ち物'}を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
             <span class="text-[10px] text-indigo-600">${isTlOpen ? '閉じる' : '開く ›'}</span>
           </button>
           ${isTlOpen ? `
@@ -1277,6 +1517,7 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
                               </div>
                               <p class="text-xs font-extrabold text-slate-900 break-words">${esc(br.title)}</p>
                               ${br.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(br.note)}</p>` : ''}
+                              ${renderDayTimelineChecksListHTML(br.checks, { targetType: 'plan', targetId: cleanDate, rowId: r.id, branchId: br.id, canCheck: canCheckTasks })}
                             </div>
                           `).join('')}
                         </div>
@@ -1289,8 +1530,9 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
                         ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
                       </span>
                       <div class="min-w-0 flex-1">
-                        <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}</p>
+                        <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}${r.staff ? ` <span class="text-[10px] font-bold text-emerald-800">👤${esc(r.staff)}</span>` : ''}</p>
                         ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
+                        ${renderDayTimelineChecksListHTML(r.checks, { targetType: 'plan', targetId: cleanDate, rowId: r.id, canCheck: canCheckTasks })}
                       </div>
                     </div>
                   `;
@@ -1347,7 +1589,11 @@ function bindPlanDayScheduleActions(scopeEl = document) {
       const d = btn.dataset.planToggleTl || '';
       if (!d) return;
       if (!ui.openPlanTimelineDates) ui.openPlanTimelineDates = {};
-      ui.openPlanTimelineDates[d] = !ui.openPlanTimelineDates[d];
+      const curDpObj = db.dailyPlans && db.dailyPlans[d];
+      const curOpen = ui.openPlanTimelineDates[d] !== undefined
+        ? Boolean(ui.openPlanTimelineDates[d])
+        : Boolean(curDpObj && summarizeDayTimelineChecks(curDpObj.day_schedule?.timeline).total > 0 && typeof daysUntil === 'function' && Math.abs(daysUntil(d)) <= 1);
+      ui.openPlanTimelineDates[d] = !curOpen;
       const y = window.scrollY;
       renderView();
       window.scrollTo(0, y);
@@ -1363,11 +1609,12 @@ function bindPlanDayScheduleActions(scopeEl = document) {
         openAdminTaskTemplateModal({
           templateKey: 'hall_practice',
           baseDate: d,
-          eventName: lbl || 'ホール練習'
+          eventName: lbl || '外部練習・企画'
         });
       }
     });
   });
+  bindDayScheduleCheckActions(scopeEl);
 }
 window.bindPlanDayScheduleActions = bindPlanDayScheduleActions;
 
@@ -1405,7 +1652,7 @@ function buildDayTimeOptions(selected, blankLabel = '') {
 }
 
 /** よく使う行程（ワンタップ追加用・標準行程の部品） */
-function getDayRowPresets(isPlanMode, draft = {}, venueName = '') {
+function getDayRowPresets(isPlanMode, draft = {}, venueName = '', isProjectMode = false) {
   const origin = draft.originPlace || '出発地';
   const station = draft.transitToStation || venueName || '最寄駅';
   const v = venueName;
@@ -1414,15 +1661,26 @@ function getDayRowPresets(isPlanMode, draft = {}, venueName = '') {
   const walk = { key: 'walk', label: '🚶 徒歩移動', kind: 'move', title: '🚶 駅から会場へ徒歩', dur: 15, place: v };
   const dismiss = { key: 'dismiss', label: '🏠 解散', kind: 'gather', title: '🏠 解散', dur: 0, place: draft.dismissPlace || (v ? `${v}（現地解散）` : '') };
   return isPlanMode
-    ? [
-        gather, train, walk,
-        { key: 'checkin', label: '📍 入館・設営', kind: 'deadline', title: '会場到着・入館受付・設営', dur: 15, place: v ? `${v} 入館口・受付` : '' },
-        { key: 'reh', label: '🎵 体操・発声', kind: 'rehearsal', title: '体操・発声ウォームアップ', dur: 15, place: v },
-        { key: 'stage', label: '🏛️ 練習', kind: 'stage', title: '🏛️ ホール・外部会場練習', dur: 120, place: v },
-        { key: 'wait', label: '⏳ 休憩・昼食', kind: 'normal', title: '休憩・昼食', dur: 45, place: '' },
-        { key: 'after', label: '🧹 片付け・退館', kind: 'normal', title: '片付け・原状復帰・忘れ物チェック・退館', dur: 20, place: v },
-        dismiss
-      ]
+    ? (isProjectMode
+        ? [
+            gather, train, walk,
+            { key: 'checkin', label: '📍 会場準備・受付', kind: 'deadline', title: '会場準備・装飾・受付設営', dur: 20, place: v },
+            { key: 'reh', label: '🎬 開会・説明', kind: 'rehearsal', title: '開会・企画ルール説明', dur: 10, place: v },
+            { key: 'stage', label: '🎉 企画本編', kind: 'stage', title: '🎉 企画・レクリエーション本編', dur: 120, place: v },
+            { key: 'wait', label: '🍽️ 休憩・歓談', kind: 'break', title: '休憩・食事・歓談', dur: 30, place: v },
+            { key: 'after', label: '🧹 片付け・原状復帰', kind: 'normal', title: '片付け・原状復帰・忘れ物チェック', dur: 20, place: v },
+            dismiss
+          ]
+        : [
+            gather, train, walk,
+            { key: 'checkin', label: '📍 入館・設営', kind: 'deadline', title: '会場到着・入館受付・設営', dur: 15, place: v ? `${v} 入館口・受付` : '' },
+            { key: 'reh', label: '🎵 体操・発声', kind: 'rehearsal', title: '体操・発声ウォームアップ', dur: 15, place: v },
+            { key: 'stage', label: '🏛️ 練習・企画', kind: 'stage', title: '🏛️ 外部・ホール練習（企画本編）', dur: 120, place: v },
+            { key: 'project', label: '🎉 企画・レク', kind: 'stage', title: '🎉 企画・レクリエーション', dur: 60, place: v },
+            { key: 'wait', label: '⏳ 休憩・昼食', kind: 'normal', title: '休憩・昼食', dur: 45, place: '' },
+            { key: 'after', label: '🧹 片付け・退館', kind: 'normal', title: '片付け・原状復帰・忘れ物チェック・退館', dur: 20, place: v },
+            dismiss
+          ])
     : [
         gather, train, walk,
         { key: 'checkin', label: '📍 受付・着替え', kind: 'deadline', title: '会場到着（必着）・受付・荷物置き・着替え', dur: 30, place: v ? `${v} 受付` : '' },
@@ -1448,13 +1706,17 @@ function makeDayRow(preset, startMin) {
     staff: '',
     note: '',
     kind: preset.kind || 'normal',
+    done: false,
+    doneBy: '',
+    doneAt: '',
+    checks: [],
     branches: []
   };
 }
 
-/** 本番（練習）開始時刻を基準に、標準行程を一度だけ組み立てる（以後は各行を自由に編集） */
-function buildStandardDayRows(isPlanMode, draft, venueName, stageHm) {
-  const presets = getDayRowPresets(isPlanMode, draft, venueName);
+/** 本番（練習・企画）開始時刻を基準に、標準行程を一度だけ組み立てる（以後は各行を自由に編集） */
+function buildStandardDayRows(isPlanMode, draft, venueName, stageHm, isProjectMode = false) {
+  const presets = getDayRowPresets(isPlanMode, draft, venueName, isProjectMode);
   const keys = isPlanMode
     ? ['gather', 'train', 'walk', 'checkin', 'reh', 'stage', 'after', 'dismiss']
     : ['gather', 'train', 'walk', 'checkin', 'reh', 'wing', 'stage', 'after', 'dismiss'];
@@ -1529,15 +1791,19 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     : null;
   const extInfo = isPlanMode && typeof getExternalOrHallPracticeInfo === 'function'
     ? getExternalOrHallPracticeInfo(cleanDate, dp)
-    : { venueObj: null, venueName: '', label: 'ホール・外部会場練習' };
+    : { venueObj: null, venueName: '', isProject: false, label: '外部練習・企画' };
 
   const vObj = isPlanMode
     ? (extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null))
     : (ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null);
   const venueName = String(vObj?.name || (isPlanMode ? extInfo.venueName : ev.venue) || '').trim();
   const targetTitle = isPlanMode
-    ? String(options.titleHint || extInfo.label || (venueName ? `${venueName} 練習` : 'ホール・外部会場練習'))
+    ? String(options.titleHint || extInfo.label || (venueName ? `${venueName} 活動` : '外部練習・企画'))
     : String(ev.name || '本番ステージ');
+  const isProjectMode = isPlanMode && Boolean(
+    extInfo.isProject ||
+    /(企画|新歓|歓迎会|三送会|3送会|卒部|お別れ会|送別会|レク|お楽しみ会|合宿|鑑賞会|初詣|クリパ|ハロウィン|打ち上げ|親睦会|交流会)/i.test(targetTitle)
+  );
   const draft = isPlanMode ? normalizePlanDaySchedule(dp, cleanDate) : normalizeEventDaySchedule(ev);
   const initialSnapshot = JSON.stringify(draft);
   let modalRootEl = null;
@@ -1546,11 +1812,30 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
   let addPos = 'end'; // ワンタップ追加の挿入位置：'top'（前に＝逆算で組む） | 'end'（後ろに）
   let genStageHm = draft.stageTime || (isPlanMode ? '09:30' : '11:30');
   let activeTab = (!isPlanMode && ['timeline', 'program', 'roles', 'packing'].includes(options.initialTab)) ? options.initialTab : 'timeline';
-  const stageWord = isPlanMode ? '練習開始' : '本番出演';
+  const stageWord = isPlanMode ? (isProjectMode ? '企画開始' : '練習・企画開始') : '本番出演';
   const kindLabel = k => {
-    if (k === 'stage') return isPlanMode ? '🏛️ 練習' : '🎤 本番';
+    if (k === 'stage') return isPlanMode ? (isProjectMode ? '🎉 企画本編' : '🏛️ 練習/企画') : '🎤 本番';
     const m = DAY_ROW_KIND_META[k] || DAY_ROW_KIND_META.normal;
     return `${m.icon} ${m.label}`;
+  };
+
+  const readChecksFromContainer = (containerEl, prevChecks = []) => {
+    const prevMap = new Map((Array.isArray(prevChecks) ? prevChecks : []).map(c => [String(c.id), c]));
+    return Array.from(containerEl.querySelectorAll('.dsb-chk-item')).map((chkEl, cIdx) => {
+      const cid = chkEl.dataset.chkId || `dtc_${cIdx + 1}`;
+      const prev = prevMap.get(String(cid));
+      const text = (chkEl.querySelector('.dsb-chk-text')?.value || '').trim();
+      const assignee = (chkEl.querySelector('.dsb-chk-asg')?.value || '').trim();
+      const done = Boolean(chkEl.querySelector('.dsb-chk-done')?.checked);
+      return {
+        id: cid,
+        text,
+        assignee,
+        done,
+        doneBy: done ? (prev?.done ? (prev.doneBy || '') : String(profile?.nickname || '部員')) : '',
+        doneAt: done ? (prev?.done ? (prev.doneAt || '') : '') : ''
+      };
+    });
   };
 
   const syncDomToDraft = root => {
@@ -1581,13 +1866,22 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       if (q('.dsb-tl-kind')) row.kind = q('.dsb-tl-kind').value || 'normal';
       const brCards = rowEl.querySelectorAll('.dsb-tl-branch-card');
       if (brCards.length) {
-        row.branches = Array.from(brCards).map((bc, bIdx) => ({
-          id: bc.dataset.tlBrId || `dstb_${idx + 1}_${bIdx + 1}`,
-          groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim() || `グループ${bIdx + 1}`,
-          title: (bc.querySelector('.dsb-br-title')?.value || '').trim(),
-          place: (bc.querySelector('.dsb-br-place')?.value || '').trim(),
-          note: (bc.querySelector('.dsb-br-note')?.value || '').trim()
-        }));
+        const prevBrMap = new Map((Array.isArray(row.branches) ? row.branches : []).map(b => [String(b.id), b]));
+        row.branches = Array.from(brCards).map((bc, bIdx) => {
+          const bid = bc.dataset.tlBrId || `dstb_${idx + 1}_${bIdx + 1}`;
+          const prevBr = prevBrMap.get(String(bid));
+          return {
+            id: bid,
+            groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim() || `グループ${bIdx + 1}`,
+            title: (bc.querySelector('.dsb-br-title')?.value || '').trim(),
+            place: (bc.querySelector('.dsb-br-place')?.value || '').trim(),
+            note: (bc.querySelector('.dsb-br-note')?.value || '').trim(),
+            done: Boolean(prevBr?.done),
+            doneBy: String(prevBr?.doneBy || ''),
+            doneAt: String(prevBr?.doneAt || ''),
+            checks: readChecksFromContainer(bc, prevBr?.checks)
+          };
+        });
         row.title = row.branches.map(b => `${b.groupLabel}:${b.title || '別行動'}`).join(' ／ ');
         row.place = '';
         row.note = '';
@@ -1596,6 +1890,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         if (q('.dsb-tl-place')) row.place = q('.dsb-tl-place').value.trim();
         if (q('.dsb-tl-staff')) row.staff = q('.dsb-tl-staff').value.trim();
         if (q('.dsb-tl-note')) row.note = q('.dsb-tl-note').value.trim();
+        row.checks = readChecksFromContainer(rowEl, row.checks);
       }
     });
     if (!isPlanMode && typeof syncConcertTabsToDraft === 'function') {
@@ -1623,6 +1918,52 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     return row;
   };
 
+  const insertRowBelowIndex = (afterIdx, preset = { kind: 'normal', title: '', dur: 15, place: '' }) => {
+    const rows = draft.timeline;
+    const baseRow = rows[afterIdx];
+    const startMin = baseRow
+      ? (parseDayHm(baseRow.endTime) ?? parseDayHm(baseRow.time) ?? 9 * 60)
+      : (parseDayHm(draft.gatherTime) ?? 9 * 60);
+    const row = makeDayRow(preset, startMin);
+    const insAt = (afterIdx >= 0 && afterIdx < rows.length) ? afterIdx + 1 : rows.length;
+    rows.splice(insAt, 0, row);
+    return row;
+  };
+
+  const renderChecksEditorHTML = (checks, idx, bIdx = -1) => {
+    const list = Array.isArray(checks) ? checks : [];
+    const addAttr = bIdx >= 0
+      ? `data-dsb-add-chk-row="${idx}" data-dsb-add-chk-br="${bIdx}"`
+      : `data-dsb-add-chk-row="${idx}"`;
+    return `
+      <div class="pt-1.5 border-t border-indigo-200 space-y-1.5">
+        <div class="flex items-center justify-between gap-1.5 flex-wrap">
+          <span class="text-[10px] font-extrabold text-emerald-900">✅ 当日の進行内タスク${list.length ? `（${list.filter(c => c.done).length}/${list.length}）` : '（当日チェック可能）'}</span>
+          <button type="button" ${addAttr}
+            class="dsb-add-chk-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
+            ＋当日タスクを追加
+          </button>
+        </div>
+        ${list.length ? `
+          <div class="space-y-1">
+            ${list.map((chk, cIdx) => `
+              <div data-chk-id="${esc(chk.id)}" class="dsb-chk-item flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+                <input type="checkbox" title="完了チェック" class="dsb-chk-done rounded accent-indigo-600 shrink-0" ${chk.done ? 'checked' : ''}>
+                <input type="text" value="${esc(chk.text)}" placeholder="当日やること（例：受付設営 / 音源チェック / 鍵返却）"
+                  data-dsb-chk-enter-row="${idx}" data-dsb-chk-enter-br="${bIdx}"
+                  class="dsb-chk-text flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-bold text-slate-900">
+                <input type="text" value="${esc(chk.assignee || '')}" placeholder="👤担当（任意）" style="width:7.5rem;"
+                  class="dsb-chk-asg px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px]">
+                <button type="button" data-dsb-rm-chk-row="${idx}" data-dsb-rm-chk-br="${bIdx}" data-dsb-rm-chk-idx="${cIdx}"
+                  class="dsb-rm-chk-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+  };
+
   const renderRowHTML = (row, idx, rows) => {
     const brs = Array.isArray(row.branches) ? row.branches : [];
     const hasBrs = brs.length > 0;
@@ -1645,6 +1986,10 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             #${idx + 1}${durMin !== null ? `（${durMin}分）` : ''}${warn ? ` ${warn}` : ''}
           </span>
           <div class="flex items-center gap-1 flex-wrap">
+            <button type="button" data-dsb-ins-below="${idx}" title="この行のすぐ下に新しい行程を作成"
+              class="dsb-ins-below-btn px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
+              ＋下に作成
+            </button>
             ${hasBrs ? `
               <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn px-2 py-0.5 rounded-lg bg-violet-600 text-white text-[10px] font-extrabold">＋分岐</button>
               <button type="button" data-dsb-br-disable="${idx}" class="dsb-br-disable-btn px-2 py-0.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一に戻す</button>
@@ -1682,6 +2027,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
                   <input type="text" value="${esc(br.note)}" placeholder="補足（任意）"
                     class="dsb-br-note w-full min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
                 </div>
+                ${renderChecksEditorHTML(br.checks, idx, bIdx)}
               </div>
             `).join('')}
           </div>
@@ -1696,6 +2042,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             <input type="text" value="${esc(row.note)}" placeholder="補足メモ（任意）"
               class="dsb-tl-note w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
           </div>
+          ${renderChecksEditorHTML(row.checks, idx, -1)}
         `}
       </div>
       ${gap > 0 ? `<p class="text-center text-[10px] font-extrabold text-emerald-700">⏳ 空き ${gap}分</p>` : ''}
@@ -1717,24 +2064,24 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       dateIso: cleanDate,
       arriveTimeHm: searchArriveHm
     });
-    const presets = getDayRowPresets(isPlanMode, draft, venueName);
+    const presets = getDayRowPresets(isPlanMode, draft, venueName, isProjectMode);
     const summaryItems = [
       ['⏰ 集合', keyTimes.gatherTime],
       ['🚃 出発', keyTimes.departTime],
       ['📍 必着', keyTimes.mustArriveTime],
-      [isPlanMode ? '🏛️ 開始' : '🎤 本番', keyTimes.stageTime],
+      [isPlanMode ? (isProjectMode ? '🎉 開始' : '🏛️ 開始') : '🎤 本番', keyTimes.stageTime],
       ['🏠 解散', keyTimes.dismissTime]
     ].filter(([, t]) => t);
     const genPanelInner = `
       <div class="flex items-end gap-2 flex-wrap">
         <div>
-          <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">${isPlanMode ? '🏛️ 練習開始時刻' : '🎤 本番出演時刻'}</label>
+          <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">${isPlanMode ? (isProjectMode ? '🎉 企画開始時刻' : '🏛️ 練習・企画開始時刻') : '🎤 本番出演時刻'}</label>
           <select id="dsb-gen-stage" class="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-extrabold">${buildDayTimeOptions(genStageHm)}</select>
         </div>
         <button type="button" id="dsb-gen-btn"
           class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shadow-sm">⚡ この時刻から標準の行程を作る</button>
       </div>
-      <p class="text-[10px] font-bold text-slate-500">集合〜移動〜受付〜${isPlanMode ? '練習' : 'リハ〜本番'}〜解散のたたき台を作ります。あとは各行の時刻を自由に直してください（他の行は勝手に動きません）。</p>
+      <p class="text-[10px] font-bold text-slate-500">集合〜移動〜受付〜${isPlanMode ? (isProjectMode ? '企画本編' : '練習・企画') : 'リハ〜本番'}〜解散のたたき台を作ります。あとは各行の時刻を自由に直してください（他の行は勝手に動きません）。</p>
     `;
 
     root.innerHTML = `
@@ -1743,10 +2090,10 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
-              ${isPlanMode ? '<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold">🏛️ ホール・外部練習日</span>' : ''}
+              ${isPlanMode ? `<span class="px-2 py-0.5 rounded-lg ${isProjectMode ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-100 text-amber-950'} text-[10px] font-extrabold">${isProjectMode ? '🎉 企画・行事日' : '🗓️ 外部練習・企画日'}</span>` : ''}
               ${venueName ? `<span class="text-[11px] font-bold text-slate-600">📍 ${esc(venueName)}</span>` : ''}
             </div>
-            <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 break-words">🗓️ 「${esc(targetTitle)}」当日予定・経路ビルダー</h2>
+            <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 break-words">🗓️ 「${esc(targetTitle)}」当日進行・予定ビルダー</h2>
           </div>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
@@ -2102,7 +2449,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
 
     root.querySelector('#dsb-gen-btn')?.addEventListener('click', withSync(() => {
       if (draft.timeline.length && !confirm('今の行程を標準の行程で置き換えますか？')) return;
-      draft.timeline = buildStandardDayRows(isPlanMode, draft, venueName, genStageHm);
+      draft.timeline = buildStandardDayRows(isPlanMode, draft, venueName, genStageHm, isProjectMode);
       rerender();
       showToast('⚡ たたき台を作りました。各行の時刻は自由に直せます（他の行は動きません）', 'success');
     }));
@@ -2135,6 +2482,68 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       rerender();
       focusRowTitle(r);
     }));
+    root.querySelectorAll('.dsb-ins-below-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        const afterIdx = Number(btn.dataset.dsbInsBelow);
+        const r = insertRowBelowIndex(afterIdx, blankPreset);
+        rerender();
+        focusRowTitle(r);
+      }));
+    });
+
+    const appendCheckToRowOrBranch = (rIdx, bIdx = -1) => {
+      const row = draft.timeline[rIdx];
+      if (!row) return null;
+      const newChk = { id: genId('dtc'), text: '', assignee: row.staff || '', done: false, doneBy: '', doneAt: '' };
+      if (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) {
+        if (!Array.isArray(row.branches[bIdx].checks)) row.branches[bIdx].checks = [];
+        row.branches[bIdx].checks.push(newChk);
+      } else {
+        if (!Array.isArray(row.checks)) row.checks = [];
+        row.checks.push(newChk);
+      }
+      return newChk;
+    };
+    const focusCheckInput = chkObj => {
+      if (!chkObj) return;
+      root.querySelector(`[data-chk-id="${String(chkObj.id).replace(/"/g, '')}"] .dsb-chk-text`)?.focus();
+    };
+    root.querySelectorAll('.dsb-add-chk-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        const rIdx = Number(btn.dataset.dsbAddChkRow);
+        const bIdx = btn.dataset.dsbAddChkBr !== undefined ? Number(btn.dataset.dsbAddChkBr) : -1;
+        const created = appendCheckToRowOrBranch(rIdx, bIdx);
+        rerender();
+        focusCheckInput(created);
+      }));
+    });
+    root.querySelectorAll('.dsb-chk-text').forEach(inp => {
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.isComposing) {
+          e.preventDefault();
+          const rIdx = Number(inp.dataset.dsbChkEnterRow);
+          const bIdx = inp.dataset.dsbChkEnterBr !== undefined ? Number(inp.dataset.dsbChkEnterBr) : -1;
+          syncDomToDraft(root);
+          const created = appendCheckToRowOrBranch(rIdx, bIdx);
+          rerender();
+          focusCheckInput(created);
+        }
+      });
+    });
+    root.querySelectorAll('.dsb-rm-chk-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        const rIdx = Number(btn.dataset.dsbRmChkRow);
+        const bIdx = Number(btn.dataset.dsbRmChkBr);
+        const cIdx = Number(btn.dataset.dsbRmChkIdx);
+        const row = draft.timeline[rIdx];
+        if (!row) return;
+        const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
+        if (Array.isArray(arr) && cIdx >= 0 && cIdx < arr.length) {
+          arr.splice(cIdx, 1);
+          rerender();
+        }
+      }));
+    });
 
     // 各行の時刻：開始を動かしたらその行の所要時間を保って終了も追従（他の行は動かさない）
     root.querySelectorAll('.dsb-tl-row').forEach(rowEl => {
@@ -2196,9 +2605,10 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         const row = draft.timeline[Number(btn.dataset.dsbBrEnable)];
         if (!row) return;
         row.branches = [
-          { id: genId('dstb'), groupLabel: 'グループA', title: row.title || '', place: row.place || '', note: row.note || '' },
-          { id: genId('dstb'), groupLabel: 'グループB', title: '', place: '', note: '' }
+          { id: genId('dstb'), groupLabel: 'グループA', title: row.title || '', place: row.place || '', note: row.note || '', done: false, doneBy: '', doneAt: '', checks: Array.isArray(row.checks) ? [...row.checks] : [] },
+          { id: genId('dstb'), groupLabel: 'グループB', title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] }
         ];
+        row.checks = [];
         rerender();
       }));
     });
@@ -2212,6 +2622,9 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           row.title = first.title || '';
           row.place = first.place || '';
           row.note = first.note || '';
+          row.checks = Array.isArray(row.branches)
+            ? row.branches.flatMap(b => Array.isArray(b.checks) ? b.checks : [])
+            : [];
         }
         row.branches = [];
         rerender();
@@ -2223,7 +2636,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         const row = draft.timeline[Number(btn.dataset.dsbBrAdd)];
         if (!row) return;
         if (!Array.isArray(row.branches)) row.branches = [];
-        row.branches.push({ id: genId('dstb'), groupLabel: `グループ${row.branches.length + 1}`, title: '', place: '', note: '' });
+        row.branches.push({ id: genId('dstb'), groupLabel: `グループ${row.branches.length + 1}`, title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] });
         rerender();
       }));
     });
@@ -2487,7 +2900,7 @@ function openPlanDayScheduleBuilderModal(dateIso, options = {}) {
         </div>
         <button type="button" id="pick-plan-ds-anyway"
           class="w-full py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-[11px] font-extrabold text-slate-700">
-          本番とは別に、練習日としての当日予定をつくる
+          本番とは別に、外部練習・企画としての当日予定をつくる
         </button>
       </div>
     `, root => {
@@ -2505,3 +2918,13 @@ function openPlanDayScheduleBuilderModal(dateIso, options = {}) {
   openUnifiedDayScheduleBuilderModal({ targetType: 'plan', dateIso, options });
 }
 window.openPlanDayScheduleBuilderModal = openPlanDayScheduleBuilderModal;
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    normalizeDayTimelineChecks,
+    summarizeDayTimelineChecks,
+    normalizeEventDaySchedule,
+    normalizePlanDaySchedule,
+    getExternalOrHallPracticeInfo: typeof getExternalOrHallPracticeInfo === 'function' ? getExternalOrHallPracticeInfo : undefined
+  });
+}

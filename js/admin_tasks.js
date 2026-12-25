@@ -92,7 +92,7 @@ const DAY_SCHEDULE_TASK_KW_RE = /(スケジュール|予定表|当日予定|し�
 function extractTaskBasePracticeDate(task, sub = null) {
   const direct = String(sub?.schedule_target_date || '').slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(direct)) return direct;
-  const descMatch = /(?:ホール練習日|外部練習日|実施日|レッスン日|本番日)[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(String(task?.description || ''));
+  const descMatch = /(?:企画日|行事日|ホール練習日|外部練習日|実施日|レッスン日|本番日)[：:]\s*(\d{4}-\d{2}-\d{2})/.exec(String(task?.description || ''));
   if (descMatch && descMatch[1]) return descMatch[1];
   const parentDue = String(task?.due_date || '').slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(parentDue)) return parentDue;
@@ -153,9 +153,9 @@ function resolveDayScheduleTargetForTaskItem(task, sub = null) {
     return { linked: true, kind: 'event', eventIds: evIds, explicit: false };
   }
 
-  const isHallPracticeTask = task.template_key === 'hall_practice'
-    || /(ホール練|外部練|外部会場|会場練)/i.test(`${task.title || ''} ${task.description || ''}`);
-  if (isHallPracticeTask) {
+  const isPlanOrProjectTask = task.template_key === 'hall_practice'
+    || /(ホール練|外部練|外部会場|会場練|企画|新歓|三送会|3送会|卒部|お別れ会|送別会|レク|合宿|鑑賞会)/i.test(`${task.title || ''} ${task.description || ''}`);
+  if (isPlanOrProjectTask) {
     return {
       linked: true,
       kind: 'plan',
@@ -180,7 +180,9 @@ function getDayScheduleButtonMetaForTaskItem(task, sub = null) {
     if (target.dateIso && typeof hasPlanDaySchedule === 'function') {
       isCreated = hasPlanDaySchedule(db.dailyPlans?.[target.dateIso]);
     }
-    badgeText = target.dateIso ? `🏛️ 練習日 ${formatShortDate(target.dateIso)}` : '🏛️ 外部練習予定';
+    const isProjHint = /(企画|新歓|三送会|3送会|卒部|お別れ会|送別会|レク|合宿|鑑賞会)/i.test(`${task?.title || ''} ${sub?.title || ''}`);
+    const prefix = isProjHint ? '🎉 企画・行事日' : '🗓️ 外部練習・企画日';
+    badgeText = target.dateIso ? `${prefix} ${formatShortDate(target.dateIso)}` : `${prefix}`;
   } else if (target.kind === 'event') {
     if (Array.isArray(target.eventIds) && target.eventIds.length === 1 && typeof hasEventDaySchedule === 'function') {
       const evObj = (db.events || []).find(e => String(e.id) === String(target.eventIds[0]));
@@ -200,7 +202,7 @@ function launchDayScheduleFromAdminTask(task, sub = null) {
   const target = resolveDayScheduleTargetForTaskItem(task, sub);
   if (!target.linked) return;
 
-  const titleHint = String(task.title || '').replace(/\s*準備$/, '').trim() || 'ホール・外部会場練習';
+  const titleHint = String(task.title || '').replace(/\s*準備$/, '').trim() || '外部練習・企画';
 
   if (target.kind === 'plan') {
     if (typeof openPlanDayScheduleBuilderModal !== 'function') return;
@@ -216,14 +218,14 @@ function launchDayScheduleFromAdminTask(task, sub = null) {
     openModal(`
       <form id="pick-ds-plan-form" class="space-y-3">
         <div class="flex items-center justify-between gap-2">
-          <h2 class="text-sm font-extrabold text-slate-900">🏛️ 対象のホール・外部練習日を選択</h2>
+          <h2 class="text-sm font-extrabold text-slate-900">🗓️ 対象の外部練習・企画日を選択</h2>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
         </div>
-        <p class="text-xs text-slate-600">当日予定（集合時刻・乗換経路・持ち物）を作成する練習日を指定してください。</p>
+        <p class="text-xs text-slate-600">当日予定（進行・集合時刻・経路・持ち物・当日タスク）を作成する日付を指定してください。</p>
         <input id="pick-ds-plan-date" type="date" required value="${esc(defDate)}"
           class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold">
         <button type="submit" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
-          🗓️ この練習日の当日予定・経路をつくる ›
+          🗓️ この日の当日予定・進行をつくる ›
         </button>
       </form>
     `, root => {
@@ -2403,10 +2405,10 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                   <span class="text-[10px] font-extrabold text-amber-900 shrink-0">🗓️ 当日予定紐づけ</span>
                   <select data-sub-dsmode-idx="${idx}" class="at-sub-dsmode-sel px-2 py-0.5 rounded-lg bg-amber-50/70 border border-amber-200 text-[10px] font-extrabold text-slate-800">
                     <option value="" ${curDsMode === '' ? 'selected' : ''}>なし</option>
-                    <option value="plan" ${curDsMode === 'plan' ? 'selected' : ''}>🏛️ 練習日（ホール練等）</option>
+                    <option value="plan" ${curDsMode === 'plan' ? 'selected' : ''}>🗓️ 外部練習・企画日（ホール練・企画等）</option>
                     <option value="event" ${curDsMode === 'event' ? 'selected' : ''}>🎤 本番イベント</option>
                   </select>
-                  <input type="date" data-sub-dsdate-idx="${idx}" value="${esc(s.schedule_target_date || '')}" title="対象の練習日（未指定時は親タスク期限日）"
+                  <input type="date" data-sub-dsdate-idx="${idx}" value="${esc(s.schedule_target_date || '')}" title="対象の実施日（未指定時は親タスク期限日）"
                     class="at-sub-dsdate-in ${curDsMode === 'plan' ? '' : 'hidden'} px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-bold">
                 </div>
               `;
@@ -3025,7 +3027,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
       const isNoneDate = tpl.dateMode === 'none';
       if (dateLabel) {
         dateLabel.textContent = tpl.key === 'hall_practice'
-          ? 'ホール練習日（逆算基準日）'
+          ? '実施日（ホール練・外部練習・企画日／逆算基準日）'
           : (tpl.dateMode === 'lesson'
               ? '実施日・レッスン日（逆算基準日）'
               : (isNoneDate ? '期限基準日（任意）' : '本番日（逆算基準日）'));

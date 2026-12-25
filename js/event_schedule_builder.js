@@ -1803,6 +1803,24 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             ` : ''}
           </div>
 
+          ${(!isPlanMode && typeof hasDuplicateConcertTimelineRows === 'function' && hasDuplicateConcertTimelineRows(rows)) ? `
+            <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-[11px] font-extrabold text-amber-950">⚠️ 進行表に重複した行があります（プログラム反映のダブりを整理できます）</p>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${(Array.isArray(draft.program?.items) && draft.program.items.length) ? `
+                  <button type="button" id="dsb-resync-prog-tl-btn"
+                    class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
+                    🔄 プログラムの最新時刻で更新（重複解消）
+                  </button>
+                ` : ''}
+                <button type="button" id="dsb-dedupe-tl-btn"
+                  class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
+                  🧹 重複行だけ削除
+                </button>
+              </div>
+            </div>
+          ` : ''}
+
           ${summaryItems.length ? `
             <div class="p-2.5 rounded-xl bg-slate-900 text-white flex items-center gap-1.5 flex-wrap">
               ${summaryItems.map(([label, t], i) => `
@@ -2067,6 +2085,21 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     root.querySelectorAll('.dsb-live-in').forEach(el => el.addEventListener('input', refreshSearchHrefs));
 
     // 標準行程の一括作成（明示操作のみ）
+    root.querySelector('#dsb-resync-prog-tl-btn')?.addEventListener('click', withSync(() => {
+      if (typeof mergeProgramIntoConcertTimeline !== 'function') return;
+      draft.timeline = mergeProgramIntoConcertTimeline(draft.timeline, draft.program, venueName);
+      rerender();
+      showToast('🔄 重複行を解消し、プログラムの最新時刻を進行表へ反映しました', 'success');
+    }));
+
+    root.querySelector('#dsb-dedupe-tl-btn')?.addEventListener('click', withSync(() => {
+      if (typeof dedupeConcertTimelineRows !== 'function') return;
+      const before = draft.timeline.length;
+      draft.timeline = dedupeConcertTimelineRows(draft.timeline);
+      rerender();
+      showToast(`🧹 重複していた ${before - draft.timeline.length}行 を削除しました`, 'success');
+    }));
+
     root.querySelector('#dsb-gen-btn')?.addEventListener('click', withSync(() => {
       if (draft.timeline.length && !confirm('今の行程を標準の行程で置き換えますか？')) return;
       draft.timeline = buildStandardDayRows(isPlanMode, draft, venueName, genStageHm);

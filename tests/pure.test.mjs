@@ -602,6 +602,145 @@ test('Concert program supports action rows (actor/moveFrom/moveTo/cue) and stage
   assert.equal(progItems[3].stageSetup.pianoLid, 'ピアノなし');
 });
 
+test('Concert program song import (st.label, a cappella), timeline dedupe/replace, +12h shift, and multi-page A4 output (v20.78)', () => {
+  // 1. 本番登録曲取込: st.label ステージ区分名・無伴奏判定・ロビー演奏前の休憩抑止＆終演自動挿入
+  const ev = {
+    name: '定期演奏会',
+    date: '2027-03-26',
+    venue: 'さくらぷらざ',
+    conductor: '成岡想太',
+    accompanist: '錦織健太',
+    stages: [
+      { id: 'st1', label: '第1部', songIds: ['s1', 's2'] },
+      { id: 'st2', label: '第2部', songIds: ['s3'] },
+      { id: 'st3', label: 'ロビー演奏', songIds: ['s4'] }
+    ],
+    manualSongs: [{ title: '冬の底で' }] // 重複はスキップされる
+  };
+  const songPool = [
+    { id: 's1', title: '冬の底で', composer: '宮本 正太郎', repertoireId: 'r1' },
+    { id: 's2', title: '空', composer: '横山 潤子', repertoireId: 'r2' },
+    { id: 's3', title: 'Salve Regina', composer: 'Kocsár Miklós', repertoireId: 'r3' },
+    { id: 's4', title: '満開', composer: '上田真樹', accompaniment: '無伴奏' }
+  ];
+  const repPool = [
+    { id: 'r1', title: '冬の底で', duration: '3分00秒', accompaniment: 'ピアノ' },
+    { id: 'r2', title: '空', duration: '5:40', accompaniment: 'ピアノ' },
+    { id: 'r3', title: 'Salve Regina', duration: '3分20秒', accompaniment: 'ア・カペラ' }
+  ];
+
+  const imported = Pure.extractEventSongsForProgram(ev, songPool, repPool);
+  const songRows = imported.filter(x => x.rowType === 'item');
+  assert.equal(songRows.length, 4);
+  assert.equal(songRows[0].part, '第1部');
+  assert.equal(songRows[0].stageSetup.pianoLid, '半開');
+  assert.equal(songRows[2].part, '第2部');
+  assert.equal(songRows[2].stageSetup.pianoLid, 'ピアノなし');
+  assert.equal(songRows[2].stageSetup.pianoStand, false);
+  assert.equal(songRows[3].part, 'ロビー演奏');
+  assert.equal(songRows[3].stageSetup.pianoLid, 'ピアノなし');
+  // 第1部と第2部の間にのみ休憩が1つ入り、ロビー演奏の直前に終演が入る
+  assert.equal(imported.filter(x => x.rowType === 'break').length, 1);
+  const endIdx = imported.findIndex(x => x.rowType === 'ending');
+  const lobbyIdx = imported.findIndex(x => x.part === 'ロビー演奏');
+  assert.ok(endIdx > 0 && lobbyIdx === endIdx + 1);
+
+  // mergeImportedSongsIntoProgram: append_missing は細かい進行行を維持したまま未追加曲のみ追加
+  const withActions = [
+    { id: 'act1', rowType: 'action', part: '第1部', title: '部員入場', durationSec: 90, stageSetup: {} },
+    { ...songRows[0], durationSec: 195, changeoverMemo: '蓋を全開へ' },
+    { id: 'end1', rowType: 'ending', part: '全体', title: '終演・お見送り', durationSec: 0, stageSetup: {} }
+  ];
+  const appended = Pure.mergeImportedSongsIntoProgram(withActions, imported, 'append_missing');
+  assert.equal(appended[0].rowType, 'action');
+  assert.equal(appended[1].durationSec, 195);
+  assert.equal(appended.filter(x => x.rowType === 'item').length, 4);
+
+  // 2. 1ベル進行行・本ベル開始・複数指揮者・ロビー演奏・+12時間一括補正
+  let program = {
+    startTime: '05:30',
+    items: [
+      { id: 'b1', rowType: 'action', part: '第1部', title: '1ベル', durationSec: 20, timeMode: 'manual', manualTime: '05:27' },
+      { id: 'b2', rowType: 'action', part: '第1部', title: '本ベル', durationSec: 30, timeMode: 'manual', manualTime: '05:30' },
+      { id: 'i1', rowType: 'item', part: '第1部', title: '冬の底で', conductor: '成岡想太', durationSec: 180, changeoverSec: 0 },
+      { id: 'br', rowType: 'break', part: '全体', title: '休憩', durationSec: 840 },
+      { id: 'b3', rowType: 'action', part: '第2部', title: '1ベル', durationSec: 20, timeMode: 'manual', manualTime: '06:12' },
+      { id: 'b4', rowType: 'action', part: '第2部', title: '本ベル', durationSec: 60, timeMode: 'manual', manualTime: '06:15' },
+      { id: 'i2', rowType: 'item', part: '第2部', title: 'Salve Regina', conductor: '成岡想太', durationSec: 200 },
+      { id: 'i3', rowType: 'item', part: '第2部', title: '鴎', conductor: '9期学生指揮者', durationSec: 240 },
+      { id: 'en', rowType: 'ending', part: '全体', title: '終演・お見送り', durationSec: 0 },
+      { id: 'lb', rowType: 'item', part: 'ロビー演奏', title: '満開', conductor: '成岡想太', durationSec: 240 }
+    ]
+  };
+
+  const calcEarly = Pure.computeConcertProgramSchedule(program);
+  // 1ベル(05:27)ではなく本ベル(05:30)から第1部サマリーが開始する
+  assert.equal(calcEarly.partSummaries[0].startHm, '05:30');
+  assert.equal(calcEarly.partSummaries[1].startHm, '06:15');
+
+  // +12時間（午後）一括補正
+  program = Pure.shiftConcertProgramHours(program, 12);
+  assert.equal(program.startTime, '17:30');
+  assert.equal(program.items[0].manualTime, '17:27');
+  assert.equal(program.items[4].manualTime, '18:12');
+
+  const tl1 = Pure.buildConcertTimelineRowsFromProgram(program, 'さくらぷらざ');
+  assert.equal(tl1[0].time, '17:27'); // 17:24に二重引きされない
+  assert.equal(tl1[1].time, '17:30');
+  assert.equal(tl1[1].title, '開演・本ベル 【第1部】');
+  const part2Row = tl1.find(r => r.title === '本ベル 【第2部】');
+  assert.ok(part2Row);
+  assert.equal(part2Row.time, '18:15');
+  assert.equal(part2Row.staff, '指揮：成岡想太・9期学生指揮者');
+  const lobbyRow = tl1.find(r => r.title === '【ロビー演奏】');
+  assert.ok(lobbyRow); // 「本ベル 【ロビー演奏】」にならない
+  assert.equal(lobbyRow.place, 'さくらぷらざ ホワイエ・ロビー');
+
+  // 3. 進行表反映を何度実行しても重複せず、既存の手動行（集合など）は保持される
+  const manualGather = { id: 'dst_m1', time: '09:00', endTime: '09:15', title: '集合・搬入', place: '楽屋口', staff: '全員', note: '', kind: 'gather' };
+  const mergedOnce = Pure.mergeProgramIntoConcertTimeline([manualGather], program, 'さくらぷらざ');
+  const mergedTwice = Pure.mergeProgramIntoConcertTimeline(mergedOnce, program, 'さくらぷらざ');
+  assert.equal(mergedTwice.length, mergedOnce.length);
+  assert.equal(mergedTwice[0].title, '集合・搬入');
+  assert.equal(Pure.hasDuplicateConcertTimelineRows(mergedTwice), false);
+
+  // 旧バージョンで既にダブってしまった進行表データの自動重複除去
+  const legacyDoubled = [
+    { id: '1', time: '05:24', endTime: '', title: '1ベル（開演3分前アナウンス）', place: 'さくらぷらざ ホール', kind: 'bell' },
+    { id: '2', time: '05:24', endTime: '', title: '1ベル（開演3分前アナウンス）', place: 'さくらぷらざ ホール', kind: 'bell' },
+    { id: '3', time: '05:30', endTime: '06:55', title: '開演・本ベル 【第1部】', place: 'さくらぷらざ ホール', kind: 'stage' },
+    { id: '4', time: '05:32', endTime: '05:59', title: '開演・本ベル 【第1部】', place: 'さくらぷらざ ホール', kind: 'stage' },
+    { id: '5', time: '06:57', endTime: '', title: '終演・お見送り', place: 'ホワイエ', staff: '全員', kind: 'gather' },
+    { id: '6', time: '06:57', endTime: '', title: '終演・お見送り', place: 'ホワイエ', staff: '全員', kind: 'gather' }
+  ];
+  assert.equal(Pure.hasDuplicateConcertTimelineRows(legacyDoubled), true);
+  const deduped = Pure.dedupeConcertTimelineRows(legacyDoubled);
+  assert.equal(deduped.length, 3);
+  assert.equal(deduped[1].time, '05:32');
+  assert.equal(deduped[1].endTime, '05:59');
+
+  // 4. A4複数ページ自動分割（長大なプログラムが1枚に圧縮されず複数ページに分かれる）
+  const manyItems = [];
+  for (let i = 1; i <= 40; i++) {
+    manyItems.push({
+      id: `m_${i}`,
+      rowType: i % 3 === 0 ? 'action' : 'item',
+      part: i <= 20 ? '第1部' : '第2部',
+      title: `テスト演目 ${i}`,
+      durationSec: 180,
+      changeoverSec: 20,
+      stageSetup: { pianoLid: '半開', pianoStand: true, riser: 'ひな壇3段' }
+    });
+  }
+  const pages = Pure.buildConcertSheetPagesHTML(ev, {
+    timeline: legacyDoubled,
+    program: { startTime: '17:30', items: manyItems },
+    roles: []
+  }, { timeline: true, program: true, roles: false, packing: false });
+  assert.ok(pages.length >= 3); // 進行表1ページ + 40行プログラムが2ページ以上に分割される
+  assert.ok(!pages[0].includes('05:30〜06:55')); // PDF出力側でも旧重複行が排除されている
+});
+
 
 
 

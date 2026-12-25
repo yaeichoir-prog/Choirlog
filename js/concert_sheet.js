@@ -1,6 +1,6 @@
 /** ChoirLog Concert Run-of-Show Sheet Module (Program, Roles, Packing, A4 Print/PDF) */
 // ============================================================================
-// ChoirLog 機能モジュール：定期演奏会・本番 進行表／プログラム／係分担／積込リスト [v20.77]
+// ChoirLog 機能モジュール：定期演奏会・本番 進行表／プログラム／係分担／積込リスト [v20.78]
 // 配置先：js/concert_sheet.js
 // ============================================================================
 
@@ -28,7 +28,20 @@ const CONCERT_STAGE_POSITIONS = [
   '下手扉', '上手扉', '舞台中央', '舞台中央（指揮台）',
   'ピアノ位置', 'ひな壇', 'ひな壇・立ち位置', '舞台上', '客席・通路', 'ホワイエ'
 ];
-const CS_UI_STATE = { showActions: true };
+const CS_UI_STATE = { showActions: true, showImportPanel: false };
+
+function isConcertBell1Action(it) {
+  if (!it || it.rowType !== 'action') return false;
+  return /^(?:[▸・\s]*)?[1１]ベル(?:\b|[\s（(：:]|$)/.test(String(it.title || '').trim());
+}
+
+function isConcertLobbyPart(partName) {
+  return /ロビー|ホワイエ|お見送り/.test(String(partName || '').trim());
+}
+
+function isConcertEncorePart(partName) {
+  return /アンコール|^En\.?$/i.test(String(partName || '').trim());
+}
 
 // ----------------------------------------------------------------------------
 // 1. 純粋ヘルパー・時刻自動計算エンジン（ChoirPure公開・単体テスト対象）
@@ -297,16 +310,20 @@ function computeConcertProgramSchedule(program) {
     if ((it.rowType === 'item' || it.rowType === 'action') && it.part) {
       const existing = partMap.get(it.part);
       if (!existing) {
-        partMap.set(it.part, {
-          part: it.part,
-          startSec,
-          startHm: row.startHm,
-          endSec,
-          endHm: row.endHm,
-          count: it.rowType === 'item' ? 1 : 0,
-          perfSec: it.rowType === 'item' ? durSec : 0,
-          changeoverSec: it.rowType === 'item' ? chgSec : 0
-        });
+        // 開演前・休憩明け前の「1ベル」進行行は部の開始時刻に含めない（本ベル・入場から開始）
+        if (!isConcertBell1Action(it)) {
+          partMap.set(it.part, {
+            part: it.part,
+            startSec,
+            startHm: row.startHm,
+            endSec,
+            endHm: row.endHm,
+            count: it.rowType === 'item' ? 1 : 0,
+            perfSec: it.rowType === 'item' ? durSec : 0,
+            changeoverSec: it.rowType === 'item' ? chgSec : 0,
+            conductors: (it.rowType === 'item' && it.conductor) ? [it.conductor] : []
+          });
+        }
       } else {
         existing.endSec = endSec;
         existing.endHm = row.endHm;
@@ -314,6 +331,9 @@ function computeConcertProgramSchedule(program) {
           existing.count += 1;
           existing.perfSec += durSec;
           existing.changeoverSec += chgSec;
+          if (it.conductor && !existing.conductors.includes(it.conductor)) {
+            existing.conductors.push(it.conductor);
+          }
         }
       }
     }
@@ -339,22 +359,30 @@ function computeConcertProgramSchedule(program) {
 
 /**
  * プログラム進行表の各部・休憩・ベル・終演から、進行表（timeline）用の行配列を生成
+ * - プログラム内に「1ベル」進行行がある場合はその時刻を採用（二重3分前引き防止）
+ * - 各部の開始時刻は本ベル・入場（partSummaries.startHm）を採用
+ * - ロビー演奏・アンコールには「本ベル」を付けず、ロビー演奏の場所はホワイエ・ロビーに設定
  */
 function buildConcertTimelineRowsFromProgram(program, venueName = '') {
   const calc = computeConcertProgramSchedule(program);
   if (!calc.rows.length) return [];
-  const place = venueName ? `${venueName} ホール` : 'ホール';
-  const genRowId = suffix => (typeof genId === 'function' ? genId('dst') : `dst_prog_${suffix}_${Date.now()}`);
+  const hallPlace = venueName ? `${venueName} ホール` : 'ホール';
+  const lobbyPlace = venueName ? `${venueName} ホワイエ・ロビー` : 'ホワイエ・ロビー';
+  const mkSyncId = suffix => `dst_psync_${suffix}`;
   const out = [];
 
-  const firstStartSec = calc.rows[0].startSec;
-  // 開演3分前の1ベル
+  const firstItemIdx = calc.rows.findIndex(r => r.rowType === 'item');
+  const preOpenRows = firstItemIdx >= 0 ? calc.rows.slice(0, firstItemIdx) : calc.rows;
+  const explicitOpenBell = preOpenRows.find(r => isConcertBell1Action(r));
+  const firstStageStartSec = calc.partSummaries[0]?.startSec ?? calc.rows[0].startSec;
+  const openBellHm = explicitOpenBell ? explicitOpenBell.startHm : fmtConcertSecToHm(firstStageStartSec - 3 * 60);
+
   out.push({
-    id: genRowId('bell0'),
-    time: fmtConcertSecToHm(firstStartSec - 3 * 60),
+    id: mkSyncId('bell_open'),
+    time: openBellHm,
     endTime: '',
     title: '1ベル（開演3分前アナウンス）',
-    place,
+    place: hallPlace,
     staff: 'アナウンス係',
     note: '',
     kind: 'bell',
@@ -362,29 +390,41 @@ function buildConcertTimelineRowsFromProgram(program, venueName = '') {
   });
 
   const seenParts = new Set();
+  let stagePartSeq = 0;
+
   for (let i = 0; i < calc.rows.length; i++) {
     const r = calc.rows[i];
-    if (r.rowType === 'item') {
+    if ((r.rowType === 'item' || (r.rowType === 'action' && !isConcertBell1Action(r))) && r.part) {
       const partKey = r.part || '本番';
       if (!seenParts.has(partKey)) {
-        seenParts.add(partKey);
         const ps = calc.partSummaries.find(p => p.part === partKey);
-        const isFirst = seenParts.size === 1;
-        out.push({
-          id: genRowId(`part_${seenParts.size}`),
-          time: r.startHm,
-          endTime: ps ? ps.endHm : r.endHm,
-          title: `${isFirst ? '開演・本ベル ' : '本ベル '}【${partKey}】`,
-          place,
-          staff: r.conductor ? `指揮：${r.conductor}` : '',
-          note: ps ? `${ps.count}曲（演奏計 ${fmtConcertDurationSec(ps.perfSec)}）` : '',
-          kind: 'stage',
-          branches: []
-        });
+        if (ps) {
+          seenParts.add(partKey);
+          const isLobby = isConcertLobbyPart(partKey);
+          const isEncore = isConcertEncorePart(partKey);
+          if (!isLobby && !isEncore) stagePartSeq += 1;
+          const title = (isLobby || isEncore)
+            ? `【${partKey}】`
+            : `${stagePartSeq === 1 ? '開演・本ベル ' : '本ベル '}【${partKey}】`;
+          const conds = Array.isArray(ps.conductors) && ps.conductors.length
+            ? ps.conductors
+            : (r.conductor ? [r.conductor] : []);
+          out.push({
+            id: mkSyncId(`part_${seenParts.size}`),
+            time: ps.startHm,
+            endTime: ps.endHm,
+            title,
+            place: isLobby ? lobbyPlace : hallPlace,
+            staff: conds.length ? `指揮：${conds.join('・')}` : '',
+            note: `${ps.count}曲（演奏計 ${fmtConcertDurationSec(ps.perfSec)}）`,
+            kind: 'stage',
+            branches: []
+          });
+        }
       }
     } else if (r.rowType === 'break') {
       out.push({
-        id: genRowId(`brk_${i}`),
+        id: mkSyncId(`brk_${i}`),
         time: r.startHm,
         endTime: r.endHm,
         title: `${r.title || '休憩'}${r.durationSec ? `（${Math.round(r.durationSec / 60)}分）` : ''}`,
@@ -394,13 +434,20 @@ function buildConcertTimelineRowsFromProgram(program, venueName = '') {
         kind: 'break',
         branches: []
       });
-      if (r.durationSec >= 5 * 60) {
+      // 休憩直後〜次の曲までの間に明示的な1ベル進行行があるか確認
+      let explicitBrkBell = null;
+      for (let j = i + 1; j < calc.rows.length; j++) {
+        const nr = calc.rows[j];
+        if (nr.rowType === 'item' || nr.rowType === 'break' || nr.rowType === 'ending') break;
+        if (isConcertBell1Action(nr)) { explicitBrkBell = nr; break; }
+      }
+      if (explicitBrkBell || r.durationSec >= 5 * 60) {
         out.push({
-          id: genRowId(`bell_${i}`),
-          time: fmtConcertSecToHm(r.endSec - 3 * 60),
+          id: mkSyncId(`bell_brk_${i}`),
+          time: explicitBrkBell ? explicitBrkBell.startHm : fmtConcertSecToHm(r.endSec - 3 * 60),
           endTime: '',
           title: '1ベル（休憩終了3分前）',
-          place,
+          place: hallPlace,
           staff: 'アナウンス係',
           note: '',
           kind: 'bell',
@@ -409,7 +456,7 @@ function buildConcertTimelineRowsFromProgram(program, venueName = '') {
       }
     } else if (r.rowType === 'ending') {
       out.push({
-        id: genRowId('end'),
+        id: mkSyncId('ending'),
         time: r.startHm,
         endTime: '',
         title: r.title || '終演・お見送り',
@@ -425,7 +472,7 @@ function buildConcertTimelineRowsFromProgram(program, venueName = '') {
   // 終演行がプログラムに無かった場合は自動終演行を追加
   if (!calc.rows.some(r => r.rowType === 'ending')) {
     out.push({
-      id: genRowId('end_auto'),
+      id: mkSyncId('ending_auto'),
       time: calc.endingHm,
       endTime: '',
       title: '終演・お見送り',
@@ -438,6 +485,118 @@ function buildConcertTimelineRowsFromProgram(program, venueName = '') {
   }
 
   return out;
+}
+
+/**
+ * タイムライン行がプログラムからの自動反映行かどうか判定（旧バージョンで生成された行も含む）
+ */
+function isProgramSyncedTimelineRow(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (Array.isArray(row.branches) && row.branches.length > 0) return false;
+  const id = String(row.id || '');
+  if (id.startsWith('dst_psync_') || id.startsWith('dst_prog_')) return true;
+  const t = String(row.title || '').trim();
+  if (/^[1１]ベル（(?:開演|休憩終了)/.test(t)) return true;
+  if (/^(?:開演・)?本ベル\s*【.+】$/.test(t)) return true;
+  if (/^【.+】$/.test(t) && row.kind === 'stage' && /曲（演奏計/.test(String(row.note || ''))) return true;
+  if (/^休憩（\d+分）$/.test(t) && (row.kind === 'break' || String(row.place || '').includes('ホワイエ'))) return true;
+  if (t === '終演・お見送り' && row.kind === 'gather' && (row.staff === '全員' || row.place === 'ホワイエ')) return true;
+  return false;
+}
+
+function getUniqueProgramTimelineSlotKey(row) {
+  if (!row || typeof row !== 'object') return '';
+  if (Array.isArray(row.branches) && row.branches.length > 0) return '';
+  const t = String(row.title || '').trim();
+  if (/^[1１]ベル（開演/.test(t)) return 'pslot::bell_open';
+  const mBell = t.match(/^(?:開演・)?本ベル\s*【(.+)】$/);
+  if (mBell) return `pslot::part::${mBell[1].trim()}`;
+  const mPart = t.match(/^【(.+)】$/);
+  if (mPart && row.kind === 'stage') return `pslot::part::${mPart[1].trim()}`;
+  if (t === '終演・お見送り' && row.kind === 'gather') return 'pslot::ending';
+  return '';
+}
+
+/**
+ * タイムラインの重複行を除去（完全一致行およびプログラム再反映でダブった旧時刻行を最新優先で統合）
+ */
+function dedupeConcertTimelineRows(timeline) {
+  if (!Array.isArray(timeline) || timeline.length <= 1) return Array.isArray(timeline) ? [...timeline] : [];
+  // 同一の固有スロット（例: 開演・本ベル【第1部】）が複数ある場合は後ろ（より新しい反映結果）を残す
+  const lastSlotIndex = new Map();
+  timeline.forEach((r, idx) => {
+    const sk = getUniqueProgramTimelineSlotKey(r);
+    if (sk) lastSlotIndex.set(sk, idx);
+  });
+
+  const seenExact = new Set();
+  const out = [];
+  timeline.forEach((r, idx) => {
+    if (!r || typeof r !== 'object') return;
+    const sk = getUniqueProgramTimelineSlotKey(r);
+    if (sk && lastSlotIndex.get(sk) !== idx) return;
+
+    const hasBrs = Array.isArray(r.branches) && r.branches.length > 0;
+    if (!hasBrs) {
+      const exactKey = [
+        String(r.time || '').trim(),
+        String(r.endTime || '').trim(),
+        String(r.title || '').trim(),
+        String(r.place || '').trim(),
+        String(r.kind || '').trim()
+      ].join('||');
+      if (seenExact.has(exactKey)) return;
+      seenExact.add(exactKey);
+    }
+    out.push(r);
+  });
+  return out;
+}
+
+function hasDuplicateConcertTimelineRows(timeline) {
+  if (!Array.isArray(timeline) || timeline.length <= 1) return false;
+  return dedupeConcertTimelineRows(timeline).length < timeline.length;
+}
+
+/**
+ * 既存の進行表（集合・リハ・搬入・解散などの手動行）を残したまま、プログラム由来の行だけを上書き更新する
+ */
+function mergeProgramIntoConcertTimeline(existingTimeline, program, venueName = '') {
+  const generated = buildConcertTimelineRowsFromProgram(program, venueName);
+  const manualKept = dedupeConcertTimelineRows(
+    (Array.isArray(existingTimeline) ? existingTimeline : []).filter(r => !isProgramSyncedTimelineRow(r))
+  );
+  const combined = [...manualKept, ...generated].map((r, idx) => ({ r, idx }));
+  combined.sort((a, b) => {
+    const sa = parseConcertHmToSec(a.r.time) ?? 999999;
+    const sb = parseConcertHmToSec(b.r.time) ?? 999999;
+    if (sa !== sb) return sa - sb;
+    return a.idx - b.idx;
+  });
+  return combined.map(x => x.r);
+}
+
+/**
+ * 早朝誤入力（例: 05:30＝午前5:30）を午後（17:30）等へ一括シフト補正する
+ */
+function shiftConcertProgramHours(program, deltaHours = 12) {
+  const norm = normalizeConcertProgram(program);
+  const deltaSec = Math.round(Number(deltaHours) || 0) * 3600;
+  const shiftHm = hm => {
+    const sec = parseConcertHmToSec(hm);
+    if (sec === null) return hm;
+    const next = sec + deltaSec;
+    if (next < 0 || next > 29 * 3600 + 59 * 60) return hm;
+    return fmtConcertSecToHm(next);
+  };
+  return {
+    startTime: shiftHm(norm.startTime),
+    items: norm.items.map(it => ({
+      ...it,
+      manualTime: (it.timeMode === 'manual' && it.manualTime) ? shiftHm(it.manualTime) : it.manualTime,
+      stageSetup: cloneConcertStageSetup(it.stageSetup)
+    }))
+  };
 }
 
 // ----------------------------------------------------------------------------
@@ -464,116 +623,197 @@ function buildDefaultConcertProgramTemplate(ev) {
   return { startTime: '13:30', items };
 }
 
-function extractEventSongsForProgram(ev) {
+function extractEventSongsForProgram(ev, songPool = null, repPool = null) {
   if (!ev) return [];
   const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);
-  const allSongs = [
-    ...(Array.isArray(db?.songs) ? db.songs : []),
-    ...(Array.isArray(db?.archivedSongs) ? db.archivedSongs : [])
-  ];
-  const repList = Array.isArray(db?.repertoire) ? db.repertoire : [];
+  const allSongs = Array.isArray(songPool)
+    ? songPool
+    : [
+        ...(Array.isArray(db?.songs) ? db.songs : []),
+        ...(Array.isArray(db?.archivedSongs) ? db.archivedSongs : [])
+      ];
+  const repList = Array.isArray(repPool)
+    ? repPool
+    : (Array.isArray(db?.repertoire) ? db.repertoire : []);
   const findSong = sid => allSongs.find(s => String(s.id) === String(sid)) || null;
+  const normKey = s => String(s || '').replace(/[\s　]+/g, ' ').trim().toLowerCase();
   const findRep = s => {
     if (!s) return null;
-    if (s.repertoireId) {
-      const hit = repList.find(r => String(r.id) === String(s.repertoireId));
+    const attrs = (typeof getSongAttrs === 'function' && s.id) ? (getSongAttrs(s.id) || {}) : {};
+    const repId = s.repertoireId || attrs.repertoireId || '';
+    if (repId) {
+      const hit = repList.find(r => String(r.id) === String(repId));
       if (hit) return hit;
     }
-    const t = String(s.title || '').trim();
-    return repList.find(r => String(r.title || '').trim() === t) || null;
+    const tk = normKey(s.title);
+    return repList.find(r => normKey(r.title) === tk) || null;
   };
+  const buildStageSetupForSong = (sObj, rep) => {
+    const attrs = (typeof getSongAttrs === 'function' && sObj?.id) ? (getSongAttrs(sObj.id) || {}) : {};
+    const accInfo = `${sObj?.accompaniment || ''} ${attrs.accompaniment || ''} ${rep?.accompaniment || ''} ${rep?.voicing || ''}`;
+    const isAcap = /無伴奏|ア・?カペラ|a\s*cappella|伴奏なし|ピアノなし/i.test(accInfo);
+    return {
+      pianoLid: isAcap ? 'ピアノなし' : '半開',
+      pianoStand: !isAcap,
+      pageTurnChair: false,
+      riser: 'ひな壇3段',
+      soloStand: '',
+      mic: '',
+      memo: ''
+    };
+  };
+
   const items = [];
+  const seenTitles = new Set();
+  const pushSongItem = (sObj, rep, partName) => {
+    const title = String(sObj?.title || '').trim();
+    if (!title) return;
+    seenTitles.add(normKey(title));
+    const durSec = parseConcertDurationToSec(sObj?.duration || rep?.duration || '') || 240;
+    items.push({
+      id: mkId('cp'),
+      rowType: 'item',
+      part: partName || '第1部',
+      orderLabel: '',
+      title,
+      composer: String(sObj?.composer || rep?.composer || ''),
+      conductor: String(ev.conductor || ''),
+      accompanist: String(ev.accompanist || ''),
+      durationSec: durSec,
+      changeoverSec: 30,
+      changeoverMemo: '',
+      timeMode: 'auto',
+      manualTime: '',
+      stageSetup: buildStageSetupForSong(sObj, rep)
+    });
+  };
+
   const stages = Array.isArray(ev.stages) && ev.stages.length ? ev.stages : null;
+  let addedStageCount = 0;
 
   if (stages) {
     stages.forEach((st, stIdx) => {
-      const partName = String(st?.name || `第${stIdx + 1}部`).trim();
+      // events.js は st.label（および st.title）でステージ区分名を保持する
+      const rawLabel = String(st?.label || st?.name || st?.title || '').trim();
+      const partName = rawLabel || `第${stIdx + 1}部`;
       const sids = Array.isArray(st?.songIds) ? st.songIds : [];
-      if (stIdx > 0 && sids.length) {
+      const resolved = sids.map(sid => findSong(sid)).filter(Boolean);
+      if (!resolved.length) return;
+      // アンコールやロビー演奏の前には自動休憩を挟まない
+      if (addedStageCount > 0 && !isConcertLobbyPart(partName) && !isConcertEncorePart(partName)) {
         items.push({
           id: mkId('cp'), rowType: 'break', part: '全体', orderLabel: '休憩', title: '休憩',
           composer: '', conductor: '', accompanist: '', durationSec: 600, changeoverSec: 0,
-          timeMode: 'auto', manualTime: '',
+          changeoverMemo: '', timeMode: 'auto', manualTime: '',
           stageSetup: { pianoLid: '', pianoStand: false, pageTurnChair: false, riser: '', soloStand: '', mic: '', memo: '' }
         });
       }
-      sids.forEach(sid => {
-        const sObj = findSong(sid);
-        if (!sObj) return;
-        const rep = findRep(sObj);
-        const durSec = parseConcertDurationToSec(rep?.duration || '') || 240;
-        items.push({
-          id: mkId('cp'),
-          rowType: 'item',
-          part: partName,
-          orderLabel: '',
-          title: String(sObj.title || ''),
-          composer: String(sObj.composer || rep?.composer || ''),
-          conductor: String(ev.conductor || ''),
-          accompanist: String(ev.accompanist || ''),
-          durationSec: durSec,
-          changeoverSec: 30,
-          timeMode: 'auto',
-          manualTime: '',
-          stageSetup: { pianoLid: '半開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' }
-        });
-      });
+      resolved.forEach(sObj => pushSongItem(sObj, findRep(sObj), partName));
+      addedStageCount += 1;
     });
   } else if (Array.isArray(ev.songIds) && ev.songIds.length) {
     ev.songIds.forEach(sid => {
       const sObj = findSong(sid);
       if (!sObj) return;
-      const rep = findRep(sObj);
-      const durSec = parseConcertDurationToSec(rep?.duration || '') || 240;
-      items.push({
-        id: mkId('cp'),
-        rowType: 'item',
-        part: '第1部',
-        orderLabel: '',
-        title: String(sObj.title || ''),
-        composer: String(sObj.composer || rep?.composer || ''),
-        conductor: String(ev.conductor || ''),
-        accompanist: String(ev.accompanist || ''),
-        durationSec: durSec,
-        changeoverSec: 30,
-        timeMode: 'auto',
-        manualTime: '',
-        stageSetup: { pianoLid: '半開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' }
-      });
+      pushSongItem(sObj, findRep(sObj), '第1部');
     });
   }
 
   if (Array.isArray(ev.manualSongs) && ev.manualSongs.length) {
     ev.manualSongs.forEach(ms => {
-      const title = typeof ms === 'string' ? ms : String(ms?.title || '').trim();
-      if (!title) return;
+      const title = typeof ms === 'string' ? ms.trim() : String(ms?.title || '').trim();
+      if (!title || seenTitles.has(normKey(title))) return;
+      seenTitles.add(normKey(title));
+      const msPart = (typeof ms === 'object' && ms?.part) ? String(ms.part).trim() : '第1部';
+      const rep = repList.find(r => normKey(r.title) === normKey(title)) || null;
       items.push({
         id: mkId('cp'),
         rowType: 'item',
-        part: '第1部',
+        part: msPart || '第1部',
         orderLabel: '',
         title,
-        composer: typeof ms === 'object' ? String(ms.composer || '') : '',
+        composer: (typeof ms === 'object' && ms?.composer) ? String(ms.composer) : String(rep?.composer || ''),
         conductor: String(ev.conductor || ''),
         accompanist: String(ev.accompanist || ''),
-        durationSec: 240,
+        durationSec: parseConcertDurationToSec(rep?.duration || '') || 240,
         changeoverSec: 30,
+        changeoverMemo: '',
         timeMode: 'auto',
         manualTime: '',
-        stageSetup: { pianoLid: '半開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' }
+        stageSetup: buildStageSetupForSong(typeof ms === 'object' ? ms : null, rep)
       });
     });
   }
 
   if (items.length) {
-    items.push({
+    // ロビー演奏が末尾ステージにある場合は、ロビー演奏の直前に終演・お見送り行を配置
+    const firstLobbyIdx = items.findIndex(it => it.rowType === 'item' && isConcertLobbyPart(it.part));
+    const endingItem = {
       id: mkId('cp'), rowType: 'ending', part: '全体', orderLabel: '終演', title: '終演・お見送り',
       composer: '', conductor: '', accompanist: '', durationSec: 0, changeoverSec: 0,
-      timeMode: 'auto', manualTime: '',
+      changeoverMemo: '', timeMode: 'auto', manualTime: '',
       stageSetup: { pianoLid: '', pianoStand: false, pageTurnChair: false, riser: '', soloStand: '', mic: '', memo: '' }
-    });
+    };
+    if (firstLobbyIdx > 0) items.splice(firstLobbyIdx, 0, endingItem);
+    else items.push(endingItem);
   }
   return items;
+}
+
+/**
+ * 既存プログラムの入力済情報（演奏時間・指揮・伴奏・転換・設営・進行行）を活かして本番登録曲を統合
+ * mode: 'append_missing' | 'sync_preserve' | 'replace'
+ */
+function mergeImportedSongsIntoProgram(existingItems, importedItems, mode = 'sync_preserve') {
+  const cur = Array.isArray(existingItems) ? existingItems : [];
+  const imp = Array.isArray(importedItems) ? importedItems : [];
+  if (!cur.length || mode === 'replace') return imp.map(it => ({ ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) }));
+
+  const normKey = s => String(s || '').replace(/[\s　]+/g, ' ').trim().toLowerCase();
+  const curSongBuckets = new Map();
+  cur.forEach(it => {
+    if (!it || it.rowType !== 'item') return;
+    const k = normKey(it.title);
+    if (!k) return;
+    if (!curSongBuckets.has(k)) curSongBuckets.set(k, []);
+    curSongBuckets.get(k).push(it);
+  });
+
+  if (mode === 'append_missing') {
+    const out = cur.map(it => ({ ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) }));
+    const missing = imp.filter(it => it.rowType === 'item' && !curSongBuckets.has(normKey(it.title)));
+    if (!missing.length) return out;
+    const endIdx = out.findIndex(it => it.rowType === 'ending');
+    const insertAt = endIdx >= 0 ? endIdx : out.length;
+    out.splice(insertAt, 0, ...missing.map(it => ({ ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) })));
+    return out;
+  }
+
+  // 'sync_preserve': 本番の部・曲順をベースにしつつ、同名曲の入力済み時間・指揮・伴奏・転換・設営を引き継ぐ
+  return imp.map(it => {
+    if (it.rowType !== 'item') {
+      const existingBreak = it.rowType === 'break' ? cur.find(x => x.rowType === 'break') : null;
+      if (existingBreak) {
+        return { ...it, durationSec: existingBreak.durationSec || it.durationSec, title: existingBreak.title || it.title };
+      }
+      return { ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) };
+    }
+    const bucket = curSongBuckets.get(normKey(it.title));
+    const prev = bucket && bucket.length ? bucket.shift() : null;
+    if (!prev) return { ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) };
+    return {
+      ...prev,
+      part: it.part || prev.part,
+      title: it.title || prev.title,
+      composer: prev.composer || it.composer,
+      conductor: prev.conductor || it.conductor,
+      accompanist: prev.accompanist || it.accompanist,
+      durationSec: prev.durationSec > 0 ? prev.durationSec : it.durationSec,
+      changeoverSec: Number.isFinite(prev.changeoverSec) ? prev.changeoverSec : it.changeoverSec,
+      changeoverMemo: prev.changeoverMemo || it.changeoverMemo || '',
+      stageSetup: cloneConcertStageSetup(prev.stageSetup)
+    };
+  });
 }
 
 function buildDefaultConcertRolesTemplate() {
@@ -701,6 +941,13 @@ function renderConcertProgramTabHTML(draft, ev) {
     return out;
   };
 
+  const startSec = parseConcertHmToSec(calc.startTime);
+  const isEarlyMorningStart = startSec !== null && startSec >= 3600 && startSec < 8 * 3600;
+  const shiftedAfternoonHm = isEarlyMorningStart ? fmtConcertSecToHm(startSec + 12 * 3600) : '';
+  const hasTlDupes = hasDuplicateConcertTimelineRows(draft.timeline);
+  const importedPreview = extractEventSongsForProgram(ev);
+  const importedSongCount = importedPreview.filter(x => x.rowType === 'item').length;
+
   return `
     <div class="space-y-3">
       <datalist id="${posDatalistId}">
@@ -811,11 +1058,46 @@ function renderConcertProgramTabHTML(draft, ev) {
             ${rows.length ? `
               <button type="button" id="cs-prog-sync-timeline"
                 class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-                🔄 進行表へ各部時刻を反映
+                🔄 進行表へ各部時刻を反映${hasTlDupes ? '（重複解消）' : ''}
               </button>
             ` : ''}
           </div>
         </div>
+
+        ${isEarlyMorningStart ? `
+          <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-[11px] font-extrabold text-amber-950">
+              ⚠️ 開演時刻が早朝（${esc(calc.startTime)}＝午前）になっています。午後の開演（${esc(shiftedAfternoonHm)}）ですか？
+            </p>
+            <button type="button" id="cs-prog-shift-pm"
+              class="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-navy-950 text-[10px] font-extrabold shadow-sm">
+              🕔 午後（${esc(shiftedAfternoonHm)}開演）へ＋12時間一括補正
+            </button>
+          </div>
+        ` : ''}
+
+        ${CS_UI_STATE.showImportPanel ? `
+          <div class="p-3 rounded-xl bg-white border-2 border-indigo-300 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="text-[11px] font-extrabold text-indigo-950">🎵 本番登録曲（${importedSongCount}曲）の取り込み方法を選択</p>
+              <button type="button" id="cs-imp-cancel" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">閉じる</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" data-cs-imp-mode="append_missing"
+                class="cs-imp-exec-btn px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">
+                ➕ 未追加の曲だけ末尾に追加（細かい進行・既存設定を維持）
+              </button>
+              <button type="button" data-cs-imp-mode="sync_preserve"
+                class="cs-imp-exec-btn px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
+                🔄 本番の部・曲順に整列（入力済の演奏時間・指揮・設営は引き継ぐ）
+              </button>
+              <button type="button" data-cs-imp-mode="replace"
+                class="cs-imp-exec-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[10px] font-extrabold">
+                🆕 初期状態で上書き
+              </button>
+            </div>
+          </div>
+        ` : ''}
 
         ${calc.partSummaries.length ? `
           <div class="flex flex-wrap gap-1.5 pt-0.5">
@@ -1560,23 +1842,63 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     }));
   });
 
+  root.querySelector('#cs-prog-shift-pm')?.addEventListener('click', withSync(() => {
+    draft.program = shiftConcertProgramHours(draft.program, 12);
+    if (Array.isArray(draft.timeline) && draft.timeline.some(isProgramSyncedTimelineRow)) {
+      draft.timeline = mergeProgramIntoConcertTimeline(draft.timeline, draft.program, venueName);
+    }
+    onRerender();
+    showToast(`🕔 開演時刻を ${draft.program.startTime}（＋12時間）へ一括補正しました`, 'success');
+  }));
+
   root.querySelector('#cs-prog-import-songs')?.addEventListener('click', withSync(() => {
     const imported = extractEventSongsForProgram(ev);
     if (!imported.length) {
       showToast('本番に登録されている曲がありません（先に本番編集で曲を追加するか、定演テンプレをご利用ください）', 'warn');
       return;
     }
-    if (draft.program.items.length && !confirm(`本番登録曲（${imported.filter(x => x.rowType === 'item').length}曲）を取り込みますか？現在のプログラム行は置き換わります。`)) return;
-    draft.program.items = imported;
+    if (!draft.program.items.length) {
+      draft.program.items = imported;
+      CS_UI_STATE.showImportPanel = false;
+      onRerender();
+      showToast(`🎵 本番登録曲（${imported.filter(x => x.rowType === 'item').length}曲）を取り込みました`, 'success');
+      return;
+    }
+    CS_UI_STATE.showImportPanel = !CS_UI_STATE.showImportPanel;
     onRerender();
-    showToast('🎵 本番登録曲をプログラムへ取り込みました', 'success');
   }));
+
+  root.querySelector('#cs-imp-cancel')?.addEventListener('click', withSync(() => {
+    CS_UI_STATE.showImportPanel = false;
+    onRerender();
+  }));
+
+  root.querySelectorAll('.cs-imp-exec-btn').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const mode = btn.dataset.csImpMode || 'sync_preserve';
+      const imported = extractEventSongsForProgram(ev);
+      if (!imported.length) return;
+      if (mode === 'replace' && !confirm('現在の細かい進行行や設定を消去し、本番登録曲の初期状態で置き換えますか？')) return;
+      const beforeCount = draft.program.items.filter(x => x.rowType === 'item').length;
+      draft.program.items = mergeImportedSongsIntoProgram(draft.program.items, imported, mode);
+      const afterCount = draft.program.items.filter(x => x.rowType === 'item').length;
+      CS_UI_STATE.showImportPanel = false;
+      onRerender();
+      if (mode === 'append_missing') {
+        const diff = afterCount - beforeCount;
+        showToast(diff > 0 ? `➕ 未追加だった ${diff}曲 をプログラムへ追加しました` : 'すべての本番登録曲がすでに入っています', diff > 0 ? 'success' : 'info');
+      } else {
+        showToast('🎵 本番登録曲の構成をプログラムへ反映しました', 'success');
+      }
+    }));
+  });
 
   root.querySelector('#cs-prog-load-tpl')?.addEventListener('click', withSync(() => {
     if (draft.program.items.length && !confirm('定期演奏会の標準プログラム構成で置き換えますか？')) return;
     const tpl = buildDefaultConcertProgramTemplate(null);
     draft.program.startTime = draft.program.startTime || tpl.startTime;
     draft.program.items = tpl.items;
+    CS_UI_STATE.showImportPanel = false;
     onRerender();
     showToast('📋 定期演奏会プログラムのたたき台を読み込みました', 'success');
   }));
@@ -1584,12 +1906,15 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   root.querySelector('#cs-prog-sync-timeline')?.addEventListener('click', withSync(() => {
     const generated = buildConcertTimelineRowsFromProgram(draft.program, venueName);
     if (!generated.length) return;
-    if (!confirm(`プログラムの各部・休憩・ベル・終演（${generated.length}行）を「進行表」タブへ追加しますか？`)) return;
-    draft.timeline = [...(draft.timeline || []), ...generated];
-    draft.timeline.sort((a, b) => (parseConcertHmToSec(a.time) ?? 999999) - (parseConcertHmToSec(b.time) ?? 999999));
+    const existingSyncCount = (draft.timeline || []).filter(isProgramSyncedTimelineRow).length;
+    const msg = existingSyncCount > 0
+      ? `「進行表」内のプログラム反映行（旧${existingSyncCount}行・重複含む）を最新の${generated.length}行で上書き更新しますか？\n（※集合・搬入・リハ・解散などの手動行程はそのまま残ります）`
+      : `プログラムの各部・休憩・ベル・終演（${generated.length}行）を「進行表」タブへ反映しますか？`;
+    if (!confirm(msg)) return;
+    draft.timeline = mergeProgramIntoConcertTimeline(draft.timeline, draft.program, venueName);
     if (typeof onSwitchTab === 'function') onSwitchTab('timeline');
     else onRerender();
-    showToast('🔄 プログラムの時刻を進行表へ反映しました', 'success');
+    showToast('🔄 進行表の各部・ベル時刻を最新に更新しました（重複解消済）', 'success');
   }));
 
   root.querySelectorAll('.cs-cp-add-btn').forEach(btn => {
@@ -1776,34 +2101,507 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
 }
 
 // ----------------------------------------------------------------------------
-// 6. A4印刷・PDF出力（4種シート選択＋掲示用大きめ文字対応）
+// 6. A4印刷・PDF出力（自動改ページ分割・高視認性デザイン・紙面プレビュー対応）
 // ----------------------------------------------------------------------------
 function buildConcertPrintStyles(posterMode = false) {
-  const baseFont = posterMode ? '13.5px' : '10.5px';
-  const cellPad = posterMode ? '6px 8px' : '4px 6px';
+  const baseFont = posterMode ? '12.8px' : '10.5px';
+  const songFont = posterMode ? '14.5px' : '11.5px';
+  const actFont = posterMode ? '11.2px' : '9.5px';
+  const cellPad = posterMode ? '6px 8px' : '5px 7px';
+  const actPad = posterMode ? '4.5px 8px' : '3.5px 7px';
   return `
     <style>
-      .cs-sheet { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif; color: #1e293b; font-size: ${baseFont}; line-height: 1.45; }
-      .cs-sheet + .cs-sheet { page-break-before: always; margin-top: 14mm; }
-      .cs-head { border-bottom: 2.5px solid #1B2A4A; padding-bottom: 6px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
-      .cs-head-title { font-size: ${posterMode ? '20px' : '15px'}; font-weight: 800; color: #1B2A4A; margin: 0; }
-      .cs-head-meta { font-size: ${posterMode ? '12px' : '10px'}; font-weight: 700; color: #475569; text-align: right; }
-      .cs-tbl { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
-      .cs-tbl th { background: #1B2A4A; color: #ffffff; font-weight: 800; padding: ${cellPad}; border: 1px solid #cbd5e1; text-align: left; }
-      .cs-tbl td { padding: ${cellPad}; border: 1px solid #cbd5e1; vertical-align: top; }
-      .cs-row-stage td { background: #2E4270 !important; color: #ffffff !important; font-weight: 800; }
-      .cs-row-bell td { background: #C9D5EA !important; color: #1B2A4A !important; font-weight: 800; }
-      .cs-row-break td { background: #E9EEF6 !important; color: #1e293b !important; font-weight: 700; }
-      .cs-row-action td { background: #F0FDFA !important; color: #134E4A !important; }
-      .cs-row-gather td { background: #EEF2FF !important; color: #1e1b4b !important; font-weight: 800; }
-      .cs-note-box { background: #F4F6FA; border: 1px solid #cbd5e1; padding: 8px 10px; border-radius: 4px; margin-top: 8px; white-space: pre-wrap; }
-      .cs-sub-h { background: #2E4270; color: #ffffff; font-weight: 800; padding: 4px 8px; margin: 10px 0 4px; font-size: ${posterMode ? '14px' : '11.5px'}; }
-      .cs-role-box { border: 1px solid #94a3b8; margin-bottom: 10px; page-break-inside: avoid; }
-      .cs-role-hd { background: #1B2A4A; color: #ffffff; padding: 5px 8px; font-weight: 800; display: flex; justify-content: space-between; }
+      .cs-sheet, .cs-sheet * {
+        box-sizing: border-box;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .cs-sheet {
+        font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+        color: #0f172a;
+        font-size: ${baseFont};
+        line-height: 1.42;
+      }
+      .cs-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .cs-nowrap { white-space: nowrap; }
+      .cs-head {
+        border-bottom: 2px solid #0f172a;
+        padding-bottom: 6px;
+        margin-bottom: 10px;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        gap: 10px;
+      }
+      .cs-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+      .cs-doc-tag {
+        display: inline-block;
+        background: #0f172a;
+        color: #ffffff;
+        font-size: ${posterMode ? '11px' : '9.5px'};
+        font-weight: 800;
+        padding: 2px 7px;
+        border-radius: 3px;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+      }
+      .cs-head-title {
+        font-size: ${posterMode ? '19px' : '15.5px'};
+        font-weight: 800;
+        color: #0f172a;
+        margin: 0;
+        line-height: 1.25;
+      }
+      .cs-head-cont {
+        font-size: ${posterMode ? '12px' : '10.5px'};
+        font-weight: 700;
+        color: #475569;
+        margin-left: 4px;
+      }
+      .cs-head-meta {
+        font-size: ${posterMode ? '11.5px' : '10px'};
+        font-weight: 700;
+        color: #334155;
+        text-align: right;
+        white-space: nowrap;
+      }
+      .cs-keybar {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .cs-keycell {
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        border-radius: 4px;
+        padding: 4px 8px;
+      }
+      .cs-keycell-lbl { font-size: 8.5px; font-weight: 800; color: #475569; }
+      .cs-keycell-val { font-size: ${posterMode ? '14px' : '12px'}; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; }
+      .cs-keycell-sub { font-size: 8.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+      .cs-tbl { width: 100%; border-collapse: collapse; margin-bottom: 8px; table-layout: fixed; }
+      .cs-tbl th {
+        background: #1e293b;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: ${posterMode ? '11.5px' : '9.8px'};
+        padding: 5px 7px;
+        border: 1px solid #334155;
+        text-align: left;
+        letter-spacing: 0.02em;
+      }
+      .cs-tbl td {
+        padding: ${cellPad};
+        border-top: 1px solid #cbd5e1;
+        border-bottom: 1px solid #cbd5e1;
+        border-left: 1px solid #e2e8f0;
+        border-right: 1px solid #e2e8f0;
+        vertical-align: middle;
+        word-break: break-word;
+      }
+      .cs-tbl tr td:first-child { border-left: 1px solid #cbd5e1; }
+      .cs-tbl tr td:last-child { border-right: 1px solid #cbd5e1; }
+
+      /* 進行表：白基調＋左アクセント線＋種別ピル（白黒コピー＆手書きメモ対応） */
+      .cs-tl-stage td { background: #eef2ff !important; color: #1e1b4b !important; }
+      .cs-tl-stage td:first-child { border-left: 4px solid #3730a3 !important; }
+      .cs-tl-bell td { background: #f0f9ff !important; color: #0c4a6e !important; }
+      .cs-tl-bell td:first-child { border-left: 4px solid #0284c7 !important; }
+      .cs-tl-break td { background: #f8fafc !important; color: #334155 !important; }
+      .cs-tl-break td:first-child { border-left: 4px solid #64748b !important; }
+      .cs-tl-deadline td { background: #fff1f2 !important; color: #881337 !important; }
+      .cs-tl-deadline td:first-child { border-left: 4px solid #e11d48 !important; }
+      .cs-tl-gather td { background: #f5f3ff !important; color: #2e1065 !important; }
+      .cs-tl-gather td:first-child { border-left: 4px solid #4f46e5 !important; }
+      .cs-tl-rehearsal td { background: #ecfdf5 !important; color: #064e3b !important; }
+      .cs-tl-rehearsal td:first-child { border-left: 4px solid #059669 !important; }
+
+      .cs-kbadge {
+        display: inline-block;
+        font-size: 8.5px;
+        font-weight: 800;
+        padding: 1px 5px;
+        border-radius: 3px;
+        margin-right: 5px;
+        vertical-align: 1px;
+        white-space: nowrap;
+      }
+      .cs-kb-stage { background: #3730a3; color: #ffffff; }
+      .cs-kb-bell { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
+      .cs-kb-break { background: #e2e8f0; color: #334155; }
+      .cs-kb-deadline { background: #ffe4e6; color: #be123c; border: 1px solid #fda4af; }
+      .cs-kb-gather { background: #e0e7ff; color: #3730a3; }
+      .cs-kb-rehearsal { background: #d1fae5; color: #047857; }
+
+      /* プログラム進行表：部見出し帯・曲行強調・進行行コンパクト */
+      .cs-part-banner-tr td {
+        background: #e2e8f0 !important;
+        color: #0f172a !important;
+        font-weight: 800;
+        font-size: ${posterMode ? '13px' : '10.8px'};
+        padding: 4.5px 8px !important;
+        border-top: 1.5px solid #64748b !important;
+        border-bottom: 1.5px solid #94a3b8 !important;
+        border-left: 5px solid #1e293b !important;
+      }
+      .cs-part-cont-tr td {
+        background: #f1f5f9 !important;
+        color: #334155 !important;
+        font-size: ${posterMode ? '11.5px' : '9.8px'};
+        padding: 3px 8px !important;
+      }
+      .cs-prog-song td { background: #ffffff; padding: ${posterMode ? '7px 8px' : '5.5px 7px'}; }
+      .cs-order-num {
+        display: inline-block;
+        min-width: 20px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: #1e293b;
+        color: #ffffff;
+        font-weight: 800;
+        font-size: ${posterMode ? '12px' : '10px'};
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+      .cs-song-title { font-size: ${songFont}; font-weight: 800; color: #0f172a; line-height: 1.3; }
+      .cs-song-comp { font-size: ${posterMode ? '10.5px' : '9px'}; color: #475569; margin-top: 1px; }
+      .cs-prog-action td {
+        background: #f8fafc !important;
+        color: #334155;
+        font-size: ${actFont};
+        padding: ${actPad};
+        border-top: 1px dashed #cbd5e1;
+        border-bottom: 1px dashed #cbd5e1;
+      }
+      .cs-prog-action td:first-child { border-left: 3.5px solid #0d9488 !important; }
+      .cs-act-lbl {
+        display: inline-block;
+        font-size: 8px;
+        font-weight: 800;
+        color: #0f766e;
+        background: #ccfbf1;
+        padding: 0.5px 4px;
+        border-radius: 3px;
+      }
+      .cs-prog-break td {
+        background: #f0f9ff !important;
+        color: #0c4a6e !important;
+        font-weight: 800;
+        padding: 5px 8px !important;
+        border-left: 4px solid #0284c7 !important;
+      }
+      .cs-prog-ending td {
+        background: #eef2ff !important;
+        color: #1e1b4b !important;
+        font-weight: 800;
+        padding: 5px 8px !important;
+        border-left: 4px solid #3730a3 !important;
+      }
+      .cs-setup-tag {
+        display: inline-block;
+        padding: 1px 5px;
+        margin: 1px 2px 1px 0;
+        border-radius: 3px;
+        background: #f1f5f9;
+        border: 1px solid #cbd5e1;
+        color: #1e293b;
+        font-size: ${posterMode ? '10.8px' : '9.2px'};
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .cs-setup-tag-muted {
+        background: #f8fafc;
+        border-color: #e2e8f0;
+        color: #64748b;
+      }
+      .cs-chg-pill {
+        display: inline-block;
+        margin-top: 2px;
+        padding: 0.5px 4px;
+        border-radius: 3px;
+        background: #fef3c7;
+        color: #92400e;
+        font-size: 8.5px;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+      .cs-chg-callout {
+        margin-top: 3px;
+        padding: 2px 6px;
+        border-radius: 3px;
+        background: #fffbeb;
+        border-left: 3px solid #d97706;
+        color: #92400e;
+        font-weight: 800;
+        font-size: ${posterMode ? '11px' : '9.3px'};
+      }
+
+      /* 係分担表・積込リスト・共通パーツ */
+      .cs-sub-h {
+        background: #f1f5f9;
+        color: #0f172a;
+        border-left: 4px solid #1e293b;
+        border-top: 1px solid #cbd5e1;
+        border-right: 1px solid #cbd5e1;
+        border-bottom: 1px solid #cbd5e1;
+        font-weight: 800;
+        padding: 4px 9px;
+        margin: 6px 0 4px;
+        font-size: ${posterMode ? '13.5px' : '11px'};
+      }
+      .cs-role-box {
+        border: 1px solid #94a3b8;
+        border-radius: 4px;
+        overflow: hidden;
+        margin-bottom: 9px;
+        background: #ffffff;
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      .cs-role-hd {
+        background: #eef2ff;
+        color: #0f172a;
+        border-left: 5px solid #1e293b;
+        border-bottom: 1px solid #cbd5e1;
+        padding: 5px 9px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .cs-role-name { font-size: ${posterMode ? '14.5px' : '12px'}; font-weight: 800; color: #0f172a; }
+      .cs-role-meta { font-size: ${posterMode ? '11px' : '9.5px'}; font-weight: 700; color: #334155; }
+      .cs-role-shifts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        padding: 5px 9px;
+        background: #f8fafc;
+        border-bottom: 1px solid #cbd5e1;
+        font-size: ${posterMode ? '11.5px' : '9.8px'};
+      }
+      .cs-shift-item { display: inline-flex; align-items: baseline; gap: 5px; }
+      .cs-shift-lbl {
+        font-weight: 800;
+        color: #1e293b;
+        background: #e2e8f0;
+        padding: 0.5px 5px;
+        border-radius: 3px;
+        white-space: nowrap;
+      }
+      .cs-shift-unassigned { color: #94a3b8; font-weight: 600; }
+      .cs-role-grid th {
+        background: #f1f5f9 !important;
+        color: #1e293b !important;
+        border: 1px solid #cbd5e1 !important;
+        padding: 4px 7px !important;
+        font-size: ${posterMode ? '11px' : '9.5px'} !important;
+      }
+      .cs-role-grid td {
+        vertical-align: top !important;
+        white-space: pre-wrap;
+        line-height: 1.48;
+        font-size: ${posterMode ? '11.5px' : '9.8px'};
+        padding: 5px 7px !important;
+      }
+      .cs-note-box {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-left: 4px solid #334155;
+        padding: 7px 10px;
+        border-radius: 3px;
+        margin-top: 6px;
+        white-space: pre-wrap;
+        line-height: 1.48;
+      }
+      .cs-page-num {
+        position: absolute;
+        right: 34px;
+        bottom: 12px;
+        font-size: 9.5px;
+        font-weight: 700;
+        color: #64748b;
+        font-variant-numeric: tabular-nums;
+      }
+      @media print {
+        .cs-page-num { display: none !important; }
+      }
       .cs-center { text-align: center; }
       .cs-bold { font-weight: 800; }
     </style>
   `;
+}
+
+function buildConcertDocHeadHTML(tag, title, metaHtml, isCont = false) {
+  return `
+    <div class="cs-head">
+      <div class="cs-head-left">
+        <span class="cs-doc-tag">${esc(tag)}</span>
+        <h1 class="cs-head-title">${esc(title)}${isCont ? '<span class="cs-head-cont">（続き）</span>' : ''}</h1>
+      </div>
+      <div class="cs-head-meta">${metaHtml}</div>
+    </div>
+  `;
+}
+
+/**
+ * 論理シート配列を実DOM計測（Node時は行数フォールバック）で行・カードを切らずにA4縦（794x1123px）へ自動分割する
+ * - 1ページ内に無理やり縮小圧縮せず、常に横幅100%・適正文字サイズを維持する
+ */
+function paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode = false) {
+  const A4_INNER_W = 726; // 794 - 34 * 2
+  const A4_MAX_H = 1024;  // 1123 - 上30 - 下36 - ページ番号余白
+
+  const hasDom = typeof document !== 'undefined' && Boolean(document.body);
+  let host = null;
+  let probe = null;
+  if (hasDom) {
+    host = document.createElement('div');
+    host.className = 'cs-sheet';
+    host.style.cssText = `position:fixed;left:0;top:0;width:${A4_INNER_W}px;visibility:hidden;pointer-events:none;z-index:-1;background:#ffffff;`;
+    host.innerHTML = `${styleBlock}<div data-cs-probe="1" style="overflow:hidden;width:${A4_INNER_W}px;"></div>`;
+    document.body.appendChild(host);
+    probe = host.querySelector('[data-cs-probe="1"]');
+  }
+
+  const measureHtml = html => {
+    if (!probe) return 44;
+    probe.innerHTML = html;
+    return Math.ceil(probe.getBoundingClientRect().height);
+  };
+
+  const rawPages = [];
+  try {
+    for (const sheet of logicalSheets) {
+      if (!sheet || !Array.isArray(sheet.blocks) || !sheet.blocks.length) continue;
+      const head1 = buildConcertDocHeadHTML(sheet.tag, sheet.title, sheet.metaHtml, false);
+      const headCont = buildConcertDocHeadHTML(sheet.tag, sheet.title, sheet.metaHtml, true);
+      const head1H = measureHtml(head1);
+      const headContH = measureHtml(headCont);
+
+      let pageParts = [head1];
+      let curH = head1H;
+      let hasBodyOnPage = false;
+
+      const flush = ( startNext = false ) => {
+        if (hasBodyOnPage) {
+          rawPages.push(pageParts.join(''));
+        }
+        if (startNext) {
+          pageParts = [headCont];
+          curH = headContH;
+          hasBodyOnPage = false;
+        }
+      };
+
+      for (const blk of sheet.blocks) {
+        if (!blk) continue;
+        if (blk.type === 'html') {
+          const bH = hasDom ? measureHtml(blk.html) : (blk.estHeight || 150);
+          if (hasBodyOnPage && curH + bH > A4_MAX_H) {
+            flush(true);
+          }
+          pageParts.push(blk.html);
+          curH += bH;
+          hasBodyOnPage = true;
+          continue;
+        }
+
+        if (blk.type === 'table') {
+          const rows = Array.isArray(blk.rows) ? blk.rows : [];
+          if (!rows.length) continue;
+          const tblCls = blk.tableClass || 'cs-tbl';
+          const colCount = Number(blk.colCount) || 6;
+          const sub1 = blk.subHeaderHtml || '';
+          const subCont = blk.subHeaderContHtml || sub1;
+          const sub1H = sub1 ? (hasDom ? measureHtml(sub1) : 28) : 0;
+          const subContH = subCont ? (hasDom ? measureHtml(subCont) : 28) : 0;
+
+          let theadH = posterMode ? 34 : 28;
+          let rowHeights = rows.map(r => r.estHeight || (posterMode ? 44 : 34));
+          if (hasDom && probe) {
+            probe.innerHTML = `<table class="${tblCls}">${blk.theadHtml}<tbody>${rows.map(r => r.html).join('')}</tbody></table>`;
+            const thEl = probe.querySelector('thead');
+            if (thEl) theadH = Math.ceil(thEl.getBoundingClientRect().height);
+            const trEls = Array.from(probe.querySelectorAll('tbody > tr'));
+            if (trEls.length === rows.length) {
+              rowHeights = trEls.map(tr => Math.ceil(tr.getBoundingClientRect().height));
+            }
+          }
+
+          let idx = 0;
+          let isFirstChunk = true;
+          while (idx < rows.length) {
+            const subHtml = isFirstChunk ? sub1 : (blk.repeatSubHeader ? subCont : '');
+            const subH = isFirstChunk ? sub1H : (blk.repeatSubHeader ? subContH : 0);
+            const needContPartBanner = Boolean(!isFirstChunk && !rows[idx].isBanner && rows[idx].partName);
+            const contBannerH = needContPartBanner ? (posterMode ? 30 : 24) : 0;
+            const firstNeeded = subH + theadH + contBannerH + rowHeights[idx]
+              + ((rows[idx].isBanner && idx + 1 < rows.length) ? rowHeights[idx + 1] : 0) + 10;
+
+            if (hasBodyOnPage && curH + firstNeeded > A4_MAX_H) {
+              flush(true);
+            }
+
+            const chunkRows = [];
+            let chunkH = subH + theadH + 10;
+            if (!isFirstChunk && !rows[idx].isBanner && rows[idx].partName) {
+              chunkRows.push(`<tr class="cs-part-banner-tr cs-part-cont-tr"><td colspan="${colCount}">■ ${esc(rows[idx].partName)}（続き）</td></tr>`);
+              chunkH += contBannerH;
+            }
+
+            let addedRealRows = 0;
+            let lastAddedIsBanner = false;
+            while (idx < rows.length) {
+              const rH = rowHeights[idx];
+              if (addedRealRows > 0 && curH + chunkH + rH > A4_MAX_H) break;
+              chunkRows.push(rows[idx].html);
+              chunkH += rH;
+              lastAddedIsBanner = Boolean(rows[idx].isBanner);
+              addedRealRows += 1;
+              idx += 1;
+            }
+
+            // ページ末尾に部見出し帯だけが孤立した場合は次ページ先頭へ送る
+            if (lastAddedIsBanner && addedRealRows > 1 && idx < rows.length) {
+              chunkRows.pop();
+              idx -= 1;
+              chunkH -= rowHeights[idx];
+            }
+
+            const tblHtml = `${subHtml}<table class="${tblCls}">${blk.theadHtml}<tbody>${chunkRows.join('')}</tbody></table>`;
+            pageParts.push(tblHtml);
+            curH += chunkH;
+            hasBodyOnPage = true;
+            isFirstChunk = false;
+
+            if (idx < rows.length) {
+              flush(true);
+            }
+          }
+        }
+      }
+
+      flush(false);
+    }
+  } finally {
+    if (host) host.remove();
+  }
+
+  const total = rawPages.length;
+  return rawPages.map((inner, i) => `
+    <div class="ap-a4-page cs-sheet" style="width:794px;min-height:1123px;padding:30px 34px 36px;background:#ffffff;box-sizing:border-box;position:relative;">
+      ${styleBlock}
+      ${inner}
+      ${total > 1 ? `<div class="cs-page-num">${i + 1} / ${total}</div>` : ''}
+    </div>
+  `);
+}
+
+function wrapNowrapConcertTokens(text) {
+  return esc(text || '').replace(/(\d+分\d{2}秒|\d+曲|\d{1,2}:\d{2}(?:〜\d{1,2}:\d{2})?)/g, '<span class="cs-num">$1</span>');
 }
 
 function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
@@ -1819,308 +2617,518 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
   const venueName = String(vObj?.name || ev?.venue || ds?.destinationPlace || '').trim();
   const dateLabel = typeof formatJPDate === 'function' ? formatJPDate(ev?.date || '') : String(ev?.date || '');
   const evTitle = String(ev?.name || '定期演奏会');
+  const baseMetaHtml = `${esc(dateLabel)}${venueName ? ` ／ ${esc(venueName)}` : ''}`;
   const styleBlock = buildConcertPrintStyles(posterMode);
-  const pages = [];
+  const logicalSheets = [];
 
-  // 1. 進行表
+  // 1. 進行表（重複行は自動排除して出力）
   if (incTimeline) {
-    const tl = Array.isArray(ds?.timeline) ? ds.timeline : [];
-    const rowCls = k => {
-      if (k === 'stage') return 'cs-row-stage';
-      if (k === 'bell') return 'cs-row-bell';
-      if (k === 'break') return 'cs-row-break';
-      if (k === 'gather') return 'cs-row-gather';
-      return '';
+    const rawTl = Array.isArray(ds?.timeline) ? ds.timeline : [];
+    const tl = dedupeConcertTimelineRows(rawTl);
+    const tlRowInfo = r => {
+      const k = r?.kind || 'normal';
+      const t = String(r?.title || '');
+      if (k === 'stage') {
+        const isLobby = /ロビー|お見送り/.test(t);
+        return { cls: 'cs-tl-stage', badge: `<span class="cs-kbadge cs-kb-stage">${isLobby ? 'ロビー' : '本番'}</span>` };
+      }
+      if (k === 'bell') return { cls: 'cs-tl-bell', badge: '<span class="cs-kbadge cs-kb-bell">ベル</span>' };
+      if (k === 'break') return { cls: 'cs-tl-break', badge: '<span class="cs-kbadge cs-kb-break">休憩</span>' };
+      if (k === 'deadline') return { cls: 'cs-tl-deadline', badge: '<span class="cs-kbadge cs-kb-deadline">必着</span>' };
+      if (k === 'rehearsal') return { cls: 'cs-tl-rehearsal', badge: '<span class="cs-kbadge cs-kb-rehearsal">リハ</span>' };
+      if (k === 'gather') {
+        const lbl = /終演/.test(t) ? '終演' : (/解散/.test(t) ? '解散' : '集合');
+        return { cls: 'cs-tl-gather', badge: `<span class="cs-kbadge cs-kb-gather">${lbl}</span>` };
+      }
+      return { cls: '', badge: '' };
     };
-    pages.push(`
-      ${styleBlock}
-      <div class="ap-a4-page cs-sheet" style="padding:12mm 11mm;background:#fff;box-sizing:border-box;">
-        <div class="cs-head">
-          <h1 class="cs-head-title">進行表　${esc(evTitle)}</h1>
-          <div class="cs-head-meta">${esc(dateLabel)}${venueName ? ` ／ ${esc(venueName)}` : ''}</div>
-        </div>
-        <table class="cs-tbl">
-          <thead>
-            <tr>
-              <th style="width:15%;">時間</th>
-              <th style="width:40%;">進行・内容</th>
-              <th style="width:20%;">場所</th>
-              <th style="width:25%;">担当者・備考</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${tl.length ? tl.map(r => {
-              const brs = Array.isArray(r.branches) ? r.branches : [];
-              if (brs.length) {
-                return brs.map((br, bIdx) => `
-                  <tr>
-                    ${bIdx === 0 ? `<td class="cs-center cs-bold" rowspan="${brs.length}">${esc(r.time || '')}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div style="font-size:9px;color:#64748b;">同時並行</div></td>` : ''}
-                    <td class="cs-bold">【${esc(br.groupLabel)}】${esc(br.title)}</td>
-                    <td>${esc(br.place || '')}</td>
-                    <td>${esc(br.note || '')}</td>
-                  </tr>
-                `).join('');
-              }
-              const staffAndNote = [r.staff ? `${r.staff}` : '', r.note || ''].filter(Boolean).join(' ／ ');
-              return `
-                <tr class="${rowCls(r.kind)}">
-                  <td class="cs-center cs-bold">${esc(r.time || '')}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
-                  <td class="cs-bold">${esc(r.title || '')}</td>
-                  <td>${esc(r.place || '')}</td>
-                  <td>${esc(staffAndNote)}</td>
-                </tr>
-              `;
-            }).join('') : '<tr><td colspan="4" class="cs-center">（進行表が未入力です）</td></tr>'}
-          </tbody>
-        </table>
-        ${(ds?.precautions || ds?.belongings || ds?.attire) ? `
-          <div class="cs-note-box">
-            ${ds.precautions ? `<strong>【諸注意】</strong>\n${esc(ds.precautions)}` : ''}
-            ${ds.attire ? `${ds.precautions ? '\n\n' : ''}<strong>【服装】</strong> ${esc(ds.attire)}` : ''}
-            ${ds.belongings ? `${(ds.precautions || ds.attire) ? '\n\n' : ''}<strong>【持ち物】</strong>\n${esc(ds.belongings)}` : ''}
+
+    const blocks = [];
+    const hasKeySummary = Boolean(ds?.gatherTime || ds?.mustArriveTime || ds?.stageTime || ds?.dismissTime);
+    if (hasKeySummary) {
+      blocks.push({
+        type: 'html',
+        estHeight: 54,
+        html: `
+          <div class="cs-keybar">
+            <div class="cs-keycell">
+              <div class="cs-keycell-lbl">集合時刻</div>
+              <div class="cs-keycell-val">${esc(ds?.gatherTime || '—')}</div>
+              ${ds?.gatherPlace ? `<div class="cs-keycell-sub">${esc(ds.gatherPlace)}</div>` : ''}
+            </div>
+            <div class="cs-keycell">
+              <div class="cs-keycell-lbl">会場必着・受付</div>
+              <div class="cs-keycell-val">${esc(ds?.mustArriveTime || '—')}</div>
+              ${ds?.mustArrivePlace ? `<div class="cs-keycell-sub">${esc(ds.mustArrivePlace)}</div>` : ''}
+            </div>
+            <div class="cs-keycell">
+              <div class="cs-keycell-lbl">開演・本番</div>
+              <div class="cs-keycell-val">${esc(ds?.stageTime || ds?.program?.startTime || '—')}</div>
+              ${venueName ? `<div class="cs-keycell-sub">${esc(venueName)}</div>` : ''}
+            </div>
+            <div class="cs-keycell">
+              <div class="cs-keycell-lbl">解散予定</div>
+              <div class="cs-keycell-val">${esc(ds?.dismissTime || '—')}</div>
+              ${ds?.dismissPlace ? `<div class="cs-keycell-sub">${esc(ds.dismissPlace)}</div>` : ''}
+            </div>
           </div>
-        ` : ''}
-      </div>
-    `);
+        `
+      });
+    }
+
+    const tlTableRows = [];
+    if (tl.length) {
+      tl.forEach(r => {
+        const brs = Array.isArray(r.branches) ? r.branches : [];
+        const timeRange = `${esc(r.time || '')}${r.endTime ? `〜${esc(r.endTime)}` : ''}`;
+        if (brs.length) {
+          tlTableRows.push({
+            estHeight: 34 * brs.length,
+            html: brs.map((br, bIdx) => `
+              <tr>
+                ${bIdx === 0 ? `<td class="cs-center cs-bold cs-num" rowspan="${brs.length}">${timeRange}<div style="font-size:8.5px;color:#64748b;font-weight:700;">同時並行</div></td>` : ''}
+                <td class="cs-bold"><span class="cs-kbadge cs-kb-gather">${esc(br.groupLabel)}</span>${esc(br.title)}</td>
+                <td>${esc(br.place || '')}</td>
+                <td>${wrapNowrapConcertTokens(br.note || '')}</td>
+              </tr>
+            `).join('')
+          });
+          return;
+        }
+        const info = tlRowInfo(r);
+        const staffHtml = r.staff ? `<span class="cs-bold">${esc(r.staff)}</span>` : '';
+        const noteHtml = r.note ? wrapNowrapConcertTokens(r.note) : '';
+        const combinedNote = [staffHtml, noteHtml].filter(Boolean).join('<span style="color:#94a3b8;"> ／ </span>');
+        tlTableRows.push({
+          estHeight: 34,
+          html: `
+            <tr class="${info.cls}">
+              <td class="cs-center cs-bold cs-num">${timeRange}</td>
+              <td class="cs-bold">${info.badge}${esc(r.title || '')}</td>
+              <td>${esc(r.place || '')}</td>
+              <td>${combinedNote}</td>
+            </tr>
+          `
+        });
+      });
+    } else {
+      tlTableRows.push({
+        estHeight: 34,
+        html: '<tr><td colspan="4" class="cs-center" style="color:#64748b;">（進行表が未入力です）</td></tr>'
+      });
+    }
+
+    blocks.push({
+      type: 'table',
+      tableClass: 'cs-tbl',
+      colCount: 4,
+      theadHtml: `
+        <thead>
+          <tr>
+            <th style="width:16%;" class="cs-center">時刻</th>
+            <th style="width:39%;">進行・内容</th>
+            <th style="width:19%;">場所</th>
+            <th style="width:26%;">担当・備考</th>
+          </tr>
+        </thead>
+      `,
+      rows: tlTableRows
+    });
+
+    if (ds?.precautions || ds?.belongings || ds?.attire) {
+      blocks.push({
+        type: 'html',
+        estHeight: 90,
+        html: `
+          <div class="cs-note-box">${[
+            ds.precautions ? `<strong>【諸注意】</strong>\n${esc(ds.precautions)}` : '',
+            ds.attire ? `<strong>【服装】</strong> ${esc(ds.attire)}` : '',
+            ds.belongings ? `<strong>【持ち物】</strong>\n${esc(ds.belongings)}` : ''
+          ].filter(Boolean).join('\n\n')}</div>
+        `
+      });
+    }
+
+    logicalSheets.push({
+      tag: '進行表',
+      title: evTitle,
+      metaHtml: baseMetaHtml,
+      blocks
+    });
   }
 
-  // 2. プログラム進行表
+  // 2. プログラム進行表（部見出し帯＋曲/進行の階層表現＋複数ページ自動分割）
   const progCalc = computeConcertProgramSchedule(ds?.program);
   if (incProgram && progCalc.rows.length) {
-    pages.push(`
-      ${styleBlock}
-      <div class="ap-a4-page cs-sheet" style="padding:12mm 11mm;background:#fff;box-sizing:border-box;">
-        <div class="cs-head">
-          <h1 class="cs-head-title">プログラム進行表　${esc(evTitle)}</h1>
-          <div class="cs-head-meta">${esc(dateLabel)} ／ 開演 ${esc(progCalc.startTime)} → 終演予定 ${esc(progCalc.endingHm)}</div>
-        </div>
-        ${progCalc.partSummaries.length ? `
-          <table class="cs-tbl">
+    const progBlocks = [];
+    if (progCalc.partSummaries.length) {
+      progBlocks.push({
+        type: 'html',
+        estHeight: 34 + progCalc.partSummaries.length * 26,
+        html: `
+          <table class="cs-tbl" style="margin-bottom:10px;">
             <thead>
-              <tr><th>部</th><th>開始〜終了予定</th><th>曲数</th><th>演奏時間合計</th></tr>
+              <tr>
+                <th style="width:26%;">ステージ・部</th>
+                <th style="width:30%;">開始 〜 終了予定</th>
+                <th style="width:18%;" class="cs-center">曲数</th>
+                <th style="width:26%;" class="cs-center">演奏時間合計</th>
+              </tr>
             </thead>
             <tbody>
               ${progCalc.partSummaries.map(ps => `
                 <tr>
                   <td class="cs-bold">${esc(ps.part)}</td>
-                  <td class="cs-bold">${esc(ps.startHm)} 〜 ${esc(ps.endHm)}</td>
-                  <td class="cs-center">${ps.count}曲</td>
-                  <td class="cs-center">${esc(fmtConcertDurationSec(ps.perfSec))}</td>
+                  <td class="cs-bold cs-num">${esc(ps.startHm)} 〜 ${esc(ps.endHm)}</td>
+                  <td class="cs-center cs-num">${ps.count}曲</td>
+                  <td class="cs-center cs-num">${esc(fmtConcertDurationSec(ps.perfSec))}</td>
                 </tr>
               `).join('')}
             </tbody>
           </table>
-        ` : ''}
-        <table class="cs-tbl">
-          <thead>
-            <tr>
-              <th style="width:9%;">部</th>
-              <th style="width:6%;">順</th>
-              <th style="width:10%;">時刻</th>
-              <th style="width:27%;">曲名・演目</th>
-              <th style="width:14%;">指揮 / 伴奏</th>
-              <th style="width:10%;">演奏/転換</th>
-              <th style="width:24%;">舞台設営（蓋・ひな壇・譜面台・マイク）</th>
+        `
+      });
+    }
+
+    const visibleRows = progCalc.rows.filter(r => incActions || r.rowType !== 'action');
+    const progTableRows = [];
+    let currentPart = '';
+
+    visibleRows.forEach(r => {
+      if (r.rowType === 'break') {
+        currentPart = '';
+        const brkMin = r.durationSec ? `（${Math.round(r.durationSec / 60)}分）` : '';
+        progTableRows.push({
+          isBanner: false,
+          partName: '',
+          estHeight: 32,
+          html: `
+            <tr class="cs-prog-break">
+              <td class="cs-center" style="font-size:9px;">休憩</td>
+              <td class="cs-center cs-num">${esc(r.startHm)}</td>
+              <td colspan="2">☕ ${esc(r.title || '休憩')}${esc(brkMin)}　<span class="cs-num" style="font-weight:700;font-size:9.5px;">（${esc(r.startHm)} 〜 ${esc(r.endHm)}）</span></td>
+              <td class="cs-center cs-num">${esc(r.durationLabel || '')}</td>
+              <td></td>
             </tr>
-          </thead>
-          <tbody>
-            ${progCalc.rows.filter(r => incActions || r.rowType !== 'action').map(r => {
-              if (r.rowType === 'action') {
-                const routeTxt = (r.moveFrom || r.moveTo)
-                  ? `${r.moveFrom || '—'} → ${r.moveTo || '—'}`
-                  : '';
-                const detailParts = [
-                  routeTxt ? `【動線】${routeTxt}` : '',
-                  r.cue ? `【きっかけ/メモ】${r.cue}` : ''
-                ].filter(Boolean).join(' ／ ');
-                return `
-                  <tr class="cs-row-action">
-                    <td class="cs-bold">${esc(r.part)}</td>
-                    <td class="cs-center" style="font-size:9px;font-weight:800;">進行</td>
-                    <td class="cs-center cs-bold">${esc(r.startHm)}</td>
-                    <td><span class="cs-bold">▸ ${esc(r.title || '進行アクション')}</span></td>
-                    <td>${esc(r.actor || '—')}</td>
-                    <td class="cs-center">${esc(r.durationLabel || '—')}</td>
-                    <td>${esc(detailParts || '—')}</td>
-                  </tr>
-                `;
-              }
-              const st = r.stageSetup || {};
-              const setupParts = [
-                st.riser ? st.riser : '',
-                st.pianoLid ? (st.pianoLid === 'ピアノなし' ? 'ピアノなし' : `蓋:${st.pianoLid}`) : '',
-                st.pianoStand ? 'Pf譜面台' : '',
-                st.pageTurnChair ? '譜めくり椅子' : '',
-                st.soloStand ? `譜面台:${st.soloStand}` : '',
-                st.mic ? `マイク:${st.mic}` : '',
-                st.memo || ''
-              ].filter(Boolean).join(' / ');
-              const chgHtml = r.changeoverMemo
-                ? `<div style="margin-top:2px;font-weight:800;color:#92400e;">【転換指示】${esc(r.changeoverMemo)}</div>`
-                : '';
-              const cls = r.rowType === 'break' ? 'cs-row-break' : (r.rowType === 'ending' ? 'cs-row-stage' : '');
-              const condAcc = [r.conductor ? `指:${r.conductor}` : '', r.accompanist ? `伴:${r.accompanist}` : ''].filter(Boolean).join(' / ');
-              return `
-                <tr class="${cls}">
-                  <td class="cs-bold">${esc(r.part)}</td>
-                  <td class="cs-center">${esc(r.computedOrder)}</td>
-                  <td class="cs-center cs-bold">${esc(r.startHm)}</td>
-                  <td><span class="cs-bold">${esc(r.title)}</span>${r.composer ? `<div style="font-size:9px;color:#475569;">${esc(r.composer)}</div>` : ''}</td>
-                  <td>${esc(condAcc)}</td>
-                  <td class="cs-center">${esc(r.durationLabel)}${r.changeoverLabel ? `<div style="font-size:9px;color:#64748b;">+${esc(r.changeoverLabel)}</div>` : ''}</td>
-                  <td>${esc(setupParts)}${chgHtml}</td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
-    `);
+          `
+        });
+        return;
+      }
+
+      if (r.rowType === 'ending') {
+        currentPart = '';
+        progTableRows.push({
+          isBanner: false,
+          partName: '',
+          estHeight: 32,
+          html: `
+            <tr class="cs-prog-ending">
+              <td class="cs-center" style="font-size:9px;">終演</td>
+              <td class="cs-center cs-num">${esc(r.startHm)}</td>
+              <td colspan="4">🎬 ${esc(r.title || '終演・お見送り')}</td>
+            </tr>
+          `
+        });
+        return;
+      }
+
+      const rowPart = String(r.part || '').trim();
+      if (rowPart && rowPart !== currentPart) {
+        currentPart = rowPart;
+        const ps = progCalc.partSummaries.find(p => p.part === rowPart);
+        const psMeta = ps
+          ? `<span class="cs-num" style="font-weight:700;margin-left:10px;color:#334155;">${esc(ps.startHm)} 〜 ${esc(ps.endHm)}（${ps.count}曲 ／ 演奏計 ${esc(fmtConcertDurationSec(ps.perfSec))}）</span>`
+          : '';
+        progTableRows.push({
+          isBanner: true,
+          partName: rowPart,
+          estHeight: 28,
+          html: `
+            <tr class="cs-part-banner-tr">
+              <td colspan="6">■ ${esc(rowPart)}${psMeta}</td>
+            </tr>
+          `
+        });
+      }
+
+      if (r.rowType === 'action') {
+        const routeTxt = (r.moveFrom || r.moveTo)
+          ? `<div><strong style="color:#0f766e;">動線：</strong>${esc(r.moveFrom || '—')} → <strong>${esc(r.moveTo || '—')}</strong></div>`
+          : '';
+        const cueTxt = r.cue
+          ? `<div style="color:#334155;">💡 ${esc(r.cue)}</div>`
+          : '';
+        progTableRows.push({
+          isBanner: false,
+          partName: currentPart,
+          estHeight: 28,
+          html: `
+            <tr class="cs-prog-action">
+              <td class="cs-center"><span class="cs-act-lbl">進行</span></td>
+              <td class="cs-center cs-bold cs-num">${esc(r.startHm)}</td>
+              <td><span class="cs-bold" style="color:#0f172a;">▸ ${esc(r.title || '進行')}</span></td>
+              <td>${esc(r.actor || '—')}</td>
+              <td class="cs-center cs-num">${esc(r.durationLabel || '—')}</td>
+              <td>${routeTxt || cueTxt ? `${routeTxt}${cueTxt}` : '—'}</td>
+            </tr>
+          `
+        });
+        return;
+      }
+
+      // 曲・演目行（rowType === 'item'）
+      const st = r.stageSetup || {};
+      const tagHtmlList = [];
+      if (st.riser) tagHtmlList.push(`<span class="cs-setup-tag">${esc(st.riser)}</span>`);
+      if (st.pianoLid) {
+        const isNoPf = st.pianoLid === 'ピアノなし';
+        tagHtmlList.push(`<span class="cs-setup-tag ${isNoPf ? 'cs-setup-tag-muted' : ''}">${esc(isNoPf ? 'ピアノなし' : `蓋:${st.pianoLid}`)}</span>`);
+      }
+      if (st.pianoStand) tagHtmlList.push('<span class="cs-setup-tag">Pf譜面台</span>');
+      if (st.pageTurnChair) tagHtmlList.push('<span class="cs-setup-tag">譜めくり椅子</span>');
+      if (st.soloStand) tagHtmlList.push(`<span class="cs-setup-tag">譜面台:${esc(st.soloStand)}</span>`);
+      if (st.mic) tagHtmlList.push(`<span class="cs-setup-tag">マイク:${esc(st.mic)}</span>`);
+      if (st.memo) tagHtmlList.push(`<div style="margin-top:2px;font-size:9.2px;color:#334155;">${esc(st.memo)}</div>`);
+      const chgHtml = r.changeoverMemo
+        ? `<div class="cs-chg-callout">🔄 転換：${esc(r.changeoverMemo)}</div>`
+        : '';
+      const condLines = [
+        r.conductor ? `<div><span style="color:#64748b;font-size:8.8px;">指</span> <span class="cs-bold">${esc(r.conductor)}</span></div>` : '',
+        r.accompanist ? `<div><span style="color:#64748b;font-size:8.8px;">伴</span> ${esc(r.accompanist)}</div>` : ''
+      ].filter(Boolean).join('');
+
+      progTableRows.push({
+        isBanner: false,
+        partName: currentPart,
+        estHeight: 42,
+        html: `
+          <tr class="cs-prog-song">
+            <td class="cs-center"><span class="cs-order-num">${esc(r.computedOrder)}</span></td>
+            <td class="cs-center cs-bold cs-num">${esc(r.startHm)}</td>
+            <td>
+              <div class="cs-song-title">${esc(r.title)}</div>
+              ${r.composer ? `<div class="cs-song-comp">${esc(r.composer)}</div>` : ''}
+            </td>
+            <td style="font-size:9.6px;line-height:1.35;">${condLines || '<span style="color:#94a3b8;">—</span>'}</td>
+            <td class="cs-center cs-num">
+              <div class="cs-bold">${esc(r.durationLabel)}</div>
+              ${r.changeoverLabel ? `<span class="cs-chg-pill">+転換 ${esc(r.changeoverLabel)}</span>` : ''}
+            </td>
+            <td>${tagHtmlList.join('')}${chgHtml}</td>
+          </tr>
+        `
+      });
+    });
+
+    progBlocks.push({
+      type: 'table',
+      tableClass: 'cs-tbl',
+      colCount: 6,
+      theadHtml: `
+        <thead>
+          <tr>
+            <th style="width:6%;" class="cs-center">順</th>
+            <th style="width:9%;" class="cs-center">時刻</th>
+            <th style="width:27%;">曲名 ／ 進行内容</th>
+            <th style="width:16%;">指揮・伴奏 ／ 対象</th>
+            <th style="width:11%;" class="cs-center">所要・転換</th>
+            <th style="width:31%;">舞台設営 ／ 動線・きっかけ</th>
+          </tr>
+        </thead>
+      `,
+      rows: progTableRows
+    });
+
+    logicalSheets.push({
+      tag: 'プログラム進行表',
+      title: evTitle,
+      metaHtml: `${esc(dateLabel)} ／ <span class="cs-num">開演 ${esc(progCalc.startTime)} → 終演予定 ${esc(progCalc.endingHm)}</span>`,
+      blocks: progBlocks
+    });
   }
 
-  // 2.5 舞台図・立ち位置図
+  // 2.5 舞台図・立ち位置図（1枚＝1ページ）
   const stageMaps = normalizeConcertStageMaps(ds?.stageMaps);
   if (incStageMaps && stageMaps.length) {
     stageMaps.forEach((sm, smIdx) => {
       const imgUrl = resolveConcertStageMapImageUrl(sm);
-      pages.push(`
-        ${styleBlock}
-        <div class="ap-a4-page cs-sheet" style="padding:12mm 11mm;background:#fff;box-sizing:border-box;">
-          <div class="cs-head">
-            <h1 class="cs-head-title">舞台図・立ち位置図（${smIdx + 1}/${stageMaps.length}）　${esc(evTitle)}</h1>
-            <div class="cs-head-meta">${esc(dateLabel)}${venueName ? ` ／ ${esc(venueName)}` : ''}</div>
-          </div>
-          <div class="cs-sub-h">${esc(sm.part || '全体')}　${esc(sm.title || `舞台図 ${smIdx + 1}`)}</div>
-          ${imgUrl ? `
-            <div style="text-align:center;margin:8px 0;border:1px solid #cbd5e1;padding:6px;background:#fff;">
-              <img src="${esc(imgUrl)}" alt="${esc(sm.title || '舞台図')}" style="max-width:100%;max-height:205mm;object-fit:contain;display:inline-block;">
-            </div>
-          ` : `
-            <div class="cs-note-box">
-              <strong>【参照ファイル / URL】</strong><br>
-              ${esc(sm.name || sm.title || '舞台図資料')}${sm.url ? `<br><span style="font-size:9.5px;color:#334155;word-break:break-all;">${esc(sm.url)}</span>` : ''}
-            </div>
-          `}
-          ${sm.note ? `<div class="cs-note-box"><strong>【配置・動線メモ】</strong>\n${esc(sm.note)}</div>` : ''}
-        </div>
-      `);
+      logicalSheets.push({
+        tag: `舞台図 ${smIdx + 1}/${stageMaps.length}`,
+        title: evTitle,
+        metaHtml: baseMetaHtml,
+        blocks: [{
+          type: 'html',
+          estHeight: 600,
+          html: `
+            <div class="cs-sub-h">${esc(sm.part || '全体')}　${esc(sm.title || `舞台図 ${smIdx + 1}`)}</div>
+            ${imgUrl ? `
+              <div style="text-align:center;margin:8px 0;border:1px solid #cbd5e1;padding:6px;background:#ffffff;">
+                <img src="${esc(imgUrl)}" alt="${esc(sm.title || '舞台図')}" style="max-width:100%;max-height:860px;object-fit:contain;display:inline-block;">
+              </div>
+            ` : `
+              <div class="cs-note-box"><strong>【参照ファイル / URL】</strong>\n${esc(sm.name || sm.title || '舞台図資料')}${sm.url ? `\n${esc(sm.url)}` : ''}</div>
+            `}
+            ${sm.note ? `<div class="cs-note-box"><strong>【配置・動線メモ】</strong>\n${esc(sm.note)}</div>` : ''}
+          `
+        }]
+      });
     });
   }
 
-  // 3. 係分担表
+  // 3. 係分担表（係カード単位でページ分割、縮小圧縮なし）
   const roles = normalizeConcertRoles(ds?.roles);
   if (incRoles && roles.length) {
-    pages.push(`
-      ${styleBlock}
-      <div class="ap-a4-page cs-sheet" style="padding:12mm 11mm;background:#fff;box-sizing:border-box;">
-        <div class="cs-head">
-          <h1 class="cs-head-title">係分担表　${esc(evTitle)}</h1>
-          <div class="cs-head-meta">${esc(dateLabel)}${venueName ? ` ／ ${esc(venueName)}` : ''}</div>
-        </div>
-        <div class="cs-sub-h">■ 当日の係別 集合時刻・場所一覧</div>
-        <table class="cs-tbl">
+    const roleBlocks = [
+      {
+        type: 'table',
+        tableClass: 'cs-tbl',
+        colCount: 4,
+        subHeaderHtml: '<div class="cs-sub-h">■ 当日の係別 集合時刻・場所一覧</div>',
+        theadHtml: `
           <thead>
-            <tr><th style="width:20%;">係</th><th style="width:16%;">集合時刻</th><th style="width:24%;">集合場所</th><th style="width:40%;">備考</th></tr>
+            <tr>
+              <th style="width:22%;">係</th>
+              <th style="width:16%;" class="cs-center">集合時刻</th>
+              <th style="width:22%;">集合場所</th>
+              <th style="width:40%;">備考</th>
+            </tr>
           </thead>
-          <tbody>
-            ${roles.map(r => `
-              <tr>
-                <td class="cs-bold">${esc(r.name)}</td>
-                <td class="cs-bold cs-center">${esc(r.gatherTime || '全体集合')}</td>
-                <td>${esc(r.gatherPlace || '')}</td>
-                <td>${esc(r.gatherNote || '')}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-        ${roles.map(r => `
+        `,
+        rows: roles.map(r => ({
+          estHeight: 28,
+          html: `
+            <tr>
+              <td class="cs-bold">${esc(r.name)}</td>
+              <td class="cs-bold cs-center cs-num">${esc(r.gatherTime || '全体集合')}</td>
+              <td>${esc(r.gatherPlace || '—')}</td>
+              <td>${esc(r.gatherNote || '')}</td>
+            </tr>
+          `
+        }))
+      }
+    ];
+
+    roles.forEach(r => {
+      const metaBits = [
+        r.gatherTime ? `⏰ 集合 ${esc(r.gatherTime)}` : '',
+        r.gatherPlace ? `＠${esc(r.gatherPlace)}` : '',
+        r.teacher ? `担当教員：${esc(r.teacher)}` : ''
+      ].filter(Boolean).join('　');
+
+      const shifts = Array.isArray(r.shifts) && r.shifts.length ? r.shifts : [];
+      const shiftsBarHtml = shifts.length ? `
+        <div class="cs-role-shifts">
+          ${shifts.map(sh => {
+            const memTxt = (sh.members || []).join('、');
+            return `
+              <span class="cs-shift-item">
+                <span class="cs-shift-lbl">${esc(sh.label)}</span>
+                ${memTxt ? `<span class="cs-bold">${esc(memTxt)}</span>` : '<span class="cs-shift-unassigned">（未割当）</span>'}
+              </span>
+            `;
+          }).join('')}
+        </div>
+      ` : '';
+
+      roleBlocks.push({
+        type: 'html',
+        estHeight: 195,
+        html: `
           <div class="cs-role-box">
             <div class="cs-role-hd">
-              <span>${esc(r.name)}</span>
-              <span>${r.teacher ? `担当：${esc(r.teacher)}` : ''}</span>
+              <span class="cs-role-name">${esc(r.name)}</span>
+              <span class="cs-role-meta">${metaBits}</span>
             </div>
-            <table class="cs-tbl" style="margin-bottom:0;">
+            ${shiftsBarHtml}
+            <table class="cs-tbl cs-role-grid" style="margin-bottom:0;border:none;">
               <thead>
                 <tr>
-                  <th style="width:34%;background:#E9EEF6;color:#1e293b;">事前・当日準備業務</th>
-                  <th style="width:33%;background:#E9EEF6;color:#1e293b;">本番中・持ち物・備考</th>
-                  <th style="width:33%;background:#E9EEF6;color:#1e293b;">片付け業務</th>
+                  <th style="width:34%;">事前・当日準備業務</th>
+                  <th style="width:33%;">本番中・持ち物・動き</th>
+                  <th style="width:33%;">終演後・片付け業務</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td style="white-space:pre-wrap;">${esc(r.prepTasks || '—')}</td>
-                  <td style="white-space:pre-wrap;">${esc(r.showTasks || '—')}</td>
-                  <td style="white-space:pre-wrap;">${esc(r.cleanupTasks || '—')}</td>
+                  <td>${esc(r.prepTasks || '—')}</td>
+                  <td>${esc(r.showTasks || '—')}</td>
+                  <td>${esc(r.cleanupTasks || '—')}</td>
                 </tr>
-                ${(r.shifts || []).map(sh => `
-                  <tr>
-                    <td class="cs-bold" style="background:#F4F6FA;">${esc(sh.label)}</td>
-                    <td colspan="2">${esc((sh.members || []).join('、') || '（未割当）')}</td>
-                  </tr>
-                `).join('')}
               </tbody>
             </table>
           </div>
-        `).join('')}
-      </div>
-    `);
+        `
+      });
+    });
+
+    logicalSheets.push({
+      tag: '係分担表',
+      title: evTitle,
+      metaHtml: baseMetaHtml,
+      blocks: roleBlocks
+    });
   }
 
   // 4. 積込・持ち物リスト
   const packing = normalizeConcertPacking(ds?.packing);
   if (incPacking && packing.length) {
     let rowNo = 0;
-    pages.push(`
-      ${styleBlock}
-      <div class="ap-a4-page cs-sheet" style="padding:12mm 11mm;background:#fff;box-sizing:border-box;">
-        <div class="cs-head">
-          <h1 class="cs-head-title">積込・持ち物リスト　${esc(evTitle)}</h1>
-          <div class="cs-head-meta">${esc(dateLabel)}${venueName ? ` ／ ${esc(venueName)}` : ''}</div>
-        </div>
-        ${CONCERT_PACKING_CATEGORIES.map(cat => {
-          const list = packing.filter(p => p.category === cat.key);
-          if (!list.length) return '';
-          return `
-            <div class="cs-sub-h">${esc(cat.label)}</div>
-            <table class="cs-tbl">
-              <thead>
-                <tr>
-                  <th style="width:6%;" class="cs-center">No.</th>
-                  <th style="width:26%;">項目</th>
-                  <th style="width:8%;" class="cs-center">個数</th>
-                  <th style="width:14%;">責任者</th>
-                  <th style="width:16%;">置き場</th>
-                  <th style="width:20%;">備考</th>
-                  <th style="width:5%;" class="cs-center">行</th>
-                  <th style="width:5%;" class="cs-center">帰</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${list.map(p => {
-                  rowNo += 1;
-                  return `
-                    <tr>
-                      <td class="cs-center">${rowNo}</td>
-                      <td class="cs-bold">${esc(p.name)}</td>
-                      <td class="cs-center">${esc(p.qty)}</td>
-                      <td>${esc(p.owner)}</td>
-                      <td>${esc(p.place)}</td>
-                      <td>${esc(p.note)}</td>
-                      <td class="cs-center">${p.checkOut ? '☑' : '□'}</td>
-                      <td class="cs-center">${p.checkBack ? '☑' : '□'}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          `;
-        }).join('')}
-      </div>
-    `);
+    const packBlocks = [];
+    CONCERT_PACKING_CATEGORIES.forEach(cat => {
+      const list = packing.filter(p => p.category === cat.key);
+      if (!list.length) return;
+      packBlocks.push({
+        type: 'table',
+        tableClass: 'cs-tbl',
+        colCount: 8,
+        repeatSubHeader: true,
+        subHeaderHtml: `<div class="cs-sub-h">${esc(cat.label)}</div>`,
+        subHeaderContHtml: `<div class="cs-sub-h">${esc(cat.label)}（続き）</div>`,
+        theadHtml: `
+          <thead>
+            <tr>
+              <th style="width:6%;" class="cs-center">No.</th>
+              <th style="width:26%;">項目</th>
+              <th style="width:8%;" class="cs-center">個数</th>
+              <th style="width:14%;">責任者</th>
+              <th style="width:16%;">置き場</th>
+              <th style="width:20%;">備考</th>
+              <th style="width:5%;" class="cs-center">行</th>
+              <th style="width:5%;" class="cs-center">帰</th>
+            </tr>
+          </thead>
+        `,
+        rows: list.map(p => {
+          rowNo += 1;
+          return {
+            estHeight: 30,
+            html: `
+              <tr>
+                <td class="cs-center cs-num">${rowNo}</td>
+                <td class="cs-bold">${esc(p.name)}</td>
+                <td class="cs-center cs-num">${esc(p.qty)}</td>
+                <td>${esc(p.owner)}</td>
+                <td>${esc(p.place)}</td>
+                <td>${esc(p.note)}</td>
+                <td class="cs-center" style="font-size:13px;">${p.checkOut ? '☑' : '□'}</td>
+                <td class="cs-center" style="font-size:13px;">${p.checkBack ? '☑' : '□'}</td>
+              </tr>
+            `
+          };
+        })
+      });
+    });
+
+    logicalSheets.push({
+      tag: '積込・持ち物リスト',
+      title: evTitle,
+      metaHtml: baseMetaHtml,
+      blocks: packBlocks
+    });
   }
 
-  return pages;
+  if (!logicalSheets.length) return [];
+  return paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode);
 }
 
 function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
@@ -2141,52 +3149,63 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
           ? '<button type="button" id="csp-return-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold">← 編集へ戻る</button>'
           : '<button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>'}
       </div>
-      <p class="text-[11px] font-bold text-slate-600">出力するシートを選んで、A4印刷またはPDFファイル保存ができます。</p>
+      <p class="text-[11px] font-bold text-slate-600">長いプログラムや係分担表も縮小せず、A4サイズで見やすく複数ページに自動分割して出力します。</p>
 
       <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
         <label class="flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
-          <input type="checkbox" id="csp-inc-tl" checked class="accent-indigo-600"> 📅 進行表（時間・進行・場所・担当者・諸注意）
+          <input type="checkbox" id="csp-inc-tl" checked class="csp-opt-chk accent-indigo-600"> 📅 進行表（時間・進行・場所・担当者・諸注意）
         </label>
         <div class="space-y-1">
           <label class="flex items-center gap-2 text-xs font-extrabold ${hasProg ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-            <input type="checkbox" id="csp-inc-prog" ${hasProg ? 'checked' : ''} ${hasProg ? '' : 'disabled'} class="accent-indigo-600">
+            <input type="checkbox" id="csp-inc-prog" ${hasProg ? 'checked' : ''} ${hasProg ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
             🎼 プログラム進行表${hasProg ? `（${ds.program.items.length}行）` : '（未入力）'}
           </label>
           ${actionCount > 0 ? `
             <label style="margin-left:1.25rem;" class="flex items-center gap-2 text-[11px] font-bold text-emerald-900 cursor-pointer">
-              <input type="checkbox" id="csp-inc-actions" checked class="accent-indigo-600">
+              <input type="checkbox" id="csp-inc-actions" checked class="csp-opt-chk accent-indigo-600">
               🎯 細かい進行（入退場・動線・捌け先：${actionCount}件）を含める
             </label>
           ` : ''}
         </div>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasStageMaps ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-          <input type="checkbox" id="csp-inc-smaps" ${hasStageMaps ? 'checked' : ''} ${hasStageMaps ? '' : 'disabled'} class="accent-indigo-600">
+          <input type="checkbox" id="csp-inc-smaps" ${hasStageMaps ? 'checked' : ''} ${hasStageMaps ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           📐 舞台図・立ち位置図${hasStageMaps ? `（${stageMaps.length}枚）` : '（未登録）'}
         </label>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasRoles ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-          <input type="checkbox" id="csp-inc-roles" ${hasRoles ? 'checked' : ''} ${hasRoles ? '' : 'disabled'} class="accent-indigo-600">
+          <input type="checkbox" id="csp-inc-roles" ${hasRoles ? 'checked' : ''} ${hasRoles ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           👥 係分担表${hasRoles ? `（${ds.roles.length}係）` : '（未入力）'}
         </label>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasPack ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-          <input type="checkbox" id="csp-inc-pack" ${hasPack ? 'checked' : ''} ${hasPack ? '' : 'disabled'} class="accent-indigo-600">
+          <input type="checkbox" id="csp-inc-pack" ${hasPack ? 'checked' : ''} ${hasPack ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           📦 積込・持ち物リスト${hasPack ? `（${ds.packing.length}点）` : '（未入力）'}
         </label>
       </div>
 
       <label class="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-extrabold text-amber-950 cursor-pointer">
-        <input type="checkbox" id="csp-poster" class="accent-indigo-600">
+        <input type="checkbox" id="csp-poster" class="csp-opt-chk accent-indigo-600">
         🔍 掲示用大きめ文字モード（舞台袖・廊下のA3拡大掲示向け）
       </label>
 
       <div class="flex items-center gap-2 flex-wrap pt-1">
+        <button type="button" id="csp-preview-btn"
+          class="py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-800 text-xs font-extrabold">
+          👁️ 紙面プレビュー
+        </button>
         <button type="button" id="csp-print-btn"
           class="flex-1 py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm">
-          🖨️ A4印刷（ブラウザ印刷）
+          🖨️ A4印刷
         </button>
         <button type="button" id="csp-pdf-btn"
           class="flex-1 py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
-          📄 PDFファイルをダウンロード
+          📄 PDFをダウンロード
         </button>
+      </div>
+
+      <div id="csp-preview-wrap" class="hidden space-y-1.5">
+        <p id="csp-preview-meta" class="text-[11px] font-extrabold text-indigo-900"></p>
+        <div class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto max-h-[70vh] overflow-y-auto">
+          <div id="csp-preview-stage" style="min-width:794px;"></div>
+        </div>
       </div>
     </div>
   `, root => {
@@ -2203,6 +3222,36 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
     if (onReturn) {
       root.querySelector('#csp-return-btn')?.addEventListener('click', () => onReturn());
     }
+
+    let previewOpen = false;
+    const refreshPreview = () => {
+      const wrap = root.querySelector('#csp-preview-wrap');
+      const stage = root.querySelector('#csp-preview-stage');
+      const meta = root.querySelector('#csp-preview-meta');
+      if (!wrap || !stage) return;
+      if (!previewOpen) {
+        wrap.classList.add('hidden');
+        return;
+      }
+      const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
+      wrap.classList.remove('hidden');
+      if (meta) meta.textContent = pages.length ? `📄 A4出力プレビュー（全 ${pages.length} ページ）` : '出力するシートが選択されていません';
+      stage.innerHTML = pages
+        .map(p => p.replace('class="ap-a4-page cs-sheet"', 'class="ap-a4-page ap-a4-preview-page cs-sheet"'))
+        .join('');
+    };
+
+    root.querySelector('#csp-preview-btn')?.addEventListener('click', e => {
+      previewOpen = !previewOpen;
+      e.currentTarget.textContent = previewOpen ? '🙈 プレビューを閉じる' : '👁️ 紙面プレビュー';
+      refreshPreview();
+    });
+
+    root.querySelectorAll('.csp-opt-chk').forEach(chk => {
+      chk.addEventListener('change', () => {
+        if (previewOpen) refreshPreview();
+      });
+    });
 
     root.querySelector('#csp-print-btn')?.addEventListener('click', () => {
       const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
@@ -2233,7 +3282,7 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
         showToast(`PDF出力エラー：${err?.message || err}`, 'error');
       }
     });
-  }, onReturn ? { lockClose: true } : {});
+  }, { wide: true, ...(onReturn ? { lockClose: true } : {}) });
 }
 
 // ----------------------------------------------------------------------------
@@ -2247,6 +3296,13 @@ if (typeof window !== 'undefined') {
   window.resolveConcertStageMapImageUrl = resolveConcertStageMapImageUrl;
   window.computeConcertProgramSchedule = computeConcertProgramSchedule;
   window.buildConcertTimelineRowsFromProgram = buildConcertTimelineRowsFromProgram;
+  window.isProgramSyncedTimelineRow = isProgramSyncedTimelineRow;
+  window.dedupeConcertTimelineRows = dedupeConcertTimelineRows;
+  window.hasDuplicateConcertTimelineRows = hasDuplicateConcertTimelineRows;
+  window.mergeProgramIntoConcertTimeline = mergeProgramIntoConcertTimeline;
+  window.shiftConcertProgramHours = shiftConcertProgramHours;
+  window.extractEventSongsForProgram = extractEventSongsForProgram;
+  window.mergeImportedSongsIntoProgram = mergeImportedSongsIntoProgram;
   window.renderConcertProgramTabHTML = renderConcertProgramTabHTML;
   window.renderConcertRolesTabHTML = renderConcertRolesTabHTML;
   window.renderConcertPackingTabHTML = renderConcertPackingTabHTML;
@@ -2270,6 +3326,14 @@ if (typeof globalThis !== 'undefined') {
     normalizeConcertStageMaps,
     resolveConcertStageMapImageUrl,
     computeConcertProgramSchedule,
-    buildConcertTimelineRowsFromProgram
+    buildConcertTimelineRowsFromProgram,
+    isProgramSyncedTimelineRow,
+    dedupeConcertTimelineRows,
+    hasDuplicateConcertTimelineRows,
+    mergeProgramIntoConcertTimeline,
+    shiftConcertProgramHours,
+    extractEventSongsForProgram,
+    mergeImportedSongsIntoProgram,
+    buildConcertSheetPagesHTML
   });
 }

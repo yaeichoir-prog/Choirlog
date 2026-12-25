@@ -311,3 +311,5 @@
 - 完了・反映済(2026-12-25 v20.76 / `ebe6eca`): プログラム編集の4改善（①「ピアノなし」選択＆譜面台/譜めくり自動解除、②押しやすい「▲上へ/▼下へ」＋順番直接セレクト移動、③転換時間あり行の「🔄 転換指示」欄＆印刷出力、④ビルダーモーダルの `lockClose`［背景/Esc/戻る無効化・未保存確認・印刷モーダル復帰］）を実装し `npm test` 全17件PASS、`origin/main` へ push 済（DB変更なし）。
 - 完了(2026-12-25 v20.77): プログラム進行表へ細かい進行行（`rowType:'action'`：誰が／出発／行き先・捌け先／きっかけ・10種プリセット・任意上下挿入・画面＆印刷出し入れ）、舞台図・立ち位置図（画像/PDFアップロード・URL・本番カード表示・A4印刷/PDF同梱）、舞台設営の前曲自動引き継ぎ＆同部/全曲下方反映を追加（`js/concert_sheet.js`, `js/event_schedule_builder.js`, `tests/pure.test.mjs`, `index.html`, `js/core.js`, `js/app.js`, `sw.js`、`npm test` 全18件PASS、DB変更なし）。
 - 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）実機で `v20.77`（細かい進行の出し入れ・捌け先設定・舞台図登録/印刷・舞台設定の下方引き継ぎ）を確認し、新規要望・フィードバックへ対応。
+- 完了(2026-12-25 v20.78): 本番登録曲取込（`st.label`・無伴奏判定・進行行維持マージ）と進行表反映の上書き更新・旧重複行自動除去・1ベル/本ベル/ロビー演奏時刻修正・早朝`+12時間`一括補正、およびA4横幅100%自動改ページ分割＋白基調・部見出し帯・階層強調の印刷/PDFデザイン刷新＆紙面プレビューを実装（`js/concert_sheet.js`, `js/event_schedule_builder.js`, `tests/pure.test.mjs`, `index.html`, `js/core.js`, `js/app.js`, `sw.js`、`npm test` 全19件PASS・未push）。
+- 次: ユーザー承認後に `v20.78` を `git commit & push` し、公開URL実機で定期演奏会の進行表重複解消・午後時刻補正・A4複数ページPDF出力の視認性を確認。

@@ -1106,6 +1106,79 @@ test('v20.84: 係分担の生徒選択(memberIds)互換・進行表当日タス�
   assert.ok(alumniMt.entries.some(e => e.checks.some(c => c.text === '受付案内板設置')));
 });
 
+test('v20.85: 係選択「その他」分岐連動・m.cohort学年解決・学年/係指定点呼の隔離', () => {
+  const P = loadChoirPureContext();
+
+  // 1. 本番DB形式（m.cohort）から学年（期）が正しく生成される
+  P.__setTestDb({
+    members: [
+      { id: 'm7', nickname: '七期太郎', part: 'T', cohort: 7, is_approved: true, member_status: 'active' },
+      { id: 'm8', nickname: '八期花子', part: 'S', cohort: 8, is_approved: true, member_status: 'active' },
+      { id: 'm9', nickname: '九期次郎', part: 'B', cohort: '9期', is_approved: true, member_status: 'active' },
+      { id: 'm_ret', nickname: '引退先輩', part: 'A', cohort: 6, is_approved: true, member_status: 'retired' }
+    ]
+  });
+  const catalog = P.getConcertSelectableMembers();
+  assert.equal(catalog.length, 3);
+  assert.deepEqual([...P.getConcertSelectableGenerations(catalog)], ['7期', '8期', '9期']);
+
+  // 2. 係プルダウンに「その他」が含まれる
+  const pickerHtml = P.renderConcertRolePickerHTML({
+    inputCls: 'dsb-br-group',
+    value: 'その他',
+    roleNames: ['受付'],
+    generationNames: ['7期', '8期', '9期'],
+    allowAll: false
+  });
+  assert.ok(pickerHtml.includes('value="その他" selected'), 'その他がプリセット選択状態になる');
+
+  // 3. 分岐（受付 vs その他）と学年指定点呼（8期のみ集合・点呼）の個人予定表・係別時間割連動
+  const roles = P.normalizeConcertRoles([
+    { id: 'r_rec', name: '受付', shifts: [{ id: 's1', label: '全体', memberIds: ['m7'] }] },
+    { id: 'r_stg', name: '舞台', shifts: [{ id: 's2', label: '全体', memberIds: ['m8'] }] }
+  ]);
+  const ds = {
+    roles,
+    program: { startTime: '13:30', items: [] },
+    timeline: [
+      { id: 'tl_g8', time: '09:00', endTime: '09:10', title: '8期 集合・点呼', staff: '8期', kind: 'gather', checks: [] },
+      { id: 'tl_gall', time: '09:15', endTime: '09:25', title: '全体集合・点呼', staff: '', kind: 'gather', checks: [] },
+      {
+        id: 'tl_br', time: '12:30', endTime: '13:00', title: '開場準備',
+        branches: [
+          { id: 'b1', groupLabel: '受付', title: 'ロビー受付設営', checks: [{ id: 'c1', text: '釣銭確認', assignee: '', done: false }] },
+          { id: 'b2', groupLabel: 'その他', title: '楽屋待機・発声', checks: [{ id: 'c2', text: '衣装最終確認', assignee: '', done: false }] }
+        ]
+      }
+    ]
+  };
+
+  // 7期（受付担当）：受付分岐のみ出て「その他」分岐や「8期 集合・点呼」は出ない
+  const mt7 = P.buildConcertMemberTimetableEntries(ds, 'id:m7', catalog);
+  assert.ok(mt7.entries.some(e => e.title.includes('ロビー受付設営')), '受付担当に受付分岐が出る');
+  assert.ok(!mt7.entries.some(e => e.title.includes('楽屋待機・発声')), '受付担当にその他分岐は重複しない');
+  assert.ok(!mt7.entries.some(e => e.title === '8期 集合・点呼'), '7期に8期限定の集合・点呼は出ない');
+  assert.ok(mt7.entries.some(e => e.title === '全体集合・点呼'), '全体集合・点呼は出る');
+
+  // 8期（舞台担当）：受付ではないので「その他」分岐が自動適用され、「8期 集合・点呼」も出る
+  const mt8 = P.buildConcertMemberTimetableEntries(ds, 'id:m8', catalog);
+  assert.ok(!mt8.entries.some(e => e.title.includes('ロビー受付設営')), '舞台担当に受付分岐は出ない');
+  assert.ok(mt8.entries.some(e => e.title.includes('楽屋待機・発声') && e.badge === 'その他'), '舞台担当にその他分岐が自動割当される');
+  assert.ok(mt8.entries.some(e => e.checks.some(c => c.text === '衣装最終確認')), 'その他分岐のチェック項目も含まれる');
+  assert.ok(mt8.entries.some(e => e.title === '8期 集合・点呼' && e.category === 'direct'), '8期に8期限定の集合・点呼が出る');
+
+  // 9期（係未割当）：「その他」分岐が自動適用される
+  const mt9 = P.buildConcertMemberTimetableEntries(ds, 'id:m9', catalog);
+  assert.ok(mt9.entries.some(e => e.title.includes('楽屋待機・発声') && e.badge === 'その他'), '係未割当の9期にもその他分岐が自動割当される');
+
+  // 係別時間割：舞台係には「その他」分岐が出て、受付係には出ない
+  const recTt = P.buildConcertRoleTimetableEntries(ds, '受付');
+  assert.ok(recTt.some(e => e.title.includes('ロビー受付設営')));
+  assert.ok(!recTt.some(e => e.title.includes('楽屋待機・発声')));
+  const stgTt = P.buildConcertRoleTimetableEntries(ds, '舞台');
+  assert.ok(stgTt.some(e => e.title.includes('楽屋待機・発声') && e.badge === 'その他'));
+});
+
 
 
 

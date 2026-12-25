@@ -1872,7 +1872,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           const prevBr = prevBrMap.get(String(bid));
           return {
             id: bid,
-            groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim() || `グループ${bIdx + 1}`,
+            groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim(),
             title: (bc.querySelector('.dsb-br-title')?.value || '').trim(),
             place: (bc.querySelector('.dsb-br-place')?.value || '').trim(),
             note: (bc.querySelector('.dsb-br-note')?.value || '').trim(),
@@ -2717,9 +2717,10 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       btn.addEventListener('click', withSync(() => {
         const row = draft.timeline[Number(btn.dataset.dsbBrEnable)];
         if (!row) return;
+        const firstGroup = (row.staff && row.staff !== '全員' && row.staff !== 'その他') ? row.staff : '';
         row.branches = [
-          { id: genId('dstb'), groupLabel: 'グループA', title: row.title || '', place: row.place || '', note: row.note || '', done: false, doneBy: '', doneAt: '', checks: Array.isArray(row.checks) ? [...row.checks] : [] },
-          { id: genId('dstb'), groupLabel: 'グループB', title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] }
+          { id: genId('dstb'), groupLabel: firstGroup, title: row.title || '', place: row.place || '', note: row.note || '', done: false, doneBy: '', doneAt: '', checks: Array.isArray(row.checks) ? [...row.checks] : [] },
+          { id: genId('dstb'), groupLabel: 'その他', title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] }
         ];
         row.checks = [];
         rerender();

@@ -325,4 +325,5 @@
 - 次: 公開URL実機で名簿一覧の表示・操作を確認、`山川愛禮`×2の統合削除や追加要望へ対応。
 
 - 完了・反映済(2026-12-26 v20.84): 定期演奏会の係分担に生徒チップ選択UI（`memberIds`＋期別一括選択・卒業生/外部の直接入力＆`×`削除・旧データ互換・`nickname`修正）、進行表当日タスクとの双方向リンク、担当プルダウンの学年（期）グループ選択＋任意係の即時創出（「卒業生」等）、生徒・外部メンバー別個人予定表A4/PDF出力を実装（`js/concert_sheet.js`, `js/event_schedule_builder.js`, `tests/pure.test.mjs`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`node --test` 全23件PASS、`origin/main` push済）。
-- 次: 公開URL実機で係分担の生徒選択・学年（期）グループ選択・卒業生等の任意係創出・進行表タスク連携・個人予定表プレビュー／PDF出力を確認し、追加要望へ対応。
+- 完了・反映済(2026-12-26 v20.85): 係プルダウンへ `🔹 その他（他の係以外）` を追加＆分岐ボタン初期値を「元の係／その他」化＋個人予定表/係別時間割の「その他」自動割当、学年（期）取得の `m.cohort` 参照バグ修正、係/学年指定の集合・点呼の他学年漏れ修正、個人予定表の一括出力に「係未割当含む全員」追加（`js/concert_sheet.js`, `js/event_schedule_builder.js`, `tests/pure.test.mjs`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`node --test` 全24件PASS、`origin/main` push済）。
+- 次: 公開URL実機で `v20.85`（係プルダウンの「その他」・学年（期）選択と点呼反映・新規作成係の印刷/PDF出力）を確認し、追加要望へ対応。

@@ -634,6 +634,13 @@ function normalizeRoleTokenForMatch(raw) {
     .toLowerCase();
 }
 
+function isConcertOtherAssignee(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return false;
+  const tokens = text.split(/[・、,\/＆&\s　＋+]+/).map(s => s.trim()).filter(Boolean);
+  return tokens.some(tk => /^(その他|その他全員|残り|それ以外|他メンバー|他の係)$/i.test(tk));
+}
+
 function matchAssigneeToConcertRoles(assigneeText, roles) {
   const text = String(assigneeText || '').trim();
   const roleNames = getConcertRoleNames(roles);
@@ -835,21 +842,34 @@ function buildConcertRoleTimetableEntries(ds, roleName) {
     const sSec = parseConcertHmToSec(row.time) ?? (999900 + rIdx);
     const brs = Array.isArray(row.branches) ? row.branches : [];
     if (brs.length > 0) {
+      const hasDirectNonOther = brs.some(br => {
+        if (isConcertOtherAssignee(br.groupLabel)) return false;
+        if (matchAssigneeToConcertRoles(br.groupLabel, normRoles).matchedRoleNames.includes(targetRole)) return true;
+        return (Array.isArray(br.checks) ? br.checks : []).some(c =>
+          matchAssigneeToConcertRoles(c.assignee, normRoles).matchedRoleNames.includes(targetRole)
+        );
+      });
       brs.forEach(br => {
+        const brIsOther = isConcertOtherAssignee(br.groupLabel);
         const brMatch = matchAssigneeToConcertRoles(br.groupLabel, normRoles);
-        const brDirect = brMatch.matchedRoleNames.includes(targetRole);
+        const brDirect = !brIsOther && brMatch.matchedRoleNames.includes(targetRole);
         const brAll = brMatch.isAll;
+        const brOtherHit = brIsOther && !hasDirectNonOther;
         const matchedChecks = (Array.isArray(br.checks) ? br.checks : []).filter(c => {
           const cm = matchAssigneeToConcertRoles(c.assignee, normRoles);
-          return cm.matchedRoleNames.includes(targetRole) || cm.isAll || (brDirect && !String(c.assignee || '').trim());
+          return cm.matchedRoleNames.includes(targetRole)
+            || cm.isAll
+            || (brDirect && !String(c.assignee || '').trim())
+            || (brOtherHit && (!String(c.assignee || '').trim() || isConcertOtherAssignee(c.assignee)));
         });
-        if (!brDirect && !brAll && !matchedChecks.length) return;
+        if (!brDirect && !brAll && !brOtherHit && !matchedChecks.length) return;
+        const hasDirectChk = matchedChecks.some(c => matchAssigneeToConcertRoles(c.assignee, normRoles).matchedRoleNames.includes(targetRole));
         entries.push({
           sortSec: sSec,
           time: row.time || '',
           endTime: row.endTime || '',
-          category: (brDirect || matchedChecks.some(c => matchAssigneeToConcertRoles(c.assignee, normRoles).matchedRoleNames.includes(targetRole))) ? 'direct' : 'all',
-          badge: brDirect ? '担当' : '全体',
+          category: (brDirect || hasDirectChk) ? 'direct' : 'all',
+          badge: (brDirect || hasDirectChk) ? '担当' : (brOtherHit ? 'その他' : '全体'),
           title: `【${br.groupLabel}】${br.title || ''}`,
           place: br.place || '',
           note: br.note || '',
@@ -1221,14 +1241,24 @@ function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMember
     const sSec = parseConcertHmToSec(row.time) ?? (999900 + rIdx);
     const brs = Array.isArray(row.branches) ? row.branches : [];
     if (brs.length > 0) {
+      const hasDirectNonOther = brs.some(br => {
+        if (isConcertOtherAssignee(br.groupLabel)) return false;
+        if (matchMyRoles(br.groupLabel).isDirect) return true;
+        return (Array.isArray(br.checks) ? br.checks : []).some(c => matchMyRoles(c.assignee).isDirect);
+      });
       brs.forEach((br, bIdx) => {
+        const brIsOther = isConcertOtherAssignee(br.groupLabel);
         const brMatch = matchMyRoles(br.groupLabel);
+        const brOtherHit = brIsOther && !hasDirectNonOther;
         const matchedChecks = (Array.isArray(br.checks) ? br.checks : []).filter(c => {
           const cm = matchMyRoles(c.assignee);
-          return cm.isDirect || cm.isAll || (brMatch.isDirect && !String(c.assignee || '').trim());
+          return cm.isDirect
+            || cm.isAll
+            || (brMatch.isDirect && !String(c.assignee || '').trim())
+            || (brOtherHit && (!String(c.assignee || '').trim() || isConcertOtherAssignee(c.assignee)));
         });
         const hasDirectChk = matchedChecks.some(c => matchMyRoles(c.assignee).isDirect);
-        if (!brMatch.isDirect && !brMatch.isAll && !matchedChecks.length) return;
+        if (!brMatch.isDirect && !brMatch.isAll && !brOtherHit && !matchedChecks.length) return;
         const roleTags = [...new Set([
           ...brMatch.myRoles,
           ...matchedChecks.flatMap(c => matchMyRoles(c.assignee).myRoles)
@@ -1238,7 +1268,7 @@ function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMember
           time: row.time || '',
           endTime: row.endTime || '',
           category: (brMatch.isDirect || hasDirectChk) ? 'direct' : 'all',
-          badge: (brMatch.isDirect || hasDirectChk) ? (roleTags[0] || '担当') : '全体',
+          badge: (brMatch.isDirect || hasDirectChk) ? (roleTags[0] || '担当') : (brOtherHit ? 'その他' : '全体'),
           roleTags,
           title: `【${br.groupLabel}】${br.title || ''}`,
           place: br.place || '',
@@ -1255,7 +1285,7 @@ function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMember
       return cm.isDirect || cm.isAll || (stMatch.isDirect && !String(c.assignee || '').trim());
     });
     const hasDirectChk = matchedChecks.some(c => matchMyRoles(c.assignee).isDirect);
-    const isContextRow = row.kind === 'stage' || row.kind === 'break' || row.kind === 'gather' || !String(row.staff || '').trim();
+    const isContextRow = row.kind === 'stage' || row.kind === 'break' || !String(row.staff || '').trim();
     if (!stMatch.isDirect && !stMatch.isAll && !matchedChecks.length && !isContextRow) return;
 
     const roleTags = [...new Set([
@@ -1380,6 +1410,7 @@ function renderConcertRolePickerHTML({
   generationNames = null,
   placeholder = '👤 担当・係・学年（任意）',
   allowAll = true,
+  allowOther = true,
   allowCreateRole = true,
   compact = false,
   inputStyle = '',
@@ -1391,11 +1422,12 @@ function renderConcertRolePickerHTML({
     ? generationNames.filter(Boolean)
     : getConcertSelectableGenerations();
   const padCls = compact ? 'px-2 py-1 text-[10px] rounded-lg' : 'px-2.5 py-1.5 text-[11px] rounded-xl';
-  if (!list.length && !genList.length && !allowCreateRole) {
+  if (!list.length && !genList.length && !allowCreateRole && !allowOther) {
     return `<input type="text" value="${esc(val)}" placeholder="${esc(placeholder)}" aria-label="${esc(ariaLabel)}" ${inputStyle ? `style="${inputStyle}"` : ''} class="${esc(inputCls)} w-full min-w-0 ${padCls} bg-white border border-slate-200">`;
   }
   const presetValues = [
     ...(allowAll ? ['全員'] : []),
+    ...(allowOther ? ['その他'] : []),
     ...list,
     ...genList
   ];
@@ -1407,6 +1439,7 @@ function renderConcertRolePickerHTML({
         class="w-full min-w-0 ${padCls} bg-white border ${val ? 'border-indigo-300 text-indigo-950 font-extrabold' : 'border-slate-200 text-slate-700 font-bold'}">
         <option value="" ${selVal === '' ? 'selected' : ''}>${esc(placeholder)}</option>
         ${allowAll ? `<option value="全員" ${selVal === '全員' ? 'selected' : ''}>👥 全員</option>` : ''}
+        ${allowOther ? `<option value="その他" ${selVal === 'その他' ? 'selected' : ''}>🔹 その他（他の係以外）</option>` : ''}
         ${list.length ? `<optgroup label="🏷️ 係">${list.map(rn => `<option value="${esc(rn)}" ${selVal === rn ? 'selected' : ''}>🏷️ ${esc(rn)}</option>`).join('')}</optgroup>` : ''}
         ${genList.length ? `<optgroup label="🎓 学年（期）">${genList.map(gn => `<option value="${esc(gn)}" ${selVal === gn ? 'selected' : ''}>🎓 ${esc(gn)}</option>`).join('')}</optgroup>` : ''}
         ${allowCreateRole ? '<option value="__create_role__">✨ ＋新しい係・グループを作成...</option>' : ''}
@@ -1925,13 +1958,17 @@ function getConcertSelectableMembers() {
   const list = (typeof db !== 'undefined' && Array.isArray(db?.members)) ? db.members : [];
   return list
     .filter(m => m && m.is_approved !== false && m.member_status !== 'retired' && m.member_status !== 'withdrawn')
-    .map(m => ({
-      id: String(m.id || '').trim(),
-      name: String(m.nickname || m.name || '').trim(),
-      part: String(m.part || '').trim(),
-      gen: m.generation ? `${m.generation}期` : '',
-      role: String(m.role || '').trim()
-    }))
+    .map(m => {
+      const rawGen = String(m.cohort ?? m.generation ?? '').trim();
+      const gen = rawGen ? (/期$/.test(rawGen) ? rawGen : `${rawGen}期`) : '';
+      return {
+        id: String(m.id || '').trim(),
+        name: String(m.nickname || m.name || '').trim(),
+        part: String(m.part || '').trim(),
+        gen,
+        role: String(m.role || '').trim()
+      };
+    })
     .filter(m => m.id && m.name)
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 }
@@ -4605,7 +4642,17 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
     const selectableCatalog = getConcertSelectableMembers();
     const assignedMembers = getConcertAssignedMembers(ds, selectableCatalog);
     let targetKeys = [];
-    if (memberTimetableTargets.length) {
+    if (memberTimetableTargets.length === 1 && memberTimetableTargets[0] === '__all_with_unassigned__') {
+      const seenK = new Set();
+      targetKeys = [
+        ...assignedMembers.map(m => m.key),
+        ...selectableCatalog.map(m => `id:${m.id}`)
+      ].filter(k => {
+        if (seenK.has(k)) return false;
+        seenK.add(k);
+        return true;
+      });
+    } else if (memberTimetableTargets.length) {
       targetKeys = memberTimetableTargets;
     } else if (assignedMembers.length) {
       targetKeys = assignedMembers.map(m => m.key);
@@ -4850,6 +4897,7 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
             <div style="margin-left:1.25rem;">
               <select id="csp-member-tt-target" class="csp-opt-chk w-full sm:w-auto px-2.5 py-1 rounded-xl bg-white border border-indigo-200 text-[11px] font-bold text-slate-800">
                 <option value="__all__">${assignedMembers.length ? `係割当済みの全員まとめて出力（${assignedMembers.length}名・1人1シート）` : `現役部員全員まとめて出力（${selectableCatalog.length}名）`}</option>
+                ${(assignedMembers.length > 0 && unassignedMembers.length > 0) ? `<option value="__all_with_unassigned__">現役部員＋外部全員まとめて出力（${assignedMembers.length + unassignedMembers.length}名・係未割当含む）</option>` : ''}
                 ${assignedMembers.length ? `<optgroup label="🏷️ 係割当済み">
                   ${assignedMembers.map(m => `<option value="${esc(m.key)}">${esc(m.name)}（${esc([...new Set(m.roleAssignments.map(a => a.roleName))].join('・'))}）</option>`).join('')}
                 </optgroup>` : ''}
@@ -4996,6 +5044,8 @@ if (typeof window !== 'undefined') {
   window.shiftConcertProgramHours = shiftConcertProgramHours;
   window.getConcertRoleNames = getConcertRoleNames;
   window.matchAssigneeToConcertRoles = matchAssigneeToConcertRoles;
+  window.isConcertOtherAssignee = isConcertOtherAssignee;
+  window.getConcertSelectableMembers = getConcertSelectableMembers;
   window.detectConcertRoleConflicts = detectConcertRoleConflicts;
   window.buildConcertRoleTimetableEntries = buildConcertRoleTimetableEntries;
   window.resolveConcertShiftMembers = resolveConcertShiftMembers;
@@ -5040,6 +5090,8 @@ if (typeof globalThis !== 'undefined') {
     shiftConcertProgramHours,
     getConcertRoleNames,
     matchAssigneeToConcertRoles,
+    isConcertOtherAssignee,
+    getConcertSelectableMembers,
     detectConcertRoleConflicts,
     buildConcertRoleTimetableEntries,
     resolveConcertShiftMembers,

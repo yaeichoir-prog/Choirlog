@@ -300,3 +300,6 @@
 
 - 完了(2026-12-25 v20.71): 更新通知バー（`#sw-update-toast`）およびアクショントーストの白文字が背景透明で見えなくなる不具合を修正（`css/tailwind.css` に `.bg-indigo-700`/`.bg-emerald-700`/`.bg-rose-700` 追加＋`js/app.js`・`js/core.js` に背景色フォールバック設定、`index.html`・`sw.js` 含め `20.71` 更新、`npm test` 全13件PASS）。
 - 次: `v20.71` を `origin/main` へ push して公開URL実機で更新通知バー・整理後マイルストーンの表示を確認。
+
+- 完了(2026-12-25 v20.72): 管理職提出用PDFの位置ずれ・見切れ修正（`html2pdf` 廃止→A4ページ自動分割＋座標`(0,0)`隔離クローンで `html2canvas`+`jsPDF` 直接出力）と、月別練習計画予定表（1日〜末日自動作成・日別微調整・考査休み一括設定・確認印欄・A4縦1枚プレビュー/PDF/印刷）を実装（`js/annual_plan.js`, `index.html`, `js/core.js`, `js/app.js`, `sw.js`、`npm test` 全13件PASS、DB変更なし）。
+- 次: ユーザー確認後に `origin/main` へ commit & push し、公開URL実機（PC・スマホ）で年間指導計画PDFと月別練習計画予定表PDFのダウンロード・印刷を確認。

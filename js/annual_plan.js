@@ -36,8 +36,9 @@ const DEFAULT_GOOGLE_SYNC_CONFIG = {
   lastSyncSummary: {}
 };
 
-const HTML2PDF_CDN_URL = 'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js';
-let _html2pdfLoadPromise = null;
+const HTML2CANVAS_CDN_URL = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+const JSPDF_CDN_URL = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
+let _pdfLibsLoadPromise = null;
 let _gcalSyncInFlight = false;
 let _autoSyncCheckedAt = 0;
 
@@ -360,7 +361,11 @@ function createEmptyMonthlyPlans() {
       goal: '',
       events_text: '',
       focus: '',
-      note: ''
+      note: '',
+      default_place: '音楽室',
+      show_stamp_box: true,
+      monthly_memo: '',
+      day_overrides: {}
     };
   });
   return obj;
@@ -372,11 +377,30 @@ function normalizeAnnualPlanRecord(fy, row) {
   FISCAL_MONTHS.forEach(m => {
     const k = String(m);
     const cell = (srcMonths[k] && typeof srcMonths[k] === 'object') ? srcMonths[k] : {};
+    const rawOverrides = (cell.day_overrides && typeof cell.day_overrides === 'object' && !Array.isArray(cell.day_overrides))
+      ? cell.day_overrides
+      : {};
+    const cleanOverrides = {};
+    Object.entries(rawOverrides).forEach(([dKey, ov]) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey) || !ov || typeof ov !== 'object') return;
+      cleanOverrides[dKey] = {
+        kind: String(ov.kind || ''),
+        start: String(ov.start || ''),
+        end: String(ov.end || ''),
+        place: String(ov.place || ''),
+        content: String(ov.content || ''),
+        note: String(ov.note || '')
+      };
+    });
     baseMonths[k] = {
       goal: String(cell.goal || ''),
       events_text: String(cell.events_text || ''),
       focus: String(cell.focus || ''),
-      note: String(cell.note || '')
+      note: String(cell.note || ''),
+      default_place: String(cell.default_place ?? '音楽室').trim() || '音楽室',
+      show_stamp_box: cell.show_stamp_box !== false,
+      monthly_memo: String(cell.monthly_memo || ''),
+      day_overrides: cleanOverrides
     };
   });
   return {
@@ -2031,7 +2055,7 @@ function buildAnnualPlanPrintHTML(fy, plan, stats) {
 
       <div class="ap-section">
         <h3 class="ap-h3">2. 月別指導計画（4月〜翌3月）</h3>
-        <table class="ap-table">
+        <table class="ap-table ap-paginatable-table">
           <thead>
             <tr>
               <th class="ap-th" style="width:7%;">月</th>
@@ -2058,33 +2082,182 @@ function buildAnnualPlanPdfFilename(fy, clubName) {
   return `${wareki.fileTag}_${safeClub}_年間指導計画.pdf`;
 }
 
-function loadHtml2PdfOnce() {
-  if (typeof window.html2pdf === 'function') return Promise.resolve(window.html2pdf);
-  if (_html2pdfLoadPromise) return _html2pdfLoadPromise;
-  _html2pdfLoadPromise = new Promise((resolve, reject) => {
+function loadScriptExternalOnce(src, checkReady) {
+  if (checkReady()) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (checkReady()) { resolve(); return; }
+      existing.addEventListener('load', () => (checkReady() ? resolve() : reject(new Error('ライブラリの初期化に失敗しました'))), { once: true });
+      existing.addEventListener('error', () => reject(new Error('ライブラリの読み込みに失敗しました')), { once: true });
+      return;
+    }
     const script = document.createElement('script');
-    script.src = HTML2PDF_CDN_URL;
+    script.src = src;
     script.async = true;
     script.onload = () => {
-      if (typeof window.html2pdf === 'function') resolve(window.html2pdf);
-      else {
-        _html2pdfLoadPromise = null;
-        reject(new Error('PDF生成ライブラリの初期化に失敗しました'));
-      }
+      if (checkReady()) resolve();
+      else reject(new Error('PDF生成ライブラリの初期化に失敗しました'));
     };
-    script.onerror = () => {
-      _html2pdfLoadPromise = null;
-      reject(new Error('PDF生成ライブラリを読み込めませんでした（通信環境を確認してください）'));
-    };
+    script.onerror = () => reject(new Error('PDF生成ライブラリを読み込めませんでした（通信環境を確認してください）'));
     document.head.appendChild(script);
   });
-  return _html2pdfLoadPromise;
 }
 
-async function downloadAnnualPlanPdf(fy, btnEl = null) {
-  const draft = getAnnualPlanDraft(fy);
-  const stats = computeFiscalYearStats(fy);
-  const fileName = buildAnnualPlanPdfFilename(fy, draft.club_name);
+function loadPdfLibsOnce() {
+  const getLibs = () => {
+    const h2c = typeof window.html2canvas === 'function' ? window.html2canvas : null;
+    const JsPDFCtor = (window.jspdf && typeof window.jspdf.jsPDF === 'function')
+      ? window.jspdf.jsPDF
+      : (typeof window.jsPDF === 'function' ? window.jsPDF : null);
+    return (h2c && JsPDFCtor) ? { html2canvas: h2c, jsPDF: JsPDFCtor } : null;
+  };
+  const ready = getLibs();
+  if (ready) return Promise.resolve(ready);
+  if (_pdfLibsLoadPromise) return _pdfLibsLoadPromise;
+
+  _pdfLibsLoadPromise = Promise.all([
+    loadScriptExternalOnce(HTML2CANVAS_CDN_URL, () => typeof window.html2canvas === 'function'),
+    loadScriptExternalOnce(JSPDF_CDN_URL, () => Boolean((window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function'))
+  ]).then(() => {
+    const libs = getLibs();
+    if (!libs) {
+      _pdfLibsLoadPromise = null;
+      throw new Error('PDF生成ライブラリの初期化に失敗しました');
+    }
+    return libs;
+  }).catch(err => {
+    _pdfLibsLoadPromise = null;
+    throw err;
+  });
+  return _pdfLibsLoadPromise;
+}
+
+/**
+ * 複数ページになり得る帳票HTML（.ap-print-sheet）を、行を途中で切らずに A4ページ（794x1123px）へ自動分割する
+ */
+function paginateSheetHtmlIntoA4Pages(sheetHtml) {
+  const A4_INNER_WIDTH = 718; // 794 - 38 * 2
+  const A4_INNER_MAX_H = 1040; // 1123 - 34 * 2 - 安全マージン
+
+  const measureHost = document.createElement('div');
+  measureHost.style.cssText = `position:fixed;left:0;top:0;width:${A4_INNER_WIDTH}px;visibility:hidden;pointer-events:none;z-index:-1;background:#ffffff;`;
+  measureHost.innerHTML = sheetHtml;
+  document.body.appendChild(measureHost);
+
+  const pagesHtml = [];
+  try {
+    const sheet = measureHost.querySelector('.ap-print-sheet') || measureHost;
+    const children = Array.from(sheet.children);
+
+    let curHtmlParts = [];
+    let curHeight = 0;
+
+    const flushPage = () => {
+      if (!curHtmlParts.length) return;
+      pagesHtml.push(curHtmlParts.join(''));
+      curHtmlParts = [];
+      curHeight = 0;
+    };
+
+    const getOuterHeight = el => {
+      const rect = el.getBoundingClientRect();
+      const cs = window.getComputedStyle(el);
+      const mt = parseFloat(cs.marginTop) || 0;
+      const mb = parseFloat(cs.marginBottom) || 0;
+      return Math.ceil(rect.height + mt + mb);
+    };
+
+    for (const child of children) {
+      const childH = getOuterHeight(child);
+      const pagTable = child.querySelector('table.ap-paginatable-table');
+
+      if (!pagTable) {
+        if (curHeight > 0 && curHeight + childH > A4_INNER_MAX_H) {
+          flushPage();
+        }
+        curHtmlParts.push(child.outerHTML);
+        curHeight += childH;
+        continue;
+      }
+
+      // 分割可能テーブルを持つセクション（見出し＋thead＋tbody行単位でページまたぎ制御）
+      if (curHeight + childH <= A4_INNER_MAX_H) {
+        curHtmlParts.push(child.outerHTML);
+        curHeight += childH;
+        continue;
+      }
+
+      const headingEl = child.querySelector('.ap-h3');
+      const headingH = headingEl ? getOuterHeight(headingEl) + 8 : 8;
+      const theadEl = pagTable.querySelector('thead');
+      const theadH = theadEl ? Math.ceil(theadEl.getBoundingClientRect().height) : 0;
+      const rows = Array.from(pagTable.querySelectorAll('tbody > tr'));
+      const tableClass = pagTable.className || 'ap-table';
+
+      let idx = 0;
+      let isFirstChunk = true;
+      while (idx < rows.length) {
+        const minNeeded = (isFirstChunk ? headingH : 8) + theadH + Math.ceil(rows[idx].getBoundingClientRect().height);
+        if (curHeight > 0 && curHeight + minNeeded > A4_INNER_MAX_H) {
+          flushPage();
+        }
+
+        const chunkRows = [];
+        let chunkH = (isFirstChunk ? headingH : 8) + theadH;
+        while (idx < rows.length) {
+          const rH = Math.ceil(rows[idx].getBoundingClientRect().height);
+          if (chunkRows.length > 0 && curHeight + chunkH + rH > A4_INNER_MAX_H) {
+            break;
+          }
+          chunkRows.push(rows[idx].outerHTML);
+          chunkH += rH;
+          idx++;
+        }
+
+        const sectionHead = isFirstChunk && headingEl
+          ? headingEl.outerHTML
+          : (headingEl ? `<h3 class="ap-h3">${esc(headingEl.textContent || '')}（続き）</h3>` : '');
+        const chunkHtml = `
+          <div class="ap-section">
+            ${sectionHead}
+            <table class="${esc(tableClass)}">
+              ${theadEl ? theadEl.outerHTML : ''}
+              <tbody>${chunkRows.join('')}</tbody>
+            </table>
+          </div>
+        `;
+        curHtmlParts.push(chunkHtml);
+        curHeight += chunkH;
+        isFirstChunk = false;
+
+        if (idx < rows.length) {
+          flushPage();
+        }
+      }
+    }
+    flushPage();
+  } finally {
+    measureHost.remove();
+  }
+
+  const totalPages = Math.max(1, pagesHtml.length);
+  return pagesHtml.map((inner, idx) => `
+    <div class="ap-a4-page">
+      <div class="ap-print-sheet">${inner}</div>
+      ${totalPages > 1 ? `<div class="ap-page-num">${idx + 1} / ${totalPages}</div>` : ''}
+    </div>
+  `);
+}
+
+/**
+ * A4ページHTML配列（各要素が .ap-a4-page）を座標(0,0)・幅794px隔離クローンでキャプチャしPDF保存する
+ * ※スクロール位置・モーダル表示・スマホ画面幅の影響を一切受けず、位置ずれ・見切れを防ぐ
+ */
+async function exportA4PagesToPdf(pageHtmlList, fileName, btnEl = null, opts = {}) {
+  const pages = Array.isArray(pageHtmlList) ? pageHtmlList.filter(Boolean) : [];
+  if (!pages.length) return;
+
   const prevLabel = btnEl ? btnEl.textContent : '';
   if (btnEl) {
     btnEl.disabled = true;
@@ -2093,35 +2266,78 @@ async function downloadAnnualPlanPdf(fy, btnEl = null) {
 
   let stageWrap = null;
   try {
-    const html2pdfFn = await loadHtml2PdfOnce();
+    const { html2canvas, jsPDF } = await loadPdfLibsOnce();
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready.catch(() => {});
+    }
+
     stageWrap = document.createElement('div');
-    stageWrap.className = 'ap-pdf-capture-stage';
-    stageWrap.innerHTML = buildAnnualPlanPrintHTML(fy, draft, stats);
+    stageWrap.setAttribute('data-ap-pdf-stage', '1');
+    stageWrap.style.cssText = 'position:absolute;left:0;top:0;width:794px;margin:0;padding:0;background:#ffffff;z-index:-1;pointer-events:none;opacity:0.001;';
     document.body.appendChild(stageWrap);
 
-    const targetEl = stageWrap.querySelector('.ap-print-sheet') || stageWrap;
-    await new Promise(r => setTimeout(r, 80));
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    const A4_W_MM = 210;
+    const A4_H_MM = 297;
+    const A4_W_PX = 794;
+    const A4_H_PX = 1123;
 
-    const opt = {
-      margin: [8, 8, 8, 8],
-      filename: fileName,
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: {
+    for (let i = 0; i < pages.length; i++) {
+      stageWrap.innerHTML = pages[i];
+      const pageEl = stageWrap.querySelector('.ap-a4-page') || stageWrap.firstElementChild || stageWrap;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+      const measuredH = Math.max(A4_H_PX, Math.ceil(pageEl.scrollHeight || pageEl.getBoundingClientRect().height || A4_H_PX));
+      const captureH = opts.fitSinglePage ? measuredH : Math.max(A4_H_PX, measuredH);
+
+      const canvas = await html2canvas(pageEl, {
         scale: 2,
         useCORS: true,
         backgroundColor: '#ffffff',
         logging: false,
+        width: A4_W_PX,
+        height: captureH,
+        windowWidth: A4_W_PX,
+        windowHeight: captureH,
+        scrollX: 0,
         scrollY: 0,
-        windowWidth: 820
-      },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      pagebreak: { mode: ['css', 'legacy'], avoid: ['.ap-avoid-break', 'tr'] }
-    };
+        x: 0,
+        y: 0,
+        onclone: clonedDoc => {
+          clonedDoc.documentElement.style.cssText = `margin:0!important;padding:0!important;width:${A4_W_PX}px!important;min-width:${A4_W_PX}px!important;overflow:visible!important;background:#ffffff!important;`;
+          clonedDoc.body.style.cssText = `margin:0!important;padding:0!important;width:${A4_W_PX}px!important;min-width:${A4_W_PX}px!important;overflow:visible!important;background:#ffffff!important;position:relative!important;`;
+          Array.from(clonedDoc.body.children).forEach(ch => {
+            if (!ch.hasAttribute('data-ap-pdf-stage')) {
+              ch.style.display = 'none';
+            }
+          });
+          const clonedStage = clonedDoc.body.querySelector('[data-ap-pdf-stage]');
+          if (clonedStage) {
+            clonedStage.style.cssText = `position:static!important;left:0!important;top:0!important;margin:0!important;padding:0!important;width:${A4_W_PX}px!important;opacity:1!important;visibility:visible!important;background:#ffffff!important;transform:none!important;`;
+          }
+        }
+      });
 
-    await html2pdfFn().set(opt).from(targetEl).save();
+      const imgData = canvas.toDataURL('image/jpeg', 0.96);
+      if (i > 0) pdf.addPage('a4', 'portrait');
+
+      // ページ高さがA4比率を超える場合は縦横比を保って1ページ内に収める（見切れ防止）
+      let drawW = A4_W_MM;
+      let drawH = (canvas.height * drawW) / canvas.width;
+      let offsetX = 0;
+      if (drawH > A4_H_MM) {
+        const ratio = A4_H_MM / drawH;
+        drawH = A4_H_MM;
+        drawW = drawW * ratio;
+        offsetX = (A4_W_MM - drawW) / 2;
+      }
+      pdf.addImage(imgData, 'JPEG', offsetX, 0, drawW, drawH, undefined, 'FAST');
+    }
+
+    pdf.save(fileName);
     showToast(`📄 「${fileName}」を生成してダウンロードしました`, 'success');
   } catch (err) {
-    showToast(`PDF生成エラー：${err?.message || err}（「🖨️ 印刷」からのPDF保存も利用できます）`, 'error');
+    showToast(`PDF生成エラー：${err?.message || err}（「🖨️ A4印刷」からのPDF保存も利用できます）`, 'error');
   } finally {
     if (stageWrap) stageWrap.remove();
     if (btnEl) {
@@ -2131,13 +2347,21 @@ async function downloadAnnualPlanPdf(fy, btnEl = null) {
   }
 }
 
+async function downloadAnnualPlanPdf(fy, btnEl = null) {
+  const draft = getAnnualPlanDraft(fy);
+  const stats = computeFiscalYearStats(fy);
+  const fileName = buildAnnualPlanPdfFilename(fy, draft.club_name);
+  const pages = paginateSheetHtmlIntoA4Pages(buildAnnualPlanPrintHTML(fy, draft, stats));
+  await exportA4PagesToPdf(pages, fileName, btnEl);
+}
+
 function printAnnualPlanSheet(fy) {
   const draft = getAnnualPlanDraft(fy);
   const stats = computeFiscalYearStats(fy);
   const title = buildAnnualPlanPdfFilename(fy, draft.club_name).replace(/\.pdf$/i, '');
-  const html = buildAnnualPlanPrintHTML(fy, draft, stats);
+  const pagesHtml = paginateSheetHtmlIntoA4Pages(buildAnnualPlanPrintHTML(fy, draft, stats)).join('');
   if (typeof printHtmlViaPrintRoot === 'function') {
-    printHtmlViaPrintRoot(html, title);
+    printHtmlViaPrintRoot(pagesHtml, title);
     return;
   }
   const printRoot = document.getElementById('annual-plan-print-root');
@@ -2145,7 +2369,7 @@ function printAnnualPlanSheet(fy) {
     showToast('印刷用コンテナが見つかりません', 'error');
     return;
   }
-  printRoot.innerHTML = html;
+  printRoot.innerHTML = pagesHtml;
   window.print();
 }
 
@@ -2153,11 +2377,14 @@ function openAnnualPlanPrintPreviewModal(fy) {
   const draft = getAnnualPlanDraft(fy);
   const stats = computeFiscalYearStats(fy);
   const fileName = buildAnnualPlanPdfFilename(fy, draft.club_name);
+  const pages = paginateSheetHtmlIntoA4Pages(buildAnnualPlanPrintHTML(fy, draft, stats));
+  const previewPagesHtml = pages.map(p => p.replace('class="ap-a4-page"', 'class="ap-a4-page ap-a4-preview-page"')).join('');
+
   openModal(`
     <div class="space-y-3">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <h2 class="text-sm font-extrabold text-slate-900">👁️ 管理職提出用 A4レイアウト プレビュー</h2>
+          <h2 class="text-sm font-extrabold text-slate-900">👁️ 管理職提出用 年間指導計画 A4プレビュー（全${pages.length}ページ）</h2>
           <p class="text-[11px] text-slate-500">出力ファイル名: <code>${esc(fileName)}</code></p>
         </div>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
@@ -2171,8 +2398,8 @@ function openAnnualPlanPrintPreviewModal(fy) {
         </button>
       </div>
       <div class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto max-h-[70vh] overflow-y-auto">
-        <div class="bg-white shadow-md mx-auto p-4" style="min-width:680px; max-width:780px;">
-          ${buildAnnualPlanPrintHTML(fy, draft, stats)}
+        <div style="min-width:794px;">
+          ${previewPagesHtml}
         </div>
       </div>
     </div>
@@ -2185,6 +2412,683 @@ function openAnnualPlanPrintPreviewModal(fy) {
     });
   }, { wide: true });
 }
+
+// ----------------------------------------------------------------------------
+// 7B. 管理職提出用 月別練習計画予定表（1日〜末日・A4縦1枚・編集/プレビュー/PDF/印刷）
+// ----------------------------------------------------------------------------
+const MONTHLY_DAY_KIND_META = {
+  practice: { label: '練習', holidayLabel: '休日練' },
+  event: { label: '本番・大会' },
+  off: { label: '休養日' },
+  exam_off: { label: '考査休' }
+};
+
+function getSelectedMonthlySheetMonth(fy) {
+  const cur = Number(ui.annualPlanMonthlyMonth);
+  if (FISCAL_MONTHS.includes(cur)) return cur;
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayFy = typeof getFiscalYearFromISO === 'function' ? getFiscalYearFromISO(todayIso) : getCurrentFiscalYear();
+  const todayMonth = Number(todayIso.slice(5, 7)) || 4;
+  const defMonth = Number(fy) === Number(todayFy) ? todayMonth : 4;
+  ui.annualPlanMonthlyMonth = defMonth;
+  return defMonth;
+}
+
+function getMonthlyPlanCell(plan, month) {
+  const k = String(month);
+  if (!plan.monthly_plans) plan.monthly_plans = createEmptyMonthlyPlans();
+  if (!plan.monthly_plans[k]) {
+    plan.monthly_plans[k] = {
+      goal: '',
+      events_text: '',
+      focus: '',
+      note: '',
+      default_place: '音楽室',
+      show_stamp_box: true,
+      monthly_memo: '',
+      day_overrides: {}
+    };
+  }
+  const c = plan.monthly_plans[k];
+  if (!c.day_overrides || typeof c.day_overrides !== 'object') c.day_overrides = {};
+  if (!c.default_place) c.default_place = '音楽室';
+  if (typeof c.show_stamp_box !== 'boolean') c.show_stamp_box = true;
+  return c;
+}
+
+function buildMonthlyDailyScheduleData(fy, month, plan) {
+  const y = getCalendarYearForFiscalMonth(fy, month);
+  const m = Number(month);
+  const mStr = String(m).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cell = getMonthlyPlanCell(plan, m);
+  const defaultPlace = String(cell.default_place || '音楽室').trim() || '音楽室';
+
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const eventsByDate = new Map();
+  allEvents.forEach(ev => {
+    const d = String(ev?.date || '').slice(0, 10);
+    if (!d || !d.startsWith(`${y}-${mStr}-`)) return;
+    if (!eventsByDate.has(d)) eventsByDate.set(d, []);
+    eventsByDate.get(d).push(resolveEventSummaryForAnnualPlan(ev));
+  });
+
+  const syncByDate = new Map();
+  (db.calendarSyncItems || []).forEach(it => {
+    if (!it || !it.target_date) return;
+    const d = String(it.target_date).slice(0, 10);
+    if (!d.startsWith(`${y}-${mStr}-`)) return;
+    if (it.sync_state === 'ignored' || it.sync_state === 'calendar_deleted') return;
+    if (!syncByDate.has(d)) syncByDate.set(d, []);
+    syncByDate.get(d).push(it);
+  });
+
+  const rows = [];
+  let practiceDays = 0;
+  let eventDays = 0;
+  let offDays = 0;
+  let totalMinutes = 0;
+
+  for (let day = 1; day <= lastDay; day++) {
+    const dateIso = `${y}-${mStr}-${String(day).padStart(2, '0')}`;
+    const wdIdx = typeof getWeekdayIndex === 'function' ? getWeekdayIndex(dateIso) : new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+    const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(dateIso) : ['日', '月', '火', '水', '木', '金', '土'][wdIdx];
+    const isWeekend = wdIdx === 0 || wdIdx === 6;
+
+    const dp = (db.dailyPlans && db.dailyPlans[dateIso]) || null;
+    const dayEvents = eventsByDate.get(dateIso) || [];
+    const daySyncs = syncByDate.get(dateIso) || [];
+    const isDpExplicitOff = dp && typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
+    const hasSyncOff = daySyncs.some(s => s.item_kind === 'off');
+    const syncPractice = daySyncs.find(s => s.item_kind === 'practice') || null;
+    const syncEvent = daySyncs.find(s => s.item_kind === 'event') || null;
+    const extraSyncs = daySyncs.filter(s => s.item_kind === 'project' || s.item_kind === 'partial');
+    const hasDpPractice = Boolean(dp && !isDpExplicitOff && (
+      (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+      Boolean(String(dp.goal || '').trim()) ||
+      Boolean(String(dp.source_note || '').includes('[Googleカレンダー連携]')) ||
+      ['pending', 'approved', 'revision'].includes(dp.status)
+    ));
+    const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
+      ? getExternalOrHallPracticeInfo(dateIso, dp)
+      : { isExternal: false, venueName: '' };
+    const defW = typeof getDefaultPracticeWindow === 'function'
+      ? getDefaultPracticeWindow(dateIso)
+      : (isWeekend ? { start: '09:30', end: '12:30' } : { start: '15:35', end: '17:00' });
+
+    let kind = 'practice';
+    let start = '';
+    let end = '';
+    let place = '';
+    let content = '';
+    let note = '';
+
+    if (dayEvents.length > 0 || (syncEvent && syncEvent.linked_event_id)) {
+      kind = 'event';
+      if (dp?.practice_start && dp?.practice_end) {
+        start = dp.practice_start;
+        end = dp.practice_end;
+      } else if (syncEvent && !syncEvent.is_all_day && syncEvent.start_time && syncEvent.end_time) {
+        start = syncEvent.start_time;
+        end = syncEvent.end_time;
+      } else {
+        start = '09:00';
+        end = '17:00';
+      }
+      place = dayEvents.map(e => e.venueName).filter(Boolean).join('・') || String(syncEvent?.location || '').trim() || '外部会場';
+      content = dayEvents.map(e => e.name).join('／') || String(syncEvent?.summary || '本番・大会').trim();
+    } else if (isDpExplicitOff || (hasSyncOff && !hasDpPractice)) {
+      const offRaw = String(dp?.goal || daySyncs.find(s => s.item_kind === 'off')?.summary || '').replace(/^🌿\s*/, '').trim();
+      kind = /考査|テスト/.test(offRaw) ? 'exam_off' : 'off';
+      content = offRaw || (kind === 'exam_off' ? '定期考査休み' : '休養日');
+    } else if (hasDpPractice || syncPractice) {
+      kind = 'practice';
+      if (dp?.practice_start && dp?.practice_end) {
+        start = dp.practice_start;
+        end = dp.practice_end;
+      } else if (syncPractice && !syncPractice.is_all_day && syncPractice.start_time && syncPractice.end_time) {
+        start = syncPractice.start_time;
+        end = syncPractice.end_time;
+      } else {
+        start = defW.start;
+        end = defW.end;
+      }
+      place = extInfo.venueName || String(syncPractice?.location || '').trim() || defaultPlace;
+      const dpGoal = String(dp?.goal || '').trim();
+      const ttSummary = Array.isArray(dp?.timetable) && dp.timetable.length
+        ? dp.timetable.map(s => String(s?.title || '').trim()).filter(Boolean).slice(0, 3).join('・')
+        : '';
+      const syncSum = String(syncPractice?.summary || '').trim();
+      content = dpGoal || ttSummary || syncSum || (isWeekend ? '午前練習' : '通常練習');
+    } else if ((typeof isCalendarManagedEmptyOffDay === 'function' && isCalendarManagedEmptyOffDay(dateIso)) || (typeof isRegularOffDay === 'function' && isRegularOffDay(dateIso))) {
+      kind = 'off';
+      content = '休養日';
+    } else {
+      kind = 'practice';
+      start = defW.start;
+      end = defW.end;
+      place = defaultPlace;
+      content = isWeekend ? '午前練習' : '放課後練習';
+    }
+
+    if (extraSyncs.length) {
+      note = extraSyncs.map(x => `${x.item_kind === 'project' ? '企画:' : ''}${x.summary}`).join(' / ');
+    }
+
+    // 顧問による日別上書き設定を反映
+    const ov = cell.day_overrides && cell.day_overrides[dateIso];
+    const isOverridden = Boolean(ov && Object.values(ov).some(v => String(v || '').trim() !== ''));
+    if (ov) {
+      if (ov.kind) kind = ov.kind;
+      if (kind === 'off' || kind === 'exam_off') {
+        start = '';
+        end = '';
+        place = ov.place !== undefined ? ov.place : '';
+        if (ov.content) content = ov.content;
+        else if (kind === 'exam_off' && (!content || content === '休養日' || content === '通常練習' || content === '放課後練習' || content === '午前練習')) content = '定期考査休み';
+        else if (kind === 'off' && (!content || content === '通常練習' || content === '放課後練習' || content === '午前練習')) content = '休養日';
+      } else {
+        if (ov.start) start = ov.start;
+        else if (!start) start = defW.start;
+        if (ov.end) end = ov.end;
+        else if (!end) end = defW.end;
+        if (ov.place) place = ov.place;
+        else if (!place) place = defaultPlace;
+        if (ov.content) content = ov.content;
+      }
+      if (ov.note) note = ov.note;
+    }
+
+    let mins = 0;
+    if (kind === 'practice' || kind === 'event') {
+      if (start && end && typeof timeToMin === 'function') {
+        mins = Math.max(0, timeToMin(end) - timeToMin(start));
+      }
+      if (kind === 'event') eventDays++;
+      else practiceDays++;
+      totalMinutes += mins;
+    } else {
+      offDays++;
+    }
+
+    const kindLabel = kind === 'practice'
+      ? (isWeekend ? '休日練' : '練習')
+      : (MONTHLY_DAY_KIND_META[kind]?.label || '練習');
+
+    rows.push({
+      day,
+      dateIso,
+      wd,
+      wdIdx,
+      isWeekend,
+      kind,
+      kindLabel,
+      start,
+      end,
+      place,
+      content,
+      note,
+      minutes: mins,
+      isOverridden
+    });
+  }
+
+  return {
+    fiscalYear: Number(fy),
+    year: y,
+    month: m,
+    rows,
+    summary: {
+      practiceDays,
+      eventDays,
+      activeDays: practiceDays + eventDays,
+      offDays,
+      totalMinutes
+    }
+  };
+}
+
+function buildMonthlyPlanPdfFilename(fy, month, clubName) {
+  const wareki = formatWarekiFiscalYear(fy);
+  const safeClub = String(clubName || '合唱部').trim().replace(/[\\/:*?"<>|\s]+/g, '_') || '合唱部';
+  const mStr = String(month).padStart(2, '0');
+  return `${wareki.fileTag}_${mStr}月_${safeClub}_練習計画予定表.pdf`;
+}
+
+function buildMonthlyPlanPrintHTML(fy, month, plan, scheduleDataArg = null) {
+  const data = scheduleDataArg || buildMonthlyDailyScheduleData(fy, month, plan);
+  const wareki = formatWarekiFiscalYear(fy);
+  const cell = getMonthlyPlanCell(plan, month);
+  const todayStr = formatJPDate(typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10));
+  const clubName = String(plan.club_name || '合唱部').trim() || '合唱部';
+  const schoolName = String(plan.school_name || '').trim();
+  const advisorNames = String(plan.advisor_names || getDefaultAdvisorNames() || '未設定').trim();
+  const monthGoal = String(cell.goal || '').trim();
+  const footerMemo = String(cell.monthly_memo || '').trim() ||
+    '※予定は変更になる場合があります。休養日は原則として週2日以上確保しています。';
+
+  const stampBoxHtml = cell.show_stamp_box !== false ? `
+    <table class="ap-stamp-table">
+      <thead>
+        <tr>
+          <th>校長</th>
+          <th>教頭</th>
+          <th>担当</th>
+          <th>顧問</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td></td>
+          <td></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+  ` : '';
+
+  const rowsHtml = data.rows.map(r => {
+    const isOff = r.kind === 'off' || r.kind === 'exam_off';
+    const rowCls = r.kind === 'event'
+      ? 'ap-monthly-row-event'
+      : (isOff
+          ? 'ap-monthly-row-off'
+          : (r.wdIdx === 0 ? 'ap-monthly-row-sun' : (r.wdIdx === 6 ? 'ap-monthly-row-sat' : '')));
+    const wdColor = r.wdIdx === 0 ? 'color:#dc2626;font-weight:800;' : (r.wdIdx === 6 ? 'color:#2563eb;font-weight:800;' : '');
+    const timeText = isOff ? '―' : (r.start && r.end ? `${r.start}〜${r.end}` : '―');
+    const placeText = isOff ? (r.place || '―') : (r.place || '音楽室');
+
+    return `
+      <tr class="${rowCls}">
+        <td class="ap-td-center ap-font-bold">${r.day}</td>
+        <td class="ap-td-center" style="${wdColor}">${esc(r.wd)}</td>
+        <td class="ap-td-center ap-font-bold">${esc(r.kindLabel)}</td>
+        <td class="ap-td-center">${esc(timeText)}</td>
+        <td>${esc(placeText)}</td>
+        <td>${esc(r.content || '')}</td>
+        <td>${esc(r.note || '')}</td>
+      </tr>
+    `;
+  }).join('');
+
+  return `
+    <div class="ap-a4-page">
+      <div class="ap-print-sheet">
+        <div class="ap-monthly-head-wrap">
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:8pt;color:#475569;display:flex;justify-content:space-between;gap:8px;">
+              <span>${schoolName ? esc(schoolName) : '部活動 月間活動計画表'}</span>
+              <span>作成日：${esc(todayStr)}</span>
+            </div>
+            <h1 class="ap-monthly-title">${esc(wareki.short)}（${data.year}年）${data.month}月　${esc(clubName)} 練習計画予定表</h1>
+            <div style="font-size:8.3pt;color:#1e293b;">
+              <b>部活動名：</b>${esc(clubName)}　／　<b>顧問：</b>${esc(advisorNames)}
+            </div>
+          </div>
+          ${stampBoxHtml}
+        </div>
+
+        <div class="ap-monthly-summary">
+          <span><b>活動日数：</b>${data.summary.activeDays}日（練習 ${data.summary.practiceDays}日・本番 ${data.summary.eventDays}日）</span>
+          <span>　｜　<b>休養日数：</b>${data.summary.offDays}日</span>
+          <span>　｜　<b>総活動時間：</b>約${esc(formatHoursFromMinutes(data.summary.totalMinutes))}</span>
+          ${monthGoal ? `<div style="margin-top:2px;"><b>今月の目標：</b>${esc(monthGoal)}</div>` : ''}
+        </div>
+
+        <table class="ap-monthly-table">
+          <thead>
+            <tr>
+              <th style="width:5%;">日</th>
+              <th style="width:4%;">曜</th>
+              <th style="width:10%;">区分</th>
+              <th style="width:15%;">活動時間</th>
+              <th style="width:18%;">活動場所</th>
+              <th style="width:32%;">練習内容・行事予定</th>
+              <th style="width:16%;">備考</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
+
+        <div class="ap-monthly-footer">
+          ${esc(footerMemo).replace(/\n/g, '<br>')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function downloadMonthlyPlanPdf(fy, month, btnEl = null) {
+  const draft = getAnnualPlanDraft(fy);
+  const fileName = buildMonthlyPlanPdfFilename(fy, month, draft.club_name);
+  const pageHtml = buildMonthlyPlanPrintHTML(fy, month, draft);
+  await exportA4PagesToPdf([pageHtml], fileName, btnEl, { fitSinglePage: true });
+}
+
+function printMonthlyPlanSheet(fy, month) {
+  const draft = getAnnualPlanDraft(fy);
+  const title = buildMonthlyPlanPdfFilename(fy, month, draft.club_name).replace(/\.pdf$/i, '');
+  const html = buildMonthlyPlanPrintHTML(fy, month, draft);
+  if (typeof printHtmlViaPrintRoot === 'function') {
+    printHtmlViaPrintRoot(html, title);
+    return;
+  }
+  const printRoot = document.getElementById('annual-plan-print-root');
+  if (!printRoot) {
+    showToast('印刷用コンテナが見つかりません', 'error');
+    return;
+  }
+  printRoot.innerHTML = html;
+  window.print();
+}
+
+function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview') {
+  let activeMonth = FISCAL_MONTHS.includes(Number(initialMonth))
+    ? Number(initialMonth)
+    : getSelectedMonthlySheetMonth(fy);
+  let activeTab = initialTab === 'edit' ? 'edit' : 'preview';
+  const canEdit = canEditAnnualPlan();
+
+  const renderBody = root => {
+    ui.annualPlanMonthlyMonth = activeMonth;
+    const draft = getAnnualPlanDraft(fy);
+    const cell = getMonthlyPlanCell(draft, activeMonth);
+    const data = buildMonthlyDailyScheduleData(fy, activeMonth, draft);
+    const fileName = buildMonthlyPlanPdfFilename(fy, activeMonth, draft.club_name);
+    const mIdx = FISCAL_MONTHS.indexOf(activeMonth);
+    const prevMonth = mIdx > 0 ? FISCAL_MONTHS[mIdx - 1] : null;
+    const nextMonth = mIdx < FISCAL_MONTHS.length - 1 ? FISCAL_MONTHS[mIdx + 1] : null;
+
+    const previewHtml = buildMonthlyPlanPrintHTML(fy, activeMonth, draft, data)
+      .replace('class="ap-a4-page"', 'class="ap-a4-page ap-a4-preview-page"');
+
+    root.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2 flex-wrap">
+          <div>
+            <h2 class="text-sm font-extrabold text-slate-900">📅 ${data.year}年${activeMonth}月 練習計画予定表（管理職提出用・A4 1枚）</h2>
+            <p class="text-[11px] text-slate-500">カレンダー・練習計画・本番予定から自動作成。必要に応じて日別に微調整してPDF出力できます。</p>
+          </div>
+          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+        </div>
+
+        <!-- 月切替・出力バー -->
+        <div class="flex items-center justify-between gap-2 flex-wrap p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="mp-prev-month-btn" ${prevMonth ? '' : 'disabled'}
+              class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold ${prevMonth ? 'text-slate-800 hover:bg-slate-100' : 'text-slate-300'}">◀</button>
+            <select id="mp-month-select" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-extrabold text-slate-900">
+              ${FISCAL_MONTHS.map(m => {
+                const yr = getCalendarYearForFiscalMonth(fy, m);
+                return `<option value="${m}" ${m === activeMonth ? 'selected' : ''}>${yr}年${m}月</option>`;
+              }).join('')}
+            </select>
+            <button type="button" id="mp-next-month-btn" ${nextMonth ? '' : 'disabled'}
+              class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold ${nextMonth ? 'text-slate-800 hover:bg-slate-100' : 'text-slate-300'}">▶</button>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="mp-download-pdf-btn"
+              class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+              📄 PDFをダウンロード
+            </button>
+            <button type="button" id="mp-print-btn"
+              class="px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm">
+              🖨️ A4印刷
+            </button>
+            ${canEdit ? `
+              <button type="button" id="mp-save-btn"
+                class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+                💾 保存
+              </button>
+            ` : ''}
+          </div>
+        </div>
+
+        <!-- サマリー＆タブ切替 -->
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="inline-flex bg-slate-100 p-1 rounded-xl gap-1">
+            <button type="button" data-mp-tab="preview"
+              class="mp-tab-btn px-3 py-1.5 rounded-lg text-xs font-extrabold ${activeTab === 'preview' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">
+              👁️ A4紙面プレビュー
+            </button>
+            <button type="button" data-mp-tab="edit"
+              class="mp-tab-btn px-3 py-1.5 rounded-lg text-xs font-extrabold ${activeTab === 'edit' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">
+              ✏️ 日別予定を編集・微調整
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap text-[11px] font-extrabold">
+            <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200">活動 ${data.summary.activeDays}日（${esc(formatHoursFromMinutes(data.summary.totalMinutes))}）</span>
+            <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">休養 ${data.summary.offDays}日</span>
+          </div>
+        </div>
+
+        ${activeTab === 'preview' ? `
+          <p class="text-[11px] text-slate-500">出力ファイル名: <code>${esc(fileName)}</code></p>
+          <div class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto max-h-[70vh] overflow-y-auto">
+            <div style="min-width:794px;">
+              ${previewHtml}
+            </div>
+          </div>
+        ` : `
+          <div class="space-y-3 max-h-[70vh] overflow-y-auto pr-0.5">
+            <!-- 月共通設定＆考査休み一括設定 -->
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-1">標準の活動場所（未指定日に自動適用）</label>
+                  <input id="mp-default-place" type="text" value="${esc(cell.default_place || '音楽室')}" ${canEdit ? '' : 'disabled'}
+                    placeholder="音楽室"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
+                </div>
+                <div class="flex items-end pb-1">
+                  <label class="flex items-center gap-2 cursor-pointer select-none">
+                    <input id="mp-show-stamp" type="checkbox" ${cell.show_stamp_box !== false ? 'checked' : ''} ${canEdit ? '' : 'disabled'}
+                      class="rounded border-slate-300 accent-indigo-600">
+                    <span class="text-xs font-bold text-slate-800">右上に確認印欄（校長・教頭・担当・顧問）を表示</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-1">下部注記・提出メモ（空欄なら標準文を表示）</label>
+                <input id="mp-monthly-memo" type="text" value="${esc(cell.monthly_memo || '')}" ${canEdit ? '' : 'disabled'}
+                  placeholder="※予定は変更になる場合があります。休養日は原則として週2日以上確保しています。"
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900">
+              </div>
+
+              ${canEdit ? `
+                <div class="pt-1.5 border-t border-slate-200 flex items-center gap-2 flex-wrap">
+                  <span class="text-[11px] font-extrabold text-slate-700">📝 考査休み等を期間一括設定：</span>
+                  <input id="mp-bulk-start" type="number" min="1" max="${data.rows.length}" placeholder="開始日"
+                    class="w-16 px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-center">
+                  <span class="text-xs font-bold text-slate-500">日〜</span>
+                  <input id="mp-bulk-end" type="number" min="1" max="${data.rows.length}" placeholder="終了日"
+                    class="w-16 px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-center">
+                  <span class="text-xs font-bold text-slate-500">日</span>
+                  <button type="button" id="mp-bulk-exam-btn"
+                    class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[11px] font-extrabold">
+                    考査休みに設定
+                  </button>
+                  <button type="button" id="mp-reset-all-ov-btn"
+                    class="ml-auto px-2.5 py-1 rounded-xl bg-white hover:bg-rose-50 border border-slate-300 text-slate-600 text-[11px] font-bold">
+                    ↺ この月の手動修正をすべてリセット
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+
+            <!-- 1日〜末日 日別編集リスト -->
+            <div class="space-y-1.5">
+              ${data.rows.map(r => {
+                const isOff = r.kind === 'off' || r.kind === 'exam_off';
+                const wdCls = r.wdIdx === 0 ? 'text-rose-600' : (r.wdIdx === 6 ? 'text-indigo-600' : 'text-slate-700');
+                return `
+                  <div class="p-2 rounded-2xl border ${r.isOverridden ? 'bg-amber-50/60 border-amber-300' : (isOff ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200')} grid grid-cols-12 gap-1.5 items-center text-xs">
+                    <div class="col-span-2 sm:col-span-1 flex items-center gap-1 font-extrabold ${wdCls}">
+                      <span>${r.day}</span>
+                      <span class="text-[10px]">(${esc(r.wd)})</span>
+                    </div>
+                    <div class="col-span-4 sm:col-span-2">
+                      <select data-mp-date="${esc(r.dateIso)}" data-mp-field="kind" ${canEdit ? '' : 'disabled'}
+                        class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-extrabold text-slate-800">
+                        <option value="practice" ${r.kind === 'practice' ? 'selected' : ''}>🎵 練習</option>
+                        <option value="event" ${r.kind === 'event' ? 'selected' : ''}>🎤 本番</option>
+                        <option value="off" ${r.kind === 'off' ? 'selected' : ''}>🌿 休養日</option>
+                        <option value="exam_off" ${r.kind === 'exam_off' ? 'selected' : ''}>📚 考査休</option>
+                      </select>
+                    </div>
+                    <div class="col-span-6 sm:col-span-3 flex items-center gap-1">
+                      <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="start" value="${esc(r.start)}" ${canEdit && !isOff ? '' : 'disabled'}
+                        placeholder="15:35" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-center ${isOff ? 'opacity-40' : ''}">
+                      <span class="text-[10px] text-slate-400">〜</span>
+                      <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="end" value="${esc(r.end)}" ${canEdit && !isOff ? '' : 'disabled'}
+                        placeholder="17:00" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-center ${isOff ? 'opacity-40' : ''}">
+                    </div>
+                    <div class="col-span-5 sm:col-span-2">
+                      <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="place" value="${esc(r.place)}" ${canEdit ? '' : 'disabled'}
+                        placeholder="場所" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                    </div>
+                    <div class="col-span-6 sm:col-span-3">
+                      <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="content" value="${esc(r.content)}" ${canEdit ? '' : 'disabled'}
+                        placeholder="活動内容・行事" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                    </div>
+                    <div class="col-span-1 flex justify-end">
+                      ${canEdit && r.isOverridden ? `
+                        <button type="button" data-mp-reset-date="${esc(r.dateIso)}" title="自動取得値に戻す"
+                          class="mp-reset-day-btn px-1.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-800 text-[10px] font-extrabold">↺</button>
+                      ` : ''}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+
+    root.querySelector('#mp-prev-month-btn')?.addEventListener('click', () => {
+      if (prevMonth) { activeMonth = prevMonth; renderBody(root); }
+    });
+    root.querySelector('#mp-next-month-btn')?.addEventListener('click', () => {
+      if (nextMonth) { activeMonth = nextMonth; renderBody(root); }
+    });
+    root.querySelector('#mp-month-select')?.addEventListener('change', e => {
+      activeMonth = Number(e.currentTarget.value) || activeMonth;
+      renderBody(root);
+    });
+    root.querySelectorAll('.mp-tab-btn').forEach(b => b.addEventListener('click', () => {
+      activeTab = b.dataset.mpTab === 'edit' ? 'edit' : 'preview';
+      renderBody(root);
+    }));
+
+    root.querySelector('#mp-download-pdf-btn')?.addEventListener('click', e => {
+      downloadMonthlyPlanPdf(fy, activeMonth, e.currentTarget);
+    });
+    root.querySelector('#mp-print-btn')?.addEventListener('click', () => {
+      printMonthlyPlanSheet(fy, activeMonth);
+    });
+    root.querySelector('#mp-save-btn')?.addEventListener('click', async e => {
+      await saveAnnualPlanToSupabase(fy, e.currentTarget);
+      renderBody(root);
+    });
+
+    // 編集タブのイベント
+    root.querySelector('#mp-default-place')?.addEventListener('input', e => {
+      cell.default_place = e.currentTarget.value;
+      markAnnualPlanDirty(fy, true);
+    });
+    root.querySelector('#mp-show-stamp')?.addEventListener('change', e => {
+      cell.show_stamp_box = Boolean(e.currentTarget.checked);
+      markAnnualPlanDirty(fy, true);
+    });
+    root.querySelector('#mp-monthly-memo')?.addEventListener('input', e => {
+      cell.monthly_memo = e.currentTarget.value;
+      markAnnualPlanDirty(fy, true);
+    });
+
+    root.querySelector('#mp-bulk-exam-btn')?.addEventListener('click', () => {
+      const sDay = Number(root.querySelector('#mp-bulk-start')?.value);
+      const eDay = Number(root.querySelector('#mp-bulk-end')?.value);
+      if (!Number.isInteger(sDay) || !Number.isInteger(eDay) || sDay < 1 || eDay < sDay || eDay > data.rows.length) {
+        showToast('開始日・終了日を正しく入力してください', 'warn');
+        return;
+      }
+      const mStr = String(activeMonth).padStart(2, '0');
+      for (let d = sDay; d <= eDay; d++) {
+        const dIso = `${data.year}-${mStr}-${String(d).padStart(2, '0')}`;
+        cell.day_overrides[dIso] = { kind: 'exam_off', start: '', end: '', place: '', content: '定期考査休み', note: '' };
+      }
+      markAnnualPlanDirty(fy, true);
+      renderBody(root);
+      showToast(`📚 ${activeMonth}月${sDay}日〜${eDay}日を「考査休み」に設定しました`, 'success');
+    });
+
+    root.querySelector('#mp-reset-all-ov-btn')?.addEventListener('click', () => {
+      if (!Object.keys(cell.day_overrides || {}).length) return;
+      if (!confirm(`${activeMonth}月の手動修正をすべてリセットし、カレンダー・練習計画の自動値に戻しますか？`)) return;
+      cell.day_overrides = {};
+      markAnnualPlanDirty(fy, true);
+      renderBody(root);
+      showToast('↺ 自動取得値にリセットしました', 'info');
+    });
+
+    root.querySelectorAll('.mp-day-input').forEach(el => {
+      const evtName = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evtName, () => {
+        const dIso = el.dataset.mpDate;
+        const field = el.dataset.mpField;
+        if (!dIso || !field) return;
+        const baseRow = data.rows.find(x => x.dateIso === dIso);
+        if (!cell.day_overrides[dIso]) {
+          cell.day_overrides[dIso] = {
+            kind: baseRow?.kind || 'practice',
+            start: baseRow?.start || '',
+            end: baseRow?.end || '',
+            place: baseRow?.place || '',
+            content: baseRow?.content || '',
+            note: baseRow?.note || ''
+          };
+        }
+        cell.day_overrides[dIso][field] = el.value;
+        markAnnualPlanDirty(fy, true);
+        if (field === 'kind') {
+          if (el.value === 'off' || el.value === 'exam_off') {
+            cell.day_overrides[dIso].start = '';
+            cell.day_overrides[dIso].end = '';
+            cell.day_overrides[dIso].content = el.value === 'exam_off' ? '定期考査休み' : '休養日';
+          } else {
+            const defW = typeof getDefaultPracticeWindow === 'function' ? getDefaultPracticeWindow(dIso) : { start: '15:35', end: '17:00' };
+            if (!cell.day_overrides[dIso].start) cell.day_overrides[dIso].start = defW.start;
+            if (!cell.day_overrides[dIso].end) cell.day_overrides[dIso].end = defW.end;
+            if (!cell.day_overrides[dIso].place) cell.day_overrides[dIso].place = cell.default_place || '音楽室';
+            if (cell.day_overrides[dIso].content === '休養日' || cell.day_overrides[dIso].content === '定期考査休み') {
+              cell.day_overrides[dIso].content = el.value === 'event' ? '本番・大会' : '通常練習';
+            }
+          }
+          renderBody(root);
+        }
+      });
+    });
+
+    root.querySelectorAll('.mp-reset-day-btn').forEach(b => b.addEventListener('click', () => {
+      const dIso = b.dataset.mpResetDate;
+      if (!dIso || !cell.day_overrides) return;
+      delete cell.day_overrides[dIso];
+      markAnnualPlanDirty(fy, true);
+      renderBody(root);
+    }));
+  };
+
+  openModal('<div id="mp-modal-wrap"></div>', root => {
+    renderBody(root.querySelector('#mp-modal-wrap') || root);
+  }, { wide: true });
+}
+window.openMonthlyScheduleModal = openMonthlyScheduleModal;
 
 // ----------------------------------------------------------------------------
 // 8. 年間指導計画 保存 & 前年度複製
@@ -2404,11 +3308,11 @@ function renderAnnualPlanView() {
           </div>
         </div>
 
-        <!-- ワンボタン提出用PDF出力・印刷バー -->
+        <!-- ワンボタン提出用PDF出力・印刷バー（年間指導計画） -->
         <div class="flex items-center gap-2 flex-wrap pt-0.5">
           <button type="button" id="ap-download-pdf-btn"
             class="flex-1 min-w-[160px] py-2.5 px-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold shadow-md transition">
-            📄 管理職提出用PDFを生成
+            📄 年間指導計画 PDF出力
           </button>
           <button type="button" id="ap-print-btn"
             class="py-2.5 px-3.5 rounded-2xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-xs font-extrabold transition">
@@ -2419,6 +3323,40 @@ function renderAnnualPlanView() {
             👁️ 紙面プレビュー
           </button>
         </div>
+
+        <!-- 管理職提出用 月別練習計画予定表バー（A4 1枚） -->
+        ${(() => {
+          const selM = getSelectedMonthlySheetMonth(fy);
+          return `
+            <div class="p-3 rounded-2xl bg-white/10 border border-white/10 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <p class="text-[11px] font-extrabold text-indigo-100">📅 月ごとの練習計画予定表（管理職提出用・A4縦1枚）</p>
+                <span class="text-[10px] text-indigo-200">カレンダー・練習計画から1日〜末日を自動作成</span>
+              </div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <select id="ap-monthly-select" aria-label="出力する月"
+                  class="px-2.5 py-2 rounded-xl bg-white text-slate-900 text-xs font-extrabold shadow-sm">
+                  ${FISCAL_MONTHS.map(m => {
+                    const yr = getCalendarYearForFiscalMonth(fy, m);
+                    return `<option value="${m}" ${m === selM ? 'selected' : ''}>${yr}年${m}月</option>`;
+                  }).join('')}
+                </select>
+                <button type="button" id="ap-monthly-open-btn"
+                  class="flex-1 min-w-[140px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">
+                  📝 編集・A4プレビュー
+                </button>
+                <button type="button" id="ap-monthly-pdf-btn"
+                  class="py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-navy-950 text-xs font-extrabold shadow-sm transition">
+                  📄 月別PDF
+                </button>
+                <button type="button" id="ap-monthly-print-btn"
+                  class="py-2 px-3 rounded-xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-xs font-extrabold transition">
+                  🖨️ 印刷
+                </button>
+              </div>
+            </div>
+          `;
+        })()}
       </section>
 
       <!-- Google Classroom & カレンダー連携ステータスカード -->
@@ -2627,6 +3565,10 @@ function renderAnnualPlanView() {
                   <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold">
                     <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200">活動 ${mStat.activeDays}日 (${esc(formatHoursFromMinutes(mStat.totalMinutes))})</span>
                     <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600">休 ${mStat.offDays}日</span>
+                    <button type="button" data-open-monthly="${m}"
+                      class="ap-open-monthly-card-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition">
+                      📄 ${m}月予定表
+                    </button>
                   </div>
                 </div>
 
@@ -2767,7 +3709,7 @@ function bindAnnualPlanViewEvents() {
     copyPreviousYearAnnualPlan(fy);
   });
 
-  // PDF出力・印刷・プレビュー
+  // PDF出力・印刷・プレビュー（年間指導計画）
   document.getElementById('ap-download-pdf-btn')?.addEventListener('click', e => {
     downloadAnnualPlanPdf(fy, e.currentTarget);
   });
@@ -2780,6 +3722,30 @@ function bindAnnualPlanViewEvents() {
   document.getElementById('ap-preview-btn')?.addEventListener('click', () => {
     openAnnualPlanPrintPreviewModal(fy);
   });
+
+  // 月別練習計画予定表（管理職提出用）
+  const getPickedMonth = () => {
+    const sel = document.getElementById('ap-monthly-select');
+    const val = Number(sel?.value);
+    return FISCAL_MONTHS.includes(val) ? val : getSelectedMonthlySheetMonth(fy);
+  };
+  document.getElementById('ap-monthly-select')?.addEventListener('change', e => {
+    const m = Number(e.currentTarget.value);
+    if (FISCAL_MONTHS.includes(m)) ui.annualPlanMonthlyMonth = m;
+  });
+  document.getElementById('ap-monthly-open-btn')?.addEventListener('click', () => {
+    openMonthlyScheduleModal(fy, getPickedMonth(), 'preview');
+  });
+  document.getElementById('ap-monthly-pdf-btn')?.addEventListener('click', e => {
+    downloadMonthlyPlanPdf(fy, getPickedMonth(), e.currentTarget);
+  });
+  document.getElementById('ap-monthly-print-btn')?.addEventListener('click', () => {
+    printMonthlyPlanSheet(fy, getPickedMonth());
+  });
+  document.querySelectorAll('.ap-open-monthly-card-btn').forEach(b => b.addEventListener('click', () => {
+    const m = Number(b.dataset.openMonthly);
+    if (FISCAL_MONTHS.includes(m)) openMonthlyScheduleModal(fy, m, 'preview');
+  }));
 
   // カレンダー連携・確認
   document.getElementById('ap-sync-now-btn')?.addEventListener('click', async e => {

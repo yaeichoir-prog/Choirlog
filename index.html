@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.71 -->
+<!-- ChoirLog Web Application v20.72 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.71">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.72">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
@@ -209,18 +209,23 @@
       padding-bottom: calc(0.375rem + env(safe-area-inset-bottom, 0px));
     }
 
-    /* ==================== 年間指導計画：管理職提出用 A4帳票・印刷専用スタイル ==================== */
+    /* ==================== 年間指導計画・月別練習予定表：管理職提出用 A4帳票・印刷専用スタイル ==================== */
     #annual-plan-print-root {
       display: none;
     }
-    .ap-pdf-capture-stage {
-      position: fixed;
-      left: -9999px;
-      top: 0;
+    .ap-a4-page {
       width: 794px;
+      min-height: 1123px;
+      box-sizing: border-box;
+      padding: 34px 38px;
       background: #ffffff;
-      z-index: -1;
-      padding: 0;
+      color: #0f172a;
+      position: relative;
+      font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+    }
+    .ap-a4-preview-page {
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
+      margin: 0 auto 14px auto;
     }
     .ap-print-sheet {
       font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
@@ -229,6 +234,7 @@
       width: 100%;
       line-height: 1.42;
       font-size: 9.5pt;
+      box-sizing: border-box;
     }
     .ap-header {
       margin-bottom: 6px;
@@ -248,6 +254,100 @@
       text-align: center;
       letter-spacing: 0.04em;
       margin: 2px 0;
+    }
+    .ap-monthly-head-wrap {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 10px;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 5px;
+      margin-bottom: 5px;
+    }
+    .ap-monthly-title {
+      font-size: 13pt;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      margin: 2px 0 3px 0;
+      color: #0f172a;
+    }
+    .ap-stamp-table {
+      border-collapse: collapse;
+      table-layout: fixed;
+      width: 176px;
+      font-size: 7.5pt;
+      flex-shrink: 0;
+    }
+    .ap-stamp-table th,
+    .ap-stamp-table td {
+      border: 1px solid #334155;
+      text-align: center;
+      vertical-align: middle;
+      padding: 1px 2px;
+    }
+    .ap-stamp-table th {
+      background: #f1f5f9;
+      font-weight: 800;
+      height: 17px;
+    }
+    .ap-stamp-table td {
+      height: 34px;
+      background: #ffffff;
+    }
+    .ap-monthly-summary {
+      font-size: 8.2pt;
+      padding: 4px 8px;
+      border: 1px solid #334155;
+      background: #f8fafc;
+      margin: 4px 0 6px 0;
+      line-height: 1.4;
+    }
+    .ap-monthly-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 8pt;
+      line-height: 1.25;
+    }
+    .ap-monthly-table th,
+    .ap-monthly-table td {
+      border: 1px solid #475569;
+      padding: 2.5px 4px;
+      vertical-align: middle;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+    }
+    .ap-monthly-table th {
+      background: #f1f5f9;
+      font-weight: 800;
+      text-align: center;
+      color: #0f172a;
+    }
+    .ap-monthly-row-sat {
+      background: #eff6ff;
+    }
+    .ap-monthly-row-sun {
+      background: #fef2f2;
+    }
+    .ap-monthly-row-off {
+      background: #f8fafc;
+      color: #64748b;
+    }
+    .ap-monthly-row-event {
+      background: #fffbeb;
+    }
+    .ap-monthly-footer {
+      margin-top: 6px;
+      font-size: 7.8pt;
+      color: #334155;
+      line-height: 1.38;
+    }
+    .ap-page-num {
+      position: absolute;
+      right: 38px;
+      bottom: 14px;
+      font-size: 8pt;
+      color: #64748b;
     }
     .ap-section {
       margin-top: 8px;
@@ -321,7 +421,30 @@
         display: block !important;
         width: 100% !important;
       }
-      .ap-th {
+      .ap-a4-page {
+        width: 100% !important;
+        min-height: auto !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+        page-break-after: always;
+        break-after: page;
+      }
+      .ap-a4-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      .ap-page-num {
+        display: none !important;
+      }
+      .ap-th,
+      .ap-stamp-table th,
+      .ap-monthly-table th,
+      .ap-monthly-summary,
+      .ap-monthly-row-sat,
+      .ap-monthly-row-sun,
+      .ap-monthly-row-off,
+      .ap-monthly-row-event {
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
@@ -335,7 +458,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.71', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.72', { updateViaCache: 'none' })
           .then(function (reg) {
             window.__choirSwRegistration = reg;
             var notifyWaiting = function () {
@@ -751,11 +874,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.71"></script>
-  <script src="js/memo_tags.js?v=20.71"></script>
-  <script src="js/today_plans.js?v=20.71"></script>
-  <script src="js/notify.js?v=20.71"></script>
-  <script src="js/tutorial.js?v=20.71"></script>
-  <script src="js/app.js?v=20.71"></script>
+  <script src="js/core.js?v=20.72"></script>
+  <script src="js/memo_tags.js?v=20.72"></script>
+  <script src="js/today_plans.js?v=20.72"></script>
+  <script src="js/notify.js?v=20.72"></script>
+  <script src="js/tutorial.js?v=20.72"></script>
+  <script src="js/app.js?v=20.72"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.74（ビルド番号一元化・全JSプリキャッシュ・新旧JS混在防止・更新通知連携・Web Push遷移）
-const ASSET_VERSION = '20.74';
+// ChoirLog Service Worker v20.75（ビルド番号一元化・全JSプリキャッシュ・新旧JS混在防止・更新通知連携・Web Push遷移）
+const ASSET_VERSION = '20.75';
 const CACHE_VERSION = `choirlog-cache-v${ASSET_VERSION}`;
 const SUPABASE_CDN_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js';
 
@@ -12,6 +12,7 @@ const JS_MODULES = [
   'app.js',
   'absence_advisor.js',
   'event_records.js',
+  'concert_sheet.js',
   'event_schedule_builder.js',
   'events.js',
   'venues.js',

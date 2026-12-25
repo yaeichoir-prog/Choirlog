@@ -56,6 +56,9 @@ function hasEventDaySchedule(ev) {
   if (!ds || typeof ds !== 'object') return false;
   return Boolean(
     (Array.isArray(ds.timeline) && ds.timeline.length > 0) ||
+    (Array.isArray(ds.program?.items) && ds.program.items.length > 0) ||
+    (Array.isArray(ds.roles) && ds.roles.length > 0) ||
+    (Array.isArray(ds.packing) && ds.packing.length > 0) ||
     String(ds.gatherTime || '').trim() ||
     String(ds.mustArriveTime || '').trim() ||
     String(ds.stageTime || '').trim() ||
@@ -143,6 +146,7 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
           endTime: String(row?.endTime || '').trim(),
           title: String(row?.title || '').trim(),
           place: String(row?.place || '').trim(),
+          staff: String(row?.staff || '').trim(),
           note: String(row?.note || '').trim(),
           kind: String(row?.kind || 'normal'),
           branches: Array.isArray(row?.branches)
@@ -158,6 +162,15 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
             : []
         }))
       : [],
+    program: typeof normalizeConcertProgram === 'function'
+      ? normalizeConcertProgram(raw.program)
+      : (raw.program && typeof raw.program === 'object' ? raw.program : { startTime: '13:30', items: [] }),
+    roles: typeof normalizeConcertRoles === 'function'
+      ? normalizeConcertRoles(raw.roles)
+      : (Array.isArray(raw.roles) ? raw.roles : []),
+    packing: typeof normalizeConcertPacking === 'function'
+      ? normalizeConcertPacking(raw.packing)
+      : (Array.isArray(raw.packing) ? raw.packing : []),
     belongings: String(raw.belongings || '').trim(),
     attire: String(raw.attire || '').trim(),
     precautions: String(raw.precautions || '').trim(),
@@ -219,6 +232,7 @@ function normalizeEventDaySchedule(ev) {
           endTime: String(row?.endTime || '').trim(),
           title: String(row?.title || '').trim(),
           place: String(row?.place || '').trim(),
+          staff: String(row?.staff || '').trim(),
           note: String(row?.note || '').trim(),
           kind: String(row?.kind || 'normal'),
           branches: Array.isArray(row?.branches)
@@ -234,6 +248,15 @@ function normalizeEventDaySchedule(ev) {
             : []
         }))
       : [],
+    program: typeof normalizeConcertProgram === 'function'
+      ? normalizeConcertProgram(raw.program)
+      : (raw.program && typeof raw.program === 'object' ? raw.program : { startTime: '13:30', items: [] }),
+    roles: typeof normalizeConcertRoles === 'function'
+      ? normalizeConcertRoles(raw.roles)
+      : (Array.isArray(raw.roles) ? raw.roles : []),
+    packing: typeof normalizeConcertPacking === 'function'
+      ? normalizeConcertPacking(raw.packing)
+      : (Array.isArray(raw.packing) ? raw.packing : []),
     belongings: String(raw.belongings || '').trim(),
     attire: String(raw.attire || '').trim(),
     precautions: String(raw.precautions || '').trim(),
@@ -493,6 +516,16 @@ window.buildTransitSearchLinks = buildTransitSearchLinks;
 function printEventDayScheduleSheet(ev) {
   if (!ev) return;
   const ds = normalizeEventDaySchedule(ev);
+  const hasConcertExtras = Boolean(
+    (Array.isArray(ds.program?.items) && ds.program.items.length > 0) ||
+    (Array.isArray(ds.roles) && ds.roles.length > 0) ||
+    (Array.isArray(ds.packing) && ds.packing.length > 0) ||
+    ev.eventType === 'concert'
+  );
+  if (hasConcertExtras && typeof openConcertPrintModal === 'function') {
+    openConcertPrintModal(ev, ds);
+    return;
+  }
   const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
   const venueName = String(vObj?.name || ev.venue || '未定');
   const songs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
@@ -654,6 +687,8 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
 
   const kindBadgeCls = k => {
     if (k === 'stage') return 'bg-amber-400 text-navy-950';
+    if (k === 'bell') return 'bg-sky-200 text-navy-950';
+    if (k === 'break') return 'bg-slate-200 text-slate-800';
     if (k === 'deadline') return 'bg-rose-100 text-rose-800';
     if (k === 'gather') return 'bg-indigo-600 text-white';
     if (k === 'move') return 'bg-sky-100 text-sky-900';
@@ -792,12 +827,27 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                             ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
                           </span>
                           <div class="min-w-0 flex-1">
-                            <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}</p>
+                            <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}${r.staff ? ` <span class="text-[10px] font-bold text-emerald-800">👤${esc(r.staff)}</span>` : ''}</p>
                             ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
                           </div>
                         </div>
                       `;
                     }).join('')}
+                  </div>
+                ` : ''}
+
+                ${(ds.program?.items?.length || ds.roles?.length || ds.packing?.length) ? `
+                  <div class="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold text-indigo-950">
+                      <span>🎼 進行表パック：</span>
+                      ${ds.program?.items?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200">プログラム ${ds.program.items.filter(x => x.rowType === 'item').length}曲</span>` : ''}
+                      ${ds.roles?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200">係分担 ${ds.roles.length}係</span>` : ''}
+                      ${ds.packing?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200">積込 ${ds.packing.length}点</span>` : ''}
+                    </div>
+                    <button type="button" data-ev-print-day="${esc(ev.id)}"
+                      class="ev-print-day-btn px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
+                      🖨️ 4種シート印刷/PDF
+                    </button>
                   </div>
                 ` : ''}
 
@@ -1078,6 +1128,8 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
 
   const kindBadgeCls = k => {
     if (k === 'stage') return 'bg-amber-400 text-navy-950';
+    if (k === 'bell') return 'bg-sky-200 text-navy-950';
+    if (k === 'break') return 'bg-slate-200 text-slate-800';
     if (k === 'deadline') return 'bg-rose-100 text-rose-800';
     if (k === 'gather') return 'bg-indigo-600 text-white';
     if (k === 'move') return 'bg-sky-100 text-sky-900';
@@ -1298,10 +1350,12 @@ const DAY_ROW_KIND_META = {
   move: { icon: '🚃', label: '移動' },
   deadline: { icon: '📍', label: '必着/受付' },
   rehearsal: { icon: '🎵', label: '声出/リハ' },
+  bell: { icon: '🔔', label: 'ベル/開場' },
+  break: { icon: '☕', label: '休憩' },
   stage: { icon: '🎤', label: '本番' },
   normal: { icon: '📋', label: 'その他' }
 };
-const DAY_ROW_KIND_ORDER = ['gather', 'move', 'deadline', 'rehearsal', 'stage', 'normal'];
+const DAY_ROW_KIND_ORDER = ['gather', 'move', 'deadline', 'rehearsal', 'bell', 'break', 'stage', 'normal'];
 
 function buildDayTimeOptions(selected, blankLabel = '') {
   const m0 = parseDayHm(selected);
@@ -1339,6 +1393,8 @@ function getDayRowPresets(isPlanMode, draft = {}, venueName = '') {
         gather, train, walk,
         { key: 'checkin', label: '📍 受付・着替え', kind: 'deadline', title: '会場到着（必着）・受付・荷物置き・着替え', dur: 30, place: v ? `${v} 受付` : '' },
         { key: 'reh', label: '🎵 声出し・リハ', kind: 'rehearsal', title: '🎵 声出し・リハーサル', dur: 20, place: v ? `${v} リハーサル室` : 'リハーサル室' },
+        { key: 'bell', label: '🔔 開場・1ベル', kind: 'bell', title: '開場 / 1ベル', dur: 30, place: v ? `${v} ホワイエ` : 'ホワイエ' },
+        { key: 'break', label: '☕ 休憩', kind: 'break', title: '休憩', dur: 15, place: '' },
         { key: 'wait', label: '⏳ 待機・昼食', kind: 'normal', title: '待機・昼食・自由時間', dur: 30, place: '' },
         { key: 'wing', label: '🚪 舞台袖待機', kind: 'normal', title: '舞台袖へ移動・待機', dur: 15, place: '舞台袖' },
         { key: 'stage', label: '🎤 本番出演', kind: 'stage', title: '🎤 本番ステージ出演', dur: 15, place: v ? `${v} ホール舞台` : '' },
@@ -1355,6 +1411,7 @@ function makeDayRow(preset, startMin) {
     endTime: preset.dur > 0 ? fmtDayHm(s + preset.dur) : '',
     title: preset.title || '',
     place: preset.place || '',
+    staff: '',
     note: '',
     kind: preset.kind || 'normal',
     branches: []
@@ -1451,6 +1508,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
 
   let addPos = 'end'; // ワンタップ追加の挿入位置：'top'（前に＝逆算で組む） | 'end'（後ろに）
   let genStageHm = draft.stageTime || (isPlanMode ? '09:30' : '11:30');
+  let activeTab = (!isPlanMode && ['timeline', 'program', 'roles', 'packing'].includes(options.initialTab)) ? options.initialTab : 'timeline';
   const stageWord = isPlanMode ? '練習開始' : '本番出演';
   const kindLabel = k => {
     if (k === 'stage') return isPlanMode ? '🏛️ 練習' : '🎤 本番';
@@ -1499,9 +1557,13 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       } else {
         if (q('.dsb-tl-title')) row.title = q('.dsb-tl-title').value.trim();
         if (q('.dsb-tl-place')) row.place = q('.dsb-tl-place').value.trim();
+        if (q('.dsb-tl-staff')) row.staff = q('.dsb-tl-staff').value.trim();
         if (q('.dsb-tl-note')) row.note = q('.dsb-tl-note').value.trim();
       }
     });
+    if (!isPlanMode && typeof syncConcertTabsToDraft === 'function') {
+      syncConcertTabsToDraft(root, draft);
+    }
   };
 
   const insertPresetRow = (preset, pos) => {
@@ -1589,9 +1651,11 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
         ` : `
           <input type="text" value="${esc(row.title)}" placeholder="行動（例：集合・点呼 / 会場受付）"
             class="dsb-tl-title w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            <input type="text" value="${esc(row.place)}" placeholder="📍場所（例：海老名駅改札前 / リハ室A）"
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+            <input type="text" value="${esc(row.place)}" placeholder="📍場所（例：ホール / リハ室A）"
               class="dsb-tl-place px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
+            <input type="text" value="${esc(row.staff || '')}" placeholder="👤担当者（例：顧問 / アナウンス係）"
+              class="dsb-tl-staff px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
             <input type="text" value="${esc(row.note)}" placeholder="補足メモ（任意）"
               class="dsb-tl-note px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
           </div>
@@ -1659,6 +1723,36 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </div>
         ` : ''}
 
+        ${!isPlanMode ? `
+          <!-- 本番進行表 4タブバー（進行表・プログラム・係分担・積込リスト） -->
+          <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 pb-2">
+            <div class="inline-flex flex-wrap bg-slate-100 p-1 rounded-2xl gap-1">
+              ${[
+                ['timeline', `📅 進行表・経路${rows.length ? `(${rows.length})` : ''}`],
+                ['program', `🎼 プログラム${draft.program?.items?.length ? `(${draft.program.items.filter(x => x.rowType === 'item').length})` : ''}`],
+                ['roles', `👥 係分担${draft.roles?.length ? `(${draft.roles.length})` : ''}`],
+                ['packing', `📦 積込リスト${draft.packing?.length ? `(${draft.packing.length})` : ''}`]
+              ].map(([k, lbl]) => `
+                <button type="button" data-dsb-tab="${k}"
+                  class="dsb-tab-btn px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold transition ${activeTab === k ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white'}">
+                  ${esc(lbl)}
+                </button>
+              `).join('')}
+            </div>
+            <button type="button" id="dsb-open-concert-print"
+              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0">
+              🖨️ 4種シート印刷/PDF
+            </button>
+          </div>
+        ` : ''}
+
+        ${(!isPlanMode && activeTab === 'program' && typeof renderConcertProgramTabHTML === 'function')
+          ? renderConcertProgramTabHTML(draft, curEv)
+          : (!isPlanMode && activeTab === 'roles' && typeof renderConcertRolesTabHTML === 'function')
+            ? renderConcertRolesTabHTML(draft)
+            : (!isPlanMode && activeTab === 'packing' && typeof renderConcertPackingTabHTML === 'function')
+              ? renderConcertPackingTabHTML(draft)
+              : `
         <!-- Step 1: 当日タイムテーブル（練習予定と同じく各行の時刻を手で決める） -->
         <section class="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-3">
           <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -1849,6 +1943,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             </div>
           ` : ''}
         </section>
+        `}
 
         <!-- 保存ボタン群（一般公開は役職者・顧問のみ。一般部員は下書き保存＆タスク提出まで可能） -->
         ${(() => {
@@ -1887,6 +1982,25 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       syncDomToDraft(root);
       fn();
     };
+
+    // タブ切替＆印刷モーダル起動（本番モード）
+    root.querySelectorAll('.dsb-tab-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        activeTab = btn.dataset.dsbTab || 'timeline';
+        rerender();
+      }));
+    });
+    root.querySelector('#dsb-open-concert-print')?.addEventListener('click', withSync(() => {
+      if (typeof openConcertPrintModal === 'function') {
+        openConcertPrintModal(curEv, draft);
+      }
+    }));
+    if (!isPlanMode && activeTab !== 'timeline' && typeof bindConcertTabActions === 'function') {
+      bindConcertTabActions(root, draft, curEv, venueName, rerender, nextTab => {
+        activeTab = nextTab;
+        rerender();
+      });
+    }
 
     // 出発地・目的地入力中に検索リンクURLをリアルタイム更新
     const refreshSearchHrefs = () => {
@@ -2132,10 +2246,13 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             draft.gatherTime ||
             draft.mustArriveTime ||
             draft.stageTime ||
-            (Array.isArray(draft.timeline) && draft.timeline.some(r => r && r.time))
+            (Array.isArray(draft.timeline) && draft.timeline.some(r => r && r.time)) ||
+            (Array.isArray(draft.program?.items) && draft.program.items.length > 0) ||
+            (Array.isArray(draft.roles) && draft.roles.length > 0) ||
+            (Array.isArray(draft.packing) && draft.packing.length > 0)
           );
           if (!hasAnyExplicitTime) {
-            showToast('公開する前に集合・必着・本番時刻または行程を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
+            showToast('公開する前に集合・必着・本番時刻、行程、またはプログラム等を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
             return;
           }
         }

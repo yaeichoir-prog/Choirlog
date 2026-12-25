@@ -2346,6 +2346,9 @@ async function exportA4PagesToPdf(pageHtmlList, fileName, btnEl = null, opts = {
     }
   }
 }
+if (typeof window !== 'undefined') {
+  window.exportA4PagesToPdf = exportA4PagesToPdf;
+}
 
 async function downloadAnnualPlanPdf(fy, btnEl = null) {
   const draft = getAnnualPlanDraft(fy);

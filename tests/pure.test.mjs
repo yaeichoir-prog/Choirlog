@@ -91,7 +91,7 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
@@ -471,6 +471,50 @@ test('tkParseMeasureSort extracts leading positive measure number or falls back 
   assert.equal(Pure.tkParseMeasureSort(null), 9999);
   assert.equal(Pure.tkParseMeasureSort('0'), 9999);
   assert.equal(Pure.tkParseMeasureSort('9999'), 9999);
+});
+
+test('Concert program auto-timing, manual pin, part summaries, and timeline sync (v20.75)', () => {
+  assert.equal(Pure.parseConcertDurationToSec('4分30秒'), 270);
+  assert.equal(Pure.parseConcertDurationToSec('10:00'), 600);
+  assert.equal(Pure.fmtConcertDurationSec(270), '4分30秒');
+
+  const calc = Pure.computeConcertProgramSchedule({
+    startTime: '13:30',
+    items: [
+      { id: '1', rowType: 'item', part: '第1部', title: '曲1', durationSec: 300, changeoverSec: 60 },
+      { id: '2', rowType: 'item', part: '第1部', title: '曲2', durationSec: 240, changeoverSec: 60 },
+      { id: '3', rowType: 'break', part: '全体', title: '休憩', durationSec: 600, changeoverSec: 0 },
+      { id: '4', rowType: 'item', part: '第2部', title: '曲3', durationSec: 600, changeoverSec: 0, timeMode: 'manual', manualTime: '14:00' },
+      { id: '5', rowType: 'ending', part: '全体', title: '終演', durationSec: 0, changeoverSec: 0 }
+    ]
+  });
+
+  assert.equal(calc.rows[0].startHm, '13:30');
+  assert.equal(calc.rows[1].startHm, '13:36'); // +5m +1m
+  assert.equal(calc.rows[2].startHm, '13:41'); // +4m +1m
+  assert.equal(calc.rows[3].startHm, '14:00'); // manual pin
+  assert.equal(calc.endingHm, '14:10');
+  assert.equal(calc.partSummaries.length, 2);
+  assert.equal(calc.partSummaries[0].endHm, '13:40');
+  assert.equal(calc.partSummaries[0].count, 2);
+  assert.equal(calc.partSummaries[1].startHm, '14:00');
+  assert.equal(calc.partSummaries[1].endHm, '14:10');
+
+  const tl = Pure.buildConcertTimelineRowsFromProgram({
+    startTime: '13:30',
+    items: [
+      { id: '1', rowType: 'item', part: '第1部', title: '曲1', durationSec: 600, changeoverSec: 0 },
+      { id: '2', rowType: 'break', part: '全体', title: '休憩', durationSec: 600, changeoverSec: 0 },
+      { id: '3', rowType: 'item', part: '第2部', title: '曲2', durationSec: 600, changeoverSec: 0 }
+    ]
+  }, '杜のホール');
+  assert.equal(tl[0].time, '13:27');
+  assert.equal(tl[0].kind, 'bell');
+  assert.ok(tl.some(r => r.kind === 'stage' && r.time === '13:30'));
+  assert.ok(tl.some(r => r.kind === 'break' && r.time === '13:40'));
+  assert.ok(tl.some(r => r.kind === 'bell' && r.time === '13:47'));
+  assert.ok(tl.some(r => r.kind === 'stage' && r.time === '13:50'));
+  assert.ok(tl.some(r => r.kind === 'gather' && r.time === '14:00'));
 });
 
 

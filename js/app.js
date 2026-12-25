@@ -8,19 +8,19 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.74';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.75';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
 const TAB_SCRIPT_DEPS = {
-  today: ['js/event_schedule_builder.js', 'js/today_plans.js'],
-  createPlan: ['js/venues.js', 'js/event_schedule_builder.js', 'js/today_plans.js'],
+  today: ['js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js'],
+  createPlan: ['js/venues.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js'],
   record: ['js/venues.js', 'js/record_diary.js'],
   voices: ['js/venues.js', 'js/record_diary.js'],
-  diary: ['js/venues.js', 'js/absence_advisor.js', 'js/event_schedule_builder.js', 'js/record_diary.js'],
+  diary: ['js/venues.js', 'js/absence_advisor.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/record_diary.js'],
   songs: ['js/events.js', 'js/song_database.js', 'js/tasks.js', 'js/record_diary.js', 'js/songs_events.js'],
-  events: ['js/venues.js', 'js/event_records.js', 'js/event_schedule_builder.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/stage_history.js', 'js/events.js'],
-  manageEvents: ['js/venues.js', 'js/event_schedule_builder.js', 'js/song_database.js', 'js/events.js'],
+  events: ['js/venues.js', 'js/event_records.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/stage_history.js', 'js/events.js'],
+  manageEvents: ['js/venues.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/song_database.js', 'js/events.js'],
   stageHistory: ['js/venues.js', 'js/event_records.js', 'js/events.js', 'js/song_database.js', 'js/stage_history.js'],
   venues: ['js/events.js', 'js/venues.js'],
   repertoire: ['js/events.js', 'js/songs_events.js', 'js/song_database.js'],
@@ -39,6 +39,7 @@ const TODAY_ENHANCEMENT_SCRIPTS = [
   'js/absence_advisor.js',
   'js/venues.js',
   'js/event_records.js',
+  'js/concert_sheet.js',
   'js/event_schedule_builder.js',
   'js/admin_task_templates.js',
   'js/admin_tasks.js',

@@ -306,4 +306,5 @@
 
 - 完了・反映済(2026-12-25 v20.73 / `e4cdf54`): ①Muse提案反映時に空になった旧MSの自動アーカイブ対応（`js/tasks.js`, `tests/pure.test.mjs` 全14件PASS）、②本番DB重複課題4組（`冬の底で`3組・`Salve Regina`1組）整理用のべき等SQL作成（`docs/cleanup_duplicate_tasks_20261225.sql`）、③「今日」画面への本番当日予定表示＆`today`タブ遅延依存追加（`js/today_plans.js`, `js/event_schedule_builder.js`, `js/app.js`, `js/core.js`, `sw.js`, `index.html`）を実装・pushし、公開URLで v20.72（年間指導計画PDF・月別練習計画予定表PDF）と v20.73 の正常動作をエラー0件で確認。
 - 確認・完了(2026-12-25 v20.74): ①本番DB重複課題整理SQLの適用結果（`冬の底で`11件・`Salve Regina`2件・重複0件）を公開URLで確認済、②課題詳細モーダル（`js/tasks.js` `tkOpenTaskDetailModal`）へ `tkCanEdit()` 権限者向けの編集フォーム（タイトル・詳細・小節/`measure_sort`自動算出・パート・分野タグ）と削除＆`TK.lastUndo`1タップ復元を追加（`js/tasks.js`, `tests/pure.test.mjs`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`npm test` 全15件PASS）。
-- 次: 公開URL実機（PC・スマホ）での v20.74 課題詳細モーダル編集・削除/Undo動作確認と、実機運用で出てきた新規要望・フィードバック対応（未対応バックログ0件）。
+- 完了(2026-12-25 v20.75): 定期演奏会向け進行表パックを本番当日予定ビルダーへタブ統合（`js/concert_sheet.js` 新規作成、`js/event_schedule_builder.js` 4タブ化［進行表・プログラム自動時刻計算＆舞台設営・係分担表・積込リスト］＋担当者欄/ベル・休憩種別＋4種シート選択A4印刷/PDF・掲示用大きめ文字モード、`js/annual_plan.js` PDF関数公開、`index.html`/`js/core.js`/`js/app.js`/`sw.js` `v20.75` 更新、`npm test` 全16件PASS・DB変更なし・未push）。
+- 次: ユーザー確認後に `origin/main` へ commit & push し、公開URL実機で定期演奏会の進行表・プログラム自動計算・係分担・積込リスト・A4印刷/PDF出力を動作確認する。

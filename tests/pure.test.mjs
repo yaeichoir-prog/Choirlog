@@ -517,5 +517,28 @@ test('Concert program auto-timing, manual pin, part summaries, and timeline sync
   assert.ok(tl.some(r => r.kind === 'gather' && r.time === '14:00'));
 });
 
+test('Concert program supports ピアノなし and changeoverMemo normalization (v20.76)', () => {
+  const norm = Pure.normalizeConcertProgram({
+    startTime: '14:00',
+    items: [
+      {
+        id: 'a',
+        rowType: 'item',
+        part: '第1部',
+        title: '無伴奏曲',
+        durationSec: 210,
+        changeoverSec: 45,
+        changeoverMemo: '  ピアノを上手へ移動・譜面台2本出し  ',
+        stageSetup: { pianoLid: 'ピアノなし', pianoStand: false, pageTurnChair: false, riser: 'ひな壇3段' }
+      }
+    ]
+  });
+  assert.equal(norm.items[0].stageSetup.pianoLid, 'ピアノなし');
+  assert.equal(norm.items[0].changeoverMemo, 'ピアノを上手へ移動・譜面台2本出し');
+  const calc = Pure.computeConcertProgramSchedule(norm);
+  assert.equal(calc.rows[0].changeoverMemo, 'ピアノを上手へ移動・譜面台2本出し');
+  assert.equal(calc.rows[0].stageSetup.pianoLid, 'ピアノなし');
+});
+
 
 

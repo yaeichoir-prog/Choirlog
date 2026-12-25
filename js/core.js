@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.75';
+const CHOIR_APP_VERSION = '20.76';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4164,7 +4164,7 @@ function ensureModalA11yKeyListener() {
       const modalOverlay = document.getElementById('modal-overlay');
       if (modalOverlay && !modalOverlay.classList.contains('hidden')) {
         e.preventDefault();
-        closeModal();
+        if (!ui.modalLockClose) closeModal();
         return;
       }
       const drawerOverlay = document.getElementById('drawer-overlay');
@@ -4207,6 +4207,7 @@ function openModal(html, onReady, options = {}) {
     ui.modalLastFocusedEl = document.activeElement || null;
   }
   ui.beforeModalClose = typeof options.beforeClose === 'function' ? options.beforeClose : null;
+  ui.modalLockClose = Boolean(options.lockClose);
   if (box) {
     const wideCls = options.wide
       ? 'w-full max-w-md md:max-w-2xl lg:max-w-4xl'
@@ -4252,6 +4253,7 @@ function closeModal(force = false) {
     if (allow === false) return;
   }
   ui.beforeModalClose = null;
+  ui.modalLockClose = false;
   overlay.classList.add('hidden');
   overlay.classList.remove('flex');
   document.body.style.overflow = '';

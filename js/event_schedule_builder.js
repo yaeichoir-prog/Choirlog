@@ -1505,6 +1505,9 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     ? String(options.titleHint || extInfo.label || (venueName ? `${venueName} 練習` : 'ホール・外部会場練習'))
     : String(ev.name || '本番ステージ');
   const draft = isPlanMode ? normalizePlanDaySchedule(dp, cleanDate) : normalizeEventDaySchedule(ev);
+  const initialSnapshot = JSON.stringify(draft);
+  let modalRootEl = null;
+  let reopenSelf = null;
 
   let addPos = 'end'; // ワンタップ追加の挿入位置：'top'（前に＝逆算で組む） | 'end'（後ろに）
   let genStageHm = draft.stageTime || (isPlanMode ? '09:30' : '11:30');
@@ -1983,6 +1986,12 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       fn();
     };
 
+    // 再描画で作り直された✕ボタンへ毎回クローズハンドラを付与
+    root.querySelectorAll('[data-close-modal="1"]').forEach(btn => {
+      if (!btn.getAttribute('aria-label')) btn.setAttribute('aria-label', '閉じる');
+      btn.addEventListener('click', () => closeModal());
+    });
+
     // タブ切替＆印刷モーダル起動（本番モード）
     root.querySelectorAll('.dsb-tab-btn').forEach(btn => {
       btn.addEventListener('click', withSync(() => {
@@ -1992,7 +2001,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     });
     root.querySelector('#dsb-open-concert-print')?.addEventListener('click', withSync(() => {
       if (typeof openConcertPrintModal === 'function') {
-        openConcertPrintModal(curEv, draft);
+        openConcertPrintModal(curEv, draft, { onReturn: reopenSelf });
       }
     }));
     if (!isPlanMode && activeTab !== 'timeline' && typeof bindConcertTabActions === 'function') {
@@ -2327,7 +2336,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             }
           }
 
-          closeModal();
+          closeModal(true);
           renderView();
           showToast(
             appliedStatus === 'draft'
@@ -2362,9 +2371,23 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     });
   };
 
-  openModal('<div id="day-schedule-builder-root"></div>', root => {
-    renderBuilder(root.querySelector('#day-schedule-builder-root') || root);
-  }, { wide: true });
+  reopenSelf = () => {
+    openModal('<div id="day-schedule-builder-root"></div>', root => {
+      modalRootEl = root.querySelector('#day-schedule-builder-root') || root;
+      renderBuilder(modalRootEl);
+    }, {
+      wide: true,
+      lockClose: true,
+      beforeClose: () => {
+        if (modalRootEl) syncDomToDraft(modalRootEl);
+        if (JSON.stringify(draft) !== initialSnapshot) {
+          return confirm('編集中の内容が保存されていません。保存せずに閉じますか？');
+        }
+        return true;
+      }
+    });
+  };
+  reopenSelf();
 }
 
 function openEventDayScheduleBuilderModal(eventId, options = {}) {

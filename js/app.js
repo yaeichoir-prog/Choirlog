@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.75';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.76';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -212,7 +212,7 @@ function initAppHistoryNavigation() {
 
     const modalOverlay = document.getElementById('modal-overlay');
     if (modalOverlay && !modalOverlay.classList.contains('hidden')) {
-      if (typeof closeModal === 'function') closeModal();
+      if (!ui.modalLockClose && typeof closeModal === 'function') closeModal();
       pushCurrentHistoryState(false);
       return;
     }
@@ -2612,7 +2612,7 @@ function bindShellEvents() {
     performAppLogout();
   });
   document.getElementById('modal-overlay')?.addEventListener('click', e => {
-    if (e.target.id === 'modal-overlay') closeModal();
+    if (e.target.id === 'modal-overlay' && !ui.modalLockClose) closeModal();
   });
   // venues.js 遅延読込前でも会場バッジ遷移を即応させるフォールバック
   document.addEventListener('click', e => {

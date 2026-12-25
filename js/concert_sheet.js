@@ -1,10 +1,10 @@
 /** ChoirLog Concert Run-of-Show Sheet Module (Program, Roles, Packing, A4 Print/PDF) */
 // ============================================================================
-// ChoirLog 機能モジュール：定期演奏会・本番 進行表／プログラム／係分担／積込リスト [v20.75]
+// ChoirLog 機能モジュール：定期演奏会・本番 進行表／プログラム／係分担／積込リスト [v20.76]
 // 配置先：js/concert_sheet.js
 // ============================================================================
 
-const CONCERT_PIANO_LID_OPTIONS = ['', '全開', '半開', '小', '閉'];
+const CONCERT_PIANO_LID_OPTIONS = ['', '全開', '半開', '小', '閉', 'ピアノなし'];
 const CONCERT_RISER_OPTIONS = ['', 'ひな壇3段', 'ひな壇2段', 'ひな壇1段', '平舞台'];
 const CONCERT_PACKING_CATEGORIES = [
   { key: 'instruments', label: '🎹 楽器・舞台備品', short: '楽器・備品' },
@@ -85,6 +85,7 @@ function normalizeConcertProgram(raw) {
             accompanist: String(it.accompanist || '').trim(),
             durationSec: Math.max(0, Math.round(Number(it.durationSec) || 0)),
             changeoverSec: Math.max(0, Math.round(Number(it.changeoverSec) || 0)),
+            changeoverMemo: String(it.changeoverMemo || '').trim(),
             timeMode: it.timeMode === 'manual' ? 'manual' : 'auto',
             manualTime: String(it.manualTime || '').trim(),
             stageSetup: {
@@ -589,7 +590,7 @@ function renderConcertProgramTabHTML(draft, ev) {
   const setupBadges = st => {
     const out = [];
     if (st.riser) out.push(st.riser);
-    if (st.pianoLid) out.push(`蓋:${st.pianoLid}`);
+    if (st.pianoLid) out.push(st.pianoLid === 'ピアノなし' ? 'ピアノなし' : `蓋:${st.pianoLid}`);
     if (st.pianoStand) out.push('Pf譜面台');
     if (st.pageTurnChair) out.push('譜めくり椅子');
     if (st.soloStand) out.push(`譜面台:${st.soloStand}`);
@@ -671,13 +672,19 @@ function renderConcertProgramTabHTML(draft, ev) {
                   </span>
                   ${r.timeMode === 'manual' ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">手動固定</span>' : ''}
                 </div>
-                <div class="flex items-center gap-1">
+                <div class="flex items-center gap-1 flex-wrap">
+                  ${rows.length > 1 ? `
+                    <select data-cp-pos="${idx}" aria-label="並び順を変更"
+                      class="cs-cp-pos px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700">
+                      ${rows.map((_, pIdx) => `<option value="${pIdx}" ${pIdx === idx ? 'selected' : ''}>${pIdx + 1}番目</option>`).join('')}
+                    </select>
+                  ` : ''}
                   <button type="button" data-cp-mv="${idx}" data-cp-dir="-1" ${idx === 0 ? 'disabled' : ''}
-                    class="cs-cp-mv w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
+                    class="cs-cp-mv px-2 py-1 rounded-lg border text-[11px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▲上へ</button>
                   <button type="button" data-cp-mv="${idx}" data-cp-dir="1" ${idx === rows.length - 1 ? 'disabled' : ''}
-                    class="cs-cp-mv w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
+                    class="cs-cp-mv px-2 py-1 rounded-lg border text-[11px] font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼下へ</button>
                   <button type="button" data-cp-rm="${idx}"
-                    class="cs-cp-rm px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+                    class="cs-cp-rm px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[11px] font-extrabold">削除</button>
                 </div>
               </div>
 
@@ -731,6 +738,15 @@ function renderConcertProgramTabHTML(draft, ev) {
                 </div>
               ` : ''}
 
+              ${(!isBreak && !isEnd && (r.changeoverSec > 0 || r.changeoverMemo)) ? `
+                <div class="p-2 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1">
+                  <label class="block text-[10px] font-extrabold text-amber-950">🔄 転換指示（この曲のあと${r.changeoverSec > 0 ? `・${esc(r.changeoverLabel)}` : ''}）</label>
+                  <input type="text" value="${esc(r.changeoverMemo || '')}"
+                    placeholder="例：ピアノ蓋を全開→半開、譜面台2本出し、ひな壇へ移動 など"
+                    class="cs-cp-cmemo w-full px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold text-slate-900">
+                </div>
+              ` : ''}
+
               ${!isBreak && !isEnd ? `
                 <details class="rounded-xl bg-slate-50 border border-slate-200 px-2.5 py-1.5">
                   <summary class="cursor-pointer select-none text-[10px] font-extrabold text-slate-700 flex items-center justify-between gap-2 flex-wrap">
@@ -740,7 +756,7 @@ function renderConcertProgramTabHTML(draft, ev) {
                   <div class="mt-2 pt-2 border-t border-slate-200 space-y-2">
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                       <div>
-                        <label class="block text-[9px] font-bold text-slate-500">ピアノ蓋</label>
+                        <label class="block text-[9px] font-bold text-slate-500">ピアノ・蓋</label>
                         <select class="cs-cp-plid w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold">
                           ${CONCERT_PIANO_LID_OPTIONS.map(o => `<option value="${esc(o)}" ${(r.stageSetup?.pianoLid || '') === o ? 'selected' : ''}>${esc(o || '指定なし')}</option>`).join('')}
                         </select>
@@ -1041,6 +1057,7 @@ function syncConcertTabsToDraft(root, draft) {
         const cs = Math.max(0, Number(q('.cs-cp-csec')?.value) || 0);
         it.changeoverSec = cm * 60 + cs;
       }
+      if (q('.cs-cp-cmemo')) it.changeoverMemo = q('.cs-cp-cmemo').value.trim();
       if (!it.stageSetup) it.stageSetup = {};
       if (q('.cs-cp-plid')) it.stageSetup.pianoLid = q('.cs-cp-plid').value;
       if (q('.cs-cp-riser')) it.stageSetup.riser = q('.cs-cp-riser').value;
@@ -1113,6 +1130,33 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     el.addEventListener('change', withSync(onRerender));
   });
 
+  root.querySelectorAll('.cs-cp-plid').forEach(el => {
+    el.addEventListener('change', () => {
+      if (el.value === 'ピアノなし') {
+        const rowEl = el.closest('.cs-prog-row');
+        if (rowEl) {
+          const ps = rowEl.querySelector('.cs-cp-pstand');
+          const pt = rowEl.querySelector('.cs-cp-ptchair');
+          if (ps) ps.checked = false;
+          if (pt) pt.checked = false;
+        }
+      }
+      syncConcertTabsToDraft(root, draft);
+      onRerender();
+    });
+  });
+
+  root.querySelectorAll('.cs-cp-pos').forEach(sel => {
+    sel.addEventListener('change', withSync(() => {
+      const fromIdx = Number(sel.dataset.cpPos);
+      const toIdx = Number(sel.value);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx || fromIdx >= draft.program.items.length || toIdx >= draft.program.items.length) return;
+      const [m] = draft.program.items.splice(fromIdx, 1);
+      draft.program.items.splice(toIdx, 0, m);
+      onRerender();
+    }));
+  });
+
   root.querySelector('#cs-prog-import-songs')?.addEventListener('click', withSync(() => {
     const imported = extractEventSongsForProgram(ev);
     if (!imported.length) {
@@ -1161,6 +1205,7 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
         accompanist: lastItem?.accompanist || String(ev?.accompanist || ''),
         durationSec: rType === 'break' ? 600 : (rType === 'ending' ? 0 : 240),
         changeoverSec: rType === 'item' ? 30 : 0,
+        changeoverMemo: '',
         timeMode: 'auto',
         manualTime: '',
         stageSetup: { pianoLid: rType === 'item' ? '半開' : '', pianoStand: rType === 'item', pageTurnChair: false, riser: rType === 'item' ? 'ひな壇3段' : '', soloStand: '', mic: '', memo: '' }
@@ -1432,13 +1477,16 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
               const st = r.stageSetup || {};
               const setupParts = [
                 st.riser ? st.riser : '',
-                st.pianoLid ? `蓋:${st.pianoLid}` : '',
+                st.pianoLid ? (st.pianoLid === 'ピアノなし' ? 'ピアノなし' : `蓋:${st.pianoLid}`) : '',
                 st.pianoStand ? 'Pf譜面台' : '',
                 st.pageTurnChair ? '譜めくり椅子' : '',
                 st.soloStand ? `譜面台:${st.soloStand}` : '',
                 st.mic ? `マイク:${st.mic}` : '',
                 st.memo || ''
               ].filter(Boolean).join(' / ');
+              const chgHtml = r.changeoverMemo
+                ? `<div style="margin-top:2px;font-weight:800;color:#92400e;">【転換指示】${esc(r.changeoverMemo)}</div>`
+                : '';
               const cls = r.rowType === 'break' ? 'cs-row-break' : (r.rowType === 'ending' ? 'cs-row-stage' : '');
               const condAcc = [r.conductor ? `指:${r.conductor}` : '', r.accompanist ? `伴:${r.accompanist}` : ''].filter(Boolean).join(' / ');
               return `
@@ -1449,7 +1497,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
                   <td><span class="cs-bold">${esc(r.title)}</span>${r.composer ? `<div style="font-size:9px;color:#475569;">${esc(r.composer)}</div>` : ''}</td>
                   <td>${esc(condAcc)}</td>
                   <td class="cs-center">${esc(r.durationLabel)}${r.changeoverLabel ? `<div style="font-size:9px;color:#64748b;">+${esc(r.changeoverLabel)}</div>` : ''}</td>
-                  <td>${esc(setupParts)}</td>
+                  <td>${esc(setupParts)}${chgHtml}</td>
                 </tr>
               `;
             }).join('')}
@@ -1575,17 +1623,20 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
   return pages;
 }
 
-function openConcertPrintModal(ev, dsOverride = null) {
+function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
   const ds = dsOverride || (typeof normalizeEventDaySchedule === 'function' ? normalizeEventDaySchedule(ev) : (ev?.daySchedule || {}));
   const hasProg = Array.isArray(ds?.program?.items) && ds.program.items.length > 0;
   const hasRoles = Array.isArray(ds?.roles) && ds.roles.length > 0;
   const hasPack = Array.isArray(ds?.packing) && ds.packing.length > 0;
+  const onReturn = typeof modalOpts?.onReturn === 'function' ? modalOpts.onReturn : null;
 
   openModal(`
     <div class="space-y-3.5">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">🖨️ 進行表・運営資料 印刷／PDF出力</h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+        ${onReturn
+          ? '<button type="button" id="csp-return-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold">← 編集へ戻る</button>'
+          : '<button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>'}
       </div>
       <p class="text-[11px] font-bold text-slate-600">出力するシートを選んで、A4印刷またはPDFファイル保存ができます。</p>
 
@@ -1632,6 +1683,10 @@ function openConcertPrintModal(ev, dsOverride = null) {
       posterMode: Boolean(root.querySelector('#csp-poster')?.checked)
     });
 
+    if (onReturn) {
+      root.querySelector('#csp-return-btn')?.addEventListener('click', () => onReturn());
+    }
+
     root.querySelector('#csp-print-btn')?.addEventListener('click', () => {
       const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
       if (!pages.length) { showToast('出力するシートを1つ以上選択してください', 'warn'); return; }
@@ -1661,7 +1716,7 @@ function openConcertPrintModal(ev, dsOverride = null) {
         showToast(`PDF出力エラー：${err?.message || err}`, 'error');
       }
     });
-  });
+  }, onReturn ? { lockClose: true } : {});
 }
 
 // ----------------------------------------------------------------------------

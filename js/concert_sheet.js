@@ -172,6 +172,9 @@ function normalizeConcertProgram(raw) {
 
 function normalizeConcertRoles(raw) {
   if (!Array.isArray(raw)) return [];
+  const parseNameList = v => (Array.isArray(v)
+    ? v.map(m => String(m || '').trim()).filter(Boolean)
+    : String(v || '').split(/[、,・\n]+/).map(m => m.trim()).filter(Boolean));
   return raw
     .filter(r => r && typeof r === 'object')
     .map((r, idx) => ({
@@ -187,13 +190,22 @@ function normalizeConcertRoles(raw) {
       shifts: Array.isArray(r.shifts)
         ? r.shifts
             .filter(s => s && typeof s === 'object')
-            .map((s, sIdx) => ({
-              id: String(s.id || `cs_${idx + 1}_${sIdx + 1}`),
-              label: String(s.label || '').trim() || `担当${sIdx + 1}`,
-              members: Array.isArray(s.members)
-                ? s.members.map(m => String(m || '').trim()).filter(Boolean)
-                : String(s.members || '').split(/[、,・\n]+/).map(m => m.trim()).filter(Boolean)
-            }))
+            .map((s, sIdx) => {
+              const memberIds = Array.isArray(s.memberIds)
+                ? [...new Set(s.memberIds.map(id => String(id || '').trim()).filter(Boolean))]
+                : [];
+              const guestMembers = Array.isArray(s.guestMembers)
+                ? [...new Set(parseNameList(s.guestMembers))]
+                : [];
+              const members = [...new Set(parseNameList(s.members))];
+              return {
+                id: String(s.id || `cs_${idx + 1}_${sIdx + 1}`),
+                label: String(s.label || '').trim() || `担当${sIdx + 1}`,
+                memberIds,
+                guestMembers,
+                members
+              };
+            })
         : []
     }));
 }
@@ -654,7 +666,8 @@ function getConcertRoleMemberMap(roles) {
     if (!rn) return;
     const memSet = new Set();
     (Array.isArray(r.shifts) ? r.shifts : []).forEach(sh => {
-      (Array.isArray(sh.members) ? sh.members : []).forEach(m => {
+      const names = resolveConcertShiftMembers(sh).displayNames;
+      names.forEach(m => {
         const clean = String(m || '').trim();
         if (clean) memSet.add(clean);
       });
@@ -896,26 +909,496 @@ function buildConcertRoleTimetableEntries(ds, roleName) {
 }
 
 /**
- * 係分担プルダウン＋自由入力フォールバック共通HTML
+ * シフトの memberIds / guestMembers / 旧 members を名簿と突合して正規化
+ */
+function resolveConcertShiftMembers(shift, selectableMembers = null) {
+  const catalog = Array.isArray(selectableMembers) ? selectableMembers : getConcertSelectableMembers();
+  const byId = new Map(catalog.map(m => [String(m.id), m]));
+  const byName = new Map();
+  catalog.forEach(m => {
+    const key = String(m.name || '').trim();
+    if (key && !byName.has(key)) byName.set(key, m);
+  });
+
+  const ids = [];
+  const seenIds = new Set();
+  const guests = [];
+  const seenGuests = new Set();
+
+  const rawIds = Array.isArray(shift?.memberIds) ? shift.memberIds : [];
+  const rawGuests = Array.isArray(shift?.guestMembers) ? shift.guestMembers : [];
+  const rawMembers = Array.isArray(shift?.members) ? shift.members : [];
+
+  rawIds.forEach(rawId => {
+    const id = String(rawId || '').trim();
+    if (!id || seenIds.has(id)) return;
+    seenIds.add(id);
+    ids.push(id);
+  });
+
+  if (rawIds.length > 0 || rawGuests.length > 0) {
+    rawGuests.forEach(g => {
+      const name = String(g || '').trim();
+      if (!name || seenGuests.has(name)) return;
+      seenGuests.add(name);
+      guests.push(name);
+    });
+  } else {
+    // 旧データ互換：members 文字列配列から名簿一致を自動ID紐づけ
+    rawMembers.forEach(nameRaw => {
+      const name = String(nameRaw || '').trim();
+      if (!name) return;
+      const hit = byName.get(name);
+      if (hit && hit.id) {
+        if (!seenIds.has(hit.id)) {
+          seenIds.add(hit.id);
+          ids.push(hit.id);
+        }
+      } else if (!seenGuests.has(name)) {
+        seenGuests.add(name);
+        guests.push(name);
+      }
+    });
+  }
+
+  const displayNames = [];
+  const seenNames = new Set();
+  ids.forEach(id => {
+    const hit = byId.get(id);
+    const resolved = hit?.name
+      || (typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(id, '') : '')
+      || '';
+    const clean = String(resolved || '').trim();
+    if (clean && !seenNames.has(clean)) {
+      seenNames.add(clean);
+      displayNames.push(clean);
+    }
+  });
+  guests.forEach(name => {
+    if (name && !seenNames.has(name)) {
+      seenNames.add(name);
+      displayNames.push(name);
+    }
+  });
+
+  return { memberIds: ids, guestMembers: guests, displayNames };
+}
+
+/**
+ * 進行表（timeline）から指定係にリンクされた当日タスク（checks）を時系列順で抽出
+ */
+function collectConcertRoleLinkedChecks(timeline, roles, roleName) {
+  const targetRole = String(roleName || '').trim();
+  if (!targetRole) return [];
+  const normRoles = normalizeConcertRoles(roles);
+  const rows = Array.isArray(timeline) ? timeline : [];
+  const out = [];
+
+  rows.forEach((row, rIdx) => {
+    if (!row || typeof row !== 'object') return;
+    const sSec = parseConcertHmToSec(row.time) ?? (999900 + rIdx);
+    const brs = Array.isArray(row.branches) ? row.branches : [];
+    if (brs.length > 0) {
+      brs.forEach((br, bIdx) => {
+        const brDirect = matchAssigneeToConcertRoles(br.groupLabel, normRoles).matchedRoleNames.includes(targetRole);
+        (Array.isArray(br.checks) ? br.checks : []).forEach((chk, cIdx) => {
+          if (!chk || !String(chk.text || '').trim()) return;
+          const cm = matchAssigneeToConcertRoles(chk.assignee, normRoles);
+          const hit = cm.matchedRoleNames.includes(targetRole) || (brDirect && !String(chk.assignee || '').trim());
+          if (!hit) return;
+          out.push({
+            sortSec: sSec + bIdx * 0.01 + cIdx * 0.0001,
+            rowId: String(row.id || ''),
+            branchId: String(br.id || ''),
+            checkId: String(chk.id || ''),
+            time: String(row.time || '').trim(),
+            endTime: String(row.endTime || '').trim(),
+            rowTitle: String(br.title || row.title || '').trim(),
+            groupLabel: String(br.groupLabel || '').trim(),
+            text: String(chk.text || '').trim(),
+            assignee: String(chk.assignee || '').trim(),
+            done: Boolean(chk.done),
+            doneBy: String(chk.doneBy || '').trim(),
+            doneAt: String(chk.doneAt || '').trim()
+          });
+        });
+      });
+      return;
+    }
+
+    const rowDirect = matchAssigneeToConcertRoles(row.staff, normRoles).matchedRoleNames.includes(targetRole);
+    (Array.isArray(row.checks) ? row.checks : []).forEach((chk, cIdx) => {
+      if (!chk || !String(chk.text || '').trim()) return;
+      const cm = matchAssigneeToConcertRoles(chk.assignee, normRoles);
+      const hit = cm.matchedRoleNames.includes(targetRole) || (rowDirect && !String(chk.assignee || '').trim());
+      if (!hit) return;
+      out.push({
+        sortSec: sSec + cIdx * 0.0001,
+        rowId: String(row.id || ''),
+        branchId: '',
+        checkId: String(chk.id || ''),
+        time: String(row.time || '').trim(),
+        endTime: String(row.endTime || '').trim(),
+        rowTitle: String(row.title || '').trim(),
+        groupLabel: '',
+        text: String(chk.text || '').trim(),
+        assignee: String(chk.assignee || '').trim(),
+        done: Boolean(chk.done),
+        doneBy: String(chk.doneBy || '').trim(),
+        doneAt: String(chk.doneAt || '').trim()
+      });
+    });
+  });
+
+  out.sort((a, b) => a.sortSec - b.sortSec);
+  return out;
+}
+
+/**
+ * 係カードから当日タスクを追加する際の、進行表行・分岐プルダウン候補を作成
+ */
+function listConcertTimelineTaskTargets(timeline) {
+  const rows = Array.isArray(timeline) ? timeline : [];
+  const targets = [];
+  rows.forEach((row, rIdx) => {
+    if (!row || typeof row !== 'object') return;
+    const tLabel = `${row.time || '時刻未設定'}${row.endTime ? `〜${row.endTime}` : ''}`;
+    const brs = Array.isArray(row.branches) ? row.branches : [];
+    if (brs.length > 0) {
+      brs.forEach((br, bIdx) => {
+        targets.push({
+          value: `${row.id}::${br.id}`,
+          rowId: String(row.id || ''),
+          branchId: String(br.id || ''),
+          label: `${tLabel} 【${br.groupLabel || `分岐${bIdx + 1}`}】${br.title || '別行動'}`
+        });
+      });
+    } else {
+      targets.push({
+        value: `${row.id}::`,
+        rowId: String(row.id || ''),
+        branchId: '',
+        label: `${tLabel} ${row.title || `行#${rIdx + 1}`}`
+      });
+    }
+  });
+  return targets;
+}
+
+/**
+ * 係分担表に割り当てられている全生徒（および外部メンバー）を一覧集計
+ */
+function getConcertAssignedMembers(ds, selectableMembers = null) {
+  const catalog = Array.isArray(selectableMembers) ? selectableMembers : getConcertSelectableMembers();
+  const byId = new Map(catalog.map(m => [String(m.id), m]));
+  const normRoles = normalizeConcertRoles(ds?.roles);
+  const map = new Map();
+
+  const ensureEntry = (key, info) => {
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        memberId: info.memberId || '',
+        name: info.name || '',
+        part: info.part || '',
+        gen: info.gen || '',
+        roleAssignments: []
+      });
+    }
+    return map.get(key);
+  };
+
+  normRoles.forEach(r => {
+    const roleName = String(r.name || '').trim();
+    if (!roleName) return;
+    (Array.isArray(r.shifts) ? r.shifts : []).forEach(sh => {
+      const resolved = resolveConcertShiftMembers(sh, catalog);
+      resolved.memberIds.forEach(id => {
+        const cat = byId.get(id);
+        const name = cat?.name
+          || (typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(id, '') : '')
+          || '';
+        if (!name) return;
+        const entry = ensureEntry(`id:${id}`, { memberId: id, name, part: cat?.part || '', gen: cat?.gen || '' });
+        const dup = entry.roleAssignments.some(a => a.roleName === roleName && a.shiftLabel === sh.label);
+        if (!dup) entry.roleAssignments.push({ roleName, shiftLabel: sh.label, roleObj: r });
+      });
+      resolved.guestMembers.forEach(gName => {
+        const clean = String(gName || '').trim();
+        if (!clean) return;
+        const entry = ensureEntry(`name:${clean}`, { memberId: '', name: clean, part: '', gen: '' });
+        const dup = entry.roleAssignments.some(a => a.roleName === roleName && a.shiftLabel === sh.label);
+        if (!dup) entry.roleAssignments.push({ roleName, shiftLabel: sh.label, roleObj: r });
+      });
+    });
+  });
+
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+}
+
+/**
+ * 指定した生徒専用の時系列個人予定表を自動集計（複数係の兼任・全体進行・当日タスクを1本に統合）
+ */
+function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMembers = null) {
+  if (!ds) return { memberName: '', memberId: '', key: '', part: '', gen: '', roleAssignments: [], roleDetails: [], entries: [] };
+  const catalog = Array.isArray(selectableMembers) ? selectableMembers : getConcertSelectableMembers();
+  const assigned = getConcertAssignedMembers(ds, catalog);
+  let target = null;
+
+  if (memberKeyOrObj && typeof memberKeyOrObj === 'object') {
+    target = assigned.find(m => m.key === memberKeyOrObj.key) || memberKeyOrObj;
+  } else {
+    const rawKey = String(memberKeyOrObj || '').trim();
+    target = assigned.find(m => m.key === rawKey || m.memberId === rawKey || m.name === rawKey) || null;
+    if (!target && rawKey) {
+      const cleanId = rawKey.startsWith('id:') ? rawKey.slice(3) : rawKey;
+      const cat = catalog.find(m => String(m.id) === cleanId || m.name === rawKey);
+      if (cat) {
+        target = { key: `id:${cat.id}`, memberId: cat.id, name: cat.name, part: cat.part || '', gen: cat.gen || '', roleAssignments: [] };
+      } else {
+        target = { key: `name:${rawKey}`, memberId: '', name: rawKey, part: '', gen: '', roleAssignments: [] };
+      }
+    }
+  }
+  if (!target || !target.name) {
+    return { memberName: '', memberId: '', key: '', part: '', gen: '', roleAssignments: [], roleDetails: [], entries: [] };
+  }
+
+  const normRoles = normalizeConcertRoles(ds.roles);
+  const myRoleNames = [...new Set((target.roleAssignments || []).map(a => a.roleName).filter(Boolean))];
+  const myRoleSet = new Set(myRoleNames);
+  const myNameNorm = String(target.name || '').replace(/[\s　]+/g, '');
+  const myGenClean = String(target.gen || '').trim();
+  const myGenNum = (myGenClean.match(/^(\d+)/) || [])[1] || '';
+  const roleDetails = myRoleNames
+    .map(rn => normRoles.find(r => r.name === rn))
+    .filter(Boolean);
+
+  const matchMyRoles = text => {
+    const rawText = String(text || '').trim();
+    const m = matchAssigneeToConcertRoles(rawText, normRoles);
+    const mine = m.matchedRoleNames.filter(rn => myRoleSet.has(rn));
+    const tNorm = rawText.replace(/[\s　]+/g, '');
+    const directByName = Boolean(myNameNorm && tNorm && tNorm.includes(myNameNorm));
+    let directByGen = false;
+    if (myGenNum && rawText) {
+      const tokens = rawText.split(/[・、,\/＆&\s　＋+]+/).map(s => s.trim()).filter(Boolean);
+      directByGen = tokens.some(tk => {
+        const gm = tk.match(/^(\d+)期(?:生)?$/);
+        return Boolean(gm && gm[1] === myGenNum);
+      });
+    }
+    const tags = directByGen ? [...new Set([...mine, myGenClean])] : mine;
+    return { isAll: m.isAll, myRoles: tags, isDirect: mine.length > 0 || directByName || directByGen };
+  };
+
+  const entries = [];
+
+  // 1) 担当する各係の独自集合時刻
+  roleDetails.forEach((roleObj, idx) => {
+    if (!roleObj?.gatherTime) return;
+    const gMatch = String(roleObj.gatherTime).match(/(\d{1,2}:\d{2})/);
+    const gHm = gMatch ? gMatch[1] : '';
+    const gSec = gHm ? parseConcertHmToSec(gHm) : null;
+    entries.push({
+      sortSec: gSec !== null ? gSec - 1 + idx * 0.01 : -1 + idx * 0.01,
+      time: gHm || roleObj.gatherTime,
+      endTime: '',
+      category: 'direct',
+      badge: '係集合',
+      roleTags: [roleObj.name],
+      title: `【${roleObj.name}】集合・点呼`,
+      place: roleObj.gatherPlace || '',
+      note: roleObj.gatherNote || '',
+      checks: []
+    });
+  });
+
+  // 2) 進行表（timeline）＋進行内タスク
+  const tl = dedupeConcertTimelineRows(Array.isArray(ds.timeline) ? ds.timeline : []);
+  tl.forEach((row, rIdx) => {
+    if (!row || typeof row !== 'object') return;
+    const sSec = parseConcertHmToSec(row.time) ?? (999900 + rIdx);
+    const brs = Array.isArray(row.branches) ? row.branches : [];
+    if (brs.length > 0) {
+      brs.forEach((br, bIdx) => {
+        const brMatch = matchMyRoles(br.groupLabel);
+        const matchedChecks = (Array.isArray(br.checks) ? br.checks : []).filter(c => {
+          const cm = matchMyRoles(c.assignee);
+          return cm.isDirect || cm.isAll || (brMatch.isDirect && !String(c.assignee || '').trim());
+        });
+        const hasDirectChk = matchedChecks.some(c => matchMyRoles(c.assignee).isDirect);
+        if (!brMatch.isDirect && !brMatch.isAll && !matchedChecks.length) return;
+        const roleTags = [...new Set([
+          ...brMatch.myRoles,
+          ...matchedChecks.flatMap(c => matchMyRoles(c.assignee).myRoles)
+        ])];
+        entries.push({
+          sortSec: sSec + bIdx * 0.01,
+          time: row.time || '',
+          endTime: row.endTime || '',
+          category: (brMatch.isDirect || hasDirectChk) ? 'direct' : 'all',
+          badge: (brMatch.isDirect || hasDirectChk) ? (roleTags[0] || '担当') : '全体',
+          roleTags,
+          title: `【${br.groupLabel}】${br.title || ''}`,
+          place: br.place || '',
+          note: br.note || '',
+          checks: matchedChecks
+        });
+      });
+      return;
+    }
+
+    const stMatch = matchMyRoles(row.staff);
+    const matchedChecks = (Array.isArray(row.checks) ? row.checks : []).filter(c => {
+      const cm = matchMyRoles(c.assignee);
+      return cm.isDirect || cm.isAll || (stMatch.isDirect && !String(c.assignee || '').trim());
+    });
+    const hasDirectChk = matchedChecks.some(c => matchMyRoles(c.assignee).isDirect);
+    const isContextRow = row.kind === 'stage' || row.kind === 'break' || row.kind === 'gather' || !String(row.staff || '').trim();
+    if (!stMatch.isDirect && !stMatch.isAll && !matchedChecks.length && !isContextRow) return;
+
+    const roleTags = [...new Set([
+      ...stMatch.myRoles,
+      ...matchedChecks.flatMap(c => matchMyRoles(c.assignee).myRoles)
+    ])];
+    const isDirect = stMatch.isDirect || hasDirectChk;
+    entries.push({
+      sortSec: sSec,
+      time: row.time || '',
+      endTime: row.endTime || '',
+      category: isDirect ? 'direct' : (stMatch.isAll || !String(row.staff || '').trim() ? 'all' : 'context'),
+      badge: isDirect ? (roleTags[0] || '担当') : (row.kind === 'stage' ? '本番' : (row.kind === 'break' ? '休憩' : '全体')),
+      roleTags,
+      title: row.title || '',
+      place: row.place || '',
+      note: [row.staff && !isDirect ? `担当:${row.staff}` : '', row.note || ''].filter(Boolean).join(' ／ '),
+      checks: matchedChecks
+    });
+  });
+
+  // 3) プログラム進行表の細かい進行行（action）
+  const progCalc = computeConcertProgramSchedule(ds.program);
+  progCalc.rows.forEach((pr, pIdx) => {
+    if (!pr || pr.rowType !== 'action') return;
+    const am = matchMyRoles(pr.actor);
+    if (!am.isDirect && !am.isAll) return;
+    const route = (pr.moveFrom || pr.moveTo) ? `動線：${pr.moveFrom || '—'} → ${pr.moveTo || '—'}` : '';
+    entries.push({
+      sortSec: (pr.startSec ?? (999900 + pIdx)) + 0.5,
+      time: pr.startHm || '',
+      endTime: '',
+      category: am.isDirect ? 'direct' : 'all',
+      badge: am.isDirect ? (am.myRoles[0] || '舞台進行') : '全体進行',
+      roleTags: am.myRoles,
+      title: `${pr.part ? `[${pr.part}] ` : ''}${pr.title || '進行'}`,
+      place: route,
+      note: pr.cue || '',
+      checks: []
+    });
+  });
+
+  entries.sort((a, b) => a.sortSec - b.sortSec);
+  return {
+    key: target.key,
+    memberId: target.memberId || '',
+    memberName: target.name,
+    part: target.part || '',
+    gen: target.gen || '',
+    roleAssignments: target.roleAssignments || [],
+    roleDetails,
+    entries
+  };
+}
+
+/**
+ * 現役部員に存在する学年（期）グループ一覧を昇順で取得（例: ['7期', '8期', '9期']）
+ */
+function getConcertSelectableGenerations(selectableMembers = null) {
+  const catalog = Array.isArray(selectableMembers) ? selectableMembers : getConcertSelectableMembers();
+  const seen = new Set();
+  const out = [];
+  catalog.forEach(m => {
+    const g = String(m?.gen || '').trim();
+    if (!g || seen.has(g)) return;
+    seen.add(g);
+    out.push(g);
+  });
+  return out.sort((a, b) => {
+    const na = Number((a.match(/^(\d+)/) || [])[1]);
+    const nb = Number((b.match(/^(\d+)/) || [])[1]);
+    if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return na - nb;
+    return a.localeCompare(b, 'ja');
+  });
+}
+
+/**
+ * 係分担表（draft.roles）に任意の係・外部グループ（例：卒業生）を追加（既存重複はスキップ）
+ */
+function ensureConcertRoleInDraft(draft, roleName, opts = {}) {
+  if (!draft || typeof draft !== 'object') return { created: false, role: null };
+  const cleanName = String(roleName || '').trim();
+  if (!cleanName) return { created: false, role: null };
+  if (!Array.isArray(draft.roles)) draft.roles = [];
+  const normKey = normalizeRoleTokenForMatch(cleanName);
+  const existing = draft.roles.find(r => {
+    const rn = String(r?.name || '').trim();
+    return rn === cleanName || (normKey && normalizeRoleTokenForMatch(rn) === normKey);
+  });
+  if (existing) return { created: false, role: existing };
+  const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);
+  const role = {
+    id: mkId('cr'),
+    name: cleanName,
+    gatherTime: String(opts.gatherTime || '').trim(),
+    gatherPlace: String(opts.gatherPlace || '').trim(),
+    gatherNote: String(opts.gatherNote || '').trim(),
+    teacher: String(opts.teacher || '').trim(),
+    prepTasks: String(opts.prepTasks || '').trim(),
+    showTasks: String(opts.showTasks || '').trim(),
+    cleanupTasks: String(opts.cleanupTasks || '').trim(),
+    shifts: [{
+      id: mkId('cs'),
+      label: String(opts.shiftLabel || '担当者').trim() || '担当者',
+      memberIds: [],
+      guestMembers: [],
+      members: []
+    }]
+  };
+  draft.roles.push(role);
+  return { created: true, role };
+}
+
+/**
+ * 係分担・学年（期）プルダウン＋自由入力フォールバック共通HTML
  * - inputCls で指定した <input> が常に正規値を保持するため、既存のDOM同期コードと完全互換
  */
 function renderConcertRolePickerHTML({
   inputCls = '',
   value = '',
   roleNames = [],
-  placeholder = '👤 担当・係（任意）',
+  generationNames = null,
+  placeholder = '👤 担当・係・学年（任意）',
   allowAll = true,
+  allowCreateRole = true,
   compact = false,
   inputStyle = '',
-  ariaLabel = '担当・係'
+  ariaLabel = '担当・係・学年'
 } = {}) {
   const val = String(value || '').trim();
   const list = Array.isArray(roleNames) ? roleNames.filter(Boolean) : [];
+  const genList = Array.isArray(generationNames)
+    ? generationNames.filter(Boolean)
+    : getConcertSelectableGenerations();
   const padCls = compact ? 'px-2 py-1 text-[10px] rounded-lg' : 'px-2.5 py-1.5 text-[11px] rounded-xl';
-  if (!list.length) {
+  if (!list.length && !genList.length && !allowCreateRole) {
     return `<input type="text" value="${esc(val)}" placeholder="${esc(placeholder)}" aria-label="${esc(ariaLabel)}" ${inputStyle ? `style="${inputStyle}"` : ''} class="${esc(inputCls)} w-full min-w-0 ${padCls} bg-white border border-slate-200">`;
   }
-  const presetValues = allowAll ? ['全員', ...list] : [...list];
+  const presetValues = [
+    ...(allowAll ? ['全員'] : []),
+    ...list,
+    ...genList
+  ];
   const isPreset = !val || presetValues.includes(val);
   const selVal = isPreset ? val : '__custom__';
   return `
@@ -924,16 +1407,18 @@ function renderConcertRolePickerHTML({
         class="w-full min-w-0 ${padCls} bg-white border ${val ? 'border-indigo-300 text-indigo-950 font-extrabold' : 'border-slate-200 text-slate-700 font-bold'}">
         <option value="" ${selVal === '' ? 'selected' : ''}>${esc(placeholder)}</option>
         ${allowAll ? `<option value="全員" ${selVal === '全員' ? 'selected' : ''}>👥 全員</option>` : ''}
-        ${list.map(rn => `<option value="${esc(rn)}" ${selVal === rn ? 'selected' : ''}>🏷️ ${esc(rn)}</option>`).join('')}
+        ${list.length ? `<optgroup label="🏷️ 係">${list.map(rn => `<option value="${esc(rn)}" ${selVal === rn ? 'selected' : ''}>🏷️ ${esc(rn)}</option>`).join('')}</optgroup>` : ''}
+        ${genList.length ? `<optgroup label="🎓 学年（期）">${genList.map(gn => `<option value="${esc(gn)}" ${selVal === gn ? 'selected' : ''}>🎓 ${esc(gn)}</option>`).join('')}</optgroup>` : ''}
+        ${allowCreateRole ? '<option value="__create_role__">✨ ＋新しい係・グループを作成...</option>' : ''}
         <option value="__custom__" ${selVal === '__custom__' ? 'selected' : ''}>✏️ 自由入力...</option>
       </select>
-      <input type="text" data-role-picker-in="1" value="${esc(val)}" placeholder="自由入力（例：顧問 / 部長・受付）"
+      <input type="text" data-role-picker-in="1" value="${esc(val)}" placeholder="自由入力（例：顧問 / 卒業生 / 7期・8期）"
         class="${esc(inputCls)} w-full min-w-0 ${padCls} bg-white border border-indigo-200 text-slate-900 font-bold ${isPreset ? 'hidden' : ''}">
     </div>
   `;
 }
 
-function bindConcertRolePickerEvents(root, onChange = null) {
+function bindConcertRolePickerEvents(root, onChange = null, onCreateRole = null) {
   if (!root) return;
   root.querySelectorAll('[data-role-picker="1"]').forEach(wrap => {
     const sel = wrap.querySelector('[data-role-picker-sel="1"]');
@@ -941,7 +1426,25 @@ function bindConcertRolePickerEvents(root, onChange = null) {
     if (!sel || !inp || sel.dataset.rpBound) return;
     sel.dataset.rpBound = '1';
     sel.addEventListener('change', () => {
-      if (sel.value === '__custom__') {
+      if (sel.value === '__create_role__') {
+        const entered = typeof prompt === 'function'
+          ? prompt('新しく作成する係・グループ名を入力してください\n（例：卒業生 / 保護者 / 外部スタッフ / 撮影係）', '')
+          : '';
+        const clean = String(entered || '').trim();
+        if (!clean) {
+          const prev = String(inp.value || '').trim();
+          const hasOpt = Array.from(sel.options).some(o => o.value === prev);
+          sel.value = hasOpt ? prev : (prev ? '__custom__' : '');
+          return;
+        }
+        inp.value = clean;
+        inp.classList.add('hidden');
+        if (typeof onCreateRole === 'function') {
+          onCreateRole(clean);
+        } else if (typeof onChange === 'function') {
+          onChange();
+        }
+      } else if (sel.value === '__custom__') {
         inp.classList.remove('hidden');
         inp.focus();
         inp.select();
@@ -1419,15 +1922,17 @@ function buildDefaultConcertPackingTemplate() {
 // 3. 補助：部員リスト取得（係分担のクイック選択用）
 // ----------------------------------------------------------------------------
 function getConcertSelectableMembers() {
-  const list = Array.isArray(db?.members) ? db.members : [];
+  const list = (typeof db !== 'undefined' && Array.isArray(db?.members)) ? db.members : [];
   return list
     .filter(m => m && m.is_approved !== false && m.member_status !== 'retired' && m.member_status !== 'withdrawn')
     .map(m => ({
-      name: String(m.name || '').trim(),
+      id: String(m.id || '').trim(),
+      name: String(m.nickname || m.name || '').trim(),
       part: String(m.part || '').trim(),
-      gen: m.generation ? `${m.generation}期` : ''
+      gen: m.generation ? `${m.generation}期` : '',
+      role: String(m.role || '').trim()
     }))
-    .filter(m => m.name)
+    .filter(m => m.id && m.name)
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
 }
 
@@ -1890,14 +2395,12 @@ function renderConcertProgramTabHTML(draft, ev) {
 function renderConcertRolesTabHTML(draft) {
   const roles = normalizeConcertRoles(draft.roles);
   const members = getConcertSelectableMembers();
-  const memberDatalistId = 'cs-member-datalist';
+  const generations = getConcertSelectableGenerations(members);
+  const memberById = new Map(members.map(m => [String(m.id), m]));
+  const tlTargets = listConcertTimelineTaskTargets(draft.timeline);
 
   return `
     <div class="space-y-3">
-      <datalist id="${memberDatalistId}">
-        ${members.map(m => `<option value="${esc(m.name)}">${esc(m.gen ? `${m.gen} ` : '')}${esc(m.part)}</option>`).join('')}
-      </datalist>
-
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <p class="text-xs font-extrabold text-slate-900">👥 係分担表（${roles.length}係）</p>
         <div class="flex items-center gap-1.5 flex-wrap">
@@ -1909,9 +2412,13 @@ function renderConcertRolesTabHTML(draft) {
             class="cs-roles-load-tpl-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
             🏛️ 大規模10係フルテンプレ
           </button>
+          <button type="button" data-role-quick-add="卒業生"
+            class="cs-role-quick-add-btn px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
+            🎓 ＋卒業生係
+          </button>
           <button type="button" id="cs-roles-add-btn"
             class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-            ＋ 係を追加
+            ＋ 任意の係を追加
           </button>
         </div>
       </div>
@@ -1946,8 +2453,11 @@ function renderConcertRolesTabHTML(draft) {
 
         <!-- 係カード -->
         <div class="space-y-2.5">
-          ${roles.map((r, rIdx) => `
-            <div data-cr-id="${esc(r.id)}" class="cs-role-card p-3 rounded-2xl bg-white border border-slate-200 space-y-2">
+          ${roles.map((r, rIdx) => {
+            const linkedChecks = r.name ? collectConcertRoleLinkedChecks(draft.timeline, roles, r.name) : [];
+            const shiftsList = r.shifts.length ? r.shifts : [{ id: `cs_tmp_${rIdx}`, label: '担当者', memberIds: [], guestMembers: [], members: [] }];
+            return `
+            <div data-cr-id="${esc(r.id)}" class="cs-role-card p-3 rounded-2xl bg-white border border-slate-200 space-y-2.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex items-center gap-1.5 flex-1 min-w-[180px]">
                   <input type="text" value="${esc(r.name)}" placeholder="係名（例: 受付 / 舞台転換）"
@@ -1974,51 +2484,151 @@ function renderConcertRolesTabHTML(draft) {
                   class="cs-cr-gnote w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                <div>
-                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">事前・当日準備業務</label>
-                  <textarea rows="3" class="cs-cr-prep w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="□準備事項...">${esc(r.prepTasks)}</textarea>
-                </div>
-                <div>
-                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">本番中・持ち物・備考</label>
-                  <textarea rows="3" class="cs-cr-show w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="・当日の動き・持ち物...">${esc(r.showTasks)}</textarea>
-                </div>
-                <div>
-                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">片付け業務</label>
-                  <textarea rows="3" class="cs-cr-clean w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="□終演後の片付け...">${esc(r.cleanupTasks)}</textarea>
-                </div>
-              </div>
-
-              <!-- シフト・担当者割当 -->
-              <div class="p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-1.5">
+              <!-- シフト・担当者割当（事務タスクと同様の生徒チップ選択UI） -->
+              <div class="p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-2">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[10px] font-extrabold text-indigo-950">👤 担当者・シフト割当</span>
+                  <span class="text-[10px] font-extrabold text-indigo-950">👤 担当者・シフト割当（生徒を選択 → 個人予定表に自動反映）</span>
                   <button type="button" data-cr-add-shift="${rIdx}"
                     class="cs-cr-add-shift px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
                     ＋ シフト行を追加
                   </button>
                 </div>
-                ${(r.shifts.length ? r.shifts : [{ id: `cs_tmp_${rIdx}`, label: '担当者', members: [] }]).map((sh, sIdx) => `
-                  <div data-cs-id="${esc(sh.id)}" class="cs-shift-row flex items-center gap-1.5 flex-wrap">
-                    <input type="text" value="${esc(sh.label)}" placeholder="時間帯/担当（例: 第1部）" style="width:9.5rem;"
-                      class="cs-sh-label px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold">
-                    <input type="text" list="${memberDatalistId}" value="${esc((sh.members || []).join('、'))}"
-                      placeholder="氏名（読点「、」区切りで複数人入力可）"
-                      class="cs-sh-members flex-1 min-w-[160px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
-                    ${r.shifts.length > 1 ? `
-                      <button type="button" data-cr-rm-shift-r="${rIdx}" data-cr-rm-shift-s="${sIdx}"
-                        class="cs-cr-rm-shift px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
-                    ` : ''}
+                ${shiftsList.map((sh, sIdx) => {
+                  const resolved = resolveConcertShiftMembers(sh, members);
+                  const selectedSet = new Set(resolved.memberIds);
+                  const totalCount = resolved.memberIds.length + resolved.guestMembers.length;
+                  return `
+                  <div data-cs-id="${esc(sh.id)}" class="cs-shift-row p-2 rounded-xl bg-white border border-indigo-100 space-y-1.5">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <input type="text" value="${esc(sh.label)}" placeholder="時間帯/担当（例: 第1部）" style="width:8.5rem;"
+                        class="cs-sh-label px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                      <button type="button" class="cs-sh-picker-toggle px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0">
+                        👥 生徒を選択 (<span class="cs-sh-count">${totalCount}</span>名)
+                      </button>
+                      <button type="button" class="cs-sh-guest-toggle px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold shrink-0">
+                        ＋ 卒業生・外部
+                      </button>
+                      <div class="cs-sh-badges flex items-center gap-1 flex-wrap flex-1 min-w-0" style="min-width:120px;">
+                        ${resolved.memberIds.map(id => {
+                          const mem = memberById.get(id);
+                          const disp = mem?.name || (typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(id, '部員') : '部員');
+                          return `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(disp)}<button type="button" data-rm-mid="${esc(id)}" class="cs-sh-rm-badge ml-0.5 text-indigo-600 hover:text-rose-600 font-bold leading-none">×</button></span>`;
+                        }).join('')}
+                        ${resolved.guestMembers.map(gn => `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(gn)}<button type="button" data-rm-guest="${esc(gn)}" class="cs-sh-rm-guest ml-0.5 text-amber-700 hover:text-rose-600 font-bold leading-none">×</button></span>`).join('')}
+                        ${totalCount === 0 ? '<span class="text-[10px] text-slate-400">未割当</span>' : ''}
+                      </div>
+                      ${r.shifts.length > 1 ? `
+                        <button type="button" data-cr-rm-shift-r="${rIdx}" data-cr-rm-shift-s="${sIdx}"
+                          class="cs-cr-rm-shift px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
+                      ` : ''}
+                    </div>
+                    <div class="cs-sh-guest-bar ${resolved.guestMembers.length ? '' : 'hidden'} flex items-center gap-1.5 pt-1 border-t border-amber-100">
+                      <span class="text-[9px] font-extrabold text-amber-900 shrink-0">卒業生・外部（サイト未使用者）:</span>
+                      <input type="text" value="${esc(resolved.guestMembers.join('、'))}"
+                        placeholder="氏名を読点「、」区切りで入力（例：〇〇先輩、△△先生）"
+                        class="cs-sh-guests flex-1 min-w-0 px-2 py-0.5 rounded-lg bg-amber-50/60 border border-amber-200 text-[10px] font-bold text-slate-800">
+                    </div>
+                    <div class="cs-sh-picker hidden pt-1.5 border-t border-slate-100 space-y-1.5">
+                      ${generations.length ? `
+                        <div class="flex items-center gap-1 flex-wrap">
+                          <span class="text-[9px] font-extrabold text-slate-500 shrink-0">🎓 学年一括:</span>
+                          ${generations.map(gn => `
+                            <button type="button" data-sh-gen-toggle="${esc(gn)}"
+                              class="cs-sh-gen-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
+                              ${esc(gn)} 全員
+                            </button>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                      ${members.length ? `
+                        <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                          ${members.map(m => {
+                            const on = selectedSet.has(m.id);
+                            return `
+                              <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
+                                <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(m.id)}" data-member-name="${esc(m.name)}" data-member-gen="${esc(m.gen)}" ${on ? 'checked' : ''}>
+                                <span>${esc(m.name)}</span>
+                                ${m.gen ? `<span class="text-[9px] opacity-75">${esc(m.gen)}</span>` : ''}
+                                ${m.part ? `<span class="text-[9px] opacity-75">${esc(m.part)}</span>` : ''}
+                              </label>
+                            `;
+                          }).join('')}
+                        </div>
+                      ` : '<p class="text-[10px] text-slate-400">現役の承認済み部員がまだいません</p>'}
+                    </div>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
+              </div>
+
+              <!-- 進行表とリンク中の当日タスク（双方向連動） -->
+              <div class="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-[10px] font-extrabold text-emerald-950">🔗 進行表とリンク中の当日タスク（${linkedChecks.length}件）</span>
+                  ${tlTargets.length === 0 ? `
+                    <button type="button" class="cs-jump-tl-btn px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold">
+                      📅 進行表タブで行を作成 →
+                    </button>
+                  ` : ''}
+                </div>
+                ${linkedChecks.length ? `
+                  <div class="space-y-1">
+                    ${linkedChecks.map(lc => `
+                      <div class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-white border border-emerald-200/80 text-[11px]">
+                        <div class="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                          <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold shrink-0">${esc(lc.time || '時刻未定')}${lc.endTime ? `〜${esc(lc.endTime)}` : ''}</span>
+                          <span class="text-[10px] font-bold text-slate-500 truncate max-w-[140px]">${lc.groupLabel ? `【${esc(lc.groupLabel)}】` : ''}${esc(lc.rowTitle || '進行行')}</span>
+                          <span class="font-extrabold ${lc.done ? 'line-through text-slate-400' : 'text-slate-900'}">${lc.done ? '☑ ' : '□ '}${esc(lc.text)}</span>
+                        </div>
+                        <button type="button"
+                          data-cr-unlink-row="${esc(lc.rowId)}" data-cr-unlink-br="${esc(lc.branchId)}" data-cr-unlink-chk="${esc(lc.checkId)}"
+                          title="進行表からこのタスクを削除"
+                          class="cs-cr-unlink-chk px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : `
+                  <p class="text-[10px] text-emerald-900/75">
+                    ${r.name ? 'まだ進行表にこの係の当日タスクがありません。下から進行表の行へ直接追加できます。' : '先に係名を入力すると進行表の当日タスクとリンクできます。'}
+                  </p>
+                `}
+                ${(tlTargets.length > 0 && r.name) ? `
+                  <div class="flex items-center gap-1.5 flex-wrap pt-1 border-t border-emerald-200/70">
+                    <select class="cs-cr-link-target px-2 py-1 rounded-lg bg-white border border-emerald-300 text-[10px] font-bold text-slate-800 max-w-full" style="max-width:230px;">
+                      ${tlTargets.map(t => `<option value="${esc(t.value)}">${esc(t.label)}</option>`).join('')}
+                    </select>
+                    <input type="text" placeholder="進行表へ追加する当日タスク（例：受付設営・釣銭確認）"
+                      class="cs-cr-link-text flex-1 min-w-0 px-2 py-1 rounded-lg bg-white border border-emerald-300 text-[11px] font-bold text-slate-900" style="min-width:150px;">
+                    <button type="button" data-cr-link-add="${rIdx}"
+                      class="cs-cr-link-add px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shrink-0">
+                      ＋進行表へ追加
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <div>
+                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">事前・当日準備メモ（補足）</label>
+                  <textarea rows="2" class="cs-cr-prep w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="□準備事項...">${esc(r.prepTasks)}</textarea>
+                </div>
+                <div>
+                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">本番中・持ち物・備考（補足）</label>
+                  <textarea rows="2" class="cs-cr-show w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="・当日の動き・持ち物...">${esc(r.showTasks)}</textarea>
+                </div>
+                <div>
+                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">片付けメモ（補足）</label>
+                  <textarea rows="2" class="cs-cr-clean w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="□終演後の片付け...">${esc(r.cleanupTasks)}</textarea>
+                </div>
               </div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       ` : `
         <div class="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
           <p class="text-xs font-extrabold text-slate-700">係分担表はまだ空です</p>
-          <p class="text-[11px] text-slate-500">「📋 定期演奏会 標準係テンプレ読込」から受付・ドアマン・舞台転換・ひな壇・アナウンス・鍵係を一括作成できます。</p>
+          <p class="text-[11px] text-slate-500">「📋 標準6係テンプレ」から受付・ドアマン・舞台転換・ひな壇・アナウンス・鍵係を一括作成できます。</p>
         </div>
       `}
     </div>
@@ -2184,14 +2794,25 @@ function syncConcertTabsToDraft(root, draft) {
       if (q('.cs-cr-clean')) r.cleanupTasks = q('.cs-cr-clean').value.trim();
       const shRows = cardEl.querySelectorAll('.cs-shift-row');
       if (shRows.length) {
-        r.shifts = Array.from(shRows).map((shEl, sIdx) => ({
-          id: shEl.dataset.csId || `cs_${sIdx + 1}`,
-          label: (shEl.querySelector('.cs-sh-label')?.value || '').trim() || `担当${sIdx + 1}`,
-          members: String(shEl.querySelector('.cs-sh-members')?.value || '')
-            .split(/[、,・\n]+/)
-            .map(s => s.trim())
-            .filter(Boolean)
-        }));
+        r.shifts = Array.from(shRows).map((shEl, sIdx) => {
+          const checkedEls = Array.from(shEl.querySelectorAll('.cs-sh-member-chk:checked'));
+          const memberIds = [...new Set(checkedEls.map(el => String(el.value || '').trim()).filter(Boolean))];
+          const checkedNames = checkedEls.map(el => String(el.dataset.memberName || '').trim()).filter(Boolean);
+          const guestMembers = [...new Set(
+            String(shEl.querySelector('.cs-sh-guests')?.value || '')
+              .split(/[、,・\n]+/)
+              .map(s => s.trim())
+              .filter(Boolean)
+          )];
+          const members = [...new Set([...checkedNames, ...guestMembers])];
+          return {
+            id: shEl.dataset.csId || `cs_${sIdx + 1}`,
+            label: (shEl.querySelector('.cs-sh-label')?.value || '').trim() || `担当${sIdx + 1}`,
+            memberIds,
+            guestMembers,
+            members
+          };
+        });
       }
     });
   }
@@ -2304,7 +2925,12 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   // --- プログラム進行表 ---
-  bindConcertRolePickerEvents(root);
+  bindConcertRolePickerEvents(root, null, roleName => {
+    syncConcertTabsToDraft(root, draft);
+    const res = ensureConcertRoleInDraft(draft, roleName);
+    onRerender();
+    if (res.created) showToast(`✨ 係「${res.role.name}」を新しく作成して割り当てました`, 'success');
+  });
   root.querySelector('#cs-prog-toggle-actions')?.addEventListener('click', withSync(() => {
     CS_UI_STATE.showActions = !(CS_UI_STATE.showActions !== false);
     onRerender();
@@ -2613,11 +3239,24 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     }));
   });
 
+  root.querySelectorAll('.cs-role-quick-add-btn').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const roleName = String(btn.dataset.roleQuickAdd || '').trim();
+      const res = ensureConcertRoleInDraft(draft, roleName, { shiftLabel: 'メンバー' });
+      onRerender();
+      if (res.created) {
+        showToast(`🎓 「${res.role.name}」係を追加しました（進行表・当日タスクでも選択できます）`, 'success');
+      } else {
+        showToast(`「${roleName}」はすでに係分担表に登録されています`, 'info');
+      }
+    }));
+  });
+
   root.querySelector('#cs-roles-add-btn')?.addEventListener('click', withSync(() => {
     draft.roles.push({
       id: mkId('cr'), name: '', gatherTime: '', gatherPlace: '', gatherNote: '', teacher: '',
       prepTasks: '', showTasks: '', cleanupTasks: '',
-      shifts: [{ id: mkId('cs'), label: '担当者', members: [] }]
+      shifts: [{ id: mkId('cs'), label: '担当者', memberIds: [], guestMembers: [], members: [] }]
     });
     onRerender();
   }));
@@ -2662,6 +3301,173 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
         r.shifts.splice(sIdx, 1);
         onRerender();
       }
+    }));
+  });
+
+  // シフト行の生徒チップ選択UI（トグル・チェック連動・バッジ解除・外部入力）
+  root.querySelectorAll('.cs-shift-row').forEach(shEl => {
+    const toggleBtn = shEl.querySelector('.cs-sh-picker-toggle');
+    const pickerEl = shEl.querySelector('.cs-sh-picker');
+    const guestToggleBtn = shEl.querySelector('.cs-sh-guest-toggle');
+    const guestBarEl = shEl.querySelector('.cs-sh-guest-bar');
+    const badgesEl = shEl.querySelector('.cs-sh-badges');
+    const countEl = shEl.querySelector('.cs-sh-count');
+    const guestInput = shEl.querySelector('.cs-sh-guests');
+
+    const refreshShiftBadges = () => {
+      const chks = Array.from(shEl.querySelectorAll('.cs-sh-member-chk'));
+      const selected = [];
+      chks.forEach(chk => {
+        const lbl = chk.closest('.cs-sh-chip');
+        if (lbl) {
+          lbl.className = `cs-sh-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${chk.checked ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}`;
+        }
+        if (chk.checked) {
+          selected.push({ id: chk.value, name: chk.dataset.memberName || '部員' });
+        }
+      });
+      const guests = [...new Set(
+        String(guestInput?.value || '')
+          .split(/[、,・\n]+/)
+          .map(s => s.trim())
+          .filter(Boolean)
+      )];
+      const total = selected.length + guests.length;
+      if (countEl) countEl.textContent = String(total);
+      if (badgesEl) {
+        badgesEl.innerHTML = [
+          ...selected.map(s => `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(s.name)}<button type="button" data-rm-mid="${esc(s.id)}" class="cs-sh-rm-badge ml-0.5 text-indigo-600 hover:text-rose-600 font-bold leading-none">×</button></span>`),
+          ...guests.map(gn => `<span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(gn)}<button type="button" data-rm-guest="${esc(gn)}" class="cs-sh-rm-guest ml-0.5 text-amber-700 hover:text-rose-600 font-bold leading-none">×</button></span>`),
+          ...(total === 0 ? ['<span class="text-[10px] text-slate-400">未割当</span>'] : [])
+        ].join('');
+      }
+    };
+
+    toggleBtn?.addEventListener('click', () => {
+      pickerEl?.classList.toggle('hidden');
+    });
+
+    guestToggleBtn?.addEventListener('click', () => {
+      guestBarEl?.classList.toggle('hidden');
+      if (guestBarEl && !guestBarEl.classList.contains('hidden')) {
+        guestInput?.focus();
+      }
+    });
+
+    shEl.querySelectorAll('.cs-sh-member-chk').forEach(chk => {
+      chk.addEventListener('change', refreshShiftBadges);
+    });
+
+    shEl.querySelectorAll('.cs-sh-gen-btn').forEach(genBtn => {
+      genBtn.addEventListener('click', () => {
+        const targetGen = genBtn.dataset.shGenToggle || '';
+        const genChks = Array.from(shEl.querySelectorAll('.cs-sh-member-chk'))
+          .filter(c => (c.dataset.memberGen || '') === targetGen);
+        if (!genChks.length) return;
+        const allChecked = genChks.every(c => c.checked);
+        genChks.forEach(c => { c.checked = !allChecked; });
+        refreshShiftBadges();
+      });
+    });
+
+    guestInput?.addEventListener('input', refreshShiftBadges);
+
+    badgesEl?.addEventListener('click', e => {
+      const rmBtn = e.target.closest('.cs-sh-rm-badge');
+      if (rmBtn) {
+        const mid = rmBtn.dataset.rmMid || '';
+        const targetChk = Array.from(shEl.querySelectorAll('.cs-sh-member-chk')).find(c => c.value === mid);
+        if (targetChk) {
+          targetChk.checked = false;
+          refreshShiftBadges();
+        }
+        return;
+      }
+      const rmGuestBtn = e.target.closest('.cs-sh-rm-guest');
+      if (rmGuestBtn && guestInput) {
+        const targetName = rmGuestBtn.dataset.rmGuest || '';
+        const nextGuests = String(guestInput.value || '')
+          .split(/[、,・\n]+/)
+          .map(s => s.trim())
+          .filter(s => s && s !== targetName);
+        guestInput.value = nextGuests.join('、');
+        refreshShiftBadges();
+      }
+    });
+  });
+
+  // 係カード ⇔ 進行表 当日タスク双方向リンク操作
+  root.querySelectorAll('.cs-jump-tl-btn').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      if (typeof onSwitchTab === 'function') onSwitchTab('timeline');
+    }));
+  });
+
+  root.querySelectorAll('.cs-cr-link-add').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const rIdx = Number(btn.dataset.crLinkAdd);
+      const r = draft.roles[rIdx];
+      const cardEl = btn.closest('.cs-role-card');
+      if (!r || !r.name || !cardEl) {
+        showToast('先に係名を入力してください', 'warn');
+        return;
+      }
+      const targetVal = String(cardEl.querySelector('.cs-cr-link-target')?.value || '');
+      const textVal = String(cardEl.querySelector('.cs-cr-link-text')?.value || '').trim();
+      if (!textVal) {
+        showToast('追加する当日タスク内容を入力してください', 'warn');
+        return;
+      }
+      const [rowId, branchId] = targetVal.split('::');
+      const tlRow = (Array.isArray(draft.timeline) ? draft.timeline : []).find(x => String(x?.id) === rowId);
+      if (!tlRow) {
+        showToast('対象の進行表行が見つかりません', 'warn');
+        return;
+      }
+      const newChk = { id: mkId('dtc'), text: textVal, assignee: r.name, done: false, doneBy: '', doneAt: '' };
+      if (branchId) {
+        const br = (Array.isArray(tlRow.branches) ? tlRow.branches : []).find(b => String(b?.id) === branchId);
+        if (!br) {
+          showToast('対象の進行表分岐が見つかりません', 'warn');
+          return;
+        }
+        if (!Array.isArray(br.checks)) br.checks = [];
+        br.checks.push(newChk);
+      } else {
+        if (!Array.isArray(tlRow.checks)) tlRow.checks = [];
+        tlRow.checks.push(newChk);
+      }
+      onRerender();
+      showToast(`🔗 「${r.name}」の当日タスクを進行表へ追加しました`, 'success');
+    }));
+  });
+
+  root.querySelectorAll('.cs-cr-link-text').forEach(inp => {
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        inp.closest('.cs-role-card')?.querySelector('.cs-cr-link-add')?.click();
+      }
+    });
+  });
+
+  root.querySelectorAll('.cs-cr-unlink-chk').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const rowId = btn.dataset.crUnlinkRow || '';
+      const branchId = btn.dataset.crUnlinkBr || '';
+      const checkId = btn.dataset.crUnlinkChk || '';
+      const tlRow = (Array.isArray(draft.timeline) ? draft.timeline : []).find(x => String(x?.id) === rowId);
+      if (!tlRow) return;
+      if (branchId) {
+        const br = (Array.isArray(tlRow.branches) ? tlRow.branches : []).find(b => String(b?.id) === branchId);
+        if (br && Array.isArray(br.checks)) {
+          br.checks = br.checks.filter(c => String(c?.id) !== checkId);
+        }
+      } else if (Array.isArray(tlRow.checks)) {
+        tlRow.checks = tlRow.checks.filter(c => String(c?.id) !== checkId);
+      }
+      onRerender();
+      showToast('進行表から当日タスクを削除しました', 'info');
     }));
   });
 
@@ -3209,6 +4015,8 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
   const incRoles = opts.roles !== false;
   const incRoleTimetables = Boolean(opts.roleTimetables);
   const roleTimetableTargets = Array.isArray(opts.roleTimetableTargets) ? opts.roleTimetableTargets.filter(Boolean) : [];
+  const incMemberTimetables = Boolean(opts.memberTimetables);
+  const memberTimetableTargets = Array.isArray(opts.memberTimetableTargets) ? opts.memberTimetableTargets.filter(Boolean) : [];
   const incPacking = opts.packing !== false;
   const posterMode = Boolean(opts.posterMode);
 
@@ -3624,7 +4432,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
       const shiftsBarHtml = shifts.length ? `
         <div class="cs-role-shifts">
           ${shifts.map(sh => {
-            const memTxt = (sh.members || []).join('、');
+            const memTxt = resolveConcertShiftMembers(sh).displayNames.join('、');
             return `
               <span class="cs-shift-item">
                 <span class="cs-shift-lbl">${esc(sh.label)}</span>
@@ -3635,9 +4443,17 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
         </div>
       ` : '';
 
+      const linkedChecks = r.name ? collectConcertRoleLinkedChecks(ds?.timeline, roles, r.name) : [];
+      const linkedChecksBarHtml = linkedChecks.length ? `
+        <div style="padding:5px 8px;border-bottom:1px solid #cbd5e1;background:#ecfdf5;font-size:9.2px;color:#064e3b;">
+          <strong>🔗 進行表連動タスク（${linkedChecks.length}件）：</strong>
+          ${linkedChecks.map(lc => `<span style="display:inline-block;margin-right:8px;">${lc.done ? '☑' : '□'} [${esc(lc.time || '—')}] ${esc(lc.text)}</span>`).join('')}
+        </div>
+      ` : '';
+
       roleBlocks.push({
         type: 'html',
-        estHeight: 195,
+        estHeight: 195 + (linkedChecks.length ? 30 : 0),
         html: `
           <div class="cs-role-box">
             <div class="cs-role-hd">
@@ -3645,6 +4461,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
               <span class="cs-role-meta">${metaBits}</span>
             </div>
             ${shiftsBarHtml}
+            ${linkedChecksBarHtml}
             <table class="cs-tbl cs-role-grid" style="margin-bottom:0;border:none;">
               <thead>
                 <tr>
@@ -3685,7 +4502,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
       const shifts = Array.isArray(r.shifts) ? r.shifts : [];
       const memberSummaryHtml = shifts.length
         ? shifts.map(sh => {
-            const memTxt = (sh.members || []).join('、');
+            const memTxt = resolveConcertShiftMembers(sh).displayNames.join('、');
             return `<span class="cs-shift-item"><span class="cs-shift-lbl">${esc(sh.label)}</span>${memTxt ? `<span class="cs-bold">${esc(memTxt)}</span>` : '<span class="cs-shift-unassigned">（未割当）</span>'}</span>`;
           }).join('')
         : '<span class="cs-shift-unassigned">（担当メンバー未登録）</span>';
@@ -3783,6 +4600,122 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
     });
   }
 
+  // 3.6 生徒ごとの個人予定表シート（1生徒1シート〜自動改ページ、複数係兼任も統合）
+  if (incMemberTimetables) {
+    const selectableCatalog = getConcertSelectableMembers();
+    const assignedMembers = getConcertAssignedMembers(ds, selectableCatalog);
+    let targetKeys = [];
+    if (memberTimetableTargets.length) {
+      targetKeys = memberTimetableTargets;
+    } else if (assignedMembers.length) {
+      targetKeys = assignedMembers.map(m => m.key);
+    } else {
+      targetKeys = selectableCatalog.map(m => `id:${m.id}`);
+    }
+
+    targetKeys.forEach(tKey => {
+      const mt = buildConcertMemberTimetableEntries(ds, tKey, selectableCatalog);
+      if (!mt.memberName) return;
+      const roleBadgesHtml = mt.roleAssignments.length
+        ? mt.roleAssignments.map(a => `<span class="cs-shift-item"><span class="cs-shift-lbl">${esc(a.roleName)}</span><span class="cs-bold">${esc(a.shiftLabel)}</span></span>`).join('')
+        : '<span class="cs-shift-unassigned">（係割当なし・全体進行のみ）</span>';
+      const partGenMeta = [mt.gen, mt.part].filter(Boolean).join(' ');
+
+      const mtBlocks = [
+        {
+          type: 'html',
+          estHeight: 74,
+          html: `
+            <div class="cs-role-box" style="margin-bottom:8px;">
+              <div class="cs-role-hd">
+                <span class="cs-role-name">👤 ${esc(mt.memberName)}　個人予定表</span>
+                <span class="cs-role-meta">${[
+                  partGenMeta ? esc(partGenMeta) : '',
+                  ds?.gatherTime ? `全体集合 ${esc(ds.gatherTime)}` : '',
+                  ds?.stageTime ? `開演 ${esc(ds.stageTime)}` : ''
+                ].filter(Boolean).join('　')}</span>
+              </div>
+              <div class="cs-role-shifts">${roleBadgesHtml}</div>
+            </div>
+          `
+        },
+        {
+          type: 'table',
+          tableClass: 'cs-tbl',
+          colCount: 4,
+          theadHtml: `
+            <thead>
+              <tr>
+                <th style="width:15%;" class="cs-center">時刻</th>
+                <th style="width:13%;" class="cs-center">区分・係</th>
+                <th style="width:42%;">動き・担当タスク・動線</th>
+                <th style="width:30%;">場所・備考</th>
+              </tr>
+            </thead>
+          `,
+          rows: mt.entries.length
+            ? mt.entries.map(en => {
+                const isDirect = en.category === 'direct';
+                const rowCls = isDirect ? 'cs-tl-stage' : (en.category === 'context' ? 'cs-tl-break' : '');
+                const badgeCls = isDirect ? 'cs-kb-stage' : (en.category === 'all' ? 'cs-kb-gather' : 'cs-kb-break');
+                const chkHtml = Array.isArray(en.checks) && en.checks.length
+                  ? `<div style="margin-top:3px;font-size:9.2px;color:#0f172a;">${en.checks.map(c => `<div>${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? ` <span style="color:#475569;">(${esc(c.assignee)})</span>` : ''}</div>`).join('')}</div>`
+                  : '';
+                return {
+                  estHeight: 30 + (en.checks?.length || 0) * 14,
+                  html: `
+                    <tr class="${rowCls}">
+                      <td class="cs-center cs-bold cs-num">${esc(en.time || '—')}${en.endTime ? `〜${esc(en.endTime)}` : ''}</td>
+                      <td class="cs-center"><span class="cs-kbadge ${badgeCls}">${esc(en.badge)}</span></td>
+                      <td><div class="${isDirect ? 'cs-bold' : ''}">${esc(en.title)}</div>${chkHtml}</td>
+                      <td>${[en.place ? esc(en.place) : '', en.note ? esc(en.note) : ''].filter(Boolean).join('<br>') || '—'}</td>
+                    </tr>
+                  `
+                };
+              })
+            : [{
+                estHeight: 34,
+                html: '<tr><td colspan="4" class="cs-center" style="color:#64748b;">（進行表に該当する予定がありません）</td></tr>'
+              }]
+        }
+      ];
+
+      mt.roleDetails.forEach(r => {
+        if (!r.prepTasks && !r.showTasks && !r.cleanupTasks) return;
+        mtBlocks.push({
+          type: 'html',
+          estHeight: 115,
+          html: `
+            <div class="cs-sub-h" style="margin-top:6px;">■ 担当係メモ：${esc(r.name)}</div>
+            <table class="cs-tbl cs-role-grid">
+              <thead>
+                <tr>
+                  <th style="width:34%;">事前・当日準備</th>
+                  <th style="width:33%;">本番中・持ち物・動き</th>
+                  <th style="width:33%;">終演後・片付け</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>${esc(r.prepTasks || '—')}</td>
+                  <td>${esc(r.showTasks || '—')}</td>
+                  <td>${esc(r.cleanupTasks || '—')}</td>
+                </tr>
+              </tbody>
+            </table>
+          `
+        });
+      });
+
+      logicalSheets.push({
+        tag: `個人予定表｜${mt.memberName}`,
+        title: evTitle,
+        metaHtml: baseMetaHtml,
+        blocks: mtBlocks
+      });
+    });
+  }
+
   // 4. 積込・持ち物リスト
   const packing = normalizeConcertPacking(ds?.packing);
   if (incPacking && packing.length) {
@@ -3853,6 +4786,11 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
   const hasStageMaps = stageMaps.length > 0;
   const hasRoles = Array.isArray(ds?.roles) && ds.roles.length > 0;
   const hasPack = Array.isArray(ds?.packing) && ds.packing.length > 0;
+  const selectableCatalog = getConcertSelectableMembers();
+  const assignedMembers = getConcertAssignedMembers(ds, selectableCatalog);
+  const assignedKeySet = new Set(assignedMembers.map(m => m.key));
+  const unassignedMembers = selectableCatalog.filter(m => !assignedKeySet.has(`id:${m.id}`));
+  const hasMemberTargets = assignedMembers.length > 0 || selectableCatalog.length > 0;
   const onReturn = typeof modalOpts?.onReturn === 'function' ? modalOpts.onReturn : null;
 
   openModal(`
@@ -3903,6 +4841,25 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
             </div>
           ` : ''}
         </div>
+        <div class="space-y-1">
+          <label class="flex items-center gap-2 text-xs font-extrabold ${hasMemberTargets ? 'text-indigo-900' : 'text-slate-400'} cursor-pointer">
+            <input type="checkbox" id="csp-inc-member-tt" ${hasMemberTargets ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
+            👤 生徒ごとの個人予定表（配布用${assignedMembers.length ? `・係割当 ${assignedMembers.length}名` : (selectableCatalog.length ? `・現役 ${selectableCatalog.length}名` : '・部員未登録')}）
+          </label>
+          ${hasMemberTargets ? `
+            <div style="margin-left:1.25rem;">
+              <select id="csp-member-tt-target" class="csp-opt-chk w-full sm:w-auto px-2.5 py-1 rounded-xl bg-white border border-indigo-200 text-[11px] font-bold text-slate-800">
+                <option value="__all__">${assignedMembers.length ? `係割当済みの全員まとめて出力（${assignedMembers.length}名・1人1シート）` : `現役部員全員まとめて出力（${selectableCatalog.length}名）`}</option>
+                ${assignedMembers.length ? `<optgroup label="🏷️ 係割当済み">
+                  ${assignedMembers.map(m => `<option value="${esc(m.key)}">${esc(m.name)}（${esc([...new Set(m.roleAssignments.map(a => a.roleName))].join('・'))}）</option>`).join('')}
+                </optgroup>` : ''}
+                ${unassignedMembers.length ? `<optgroup label="👥 その他の現役部員（全体進行のみ）">
+                  ${unassignedMembers.map(m => `<option value="id:${esc(m.id)}">${esc(m.name)}${m.part ? `（${esc(m.part)}）` : ''}</option>`).join('')}
+                </optgroup>` : ''}
+              </select>
+            </div>
+          ` : ''}
+        </div>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasPack ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
           <input type="checkbox" id="csp-inc-pack" ${hasPack ? 'checked' : ''} ${hasPack ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           📦 積込・持ち物リスト${hasPack ? `（${ds.packing.length}点）` : '（未入力）'}
@@ -3939,6 +4896,7 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
   `, root => {
     const getOpts = () => {
       const rtTarget = root.querySelector('#csp-role-tt-target')?.value || '__all__';
+      const mtTarget = root.querySelector('#csp-member-tt-target')?.value || '__all__';
       return {
         timeline: Boolean(root.querySelector('#csp-inc-tl')?.checked),
         program: Boolean(root.querySelector('#csp-inc-prog')?.checked),
@@ -3947,6 +4905,8 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
         roles: Boolean(root.querySelector('#csp-inc-roles')?.checked),
         roleTimetables: Boolean(root.querySelector('#csp-inc-role-tt')?.checked),
         roleTimetableTargets: (rtTarget && rtTarget !== '__all__') ? [rtTarget] : [],
+        memberTimetables: Boolean(root.querySelector('#csp-inc-member-tt')?.checked),
+        memberTimetableTargets: (mtTarget && mtTarget !== '__all__') ? [mtTarget] : [],
         packing: Boolean(root.querySelector('#csp-inc-pack')?.checked),
         posterMode: Boolean(root.querySelector('#csp-poster')?.checked)
       };
@@ -4038,6 +4998,13 @@ if (typeof window !== 'undefined') {
   window.matchAssigneeToConcertRoles = matchAssigneeToConcertRoles;
   window.detectConcertRoleConflicts = detectConcertRoleConflicts;
   window.buildConcertRoleTimetableEntries = buildConcertRoleTimetableEntries;
+  window.resolveConcertShiftMembers = resolveConcertShiftMembers;
+  window.collectConcertRoleLinkedChecks = collectConcertRoleLinkedChecks;
+  window.listConcertTimelineTaskTargets = listConcertTimelineTaskTargets;
+  window.getConcertAssignedMembers = getConcertAssignedMembers;
+  window.getConcertSelectableGenerations = getConcertSelectableGenerations;
+  window.ensureConcertRoleInDraft = ensureConcertRoleInDraft;
+  window.buildConcertMemberTimetableEntries = buildConcertMemberTimetableEntries;
   window.renderConcertRolePickerHTML = renderConcertRolePickerHTML;
   window.bindConcertRolePickerEvents = bindConcertRolePickerEvents;
   window.extractEventSongsForProgram = extractEventSongsForProgram;
@@ -4075,6 +5042,14 @@ if (typeof globalThis !== 'undefined') {
     matchAssigneeToConcertRoles,
     detectConcertRoleConflicts,
     buildConcertRoleTimetableEntries,
+    resolveConcertShiftMembers,
+    collectConcertRoleLinkedChecks,
+    listConcertTimelineTaskTargets,
+    getConcertAssignedMembers,
+    getConcertSelectableGenerations,
+    ensureConcertRoleInDraft,
+    buildConcertMemberTimetableEntries,
+    renderConcertRolePickerHTML,
     extractEventSongsForProgram,
     mergeImportedSongsIntoProgram,
     CONCERT_PROGRAM_TEMPLATE_CATALOG,

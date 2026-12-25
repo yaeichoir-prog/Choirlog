@@ -1938,7 +1938,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
 
   const renderRoleOrTextInput = (opts) => {
     if (typeof renderConcertRolePickerHTML === 'function') {
-      return renderConcertRolePickerHTML(opts);
+      return renderConcertRolePickerHTML({ allowCreateRole: !isPlanMode, ...opts });
     }
     const padCls = opts.compact ? 'px-2 py-1 text-[10px] rounded-lg' : 'px-2.5 py-1.5 text-[11px] rounded-xl';
     return `<input type="text" value="${esc(opts.value || '')}" placeholder="${esc(opts.placeholder || '')}" class="${esc(opts.inputCls || '')} w-full min-w-0 ${padCls} bg-white border border-slate-200">`;
@@ -2645,7 +2645,17 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       }));
     });
     if (typeof bindConcertRolePickerEvents === 'function') {
-      bindConcertRolePickerEvents(root, withSync(rerender));
+      const onCreateRoleFromTimeline = !isPlanMode ? (roleName => {
+        syncFromDom();
+        if (typeof ensureConcertRoleInDraft === 'function') {
+          const res = ensureConcertRoleInDraft(draft, roleName);
+          if (res?.created) {
+            showToast(`✨ 係「${res.role.name}」を新しく作成して割り当てました`, 'success');
+          }
+        }
+        rerender();
+      }) : null;
+      bindConcertRolePickerEvents(root, withSync(rerender), onCreateRoleFromTimeline);
     }
 
     // 各行の時刻：開始を動かしたらその行の所要時間を保って終了も追従（他の行は動かさない）

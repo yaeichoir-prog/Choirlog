@@ -969,6 +969,143 @@ test('v20.82: 定期演奏会の係分担連動（係マッチ・重複/兼任�
   assert.ok(pages[0].includes('プログラム手渡し'));
 });
 
+test('v20.84: 係分担の生徒選択(memberIds)互換・進行表当日タスク連携・生徒別個人予定表出力', () => {
+  const P = loadChoirPureContext();
+  const catalog = [
+    { id: 'u1', name: '山田花子', part: 'S', gen: '50期' },
+    { id: 'u2', name: '鈴木一郎', part: 'T', gen: '51期' },
+    { id: 'u3', name: '佐藤美咲', part: 'A', gen: '50期' }
+  ];
+
+  // 1. memberIds と 旧 members の後方互換解決
+  const normRoles = P.normalizeConcertRoles([
+    {
+      id: 'r1',
+      name: '受付',
+      gatherTime: '12:50',
+      gatherPlace: 'ホワイエ',
+      prepTasks: '釣銭準備',
+      shifts: [{ id: 's1', label: '第1部', memberIds: ['u1', 'u2'], guestMembers: ['OB先輩'] }]
+    },
+    {
+      id: 'r2',
+      name: 'ドアマン',
+      gatherTime: '13:05',
+      gatherPlace: '客席扉',
+      shifts: [{ id: 's2', label: '通し', members: ['山田花子', '佐藤美咲'] }]
+    }
+  ]);
+  const res1 = P.resolveConcertShiftMembers(normRoles[0].shifts[0], catalog);
+  assert.deepEqual([...res1.memberIds], ['u1', 'u2']);
+  assert.deepEqual([...res1.displayNames], ['山田花子', '鈴木一郎', 'OB先輩']);
+
+  const res2 = P.resolveConcertShiftMembers(normRoles[1].shifts[0], catalog);
+  assert.deepEqual([...res2.memberIds], ['u1', 'u3']);
+  assert.deepEqual([...res2.guestMembers], []);
+
+  // 2. 進行表（単一行＋分岐）からの係別当日タスク抽出
+  const timeline = [
+    {
+      id: 'tl1', time: '13:00', endTime: '13:25', title: '開場準備', staff: '', kind: 'normal',
+      checks: [
+        { id: 'c1', text: 'プログラム手渡し', assignee: '受付', done: false },
+        { id: 'c2', text: '扉ストッパー確認', assignee: 'ドアマン', done: true }
+      ]
+    },
+    {
+      id: 'tl2', time: '13:20', endTime: '13:30', title: '直前並行',
+      branches: [
+        { id: 'b1', groupLabel: '受付', title: '当日券精算', checks: [{ id: 'c3', text: '売上照合', assignee: '', done: false }] },
+        { id: 'b2', groupLabel: '舞台転換', title: 'ピアノ確認', checks: [{ id: 'c4', text: '蓋半開', assignee: '舞台転換', done: false }] }
+      ]
+    },
+    { id: 'tl3', time: '13:30', endTime: '14:00', title: '第1部 開演', staff: '全員', kind: 'stage', checks: [] }
+  ];
+
+  const recLinked = P.collectConcertRoleLinkedChecks(timeline, normRoles, '受付');
+  assert.equal(recLinked.length, 2);
+  assert.equal(recLinked[0].text, 'プログラム手渡し');
+  assert.equal(recLinked[1].text, '売上照合');
+
+  // 3. 生徒ごとの係割当集計・個人予定表（兼任統合）
+  const ds = { gatherTime: '12:30', stageTime: '13:30', timeline, roles: normRoles, program: { startTime: '13:30', items: [] } };
+  const assigned = P.getConcertAssignedMembers(ds, catalog);
+  const yamada = assigned.find(m => m.memberId === 'u1');
+  assert.ok(yamada, '山田花子がID紐づけで集計される');
+  assert.equal(yamada.roleAssignments.length, 2, '受付とドアマンの兼任が集計される');
+
+  const mt = P.buildConcertMemberTimetableEntries(ds, 'id:u1', catalog);
+  assert.equal(mt.memberName, '山田花子');
+  assert.ok(mt.entries.some(e => e.title.includes('【受付】集合')), '受付の係集合が含まれる');
+  assert.ok(mt.entries.some(e => e.title.includes('【ドアマン】集合')), 'ドアマンの係集合が含まれる');
+  assert.ok(mt.entries.some(e => e.checks.some(c => c.text === 'プログラム手渡し')), '受付の当日タスクが含まれる');
+  assert.ok(mt.entries.some(e => e.checks.some(c => c.text === '扉ストッパー確認')), 'ドアマンの当日タスクが含まれる');
+  assert.ok(!mt.entries.some(e => e.title.includes('ピアノ確認')), '無関係な他係の分岐は含めない');
+
+  // 4. 生徒別個人予定表A4出力
+  const pages = P.buildConcertSheetPagesHTML(
+    { id: 'ev_mt', name: '第38回定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' },
+    ds,
+    { timeline: false, program: false, stageMaps: false, roles: false, packing: false, memberTimetables: true, memberTimetableTargets: ['name:OB先輩'] }
+  );
+  assert.equal(pages.length, 1);
+  assert.ok(pages[0].includes('個人予定表｜OB先輩'));
+  assert.ok(pages[0].includes('プログラム手渡し'));
+  assert.ok(pages[0].includes('釣銭準備'));
+
+  // 5. 学年（期）グループ選択と個人予定表連動（7期・8期・9期）
+  const genCatalog = [
+    { id: 'g7a', name: '七期太郎', part: 'T', gen: '7期' },
+    { id: 'g8a', name: '八期花子', part: 'S', gen: '8期' },
+    { id: 'g9a', name: '九期次郎', part: 'B', gen: '9期' }
+  ];
+  assert.deepEqual([...P.getConcertSelectableGenerations(genCatalog)], ['7期', '8期', '9期']);
+
+  const pickerHtml = P.renderConcertRolePickerHTML({
+    inputCls: 'dsb-chk-asg',
+    value: '7期',
+    roleNames: ['受付'],
+    generationNames: ['7期', '8期', '9期']
+  });
+  assert.ok(pickerHtml.includes('🎓 学年（期）') && pickerHtml.includes('value="7期" selected'));
+
+  const genDs = {
+    timeline: [
+      {
+        id: 'gtl1', time: '09:00', endTime: '09:15', title: '集合・点呼', staff: '全員', kind: 'gather',
+        checks: [
+          { id: 'gc1', text: '7期 出欠確認', assignee: '7期', done: false },
+          { id: 'gc2', text: '8期 出欠確認', assignee: '8期', done: false },
+          { id: 'gc3', text: '9期 出欠確認', assignee: '9期', done: false }
+        ]
+      }
+    ],
+    roles: [],
+    program: { startTime: '13:30', items: [] }
+  };
+  const mt7 = P.buildConcertMemberTimetableEntries(genDs, 'id:g7a', genCatalog);
+  const mt7Texts = mt7.entries.flatMap(e => (e.checks || []).map(c => c.text));
+  assert.ok(mt7Texts.includes('7期 出欠確認'), '7期の生徒の個人予定表に7期タスクが入る');
+  assert.ok(!mt7Texts.includes('8期 出欠確認'), '他学年(8期)のタスクは含めない');
+  assert.ok(!mt7Texts.includes('9期 出欠確認'), '他学年(9期)のタスクは含めない');
+
+  // 6. 任意の係・外部グループ（卒業生）の即時創出・重複防止・サイト未使用者の個人予定表出力
+  const customDraft = { roles: [], timeline: [{ id: 'al1', time: '12:00', endTime: '12:30', title: '会場設営', staff: '卒業生', checks: [{ id: 'ac1', text: '受付案内板設置', assignee: '卒業生', done: false }] }] };
+  const c1 = P.ensureConcertRoleInDraft(customDraft, '卒業生');
+  assert.equal(c1.created, true);
+  assert.equal(customDraft.roles.length, 1);
+  const c2 = P.ensureConcertRoleInDraft(customDraft, '卒業生係');
+  assert.equal(c2.created, false, '「卒業生」と「卒業生係」の重複作成を防止');
+  c1.role.shifts[0].guestMembers = ['卒業生A'];
+  c1.role.shifts[0].members = ['卒業生A'];
+  const alumniLinked = P.collectConcertRoleLinkedChecks(customDraft.timeline, customDraft.roles, '卒業生');
+  assert.equal(alumniLinked.length, 1);
+  assert.equal(alumniLinked[0].text, '受付案内板設置');
+  const alumniMt = P.buildConcertMemberTimetableEntries(customDraft, 'name:卒業生A', []);
+  assert.equal(alumniMt.memberName, '卒業生A');
+  assert.ok(alumniMt.entries.some(e => e.checks.some(c => c.text === '受付案内板設置')));
+});
+
 
 
 

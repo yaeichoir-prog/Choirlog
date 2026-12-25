@@ -7,6 +7,39 @@ window.ChoirViews = window.ChoirViews || {};
 
 const TK_TAGS = ['発声', '音程', 'リズム', '言葉', '表現', 'その他'];
 const TK_NONE = 9999;
+const TK_MAX_PARENTS = typeof MAX_PARENT_MILESTONES_PER_SONG === 'number' ? MAX_PARENT_MILESTONES_PER_SONG : 3;
+
+function tkHierarchy(songId) {
+  if (!songId) return { list: [], parents: [], childrenByParent: new Map(), effectiveParentById: new Map() };
+  if (typeof buildSongMilestoneHierarchy === 'function') {
+    return buildSongMilestoneHierarchy(db.milestones || [], songId);
+  }
+  const list = (db.milestones || []).filter(m => m && m.status !== 'archived' && m.song_id === songId);
+  return { list, parents: list, childrenByParent: new Map(list.map(m => [m.id, []])), effectiveParentById: new Map() };
+}
+
+function tkFormatMsBadgeLabel(ms) {
+  if (!ms) return '';
+  const { effectiveParentById } = tkHierarchy(ms.song_id);
+  const pid = effectiveParentById.get(ms.id);
+  if (!pid) return ms.title || '';
+  const parent = (db.milestones || []).find(x => x.id === pid);
+  return parent ? `${parent.title} › ${ms.title}` : (ms.title || '');
+}
+
+function tkBuildMilestoneOptionsHtml(songId, selectedId = '') {
+  const { parents, childrenByParent } = tkHierarchy(songId);
+  const out = [];
+  parents.forEach(p => {
+    const pDone = p.status === 'completed' ? ' [達成済]' : '';
+    out.push(`<option value="${esc(p.id)}" ${selectedId === p.id ? 'selected' : ''}>🚩 ${esc(p.title)}${pDone}</option>`);
+    (childrenByParent.get(p.id) || []).forEach(ch => {
+      const cDone = ch.status === 'completed' ? ' [達成済]' : '';
+      out.push(`<option value="${esc(ch.id)}" ${selectedId === ch.id ? 'selected' : ''}>　↳ ${esc(ch.title)}${cDone}</option>`);
+    });
+  });
+  return out.join('');
+}
 const TK = {
   view: 'tasks',          // 'tasks' | 'milestones'
   songId: '',
@@ -140,7 +173,7 @@ function tkCardHtml(t, opts = {}) {
   const subMeta = [
     partLabel,
     (Array.isArray(t.tags) && t.tags.length) ? t.tags.join('・') : '',
-    (ms && opts.showMs !== false) ? `🚩 ${ms.title}` : '',
+    (ms && opts.showMs !== false) ? `🚩 ${tkFormatMsBadgeLabel(ms)}` : '',
     t.detail ? '📝 詳細あり' : '',
     srcCnt ? `💭 元${srcCnt}件` : ''
   ].filter(Boolean).join(' ／ ');
@@ -305,15 +338,27 @@ function renderTasksList() {
     </div></div>` : ''}`;
 }
 
-// ---- マイルストーン一覧・詳細 ----
+// ---- マイルストーン一覧・詳細（親最大3枠 ＋ 小マイルストーン2階層） ----
 function tkMsProgress(msId) {
-  const list = tkApprovedTasks().filter(t => t.milestone_id === msId);
-  const done = list.filter(t => t.status === 'done').length;
-  return { total: list.length, done, pct: list.length ? Math.round(done / list.length * 100) : 0 };
+  const ms = (db.milestones || []).find(m => m.id === msId);
+  const { childrenByParent } = ms ? tkHierarchy(ms.song_id) : { childrenByParent: new Map() };
+  const subs = childrenByParent.get(msId) || [];
+  const subIdSet = new Set(subs.map(s => s.id));
+  const approved = tkApprovedTasks();
+  const directTasks = approved.filter(t => t.milestone_id === msId);
+  const subTasks = subs.length ? approved.filter(t => subIdSet.has(t.milestone_id)) : [];
+  const allTasks = [...directTasks, ...subTasks];
+  const done = allTasks.filter(t => t.status === 'done').length;
+  const subTotal = subs.length;
+  const subDone = subs.filter(s => s.status === 'completed').length;
+  const pct = allTasks.length
+    ? Math.round(done / allTasks.length * 100)
+    : (subTotal ? Math.round(subDone / subTotal * 100) : (ms?.status === 'completed' ? 100 : 0));
+  return { total: allTasks.length, done, directTotal: directTasks.length, subTotal, subDone, pct };
 }
 function tkProgressBar(p) {
   return `<div class="space-y-0.5"><div class="h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-emerald-500" style="width:${p.pct}%"></div></div>
-    <p class="text-[10px] font-extrabold text-slate-600">${p.done} / ${p.total} 件完了</p></div>`;
+    <p class="text-[10px] font-extrabold text-slate-600">${p.subTotal ? `小目標 ${p.subDone}/${p.subTotal} 達成 ・ ` : ''}課題 ${p.done} / ${p.total} 件完了</p></div>`;
 }
 
 function tkCompactTaskRow(t) {
@@ -334,6 +379,46 @@ function tkIsMsExpanded(key, defaultOpen) {
   return TK.msFold.has(key) ? TK.msFold.get(key) : defaultOpen;
 }
 
+function tkSubMilestoneRowHtml(sub, songTasks, edit, sortTasks) {
+  const sp = tkMsProgress(sub.id);
+  const subTasks = sortTasks(songTasks.filter(t => t.milestone_id === sub.id));
+  const subDone = sub.status === 'completed';
+  const isOpen = tkIsMsExpanded(sub.id, !subDone && subTasks.length > 0 && subTasks.length <= 3);
+  return `
+    <div class="p-2.5 rounded-xl border ${subDone ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-white border-emerald-200/90'} space-y-1.5">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-start gap-2 min-w-0 flex-1">
+          <button type="button" data-tk="mscomplete" data-id="${esc(sub.id)}" ${edit ? '' : 'disabled'}
+            title="${edit ? '小マイルストーンの達成切替' : ''}"
+            class="w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${subDone ? 'bg-emerald-600 border-emerald-600 text-white' : (edit ? 'bg-white border-emerald-400 text-transparent hover:bg-emerald-50' : 'bg-slate-100 border-slate-200 text-transparent')}">✓</button>
+          <button type="button" data-tk="msopen" data-id="${esc(sub.id)}" class="min-w-0 flex-1 text-left">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">↳ 小目標</span>
+              ${sub.due_date ? `<span class="text-[10px] font-bold text-slate-500">📅 ${esc(formatShortDate(sub.due_date))}</span>` : ''}
+              ${subTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[9px] font-extrabold">課題 ${sp.done}/${sp.total}</span>` : ''}
+              ${subDone ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>' : ''}
+            </div>
+            <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${subDone ? 'line-through text-slate-500' : ''}">${esc(sub.title)}</p>
+          </button>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" data-tk="msopen" data-id="${esc(sub.id)}" class="px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-slate-500 hover:bg-slate-100">詳細 ›</button>
+          ${edit ? `<button type="button" data-tk="msedit" data-id="${esc(sub.id)}" class="px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️</button>` : ''}
+        </div>
+      </div>
+      ${subTasks.length ? `
+        <div class="pl-6 space-y-1">
+          <button type="button" data-tk="msfold" data-id="${esc(sub.id)}" data-def="${!subDone && subTasks.length <= 3 ? '1' : '0'}"
+            class="w-full flex items-center justify-between text-[10px] font-extrabold text-emerald-800 py-0.5">
+            <span>${isOpen ? '▼' : '▶'} 課題（${sp.done}/${sp.total} 完了）</span>
+            <span class="text-[10px] text-emerald-700">${isOpen ? '閉じる' : '開く'}</span>
+          </button>
+          ${isOpen ? `<div class="space-y-1">${subTasks.map(t => tkCompactTaskRow(t)).join('')}</div>` : ''}
+        </div>
+      ` : ''}
+    </div>`;
+}
+
 function renderMilestonesList() {
   const song = tkCurrentSong();
   const edit = tkCanEdit();
@@ -341,15 +426,15 @@ function renderMilestonesList() {
   const openTasks = songTasks.filter(t => t.status === 'open');
   const hasDraft = Boolean(song && tkDraftForSong(song.id));
   const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
-  const list = song ? (db.milestones || []).filter(m => m.song_id === song.id && m.status !== 'archived')
-    .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))) : [];
-  const activeMsCount = list.filter(m => m.status === 'active').length;
-  const quickPlan = song ? tkBuildSongConsolidationPlan(song.id, 'pillar') : { groups: [], emptyOnly: [] };
-  const reducibleCnt = quickPlan.groups.reduce((s, g) => s + (g.members.length - 1), 0) + quickPlan.emptyOnly.length;
-  const anyOtherSongReducible = (db.songs || []).some(s => s.active !== false && s.id !== song?.id && tkSongReducibleCount(s.id, 'pillar') > 0);
+  const { list, parents, childrenByParent } = song ? tkHierarchy(song.id) : { list: [], parents: [], childrenByParent: new Map() };
+  const activeParentCount = parents.filter(m => m.status === 'active').length;
+  const activeSubCount = list.filter(m => m.status === 'active').length - activeParentCount;
+  const actionCnt = song ? tkSongReducibleCount(song.id, 'pillar', 'hierarchy') : 0;
+  const anyOtherSongReducible = (db.songs || []).some(s => s.active !== false && s.id !== song?.id && tkSongReducibleCount(s.id, 'pillar', 'hierarchy') > 0);
   const unassigned = sortTasks(songTasks.filter(t => !t.milestone_id));
   const unassignedDone = unassigned.filter(t => t.status === 'done').length;
   const unassignedOpen = tkIsMsExpanded('__unassigned__', false);
+  const overCap = activeParentCount > TK_MAX_PARENTS;
 
   return `<div class="space-y-3">${tkHeaderHtml()}
     ${tkUndoBarHtml()}
@@ -357,29 +442,38 @@ function renderMilestonesList() {
       ${tkSongSelectHtml()}
       ${edit ? `
         <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
-          <span class="text-[10px] font-bold text-slate-500">進行中MS ${activeMsCount}件 ／ 未達成課題 ${openTasks.length}件（未割当 ${unassigned.filter(t => t.status === 'open').length}件）</span>
           <div class="flex items-center gap-1.5 flex-wrap">
-            ${(activeMsCount >= 2 || reducibleCnt > 0 || anyOtherSongReducible) ? `<button type="button" data-tk="msmerge" class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🧹 統合・整理${reducibleCnt > 0 ? ` (-${reducibleCnt}件案)` : ''}</button>` : ''}
+            <span class="text-[10px] font-bold ${overCap ? 'text-amber-800' : 'text-slate-500'}">親MS ${activeParentCount}/${TK_MAX_PARENTS}枠${activeSubCount > 0 ? `（小目標 ${activeSubCount}件）` : ''} ／ 未達成課題 ${openTasks.length}件</span>
+            ${overCap ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-950 text-[9px] font-extrabold">⚠️ 3枠へ整理推奨</span>` : ''}
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${(list.filter(m => m.status === 'active').length >= 2 || actionCnt > 0 || anyOtherSongReducible) ? `<button type="button" data-tk="msmerge" class="px-2.5 py-1 rounded-xl ${overCap ? 'bg-amber-400 hover:bg-amber-300 border-amber-500 text-navy-950 shadow-sm' : 'bg-amber-100 hover:bg-amber-200 border-amber-300 text-amber-950'} border text-[10px] font-extrabold">🧹 3枠＋小目標に整理${actionCnt > 0 ? ` (${actionCnt}件)` : ''}</button>` : ''}
+            ${song ? `<button type="button" data-tk="msadd" class="px-2.5 py-1 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold">＋ 目標追加</button>` : ''}
             <button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">
-              ${hasDraft ? '🌙 Muse提案を確認' : `⚡ 未割当課題からMS提案 (${openTasks.length})`}
+              ${hasDraft ? '🌙 Muse提案を確認' : `⚡ 未割当から提案 (${openTasks.length})`}
             </button>
           </div>
         </div>
       ` : ''}
     </div>
     ${tkDraftBannerHtml(song, edit)}
-    ${list.length ? list.map(m => {
+    ${parents.length ? parents.map(m => {
       const p = tkMsProgress(m.id);
-      const msTasks = sortTasks(songTasks.filter(t => t.milestone_id === m.id));
-      const isOpen = tkIsMsExpanded(m.id, m.status !== 'completed' && msTasks.length > 0 && msTasks.length <= 4);
+      const subs = childrenByParent.get(m.id) || [];
+      const directTasks = sortTasks(songTasks.filter(t => t.milestone_id === m.id));
+      const directDone = directTasks.filter(t => t.status === 'done').length;
+      const isOpen = tkIsMsExpanded(m.id, m.status !== 'completed' && !subs.length && directTasks.length > 0 && directTasks.length <= 4);
       return `<div class="w-full text-left p-3 rounded-2xl border ${m.status === 'completed' ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200'} space-y-2">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">🚩 親目標</span>
             <span class="text-[10px] font-extrabold text-slate-600">📅 ${m.due_date ? esc(formatShortDate(m.due_date)) : '期日未定'}</span>
             ${m.status === 'completed' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>' : ''}
-            <span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">${p.done}/${p.total} 完了</span>
+            ${subs.length ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">小目標 ${p.subDone}/${p.subTotal}</span>` : ''}
+            <span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">課題 ${p.done}/${p.total}</span>
           </div>
           <div class="flex items-center gap-1 shrink-0">
+            ${(edit && m.status !== 'completed') ? `<button type="button" data-tk="msaddsub" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50">＋小目標</button>` : ''}
             <button type="button" data-tk="msopen" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-slate-600 hover:bg-white">詳細 ›</button>
             ${edit ? `<button type="button" data-tk="msedit" data-id="${esc(m.id)}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>` : ''}
           </div>
@@ -389,18 +483,26 @@ function renderMilestonesList() {
           ${m.description ? `<p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2 break-words">${esc(m.description)}</p>` : ''}
         </button>
         ${tkProgressBar(p)}
-        ${msTasks.length ? `
+        ${subs.length ? `
+          <div class="pt-1.5 border-t border-emerald-200/70 space-y-1.5">
+            <p class="text-[10px] font-extrabold text-indigo-900">↳ 小マイルストーン（${p.subDone}/${p.subTotal} 達成）</p>
+            <div class="space-y-1.5">
+              ${subs.map(sub => tkSubMilestoneRowHtml(sub, songTasks, edit, sortTasks)).join('')}
+            </div>
+          </div>
+        ` : ''}
+        ${directTasks.length ? `
           <div class="pt-1 border-t border-emerald-200/70 space-y-1.5">
-            <button type="button" data-tk="msfold" data-id="${esc(m.id)}" data-def="${m.status !== 'completed' && msTasks.length <= 4 ? '1' : '0'}"
+            <button type="button" data-tk="msfold" data-id="${esc(m.id)}" data-def="${m.status !== 'completed' && !subs.length && directTasks.length <= 4 ? '1' : '0'}"
               class="w-full flex items-center justify-between text-[11px] font-extrabold text-emerald-900 py-0.5">
-              <span>${isOpen ? '▼' : '▶'} 紐づく課題（${p.done}/${p.total} 完了）</span>
+              <span>${isOpen ? '▼' : '▶'} ${subs.length ? '親目標に直接紐づく課題' : '紐づく課題'}（${directDone}/${directTasks.length} 完了）</span>
               <span class="text-[10px] text-emerald-700">${isOpen ? '閉じる' : '一覧を見る'}</span>
             </button>
-            ${isOpen ? `<div class="space-y-1.5">${msTasks.map(t => tkCompactTaskRow(t, edit)).join('')}</div>` : ''}
+            ${isOpen ? `<div class="space-y-1.5">${directTasks.map(t => tkCompactTaskRow(t, edit)).join('')}</div>` : ''}
           </div>
-        ` : '<p class="text-[10px] text-slate-400">紐づく課題はまだありません</p>'}
+        ` : (!subs.length ? '<p class="text-[10px] text-slate-400">小マイルストーン・紐づく課題はまだありません</p>' : '')}
       </div>`;
-    }).join('') : '<p class="text-center text-xs text-slate-400 py-6">マイルストーンはまだありません</p>'}
+    }).join('') : '<p class="text-center text-xs text-slate-400 py-6">マイルストーンはまだありません（1曲最大3つの親目標＋配下の小目標で管理できます）</p>'}
     ${unassigned.length ? `
       <div class="p-3 rounded-2xl border border-slate-200 bg-white space-y-2">
         <button type="button" data-tk="msfold" data-id="__unassigned__" data-def="0"
@@ -415,26 +517,56 @@ function renderMilestonesList() {
 
 function renderMilestoneDetail(ms) {
   const edit = tkCanEdit();
-  const tasks = tkApprovedTasks().filter(t => t.milestone_id === ms.id);
+  const { childrenByParent, effectiveParentById } = tkHierarchy(ms.song_id);
+  const parentId = effectiveParentById.get(ms.id);
+  const parentMs = parentId ? (db.milestones || []).find(x => x.id === parentId) : null;
+  const subs = !parentMs ? (childrenByParent.get(ms.id) || []) : [];
+  const subIdSet = new Set(subs.map(s => s.id));
+  const songTasks = tkApprovedTasks().filter(t => t.song_id === ms.song_id);
+  const directTasks = songTasks.filter(t => t.milestone_id === ms.id);
+  const allTasks = subs.length ? songTasks.filter(t => t.milestone_id === ms.id || subIdSet.has(t.milestone_id)) : directTasks;
   const p = tkMsProgress(ms.id);
+  const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
+
   return `<div class="space-y-3">
-    <button type="button" data-tk="msback" class="text-[11px] font-extrabold text-indigo-700">← マイルストーン一覧へ</button>
+    <div class="flex items-center gap-2 flex-wrap">
+      <button type="button" data-tk="msback" class="text-[11px] font-extrabold text-indigo-700">← マイルストーン一覧へ</button>
+      ${parentMs ? `<span class="text-xs text-slate-300">/</span><button type="button" data-tk="msopen" data-id="${esc(parentMs.id)}" class="text-[11px] font-extrabold text-emerald-800 hover:underline">🚩 親目標：${esc(parentMs.title)}</button>` : ''}
+    </div>
     <div class="bg-white rounded-3xl border border-slate-200 p-4 space-y-2 shadow-sm">
       <div class="flex items-start justify-between gap-2">
-        <div class="min-w-0">
+        <div class="min-w-0 space-y-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="px-2 py-0.5 rounded-lg ${parentMs ? 'bg-indigo-50 text-indigo-800 border border-indigo-200' : 'bg-emerald-600 text-white'} text-[10px] font-extrabold">${parentMs ? '↳ 小マイルストーン' : '🚩 親マイルストーン'}</span>
+            <span class="text-[11px] font-bold text-slate-600">📅 ${ms.due_date ? `${esc(formatShortDate(ms.due_date))}締切` : '期日未定'}</span>
+          </div>
           <p class="text-sm font-extrabold text-slate-900 break-words">${esc(ms.title)}</p>
-          <p class="text-[11px] text-slate-600">📅 ${ms.due_date ? `${esc(formatShortDate(ms.due_date))}締切` : '期日未定'}</p>
           ${ms.description ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap mt-1">${esc(ms.description)}</p>` : ''}
         </div>
         ${edit ? `<div class="flex flex-col gap-1 shrink-0 items-end">
           <button type="button" data-tk="mscomplete" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${ms.status === 'completed' ? 'bg-slate-200 text-slate-700' : 'bg-emerald-600 text-white'}">${ms.status === 'completed' ? '未達成に戻す' : '✅ 達成にする'}</button>
-          <button type="button" data-tk="msedit" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold bg-indigo-50 text-indigo-700 hover:bg-indigo-100">✏️ 日付・内容を編集</button>
+          ${!parentMs ? `<button type="button" data-tk="msaddsub" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100">＋ 小目標を追加</button>` : ''}
+          <button type="button" data-tk="msedit" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl text-[10px] font-extrabold bg-indigo-50 text-indigo-700 hover:bg-indigo-100">✏️ 編集・階層変更</button>
         </div>` : ''}
       </div>
       ${tkProgressBar(p)}
     </div>
-    <div class="flex items-center gap-1.5">${tkSegBtn('sort', 'measure', TK.sort, '小節数順')}${tkSegBtn('sort', 'tag', TK.sort, '分野別')}</div>
-    <div id="tk-list" class="space-y-2">${tkListHtml(tasks)}</div>
+    ${!parentMs && subs.length ? `
+      <div class="bg-white rounded-3xl border border-emerald-200 p-3.5 space-y-2 shadow-sm">
+        <div class="flex items-center justify-between gap-2">
+          <h4 class="text-xs font-extrabold text-indigo-950">↳ 配下の小マイルストーン（${p.subDone}/${p.subTotal} 達成）</h4>
+          ${edit ? `<button type="button" data-tk="msaddsub" data-id="${esc(ms.id)}" class="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">＋ 小目標を追加</button>` : ''}
+        </div>
+        <div class="space-y-1.5">
+          ${subs.map(sub => tkSubMilestoneRowHtml(sub, songTasks, edit, sortTasks)).join('')}
+        </div>
+      </div>
+    ` : ''}
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <span class="text-xs font-extrabold text-slate-700">${subs.length ? '配下を含む全課題' : '紐づく課題'}（${allTasks.length}件）</span>
+      <div class="flex items-center gap-1.5">${tkSegBtn('sort', 'measure', TK.sort, '小節数順')}${tkSegBtn('sort', 'tag', TK.sort, '分野別')}</div>
+    </div>
+    <div id="tk-list" class="space-y-2">${tkListHtml(allTasks)}</div>
   </div>`;
 }
 
@@ -544,7 +676,7 @@ function tkOpenTaskDetailModal(taskId) {
               <span class="text-[11px] font-extrabold text-emerald-950">🚩 マイルストーン</span>
               ${ms ? `
                 <button type="button" id="tkd-jump-ms" class="text-[11px] font-extrabold text-emerald-800 hover:underline">
-                  ${esc(ms.title)}${ms.due_date ? `（${esc(formatShortDate(ms.due_date))}）` : ''} ›
+                  ${esc(tkFormatMsBadgeLabel(ms))}${ms.due_date ? `（${esc(formatShortDate(ms.due_date))}）` : ''} ›
                 </button>
               ` : '<span class="text-[11px] font-bold text-slate-400">未割当</span>'}
             </div>
@@ -552,7 +684,7 @@ function tkOpenTaskDetailModal(taskId) {
               <div class="flex items-center gap-1.5 flex-wrap">
                 <select id="tkd-ms-sel" class="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
                   <option value="">（未割当）</option>
-                  ${songMilestones.map(m => `<option value="${esc(m.id)}" ${t.milestone_id === m.id ? 'selected' : ''}>${esc(m.title)}${m.status === 'completed' ? ' [達成済]' : ''}</option>`).join('')}
+                  ${tkBuildMilestoneOptionsHtml(t.song_id, t.milestone_id || '')}
                 </select>
                 <button type="button" id="tkd-ms-apply" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">保存</button>
                 <button type="button" id="tkd-ms-new" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">＋ 新規作成</button>
@@ -764,7 +896,7 @@ async function tkPerformLastUndo() {
     const stamp = new Date().toISOString();
     if (Array.isArray(u.archivedIds) && u.archivedIds.length) {
       const { error } = await sb.from('milestones').update({ status: 'active', updated_at: stamp }).in('id', u.archivedIds);
-      if (error) { showToast(`取り消しエラー：${error.message}`, 'error'); return false; }
+      if (error) { showToast(`取り消しエラー：${formatErrorJP(error)}`, 'error'); return false; }
       (db.milestones || []).forEach(m => { if (u.archivedIds.includes(m.id)) { m.status = 'active'; m.updated_at = stamp; } });
     }
     for (const kp of (u.keeperSnapshots || [])) {
@@ -775,6 +907,7 @@ async function tkPerformLastUndo() {
         linked_issues: Array.isArray(kp.linked_issues) ? kp.linked_issues : [],
         updated_at: stamp
       };
+      if ('parent_id' in kp) patch.parent_id = kp.parent_id || null;
       const { error } = await sb.from('milestones').update(patch).eq('id', kp.id);
       if (!error) {
         const cur = (db.milestones || []).find(m => m.id === kp.id);
@@ -790,9 +923,15 @@ async function tkPerformLastUndo() {
     for (const [oldMsId, tIds] of byOldMs.entries()) {
       await tkAssign(tIds, oldMsId || null);
     }
+    if (Array.isArray(u.createdParentIds) && u.createdParentIds.length) {
+      const { error: delErr } = await sb.from('milestones').delete().in('id', u.createdParentIds);
+      if (!delErr) {
+        db.milestones = (db.milestones || []).filter(m => !u.createdParentIds.includes(m.id));
+      }
+    }
     rebuildSongMilestones();
     TK.lastUndo = null;
-    showToast('↩️ マイルストーンの統合を取り消しました', 'success');
+    showToast('↩️ マイルストーンの統合・階層整理を取り消しました', 'success');
     return true;
   }
   return false;
@@ -803,7 +942,7 @@ async function tkUpdateTask(id, patch) {
   if (!t) return false;
   const full = { ...patch, updated_at: new Date().toISOString() };
   const { error } = await sb.from('tasks').update(full).eq('id', id);
-  if (error) { showToast(error.message, 'error'); return false; }
+  if (error) { showToast(formatErrorJP(error), 'error'); return false; }
   Object.assign(t, full);
   return true;
 }
@@ -811,40 +950,34 @@ async function tkUpdateTask(id, patch) {
 async function tkAssign(taskIds, milestoneId) {
   const stamp = new Date().toISOString();
   const { error } = await sb.from('tasks').update({ milestone_id: milestoneId, updated_at: stamp }).in('id', taskIds);
-  if (error) { showToast(error.message, 'error'); return false; }
+  if (error) { showToast(formatErrorJP(error), 'error'); return false; }
   (db.tasks || []).forEach(t => { if (taskIds.includes(t.id)) { t.milestone_id = milestoneId; t.updated_at = stamp; } });
   return true;
 }
 
-// ---- マイルストーン類似判定・大枠クラスタ統合（重複作成防止・整理モーダル） ----
+// ---- マイルストーン類似判定・最大3枠＋小マイルストーン階層統合 ----
+// 1曲あたりの親マイルストーンは最大3枠（①発声・音程・響き ／ ②リズム・言葉・縦 ／ ③表現・全体仕上げ）を基本とする
 const TK_MS_PILLARS = [
   {
     key: 'pitch_voice',
     label: '🎵 発声・音程・響き',
     defaultTitle: '発声・音程とハーモニーを揃える',
     tags: ['発声', '音程'],
-    re: /音程|ピッチ|和音|ハーモニー|ハモ|響き|発声|声色|音色|高音|低音|支え|共鳴|ユニゾン|音取|跳躍|転調|母音統一/g
+    re: /音程|ピッチ|和音|和声|ハーモニー|ハモ|響き|発声|声色|音色|高音|低音|支え|共鳴|ユニゾン|オクターブ|音取|跳躍|転調|母音統一|アカペラ|調性/g
   },
   {
-    key: 'rhythm_ensemble',
-    label: '🥁 リズム・テンポ・縦',
-    defaultTitle: 'リズム・テンポと縦の線を揃える',
-    tags: ['リズム'],
-    re: /リズム|テンポ|拍子|拍感|縦の|縦を|縦線|入り|アタック|切り|リリース|休符|シンコペ|付点|連符|遅れ|走り|掛け合|アンサンブル/g
-  },
-  {
-    key: 'diction_breath',
-    label: '🗣️ 言葉・ブレス・フレーズ',
-    defaultTitle: '言葉・ブレスとフレーズを整える',
-    tags: ['言葉'],
-    re: /言葉|歌詞|子音|母音|発音|ディクション|滑舌|ブレス|息継|息の|息づかい|フレーズ|語尾|アクセント|テキスト/g
+    key: 'rhythm_diction',
+    label: '🥁 リズム・言葉・縦',
+    defaultTitle: 'リズム・言葉と縦の線を揃える',
+    tags: ['リズム', '言葉'],
+    re: /リズム|テンポ|拍子|拍感|音価|縦の|縦を|縦線|入り|アタック|切り|リリース|休符|シンコペ|付点|連符|遅れ|走り|掛け合|アンサンブル|言葉|歌詞|子音|母音|発音|語頭|語尾|ディクション|滑舌|明瞭|ブレス|息継|息の|息づかい|フレーズ|アクセント|テキスト|レガート|スタッカート/g
   },
   {
     key: 'expression_overall',
-    label: '✨ 表現・強弱・全体仕上げ',
+    label: '✨ 表現・全体仕上げ',
     defaultTitle: '強弱バランスと曲全体の表現を仕上げる',
     tags: ['表現', 'その他'],
-    re: /表現|強弱|ダイナミクス|クレッシェンド|デクレッシェンド|バランス|クライマックス|盛り上|表情|歌い込|全体|通し|仕上げ|完成|構成|情景|世界観/g
+    re: /表現|強弱|ダイナミクス|クレッシェンド|デクレッシェンド|バランス|クライマックス|盛り上|表情|歌い込|歌い回|全体|通し|暗譜|仕上げ|完成|構成|情景|世界観/g
   }
 ];
 const TK_AUTO_MS_DESC_RE = /(に関わる未達成課題|に集まっている課題|残りの未達成課題)/;
@@ -864,7 +997,7 @@ function tkExtractMeasureRange(s, songTitle = '') {
   return { min: Math.min(...nums), max: Math.max(...nums), nums };
 }
 
-function tkMeasureRangesCompatible(ra, rb, maxGap = 8) {
+function tkMeasureRangesCompatible(ra, rb, maxGap = 10) {
   if (!ra && !rb) return true;
   if (!ra || !rb) return false;
   return Math.max(ra.min, rb.min) <= Math.min(ra.max, rb.max) + maxGap;
@@ -905,7 +1038,7 @@ function tkClassifyMilestonePillar(ms, msTasks, songTitle = '') {
       if (tkHits) scores.set(p.key, scores.get(p.key) + 1);
     }
   }
-  let best = TK_MS_PILLARS[3];
+  let best = TK_MS_PILLARS[2];
   let bestScore = -1;
   for (const p of TK_MS_PILLARS) {
     const sc = scores.get(p.key) || 0;
@@ -914,17 +1047,18 @@ function tkClassifyMilestonePillar(ms, msTasks, songTitle = '') {
       best = p;
     }
   }
-  return bestScore > 0 ? best : TK_MS_PILLARS[3];
+  return bestScore > 0 ? best : TK_MS_PILLARS[2];
 }
 
 function tkNormTitle(s, songTitle = '') {
   const base = tkStripSongAndNoiseNums(s, songTitle)
     .toLowerCase()
     .replace(/\d+\s*(?:[~〜ー\-]\s*\d+\s*)?(?:小節(?:目|付近|周辺|前後)?)/g, '')
+    .replace(/(?:m|mm|bar|bars)\.?\s*\d+(?:\s*[~〜ー\-]\s*\d+)?/gi, '')
     .replace(/[\s\u3000、。・,.!！?？「」『』()（）\[\]【】~〜ー\-_:：\/／]/g, '');
   const stripped = base
-    .replace(/^(全体|曲全体|全パート|各パート)(の|で)?/, '')
-    .replace(/(の)?(重点|集中)?(目標|課題|仕上げ|チェック項目|チェック|確認|改善|強化|安定|統一|徹底|向上|精度|練習)?(を|の)?(揃える|整える|仕上げる|高める|深める|意識する|安定させる|統一する)?$/, '');
+    .replace(/^(全体|曲全体|全パート|各パート|冒頭|序盤|中盤|終盤)(の|で)?/, '')
+    .replace(/(の)?(重点|集中)?(目標|課題|仕上げ|チェック項目|チェック|確認|改善|強化|安定|統一|徹底|向上|精度|練習|調整)?(を|の)?(揃える|整える|仕上げる|高める|深める|意識する|安定させる|統一する|合わせる)?$/, '');
   return stripped || base;
 }
 
@@ -932,6 +1066,17 @@ function tkBigrams(s) {
   const set = new Set();
   for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
   return set;
+}
+
+function tkDiceSimilarity(x, y) {
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (x.length < 2 || y.length < 2) return x === y ? 1 : 0;
+  const bx = tkBigrams(x), by = tkBigrams(y);
+  if (!bx.size || !by.size) return 0;
+  let inter = 0;
+  bx.forEach(g => { if (by.has(g)) inter++; });
+  return (2 * inter) / (bx.size + by.size);
 }
 
 function tkDigits(s, songTitle = '') {
@@ -942,80 +1087,90 @@ function tkDigits(s, songTitle = '') {
 function tkTitleSimilar(a, b, songTitle = '') {
   const ra = tkExtractMeasureRange(a, songTitle);
   const rb = tkExtractMeasureRange(b, songTitle);
-  if (!tkMeasureRangesCompatible(ra, rb, 8)) return false;
-
   const pa = tkDetectTextPillar(a, songTitle);
   const pb = tkDetectTextPillar(b, songTitle);
-
-  // 小節区間が重なる・近接(±8小節以内)し、かつ別分野でなければ同一区間目標とみなす
-  if (ra && rb && ((!pa && !pb) || pa === pb)) return true;
-  // 小節限定のない全般目標同士で同じ音楽分野なら同一テーマ目標とみなす
-  if (!ra && !rb && pa && pb && pa === pb) return true;
-
   const x = tkNormTitle(a, songTitle), y = tkNormTitle(b, songTitle);
+  const sim = tkDiceSimilarity(x, y);
+
+  // 両方に小節番号がある場合：区間が離れていれば別箇所の小目標なので統合しない
+  if (ra && rb) {
+    if (!tkMeasureRangesCompatible(ra, rb, 10)) return false;
+    if ((!pa && !pb) || pa === pb) return true;
+    return sim >= 0.55;
+  }
+
+  // 片方のみ小節番号がある場合：テーマ文言自体がほぼ同一（「サビ高音ピッチ」と「32〜40小節 サビ高音ピッチ」等）なら類似とみなす
+  if (Boolean(ra) !== Boolean(rb)) {
+    if (!x || !y) return false;
+    if (x === y) return true;
+    if (Math.min(x.length, y.length) >= 4 && (x.includes(y) || y.includes(x))) return true;
+    return sim >= 0.68;
+  }
+
+  // 両方とも小節限定のない全般目標：同じ3大分野なら同一テーマ目標とみなす
+  if (pa && pb && pa === pb) return true;
   if (!x || !y) return false;
   if (x === y) return true;
   if (Math.min(x.length, y.length) >= 3 && (x.includes(y) || y.includes(x))) return true;
-  const bx = tkBigrams(x), by = tkBigrams(y);
-  if (!bx.size || !by.size) return false;
-  let inter = 0;
-  bx.forEach(g => { if (by.has(g)) inter++; });
-  return (2 * inter) / (bx.size + by.size) >= 0.45;
+  return sim >= (pa && pb && pa !== pb ? 0.65 : 0.42);
 }
 
 function tkSongTitleOf(songId) { return ((db.songs || []).find(s => s.id === songId) || {}).title || ''; }
 
-function tkFindSimilarMilestone(songId, title, taskIds = []) {
+function tkFindSimilarMilestone(songId, title) {
   const st = tkSongTitleOf(songId);
-  const active = (db.milestones || []).filter(m => m.song_id === songId && m.status === 'active');
-  const direct = active.find(m => tkTitleSimilar(m.title, title, st));
-  if (direct) return direct;
-  // 既にアクティブMSが3件以上ある曲では、同じ大枠分野の既存MSへ優先統合して乱立を防ぐ
-  if (active.length >= 3) {
-    const tasksById = new Map(tkApprovedTasks().map(t => [t.id, t]));
-    const propTasks = (taskIds || []).map(id => tasksById.get(id)).filter(Boolean);
-    const propPillar = tkClassifyMilestonePillar({ title }, propTasks, st);
-    const samePillar = active.find(m => {
-      const mTasks = tkApprovedTasks().filter(t => t.milestone_id === m.id);
-      return tkClassifyMilestonePillar(m, mTasks, st).key === propPillar.key;
-    });
-    if (samePillar) return samePillar;
-  }
-  return null;
+  const { list } = tkHierarchy(songId);
+  const active = list.filter(m => m.status === 'active');
+  return active.find(m => tkTitleSimilar(m.title, title, st)) || null;
 }
 
-/** 同一曲の類似アクティブマイルストーンをグループ化（2件以上のグループのみ） */
-function tkFindMilestoneDupGroups(songId) {
-  const list = (db.milestones || []).filter(m => m.song_id === songId && m.status === 'active')
-    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+/**
+ * 新規マイルストーン（手動・AI提案）の配置先を判定し、親マイルストーンが1曲最大3枠を超えないよう制御する
+ * @returns {{ mode: 'merge'|'sub'|'root', target?: object, parent?: object }}
+ */
+function tkResolveMilestonePlacement(songId, title, taskIds = [], preferredParentId = '') {
   const st = tkSongTitleOf(songId);
-  const used = new Set();
-  const groups = [];
-  list.forEach(m => {
-    if (used.has(m.id)) return;
-    const g = [m];
-    used.add(m.id);
-    let added = true;
-    while (added) {
-      added = false;
-      list.forEach(o => {
-        if (!used.has(o.id) && g.some(x => tkTitleSimilar(x.title, o.title, st))) {
-          g.push(o);
-          used.add(o.id);
-          added = true;
-        }
-      });
-    }
-    if (g.length > 1) groups.push(g);
+  const { list, parents } = tkHierarchy(songId);
+  const activeAll = list.filter(m => m.status === 'active');
+  const activeParents = parents.filter(m => m.status === 'active');
+
+  if (preferredParentId) {
+    const pObj = activeParents.find(p => p.id === preferredParentId);
+    const dupUnderParent = activeAll.find(m => m.id !== preferredParentId && tkTitleSimilar(m.title, title, st));
+    if (dupUnderParent) return { mode: 'merge', target: dupUnderParent };
+    if (pObj) return { mode: 'sub', parent: pObj };
+  }
+
+  const directDup = activeAll.find(m => tkTitleSimilar(m.title, title, st));
+  if (directDup) return { mode: 'merge', target: directDup };
+
+  const tasksById = new Map(tkApprovedTasks().map(t => [t.id, t]));
+  const propTasks = (taskIds || []).map(id => tasksById.get(id)).filter(Boolean);
+  const propPillar = tkClassifyMilestonePillar({ title }, propTasks, st);
+  const samePillarParent = activeParents.find(p => {
+    const pTasks = tkApprovedTasks().filter(t => t.milestone_id === p.id);
+    return tkClassifyMilestonePillar(p, pTasks, st).key === propPillar.key;
   });
-  return groups;
+
+  const hasNarrowRange = Boolean(tkExtractMeasureRange(title, st));
+  if (samePillarParent && (hasNarrowRange || activeParents.length >= TK_MAX_PARENTS)) {
+    return { mode: 'sub', parent: samePillarParent };
+  }
+  if (activeParents.length >= TK_MAX_PARENTS) {
+    const fallbackParent = samePillarParent || activeParents[activeParents.length - 1];
+    return { mode: 'sub', parent: fallbackParent };
+  }
+  return { mode: 'root', parent: null };
 }
 
 function tkPickGroupKeeper(members, tasksByMs) {
   return [...members].sort((a, b) => {
+    const aIsRoot = !a.parent_id ? 1 : 0;
+    const bIsRoot = !b.parent_id ? 1 : 0;
     const ca = (tasksByMs.get(a.id) || []).length;
     const cb = (tasksByMs.get(b.id) || []).length;
     if (cb !== ca) return cb - ca;
+    if (bIsRoot !== aIsRoot) return bIsRoot - aIsRoot;
     return String(a.created_at || '').localeCompare(String(b.created_at || ''));
   })[0];
 }
@@ -1053,26 +1208,97 @@ function tkMergeDescriptions(members, keeper) {
   return notes.join(' ／ ').slice(0, 500) || null;
 }
 
+function tkClusterSimilarUnits(list, st, songId, tasksByMs, effectiveParentById, activeChildCountByParent) {
+  const used = new Set();
+  const units = [];
+  const canPair = (a, b) => {
+    const aHasKids = (activeChildCountByParent.get(a.id) || 0) > 0;
+    const bHasKids = (activeChildCountByParent.get(b.id) || 0) > 0;
+    if (aHasKids && effectiveParentById.get(b.id) === a.id) return false;
+    if (bHasKids && effectiveParentById.get(a.id) === b.id) return false;
+    return tkTitleSimilar(a.title, b.title, st);
+  };
+
+  list.forEach(m => {
+    if (used.has(m.id)) return;
+    const g = [m];
+    used.add(m.id);
+    let added = true;
+    while (added) {
+      added = false;
+      list.forEach(o => {
+        if (!used.has(o.id) && g.some(x => canPair(x, o))) {
+          g.push(o);
+          used.add(o.id);
+          added = true;
+        }
+      });
+    }
+    const keeper = tkPickGroupKeeper(g, tasksByMs);
+    const ranges = g.map(x => tkExtractMeasureRange(x.title, st)).filter(Boolean);
+    let proposedTitle = keeper.title;
+    if (g.length >= 2 && ranges.length >= 2) {
+      const minM = Math.min(...ranges.map(r => r.min));
+      const maxM = Math.max(...ranges.map(r => r.max));
+      const pKey = tkDetectTextPillar(keeper.title, st);
+      const pLabel = TK_MS_PILLARS.find(p => p.key === pKey);
+      const rangeText = minM === maxM ? `${minM}小節付近` : `${minM}〜${maxM}小節`;
+      proposedTitle = pLabel && pKey !== 'expression_overall'
+        ? `${rangeText}（${pLabel.tags.join('・')}）の仕上げ`
+        : `${rangeText}の集中仕上げ`;
+    }
+    units.push({
+      keeper,
+      members: g,
+      proposedTitle,
+      proposedDue: tkPickEarliestDue(g, songId),
+      taskCount: g.reduce((s, x) => s + (tasksByMs.get(x.id) || []).length, 0),
+      hasRange: Boolean(tkExtractMeasureRange(proposedTitle, st))
+    });
+  });
+  return units;
+}
+
 /**
- * 曲単位のマイルストーン統合プランを生成
+ * 曲単位のマイルストーン統合・階層整理プランを生成（親は最大3枠！）
  * @param {string} songId
  * @param {'pillar'|'section'|'similar'} mode
+ * @param {'hierarchy'|'flat'} structure - 'hierarchy': 親最大3枠＋小MS収納（推奨） / 'flat': 親最大3枠へフラット統合
  */
-function tkBuildSongConsolidationPlan(songId, mode = 'pillar') {
+function tkBuildSongConsolidationPlan(songId, mode = 'pillar', structure = 'hierarchy') {
   const st = tkSongTitleOf(songId);
-  const active = (db.milestones || [])
-    .filter(m => m.song_id === songId && m.status === 'active')
+  const { list: nonArchived, parents: curParents, childrenByParent, effectiveParentById } = tkHierarchy(songId);
+  const active = nonArchived
+    .filter(m => m.status === 'active')
     .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
-  if (!active.length) return { songId, songTitle: st, activeCount: 0, afterCount: 0, groups: [], emptyOnly: [] };
+  const curActiveParents = curParents.filter(m => m.status === 'active');
+
+  if (!active.length) {
+    return {
+      songId, songTitle: st, structure,
+      beforeParentCount: 0, afterParentCount: 0,
+      beforeTotalCount: 0, afterSubCount: 0,
+      mergedDupCount: 0, reparentedCount: 0, actionCount: 0,
+      groups: [], emptyOnly: []
+    };
+  }
+
+  const activeChildCountByParent = new Map();
+  childrenByParent.forEach((chs, pid) => {
+    activeChildCountByParent.set(pid, chs.filter(c => c.status === 'active').length);
+  });
 
   const songTasks = tkApprovedTasks().filter(t => t.song_id === songId);
   const tasksByMs = new Map();
   active.forEach(m => tasksByMs.set(m.id, []));
   songTasks.forEach(t => { if (t.milestone_id && tasksByMs.has(t.milestone_id)) tasksByMs.get(t.milestone_id).push(t); });
 
-  const isEmptyMs = m => (tasksByMs.get(m.id) || []).length === 0 && (!Array.isArray(m.linked_issues) || m.linked_issues.length === 0);
+  const isEmptyMs = m =>
+    (tasksByMs.get(m.id) || []).length === 0 &&
+    (!Array.isArray(m.linked_issues) || m.linked_issues.length === 0) &&
+    (activeChildCountByParent.get(m.id) || 0) === 0;
   const hasNonEmpty = active.some(m => !isEmptyMs(m));
-  // 自動生成された課題0件の空MSは単独でもアーカイブ候補にする
+
   const emptyOnly = [];
   const pool = [];
   active.forEach(m => {
@@ -1084,45 +1310,43 @@ function tkBuildSongConsolidationPlan(songId, mode = 'pillar') {
   });
 
   const groups = [];
+  let afterParentCount = 0;
+  let afterSubCount = 0;
+  let mergedDupCount = 0;
+  let reparentedCount = 0;
 
-  if (mode === 'pillar') {
-    const buckets = new Map(TK_MS_PILLARS.map(p => [p.key, { pillar: p, list: [] }]));
-    pool.forEach(m => {
-      const p = tkClassifyMilestonePillar(m, tasksByMs.get(m.id) || [], st);
-      buckets.get(p.key).list.push(m);
-    });
-    for (const { pillar, list } of buckets.values()) {
-      if (list.length < 2) continue;
-      const keeper = tkPickGroupKeeper(list, tasksByMs);
-      const uniqNorm = new Set(list.map(m => tkNormTitle(m.title, st)));
-      const keeperHasNarrowBar = Boolean(tkExtractMeasureRange(keeper.title, st));
-      const proposedTitle = (uniqNorm.size === 1 && !keeperHasNarrowBar) ? keeper.title : pillar.defaultTitle;
+  if (mode === 'similar') {
+    const units = tkClusterSimilarUnits(pool, st, songId, tasksByMs, effectiveParentById, activeChildCountByParent);
+    units.forEach(u => {
+      const pid = effectiveParentById.get(u.keeper.id) || null;
+      if (pid) afterSubCount++; else afterParentCount++;
+      if (u.members.length < 2) return;
+      mergedDupCount += (u.members.length - 1);
       groups.push({
-        key: `${songId}__pillar__${pillar.key}`,
+        kind: 'flat_merge',
+        key: `${songId}__sim__${u.keeper.id}`,
         songId,
         songTitle: st,
-        badge: pillar.label,
-        keeper,
-        members: list,
-        proposedTitle,
-        proposedDue: tkPickEarliestDue(list, songId),
-        taskCount: list.reduce((s, m) => s + (tasksByMs.get(m.id) || []).length, 0)
+        badge: '🔍 類似・重複目標の統合',
+        keeper: u.keeper,
+        members: u.members,
+        targetParentId: pid,
+        proposedTitle: u.proposedTitle,
+        proposedDue: u.proposedDue,
+        taskCount: u.taskCount,
+        childUnits: [],
+        createNewParent: false,
+        dupMergeCount: u.members.length - 1,
+        newSubCount: 0
       });
-    }
-  } else if (mode === 'section') {
-    let maxMeasure = 48;
-    songTasks.forEach(t => { if (Number.isFinite(t.measure_sort) && t.measure_sort < TK_NONE) maxMeasure = Math.max(maxMeasure, t.measure_sort); });
-    pool.forEach(m => { const r = tkExtractMeasureRange(m.title, st); if (r) maxMeasure = Math.max(maxMeasure, r.max); });
-    const t1 = Math.max(12, Math.round(maxMeasure / 3));
-    const t2 = Math.max(t1 + 12, Math.round((maxMeasure * 2) / 3));
-    const secDefs = [
-      { key: 'early', label: `📐 序盤（1〜${t1}小節）`, defaultTitle: `序盤（1〜${t1}小節）の集中仕上げ` },
-      { key: 'mid', label: `📐 中盤（${t1 + 1}〜${t2}小節）`, defaultTitle: `中盤（${t1 + 1}〜${t2}小節）の集中仕上げ` },
-      { key: 'late', label: `📐 終盤（${t2 + 1}小節〜）`, defaultTitle: `終盤（${t2 + 1}小節〜）の集中仕上げ` },
-      { key: 'overall', label: '✨ 曲全体・通し', defaultTitle: '曲全体の表現・バランスの仕上げ' }
-    ];
-    const buckets = new Map(secDefs.map(d => [d.key, { def: d, list: [] }]));
-    pool.forEach(m => {
+    });
+  } else {
+    // 'pillar'（分野3枠）または 'section'（区間3枠）：どちらも親は最大3枠
+    let bucketDefs;
+    const classifyOne = m => {
+      if (mode === 'pillar') {
+        return tkClassifyMilestonePillar(m, tasksByMs.get(m.id) || [], st).key;
+      }
       const r = tkExtractMeasureRange(m.title, st);
       const mTasks = (tasksByMs.get(m.id) || []).filter(t => Number.isFinite(t.measure_sort) && t.measure_sort < TK_NONE);
       let center = null;
@@ -1131,137 +1355,308 @@ function tkBuildSongConsolidationPlan(songId, mode = 'pillar') {
         const sorted = mTasks.map(t => t.measure_sort).sort((a, b) => a - b);
         center = sorted[Math.floor(sorted.length / 2)];
       }
-      const secKey = center == null ? 'overall' : (center <= t1 ? 'early' : (center <= t2 ? 'mid' : 'late'));
-      buckets.get(secKey).list.push(m);
-    });
-    for (const { def, list } of buckets.values()) {
-      if (list.length < 2) continue;
-      const keeper = tkPickGroupKeeper(list, tasksByMs);
-      groups.push({
-        key: `${songId}__sec__${def.key}`,
-        songId,
-        songTitle: st,
-        badge: def.label,
-        keeper,
-        members: list,
-        proposedTitle: def.defaultTitle,
-        proposedDue: tkPickEarliestDue(list, songId),
-        taskCount: list.reduce((s, m) => s + (tasksByMs.get(m.id) || []).length, 0)
-      });
+      return center == null ? 'late_overall' : (center <= bucketDefs[0].maxM ? 'early' : (center <= bucketDefs[1].maxM ? 'mid' : 'late_overall'));
+    };
+
+    if (mode === 'pillar') {
+      bucketDefs = TK_MS_PILLARS.map(p => ({ key: p.key, label: p.label, defaultTitle: p.defaultTitle }));
+    } else {
+      let maxMeasure = 48;
+      songTasks.forEach(t => { if (Number.isFinite(t.measure_sort) && t.measure_sort < TK_NONE) maxMeasure = Math.max(maxMeasure, t.measure_sort); });
+      pool.forEach(m => { const r = tkExtractMeasureRange(m.title, st); if (r) maxMeasure = Math.max(maxMeasure, r.max); });
+      const t1 = Math.max(12, Math.round(maxMeasure / 3));
+      const t2 = Math.max(t1 + 12, Math.round((maxMeasure * 2) / 3));
+      bucketDefs = [
+        { key: 'early', maxM: t1, label: `📐 ① 序盤（1〜${t1}小節）`, defaultTitle: `序盤（1〜${t1}小節）の集中仕上げ` },
+        { key: 'mid', maxM: t2, label: `📐 ② 中盤（${t1 + 1}〜${t2}小節）`, defaultTitle: `中盤（${t1 + 1}〜${t2}小節）の集中仕上げ` },
+        { key: 'late_overall', maxM: 9999, label: `📐 ③ 終盤・全体通し（${t2 + 1}小節〜）`, defaultTitle: `終盤（${t2 + 1}小節〜）と曲全体の通し仕上げ` }
+      ];
     }
-  } else {
-    // 'similar': 表記ゆれ・同義テーマ・近接小節のみ
-    const used = new Set();
-    pool.forEach(m => {
-      if (used.has(m.id)) return;
-      const g = [m];
-      used.add(m.id);
-      let added = true;
-      while (added) {
-        added = false;
-        pool.forEach(o => {
-          if (!used.has(o.id) && g.some(x => tkTitleSimilar(x.title, o.title, st))) {
-            g.push(o);
-            used.add(o.id);
-            added = true;
-          }
-        });
-      }
-      if (g.length < 2) return;
-      const keeper = tkPickGroupKeeper(g, tasksByMs);
-      const ranges = g.map(x => tkExtractMeasureRange(x.title, st)).filter(Boolean);
-      let proposedTitle = keeper.title;
-      if (ranges.length >= 2) {
-        const minM = Math.min(...ranges.map(r => r.min));
-        const maxM = Math.max(...ranges.map(r => r.max));
-        const pKey = tkDetectTextPillar(keeper.title, st);
-        const pLabel = TK_MS_PILLARS.find(p => p.key === pKey);
-        const rangeText = minM === maxM ? `${minM}小節付近` : `${minM}〜${maxM}小節`;
-        proposedTitle = pLabel && pKey !== 'expression_overall'
-          ? `${rangeText}（${pLabel.tags.join('・')}）の仕上げ`
-          : `${rangeText}の集中仕上げ`;
-      }
-      groups.push({
-        key: `${songId}__sim__${keeper.id}`,
-        songId,
-        songTitle: st,
-        badge: '🔍 類似・近接目標',
-        keeper,
-        members: g,
-        proposedTitle,
-        proposedDue: tkPickEarliestDue(g, songId),
-        taskCount: g.reduce((s, x) => s + (tasksByMs.get(x.id) || []).length, 0)
-      });
+
+    const buckets = new Map(bucketDefs.map(d => [d.key, { def: d, list: [] }]));
+    const parentBucketById = new Map();
+    const poolIdSet = new Set(pool.map(m => m.id));
+
+    // まず親（トップレベル）を3枠へ分類し、既に親に紐づいている小MSは親と同じ枠を維持して意図しない移動を防ぐ
+    pool.filter(m => !effectiveParentById.get(m.id)).forEach(m => {
+      const bKey = classifyOne(m);
+      parentBucketById.set(m.id, bKey);
+      buckets.get(bKey).list.push(m);
     });
+    pool.filter(m => Boolean(effectiveParentById.get(m.id))).forEach(m => {
+      const pid = effectiveParentById.get(m.id);
+      const bKey = (pid && poolIdSet.has(pid) && parentBucketById.has(pid)) ? parentBucketById.get(pid) : classifyOne(m);
+      buckets.get(bKey).list.push(m);
+    });
+
+    for (const { def, list } of buckets.values()) {
+      if (!list.length) continue;
+      afterParentCount++;
+
+      if (structure === 'flat') {
+        if (list.length < 2 && !list[0].parent_id) continue;
+        const keeper = tkPickGroupKeeper(list, tasksByMs);
+        const uniqNorm = new Set(list.map(m => tkNormTitle(m.title, st)));
+        const keeperHasNarrowBar = Boolean(tkExtractMeasureRange(keeper.title, st));
+        const proposedTitle = (list.length === 1 || (uniqNorm.size === 1 && !keeperHasNarrowBar)) ? keeper.title : def.defaultTitle;
+        mergedDupCount += Math.max(0, list.length - 1);
+        if (list.length === 1 && list[0].parent_id) reparentedCount++;
+        groups.push({
+          kind: 'flat_merge',
+          key: `${songId}__flat__${def.key}`,
+          songId,
+          songTitle: st,
+          badge: def.label,
+          keeper,
+          members: list,
+          targetParentId: null,
+          proposedTitle,
+          proposedDue: tkPickEarliestDue(list, songId),
+          taskCount: list.reduce((s, m) => s + (tasksByMs.get(m.id) || []).length, 0),
+          childUnits: [],
+          createNewParent: false,
+          dupMergeCount: Math.max(0, list.length - 1),
+          newSubCount: 0
+        });
+      } else {
+        // structure === 'hierarchy': 類似を統合した上で、個別目標を親（最大3枠）配下の小マイルストーンへ収納
+        const units = tkClusterSimilarUnits(list, st, songId, tasksByMs, effectiveParentById, activeChildCountByParent);
+        if (units.length === 1) {
+          const u = units[0];
+          const needsDupMerge = u.members.length >= 2;
+          const needsPromote = Boolean(u.keeper.parent_id);
+          if (!needsDupMerge && !needsPromote) continue;
+          if (needsDupMerge) mergedDupCount += (u.members.length - 1);
+          if (needsPromote) reparentedCount++;
+          groups.push({
+            kind: 'single_parent',
+            key: `${songId}__hier1__${def.key}`,
+            songId,
+            songTitle: st,
+            badge: def.label,
+            keeper: u.keeper,
+            members: u.members,
+            parentUnit: u,
+            childUnits: [],
+            targetParentId: null,
+            proposedTitle: u.proposedTitle,
+            proposedDue: u.proposedDue,
+            taskCount: u.taskCount,
+            createNewParent: false,
+            dupMergeCount: u.members.length - 1,
+            newSubCount: 0
+          });
+        } else {
+          // 2件以上の個別目標がある枠：大枠親（既存または新設）の下に小MSとして束ねる
+          const broadRoot = units.find(u => !effectiveParentById.get(u.keeper.id) && !u.hasRange);
+          const broadAny = broadRoot || units.find(u => !u.hasRange) || null;
+
+          if (broadAny) {
+            const childUnits = units.filter(u => u !== broadAny);
+            afterSubCount += childUnits.length;
+            const dupCnt = (broadAny.members.length - 1) + childUnits.reduce((s, cu) => s + (cu.members.length - 1), 0);
+            const newSubs = childUnits.filter(cu => cu.keeper.parent_id !== broadAny.keeper.id).length;
+            const parentNeedsPromote = Boolean(broadAny.keeper.parent_id);
+            if (dupCnt === 0 && newSubs === 0 && !parentNeedsPromote) continue;
+
+            mergedDupCount += dupCnt;
+            reparentedCount += newSubs + (parentNeedsPromote ? 1 : 0);
+            groups.push({
+              kind: 'hierarchy_existing_parent',
+              key: `${songId}__hierp__${def.key}`,
+              songId,
+              songTitle: st,
+              badge: def.label,
+              keeper: broadAny.keeper,
+              members: broadAny.members,
+              parentUnit: broadAny,
+              childUnits,
+              targetParentId: null,
+              proposedTitle: broadAny.members.length >= 2 ? def.defaultTitle : broadAny.proposedTitle,
+              proposedDue: tkPickEarliestDue(list, songId),
+              taskCount: units.reduce((s, u) => s + u.taskCount, 0),
+              createNewParent: false,
+              dupMergeCount: dupCnt,
+              newSubCount: newSubs
+            });
+          } else {
+            // すべて小節指定付きの個別目標 → 大枠の親MSを1つ作り、全件をその下の小MSとして収納
+            afterSubCount += units.length;
+            const dupCnt = units.reduce((s, cu) => s + (cu.members.length - 1), 0);
+            mergedDupCount += dupCnt;
+            reparentedCount += units.length;
+            groups.push({
+              kind: 'hierarchy_new_parent',
+              key: `${songId}__hiern__${def.key}`,
+              songId,
+              songTitle: st,
+              badge: def.label,
+              keeper: null,
+              members: [],
+              parentUnit: null,
+              childUnits: units,
+              targetParentId: null,
+              proposedTitle: def.defaultTitle,
+              proposedDue: tkPickEarliestDue(list, songId),
+              taskCount: units.reduce((s, u) => s + u.taskCount, 0),
+              createNewParent: true,
+              dupMergeCount: dupCnt,
+              newSubCount: units.length
+            });
+          }
+        }
+      }
+    }
   }
 
-  const reduced = groups.reduce((s, g) => s + (g.members.length - 1), 0) + emptyOnly.length;
+  const parentReduction = Math.max(0, curActiveParents.length - afterParentCount);
+  const actionCount = mergedDupCount + reparentedCount + emptyOnly.length + parentReduction;
   return {
     songId,
     songTitle: st,
-    activeCount: active.length,
-    afterCount: Math.max(0, active.length - reduced),
+    structure,
+    beforeParentCount: curActiveParents.length,
+    afterParentCount,
+    beforeTotalCount: active.length,
+    afterSubCount,
+    mergedDupCount,
+    reparentedCount,
+    actionCount: (groups.length || emptyOnly.length) ? Math.max(1, mergedDupCount + reparentedCount + emptyOnly.length) : 0,
     groups,
     emptyOnly
   };
 }
 
-function tkSongReducibleCount(songId, mode = 'pillar') {
-  const plan = tkBuildSongConsolidationPlan(songId, mode);
-  return plan.groups.reduce((s, g) => s + (g.members.length - 1), 0) + plan.emptyOnly.length;
+function tkSongReducibleCount(songId, mode = 'pillar', structure = 'hierarchy') {
+  const plan = tkBuildSongConsolidationPlan(songId, mode, structure);
+  return plan.actionCount;
 }
 
 /**
- * 複数の統合グループ＋空MSアーカイブを一括適用（Undoスナップショット保存つき）
+ * 複数の統合・階層化グループ＋空MSアーカイブを一括適用（直前Undoスナップショット保存つき）
  */
-async function tkExecuteMilestoneConsolidation(mergeOperations, emptyArchiveIds = []) {
-  if (!sb || !tkCanEdit()) return { ok: false, merged: 0 };
+async function tkExecuteMilestoneConsolidation(operations, emptyArchiveIds = []) {
+  if (!sb || !tkCanEdit()) return { ok: false, merged: 0, reparented: 0, createdParents: 0 };
   const stamp = new Date().toISOString();
-  const keeperSnapshots = [];
+  const snapshotMap = new Map();
+  const createdParentIds = [];
   const allArchivedIds = [];
   const movedTasks = [];
   let merged = 0;
+  let reparented = 0;
 
-  if (typeof markLocalWrite === 'function') markLocalWrite();
-
-  for (const op of mergeOperations) {
-    const members = (op.members || []).filter(Boolean);
-    if (members.length < 2) continue;
-    const keeper = op.keeper || members[0];
-    const dupIds = members.filter(m => m.id !== keeper.id).map(m => m.id);
-    if (!dupIds.length) continue;
-
-    keeperSnapshots.push({
-      id: keeper.id,
-      title: keeper.title,
-      due_date: keeper.due_date || null,
-      description: keeper.description || null,
-      linked_issues: Array.isArray(keeper.linked_issues) ? JSON.parse(JSON.stringify(keeper.linked_issues)) : []
+  const recordSnapshot = ms => {
+    if (!ms || snapshotMap.has(ms.id)) return;
+    snapshotMap.set(ms.id, {
+      id: ms.id,
+      title: ms.title,
+      due_date: ms.due_date || null,
+      description: ms.description || null,
+      parent_id: ms.parent_id || null,
+      linked_issues: Array.isArray(ms.linked_issues) ? JSON.parse(JSON.stringify(ms.linked_issues)) : []
     });
+  };
 
-    const moveTargets = (db.tasks || []).filter(t => dupIds.includes(t.milestone_id));
-    if (moveTargets.length) {
-      const prevPairs = moveTargets.map(t => ({ id: t.id, milestone_id: t.milestone_id }));
-      if (!(await tkAssign(moveTargets.map(t => t.id), keeper.id))) continue;
-      movedTasks.push(...prevPairs);
+  const applyUnitMergeAndParent = async (unit, overrideTitle, overrideDue, nextParentId, includeParentCol) => {
+    const members = (unit.members || []).filter(Boolean);
+    if (!members.length) return null;
+    const keeper = unit.keeper || members[0];
+    const dupIds = members.filter(m => m.id !== keeper.id).map(m => m.id);
+    recordSnapshot(keeper);
+
+    if (dupIds.length) {
+      const moveTargets = (db.tasks || []).filter(t => dupIds.includes(t.milestone_id));
+      if (moveTargets.length) {
+        const prevPairs = moveTargets.map(t => ({ id: t.id, milestone_id: t.milestone_id }));
+        if (!(await tkAssign(moveTargets.map(t => t.id), keeper.id))) return { error: true };
+        movedTasks.push(...prevPairs);
+      }
     }
 
     const keeperPatch = {
-      title: String(op.title || keeper.title).trim() || keeper.title,
-      due_date: op.dueDate ? String(op.dueDate).slice(0, 10) : (keeper.due_date || null),
-      description: tkMergeDescriptions(members, keeper),
-      linked_issues: tkMergeLinkedIssues(members),
+      title: String(overrideTitle || unit.proposedTitle || keeper.title).trim() || keeper.title,
+      due_date: overrideDue ? String(overrideDue).slice(0, 10) : (keeper.due_date || null),
+      description: members.length >= 2 ? tkMergeDescriptions(members, keeper) : (keeper.description || null),
+      linked_issues: members.length >= 2 ? tkMergeLinkedIssues(members) : (Array.isArray(keeper.linked_issues) ? keeper.linked_issues : []),
       updated_at: stamp
     };
-    const { error: kErr } = await sb.from('milestones').update(keeperPatch).eq('id', keeper.id);
-    if (kErr) { showToast(kErr.message, 'error'); continue; }
-    Object.assign(keeper, keeperPatch);
+    const prevParentId = keeper.parent_id || null;
+    if (includeParentCol || prevParentId !== (nextParentId || null)) {
+      keeperPatch.parent_id = nextParentId || null;
+    }
 
-    const { error: aErr } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', dupIds);
-    if (aErr) { showToast(aErr.message, 'error'); continue; }
-    (db.milestones || []).forEach(m => { if (dupIds.includes(m.id)) { m.status = 'archived'; m.updated_at = stamp; } });
-    allArchivedIds.push(...dupIds);
-    merged += dupIds.length;
+    const { error: kErr } = await sb.from('milestones').update(keeperPatch).eq('id', keeper.id);
+    if (kErr) {
+      showToast(formatErrorJP(kErr), 'error');
+      return { error: kErr };
+    }
+    Object.assign(keeper, keeperPatch);
+    if (prevParentId !== (nextParentId || null)) reparented++;
+
+    if (dupIds.length) {
+      // アーカイブされる重複MSが子を持っていた場合は統合先へ引き継ぐ
+      const orphanKids = (db.milestones || []).filter(m => m.status !== 'archived' && dupIds.includes(m.parent_id) && !dupIds.includes(m.id));
+      for (const ok of orphanKids) {
+        recordSnapshot(ok);
+        const targetPid = nextParentId || keeper.id;
+        const { error: okErr } = await sb.from('milestones').update({ parent_id: targetPid, updated_at: stamp }).eq('id', ok.id);
+        if (!okErr) ok.parent_id = targetPid;
+      }
+      const { error: aErr } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', dupIds);
+      if (aErr) { showToast(formatErrorJP(aErr), 'error'); return { error: aErr }; }
+      (db.milestones || []).forEach(m => { if (dupIds.includes(m.id)) { m.status = 'archived'; m.updated_at = stamp; } });
+      allArchivedIds.push(...dupIds);
+      merged += dupIds.length;
+    }
+    return { keeper };
+  };
+
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+
+  for (const op of operations) {
+    if (op.createNewParent && Array.isArray(op.childUnits) && op.childUnits.length) {
+      const parentTitle = String(op.title || op.proposedTitle || '').trim();
+      if (!parentTitle) continue;
+      const parentDue = op.dueDate ? String(op.dueDate).slice(0, 10) : (op.proposedDue || null);
+      const createdParent = await tkCreateMilestone(op.songId, parentTitle, parentDue, null, null);
+      if (!createdParent) break;
+      createdParentIds.push(createdParent.id);
+
+      let failedChild = false;
+      for (const cu of op.childUnits) {
+        const res = await applyUnitMergeAndParent(cu, cu.proposedTitle, cu.proposedDue, createdParent.id, true);
+        if (res?.error) {
+          failedChild = true;
+          break;
+        }
+      }
+      if (failedChild) {
+        // parent_id 未マイグレーション等で失敗した場合は新設した空親MSをロールバック削除して中断
+        await sb.from('milestones').delete().eq('id', createdParent.id);
+        db.milestones = (db.milestones || []).filter(m => m.id !== createdParent.id);
+        createdParentIds.pop();
+        break;
+      }
+      continue;
+    }
+
+    if (Array.isArray(op.childUnits) && op.childUnits.length && op.parentUnit) {
+      const pRes = await applyUnitMergeAndParent(op.parentUnit, op.title, op.dueDate, null, Boolean(op.parentUnit.keeper?.parent_id));
+      if (!pRes || pRes.error) break;
+      let failedChild = false;
+      for (const cu of op.childUnits) {
+        const cRes = await applyUnitMergeAndParent(cu, cu.proposedTitle, cu.proposedDue, pRes.keeper.id, true);
+        if (cRes?.error) { failedChild = true; break; }
+      }
+      if (failedChild) break;
+      continue;
+    }
+
+    // flat_merge / single_parent / manual merge or reparent
+    const unit = op.parentUnit || { keeper: op.keeper, members: op.members || [], proposedTitle: op.title };
+    const targetPid = 'targetParentId' in op ? (op.targetParentId || null) : null;
+    const res = await applyUnitMergeAndParent(unit, op.title, op.dueDate, targetPid, 'targetParentId' in op && Boolean(targetPid));
+    if (res?.error) break;
   }
 
   const cleanEmptyIds = (emptyArchiveIds || []).filter(id => id && !allArchivedIds.includes(id));
@@ -1272,25 +1667,30 @@ async function tkExecuteMilestoneConsolidation(mergeOperations, emptyArchiveIds 
       allArchivedIds.push(...cleanEmptyIds);
       merged += cleanEmptyIds.length;
     } else {
-      showToast(eErr.message, 'error');
+      showToast(formatErrorJP(eErr), 'error');
     }
   }
 
-  if (merged > 0) {
+  const totalChanged = merged + reparented + createdParentIds.length;
+  if (totalChanged > 0) {
+    const parts = [];
+    if (merged > 0) parts.push(`統合${merged}件`);
+    if (reparented > 0) parts.push(`小目標収納${reparented}件`);
     TK.lastUndo = {
       kind: 'ms_consolidate',
-      label: `マイルストーンを${merged}件統合・整理しました`,
-      keeperSnapshots,
+      label: `マイルストーンを整理しました（${parts.join('・') || '階層更新'}）`,
+      keeperSnapshots: [...snapshotMap.values()],
+      createdParentIds,
       archivedIds: allArchivedIds,
       movedTasks
     };
     rebuildSongMilestones();
   }
-  return { ok: merged > 0, merged };
+  return { ok: totalChanged > 0, merged, reparented, createdParents: createdParentIds.length };
 }
 
 /**
- * マイルストーン統合・整理モーダル（分野別大枠／区間別／類似のみ／手動選択 ＋ この曲／現役全曲対応）
+ * マイルストーン統合・整理モーダル（親最大3枠＋小マイルストーン階層化 ／ フラット3枠統合 ／ 類似のみ ／ 手動統合・親子移動）
  */
 function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
   if (!sb || !tkCanEdit()) return;
@@ -1299,7 +1699,10 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
   const state = {
     scope: baseSongId ? 'single' : 'all',   // 'single' | 'all'
     songId: baseSongId,
-    mode: 'pillar',                         // 'pillar' | 'section' | 'similar' | 'manual'
+    structure: 'hierarchy',                 // 'hierarchy' (親最大3枠＋小MS・推奨) | 'flat' (小MSなし親最大3枠)
+    mode: 'pillar',                         // 'pillar' (分野3枠) | 'section' (区間3枠) | 'similar' | 'manual'
+    manualAction: 'merge',                  // 'merge' | 'sub'
+    manualParentId: '',
     manualIds: new Set(),
     manualTitle: '',
     manualDue: ''
@@ -1314,19 +1717,24 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
       : (db.songs || []).filter(s => s.id === state.songId);
 
     const curSong = (db.songs || []).find(s => s.id === state.songId) || null;
-    const curActiveMs = curSong
-      ? (db.milestones || []).filter(m => m.song_id === curSong.id && m.status === 'active')
-          .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')))
-      : [];
+    const curHier = curSong ? tkHierarchy(curSong.id) : { list: [], parents: [], effectiveParentById: new Map() };
+    const curActiveMs = curHier.list.filter(m => m.status === 'active');
+    const curActiveParents = curHier.parents.filter(m => m.status === 'active');
 
+    const effStruct = state.mode === 'similar' ? 'flat' : state.structure;
     const plans = state.mode === 'manual'
       ? []
-      : targetSongs.map(s => tkBuildSongConsolidationPlan(s.id, state.mode));
+      : targetSongs.map(s => tkBuildSongConsolidationPlan(s.id, state.mode, effStruct));
     const allGroups = plans.flatMap(p => p.groups);
     const allEmpty = plans.flatMap(p => p.emptyOnly);
-    const totalBefore = plans.reduce((s, p) => s + p.activeCount, 0);
-    const totalAfter = plans.reduce((s, p) => s + p.afterCount, 0);
-    const allSongsReducible = activeSongs.reduce((s, sg) => s + tkSongReducibleCount(sg.id, state.mode === 'manual' ? 'pillar' : state.mode), 0);
+    const totalParentsBefore = plans.reduce((s, p) => s + p.beforeParentCount, 0);
+    const totalParentsAfter = plans.reduce((s, p) => s + p.afterParentCount, 0);
+    const totalSubsAfter = plans.reduce((s, p) => s + p.afterSubCount, 0);
+    const totalDupsMerged = plans.reduce((s, p) => s + p.mergedDupCount, 0);
+    const allSongsActions = activeSongs.reduce(
+      (s, sg) => s + tkSongReducibleCount(sg.id, state.mode === 'manual' ? 'pillar' : state.mode, effStruct),
+      0
+    );
 
     const modeTabBtn = (val, label) => `
       <button type="button" data-msc-mode="${val}"
@@ -1338,8 +1746,8 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
       <div class="space-y-3">
         <div class="flex items-start justify-between gap-2">
           <div>
-            <h3 class="text-sm font-extrabold text-slate-900">🧹 マイルストーンの統合・整理</h3>
-            <p class="text-[11px] text-slate-500 mt-0.5">増えすぎた目標を大枠テーマや区間ごとにまとめます（紐づく課題は自動で移動し、直後なら取り消しも可能です）</p>
+            <h3 class="text-sm font-extrabold text-slate-900">🧹 マイルストーンの統合・3枠階層整理</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">1曲の親マイルストーンを<strong>最大3枠</strong>に抑え、似た目標は統合し、個別箇所の目標は親の下の<strong>小マイルストーン（↳）</strong>へすっきり収納します</p>
           </div>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
@@ -1352,17 +1760,30 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
             </button>
             <button type="button" data-msc-scope="all"
               class="flex-1 py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold transition ${state.scope === 'all' ? 'bg-amber-400 text-navy-950 shadow-sm' : 'text-slate-600'}">
-              🔥 現役${activeSongs.length}曲をまとめて整理${allSongsReducible ? ` (-${allSongsReducible})` : ''}
+              🔥 現役${activeSongs.length}曲をまとめて整理${allSongsActions ? ` (${allSongsActions}件)` : ''}
             </button>
           </div>
         ` : ''}
 
         <div class="flex items-center gap-1.5 flex-wrap">
-          ${modeTabBtn('pillar', '🔥 分野別（最大4枠・推奨）')}
-          ${modeTabBtn('section', '📐 区間別（序盤/中盤/終盤）')}
-          ${modeTabBtn('similar', '🔍 類似・近接のみ')}
-          ${curSong ? modeTabBtn('manual', '✋ 手動で選んで統合') : ''}
+          ${modeTabBtn('pillar', '🎵 分野3枠（推奨）')}
+          ${modeTabBtn('section', '📐 区間3枠（序盤/中盤/終盤）')}
+          ${modeTabBtn('similar', '🔍 類似・重複のみ')}
+          ${curSong ? modeTabBtn('manual', '✋ 手動で統合・小目標化') : ''}
         </div>
+
+        ${(state.mode === 'pillar' || state.mode === 'section') ? `
+          <div class="grid grid-cols-2 gap-1.5 bg-emerald-50/70 p-1 rounded-2xl border border-emerald-200">
+            <button type="button" data-msc-struct="hierarchy"
+              class="py-1.5 px-2 rounded-xl text-[11px] font-extrabold transition ${state.structure === 'hierarchy' ? 'bg-emerald-600 text-white shadow-sm' : 'text-emerald-900 hover:bg-white/70'}">
+              ↳ 親最大3枠 ＋ 小マイルストーン収納（推奨）
+            </button>
+            <button type="button" data-msc-struct="flat"
+              class="py-1.5 px-2 rounded-xl text-[11px] font-extrabold transition ${state.structure === 'flat' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700 hover:bg-white/70'}">
+              🚩 小目標を作らず最大3枠へ直接統合
+            </button>
+          </div>
+        ` : ''}
 
         ${state.mode === 'manual' ? (() => {
           const tasksByMs = new Map();
@@ -1371,80 +1792,128 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
             tasksByMs.set(t.milestone_id, (tasksByMs.get(t.milestone_id) || 0) + 1);
           });
           const pickedList = curActiveMs.filter(m => state.manualIds.has(m.id));
+          const candidateParents = curActiveParents.filter(p => !state.manualIds.has(p.id));
+          if (state.manualParentId && !candidateParents.some(p => p.id === state.manualParentId)) {
+            state.manualParentId = candidateParents[0]?.id || '';
+          }
+          if (!state.manualParentId && candidateParents[0]) state.manualParentId = candidateParents[0].id;
           const defTitle = state.manualTitle || (pickedList[0]?.title || '');
           const defDue = state.manualDue || tkPickEarliestDue(pickedList.length ? pickedList : curActiveMs.slice(0, 1), curSong?.id || '');
+          const canApply = state.manualAction === 'sub'
+            ? (pickedList.length >= 1 && Boolean(state.manualParentId))
+            : (pickedList.length >= 2);
+
           return `
             <div class="space-y-2.5">
-              <p class="text-[11px] font-bold text-slate-600">1つにまとめたいマイルストーンに2件以上チェックを入れてください（${esc(curSong?.title || '')}・現在${curActiveMs.length}件）</p>
+              <div class="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+                <button type="button" data-msc-manact="merge" class="flex-1 py-1.5 rounded-lg text-[11px] font-extrabold ${state.manualAction === 'merge' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}">🧹 選んだ2件以上を1つに統合</button>
+                <button type="button" data-msc-manact="sub" class="flex-1 py-1.5 rounded-lg text-[11px] font-extrabold ${state.manualAction === 'sub' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">↳ 選んだ目標を親の小目標にする</button>
+              </div>
               ${curActiveMs.length >= 2 ? `
                 <div class="space-y-1.5 max-h-60 overflow-y-auto p-1">
                   ${curActiveMs.map(m => {
                     const cnt = tasksByMs.get(m.id) || 0;
+                    const pid = curHier.effectiveParentById.get(m.id);
+                    const pTitle = pid ? ((db.milestones || []).find(x => x.id === pid)?.title || '') : '';
                     const on = state.manualIds.has(m.id);
                     return `
                       <label class="flex items-start gap-2 p-2.5 rounded-2xl border cursor-pointer ${on ? 'bg-emerald-50/60 border-emerald-300' : 'bg-white border-slate-200'}">
                         <input type="checkbox" data-msc-man="${esc(m.id)}" class="mt-0.5 w-4 h-4 shrink-0" ${on ? 'checked' : ''}>
                         <div class="min-w-0 flex-1">
-                          <p class="text-xs font-extrabold text-slate-900 break-words">${esc(m.title)}</p>
-                          <p class="text-[10px] font-bold text-slate-500">課題 ${cnt}件 ／ 📅 ${m.due_date ? esc(formatShortDate(m.due_date)) : '期日未定'}</p>
+                          <p class="text-xs font-extrabold text-slate-900 break-words">${pid ? '<span class="text-indigo-700 mr-1">↳</span>' : '<span class="text-emerald-700 mr-1">🚩</span>'}${esc(m.title)}</p>
+                          <p class="text-[10px] font-bold text-slate-500">${pTitle ? `親: ${esc(pTitle)} ／ ` : '親目標 ／ '}課題 ${cnt}件 ／ 📅 ${m.due_date ? esc(formatShortDate(m.due_date)) : '期日未定'}</p>
                         </div>
                       </label>`;
                   }).join('')}
                 </div>
-                <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div>
-                    <label class="block text-[10px] font-extrabold text-slate-600 mb-1">統合後のタイトル（${pickedList.length}件選択中）</label>
-                    <input id="msc-man-title" type="text" value="${esc(defTitle)}" placeholder="統合後のマイルストーン名"
-                      class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
+                ${state.manualAction === 'sub' ? `
+                  <div class="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-1.5">
+                    <label class="block text-[10px] font-extrabold text-indigo-950">収納先の親マイルストーン</label>
+                    ${candidateParents.length ? `
+                      <select id="msc-man-parent" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
+                        ${candidateParents.map(p => `<option value="${esc(p.id)}" ${p.id === state.manualParentId ? 'selected' : ''}>🚩 ${esc(p.title)}</option>`).join('')}
+                      </select>
+                    ` : '<p class="text-[11px] font-bold text-rose-700">※チェックを外した親マイルストーンを1つ以上残してください</p>'}
                   </div>
-                  <div>
-                    <label class="block text-[10px] font-extrabold text-slate-600 mb-1">統合後の期日</label>
-                    <input id="msc-man-due" type="date" value="${esc(defDue)}"
-                      class="w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+                ` : `
+                  <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-600 mb-1">統合後のタイトル（${pickedList.length}件選択中）</label>
+                      <input id="msc-man-title" type="text" value="${esc(defTitle)}" placeholder="統合後のマイルストーン名"
+                        class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-600 mb-1">統合後の期日</label>
+                      <input id="msc-man-due" type="date" value="${esc(defDue)}"
+                        class="w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+                    </div>
                   </div>
-                </div>
-                <button type="button" id="msc-man-apply" ${pickedList.length >= 2 ? '' : 'disabled'}
+                `}
+                <button type="button" id="msc-man-apply" ${canApply ? '' : 'disabled'}
                   class="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold shadow-sm">
-                  🧹 選択した${pickedList.length}件を1つに統合する
+                  ${state.manualAction === 'sub' ? `↳ 選択した${pickedList.length}件を小マイルストーンに移動する` : `🧹 選択した${pickedList.length}件を1つに統合する`}
                 </button>
-              ` : '<p class="text-center text-xs text-slate-400 py-4">この曲には統合できる進行中マイルストーン（2件以上）がありません</p>'}
+              ` : '<p class="text-center text-xs text-slate-400 py-4">この曲には整理できる進行中マイルストーン（2件以上）がありません</p>'}
             </div>
           `;
         })() : (() => {
           if (!allGroups.length && !allEmpty.length) {
             return `
               <div class="p-5 rounded-2xl bg-slate-50 border border-slate-200 text-center space-y-2">
-                <p class="text-xs font-extrabold text-slate-700">このモードで自動統合できる組はありません（現在 ${totalBefore}件）</p>
-                ${state.mode === 'similar' ? '<p class="text-[11px] text-slate-500">「🔥 分野別」または「📐 区間別」に切り替えると、さらに大枠へまとめられます。</p>' : (curSong && curActiveMs.length >= 2 ? '<p class="text-[11px] text-slate-500">さらに減らしたい場合は「✋ 手動で選んで統合」から自由にまとめられます。</p>' : '')}
+                <p class="text-xs font-extrabold text-emerald-800">✅ すでに親マイルストーン最大3枠以内（現在 ${totalParentsBefore}枠${totalSubsAfter ? `・小目標 ${totalSubsAfter}件` : ''}）に整理されています</p>
+                <p class="text-[11px] text-slate-500">さらに個別にまとめたい場合は「✋ 手動で統合・小目標化」または「🚩 小目標を作らず最大3枠へ直接統合」を選べます。</p>
               </div>`;
           }
           return `
             <div class="px-3 py-2 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-xs font-extrabold text-amber-950">📊 進行中マイルストーン：${totalBefore}件 → ${totalAfter}件 に集約</span>
-              <span class="text-[10px] font-bold text-amber-800">※統合後のタイトルは編集できます</span>
+              <span class="text-xs font-extrabold text-amber-950">📊 親目標：${totalParentsBefore}件 → ${totalParentsAfter}枠${effStruct === 'hierarchy' ? `（↳ 小目標 ${totalSubsAfter}件${totalDupsMerged ? `・類似統合 -${totalDupsMerged}件` : ''}）` : `（-${Math.max(0, totalDupsMerged)}件統合）`}</span>
+              <span class="text-[10px] font-bold text-amber-800">※親タイトルは編集可</span>
             </div>
             <div class="space-y-2.5 max-h-72 overflow-y-auto pr-0.5">
-              ${allGroups.map((g, idx) => `
+              ${allGroups.map((g, idx) => {
+                const hasSubs = Array.isArray(g.childUnits) && g.childUnits.length > 0;
+                const summaryTag = g.createNewParent
+                  ? `親新設 ＋ ↳ 小目標${g.childUnits.length}件${g.dupMergeCount ? `（重複-${g.dupMergeCount}）` : ''}`
+                  : (hasSubs
+                    ? `親1枠 ＋ ↳ 小目標${g.childUnits.length}件${g.dupMergeCount ? `（重複-${g.dupMergeCount}）` : ''}`
+                    : `${g.members.length}件→1件統合`);
+                return `
                 <div class="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-2" data-msc-grp="${idx}">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <label class="flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-950">
                       <input type="checkbox" class="msc-grp-chk w-4 h-4" checked>
                       ${state.scope === 'all' ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[10px]">🎼 ${esc(g.songTitle)}</span>` : ''}
-                      <span>${esc(g.badge)}（${g.members.length}件→1件 ／ 課題${g.taskCount}件）</span>
+                      <span>${esc(g.badge)}（${esc(summaryTag)} ／ 課題${g.taskCount}件）</span>
                     </label>
                   </div>
                   <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold shrink-0">🚩 親目標</span>
                     <input type="text" class="msc-grp-title flex-1 min-w-[180px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold" value="${esc(g.proposedTitle)}">
                     <input type="date" class="msc-grp-due px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" value="${esc(g.proposedDue)}">
                   </div>
-                  <ul class="text-[11px] text-slate-600 list-disc pl-4 space-y-0.5">
-                    ${g.members.map(m => {
-                      const cnt = tkApprovedTasks().filter(t => t.milestone_id === m.id).length;
-                      return `<li>${esc(m.title)} <span class="text-[10px] text-slate-400">（課題${cnt}件${m.due_date ? `・${formatShortDate(m.due_date)}` : ''}）</span></li>`;
-                    }).join('')}
-                  </ul>
-                </div>
-              `).join('')}
+                  ${hasSubs ? `
+                    <div class="pl-3 space-y-1">
+                      <p class="text-[10px] font-extrabold text-indigo-900">↳ この親の下に入る小マイルストーン（${g.childUnits.length}件）：</p>
+                      <ul class="text-[11px] text-slate-700 space-y-0.5">
+                        ${g.childUnits.map(cu => `
+                          <li class="flex items-center gap-1.5 flex-wrap bg-white/80 px-2 py-1 rounded-lg border border-emerald-100">
+                            <span class="text-indigo-700 font-extrabold">↳</span>
+                            <span class="font-bold text-slate-900">${esc(cu.proposedTitle)}</span>
+                            <span class="text-[10px] text-slate-500">（課題${cu.taskCount}件${cu.members.length >= 2 ? `・類似${cu.members.length}件を統合` : ''}）</span>
+                          </li>
+                        `).join('')}
+                      </ul>
+                    </div>
+                  ` : `
+                    <ul class="text-[11px] text-slate-600 list-disc pl-4 space-y-0.5">
+                      ${(g.members || []).map(m => {
+                        const cnt = tkApprovedTasks().filter(t => t.milestone_id === m.id).length;
+                        return `<li>${esc(m.title)} <span class="text-[10px] text-slate-400">（課題${cnt}件${m.due_date ? `・${formatShortDate(m.due_date)}` : ''}）</span></li>`;
+                      }).join('')}
+                    </ul>
+                  `}
+                </div>`;
+              }).join('')}
               ${allEmpty.length ? `
                 <div class="p-3 rounded-2xl border border-slate-200 bg-slate-50 space-y-1.5">
                   <label class="flex items-center gap-2 text-xs font-extrabold text-slate-800">
@@ -1458,7 +1927,7 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
               ` : ''}
             </div>
             <button type="button" id="msc-auto-apply" class="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
-              🧹 チェックした内容で統合・整理を実行する
+              🧹 チェックした内容で3枠＋小マイルストーンに整理する
             </button>
           `;
         })()}
@@ -1475,6 +1944,17 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
         if (state.mode === 'manual') state.scope = 'single';
         renderModal();
       }));
+      root.querySelectorAll('[data-msc-struct]').forEach(btn => btn.addEventListener('click', () => {
+        state.structure = btn.dataset.mscStruct;
+        renderModal();
+      }));
+      root.querySelectorAll('[data-msc-manact]').forEach(btn => btn.addEventListener('click', () => {
+        state.manualAction = btn.dataset.mscManact;
+        renderModal();
+      }));
+      root.querySelector('#msc-man-parent')?.addEventListener('change', e => {
+        state.manualParentId = e.target.value;
+      });
       root.querySelectorAll('[data-msc-man]').forEach(chk => chk.addEventListener('change', () => {
         const titleInput = root.querySelector('#msc-man-title');
         const dueInput = root.querySelector('#msc-man-due');
@@ -1491,6 +1971,31 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
       root.querySelector('#msc-man-apply')?.addEventListener('click', async e => {
         const btn = e.currentTarget;
         const picked = curActiveMs.filter(m => state.manualIds.has(m.id));
+        if (state.manualAction === 'sub') {
+          const targetPid = root.querySelector('#msc-man-parent')?.value || state.manualParentId;
+          if (!picked.length || !targetPid) return;
+          btn.disabled = true;
+          try {
+            // 移動対象がもし自分の小MSを持っていた場合も親をtargetPidへ揃えて2階層を維持
+            const extraChildren = curActiveMs.filter(m => picked.some(pk => pk.id === m.parent_id) && !picked.some(pk => pk.id === m.id));
+            const ops = [...picked, ...extraChildren].map(m => ({
+              keeper: m,
+              members: [m],
+              title: m.title,
+              dueDate: m.due_date || '',
+              targetParentId: targetPid
+            }));
+            const res = await tkExecuteMilestoneConsolidation(ops, []);
+            if (res.ok) {
+              closeModal();
+              if (typeof onDone === 'function') onDone(); else tkRerender();
+              showToast(`↳ ${picked.length}件を小マイルストーンに移動しました`, 'success');
+            }
+          } finally {
+            btn.disabled = false;
+          }
+          return;
+        }
         if (picked.length < 2) return;
         const title = (root.querySelector('#msc-man-title')?.value || '').trim() || picked[0].title;
         const dueDate = root.querySelector('#msc-man-due')?.value || '';
@@ -1503,7 +2008,13 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
         const keeper = tkPickGroupKeeper(picked, tasksByMs);
         btn.disabled = true;
         try {
-          const res = await tkExecuteMilestoneConsolidation([{ keeper, members: picked, title, dueDate }], []);
+          const res = await tkExecuteMilestoneConsolidation([{
+            keeper,
+            members: picked,
+            title,
+            dueDate,
+            targetParentId: keeper.parent_id || null
+          }], []);
           if (res.ok) {
             closeModal();
             if (typeof onDone === 'function') onDone(); else tkRerender();
@@ -1521,15 +2032,14 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
           const g = allGroups[Number(el.dataset.mscGrp)];
           if (!g) return;
           ops.push({
-            keeper: g.keeper,
-            members: g.members,
+            ...g,
             title: (el.querySelector('.msc-grp-title')?.value || '').trim() || g.proposedTitle,
             dueDate: el.querySelector('.msc-grp-due')?.value || g.proposedDue
           });
         });
         const emptyIds = root.querySelector('#msc-empty-chk')?.checked ? allEmpty.map(m => m.id) : [];
         if (!ops.length && !emptyIds.length) {
-          showToast('統合する項目にチェックを入れてください', 'warn');
+          showToast('整理する項目にチェックを入れてください', 'warn');
           return;
         }
         btn.disabled = true;
@@ -1538,7 +2048,10 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
           if (res.ok) {
             closeModal();
             if (typeof onDone === 'function') onDone(); else tkRerender();
-            showToast(`🧹 ${res.merged}件のマイルストーンを統合・整理しました`, 'success');
+            const msgParts = [];
+            if (res.merged > 0) msgParts.push(`類似${res.merged}件を統合`);
+            if (res.reparented > 0) msgParts.push(`小目標${res.reparented}件を親枠へ収納`);
+            showToast(`🧹 ${msgParts.join('・') || 'マイルストーンを整理'}しました`, 'success');
           }
         } finally {
           btn.disabled = false;
@@ -1556,12 +2069,14 @@ async function tkMergeSimilarMilestones() {
   openMilestoneConsolidateModal(song?.id || '', tkRerender);
 }
 
-async function tkCreateMilestone(songId, title, due, desc) {
+async function tkCreateMilestone(songId, title, due, desc, parentId = null) {
   const finalDue = due || (typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(songId) : '') || null;
-  const { data, error } = await sb.from('milestones').insert({
+  const row = {
     song_id: songId, title, due_date: finalDue, description: desc || null, status: 'active'
-  }).select().single();
-  if (error) { showToast(error.message, 'error'); return null; }
+  };
+  if (parentId) row.parent_id = parentId;
+  const { data, error } = await sb.from('milestones').insert(row).select().single();
+  if (error) { showToast(formatErrorJP(error), 'error'); return null; }
   db.milestones = [...(db.milestones || []), data];
   return data;
 }
@@ -1570,17 +2085,36 @@ function tkOpenMakeMilestoneModal() {
   const song = tkCurrentSong();
   const ids = [...TK.selected].filter(id => tkApprovedTasks().some(t => t.id === id && t.song_id === song?.id));
   if (!song || !ids.length) return;
-  const existing = (db.milestones || []).filter(m => m.song_id === song.id && m.status === 'active');
+  const { list, parents } = tkHierarchy(song.id);
+  const existing = list.filter(m => m.status === 'active');
+  const activeParents = parents.filter(m => m.status === 'active');
+  const capReached = activeParents.length >= TK_MAX_PARENTS;
+  const selectedTasks = ids.map(id => tkApprovedTasks().find(t => t.id === id)).filter(Boolean);
+  const suggestedPillar = tkClassifyMilestonePillar({ title: '' }, selectedTasks, song.title || '');
+  const suggestedParent = activeParents.find(p => {
+    const pTasks = tkApprovedTasks().filter(t => t.milestone_id === p.id);
+    return tkClassifyMilestonePillar(p, pTasks, song.title || '').key === suggestedPillar.key;
+  }) || activeParents[0] || null;
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
   const dueHint = nextEv ? `未入力なら次の本番（${formatShortDate(nextEv.date)} ${nextEv.name}）` : '未入力なら期日なし';
   openModal(`
     <div class="space-y-3">
       <h3 class="text-sm font-extrabold text-slate-900">🚩 マイルストーンにする（${ids.length}件）</h3>
-      <div class="flex gap-2">
+      <div class="flex gap-3">
         <label class="flex items-center gap-1 text-xs font-extrabold"><input type="radio" name="tk-mode" value="new" checked>新規作成</label>
         <label class="flex items-center gap-1 text-xs font-extrabold ${existing.length ? '' : 'opacity-40'}"><input type="radio" name="tk-mode" value="exist" ${existing.length ? '' : 'disabled'}>既存に追加</label>
       </div>
       <div id="tk-new" class="space-y-2">
+        ${activeParents.length ? `
+          <div class="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1">
+            <label class="block text-[10px] font-extrabold text-emerald-950">階層（親マイルストーンは最大${TK_MAX_PARENTS}枠）</label>
+            <select id="tk-m-parent" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              ${!capReached ? `<option value="">🚩 親マイルストーンとして作成（現在 ${activeParents.length}/${TK_MAX_PARENTS}枠）</option>` : ''}
+              ${activeParents.map(p => `<option value="${esc(p.id)}" ${(capReached && suggestedParent?.id === p.id) ? 'selected' : ''}>↳ 「${esc(p.title)}」の小マイルストーンにする</option>`).join('')}
+            </select>
+            ${capReached ? `<p class="text-[10px] font-bold text-amber-800">※親目標が${TK_MAX_PARENTS}枠に達しているため、親の下の小マイルストーンとして作成します</p>` : ''}
+          </div>
+        ` : ''}
         <input id="tk-m-title" type="text" placeholder="タイトル（必須）" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">
         <div>
           <input id="tk-m-due" type="date" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">
@@ -1588,7 +2122,11 @@ function tkOpenMakeMilestoneModal() {
         </div>
         <textarea id="tk-m-desc" rows="2" placeholder="メモ（任意）" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></textarea>
       </div>
-      <div id="tk-exist" class="hidden"><select id="tk-m-exist" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">${existing.map(m => `<option value="${esc(m.id)}">${esc(m.title)}</option>`).join('')}</select></div>
+      <div id="tk-exist" class="hidden">
+        <select id="tk-m-exist" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-bold">
+          ${tkBuildMilestoneOptionsHtml(song.id, suggestedParent?.id || '')}
+        </select>
+      </div>
       <button type="button" id="tk-m-submit" class="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold">この内容で紐づける</button>
       <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
     </div>`, root => {
@@ -1607,10 +2145,20 @@ function tkOpenMakeMilestoneModal() {
         if (mode === 'new') {
           const title = root.querySelector('#tk-m-title').value.trim();
           if (!title) { showToast('タイトルを入力してください', 'warn'); return; }
-          const dupMs = tkFindSimilarMilestone(song.id, title);
-          const ms = dupMs || await tkCreateMilestone(song.id, title, root.querySelector('#tk-m-due').value, root.querySelector('#tk-m-desc').value.trim());
+          const chosenParentId = root.querySelector('#tk-m-parent')?.value || '';
+          const placement = tkResolveMilestonePlacement(song.id, title, ids, chosenParentId);
+          let ms;
+          if (placement.mode === 'merge' && placement.target) {
+            ms = placement.target;
+            showToast(`類似の「${ms.title}」に統合しました`, 'info');
+          } else {
+            const parentId = placement.mode === 'sub' ? (placement.parent?.id || null) : null;
+            ms = await tkCreateMilestone(song.id, title, root.querySelector('#tk-m-due').value, root.querySelector('#tk-m-desc').value.trim(), parentId);
+            if (ms && parentId && !chosenParentId && placement.parent) {
+              showToast(`↳ 親目標「${placement.parent.title}」の小マイルストーンとして追加しました`, 'info');
+            }
+          }
           if (!ms) return;
-          if (dupMs) showToast(`類似の「${dupMs.title}」に統合しました`, 'info');
           msId = ms.id;
         } else {
           msId = root.querySelector('#tk-m-exist').value;
@@ -1660,9 +2208,10 @@ function tkBuildLocalMilestoneProposals(song, pool) {
   const unassigned = pool.filter(t => !t.milestone_id);
   const targetPool = unassigned.length >= 1 ? unassigned : pool;
   const st = song?.title || '';
-  const activeMs = (db.milestones || []).filter(m => m.song_id === song.id && m.status === 'active');
+  const { parents } = tkHierarchy(song.id);
+  const activeParents = parents.filter(m => m.status === 'active');
 
-  // 4大テーマ別に全未割当課題を束ね、細切れ乱立を防止（最大3〜4枠・既存MSがあれば統合先として優先提案）
+  // 3大テーマ（①発声・音程・響き ／ ②リズム・言葉・縦 ／ ③表現・全体仕上げ）で最大3枠に束ねる
   const buckets = new Map(TK_MS_PILLARS.map(p => [p.key, { pillar: p, tasks: [] }]));
   targetPool.forEach(t => {
     const p = tkClassifyMilestonePillar({ title: t.title || '' }, [t], st);
@@ -1670,26 +2219,37 @@ function tkBuildLocalMilestoneProposals(song, pool) {
   });
 
   const nonEmpty = [...buckets.values()].filter(b => b.tasks.length > 0).sort((a, b) => b.tasks.length - a.tasks.length);
-  // 課題1件のみの極小バケットがあり合計4枠になる場合は「表現・全体」枠へ合流して最大3枠に抑える
-  if (nonEmpty.length > 3) {
-    const tail = nonEmpty.pop();
-    const overall = nonEmpty.find(b => b.pillar.key === 'expression_overall') || nonEmpty[nonEmpty.length - 1];
-    overall.tasks.push(...tail.tasks);
-  }
 
   return nonEmpty.map(({ pillar, tasks }) => {
-    const existing = activeMs.find(m => {
+    const existingParent = activeParents.find(m => {
       const mTasks = tkApprovedTasks().filter(t => t.milestone_id === m.id);
       return tkTitleSimilar(m.title, pillar.defaultTitle, st) || tkClassifyMilestonePillar(m, mTasks, st).key === pillar.key;
     });
+    // 狭い小節範囲に集中している課題群で、かつ親枠が既にある場合は小マイルストーン案としてタイトル具体化
+    const measures = tasks.map(t => t.measure_sort).filter(n => Number.isFinite(n) && n < TK_NONE);
+    const minM = measures.length ? Math.min(...measures) : null;
+    const maxM = measures.length ? Math.max(...measures) : null;
+    const isFocusedSection = minM != null && maxM != null && (maxM - minM <= 16);
+
+    if (existingParent && isFocusedSection) {
+      const rangeText = minM === maxM ? `${minM}小節付近` : `${minM}〜${maxM}小節`;
+      return {
+        title: `${rangeText}（${pillar.tags[0]}）の集中仕上げ`,
+        parent_id: existingParent.id,
+        description: `親目標「${existingParent.title}」の小マイルストーンとして課題（${tasks.length}件）を整理します`,
+        rationale: '親マイルストーン（最大3枠）を増やさず、重点箇所を小目標として追いやすくします',
+        task_ids: tasks.map(t => t.id)
+      };
+    }
+
     return {
-      title: existing ? existing.title : pillar.defaultTitle,
-      description: existing
-        ? `既存の「${existing.title}」へ課題（${tasks.length}件）を追加統合します`
+      title: existingParent ? existingParent.title : pillar.defaultTitle,
+      description: existingParent
+        ? `既存の親目標「${existingParent.title}」へ課題（${tasks.length}件）を追加統合します`
         : `${pillar.label.replace(/^[^\s]+\s*/, '')}に関わる未達成課題（${tasks.length}件）をまとめて仕上げる`,
-      rationale: existing
-        ? 'マイルストーンが増えすぎないよう、同じ分野の既存目標にまとめます'
-        : `${pillar.label}の大枠で束ねることで練習計画で追いやすくします`,
+      rationale: existingParent
+        ? '親マイルストーンが3枠を超えないよう、同じ分野の既存目標にまとめます'
+        : `${pillar.label}の大枠（最大3枠）で束ねることで練習計画で追いやすくします`,
       task_ids: tasks.map(t => t.id)
     };
   });
@@ -1715,7 +2275,7 @@ async function tkMarkDraftStatus(songId, status) {
   const stamp = new Date().toISOString();
   if (typeof markLocalWrite === 'function') markLocalWrite();
   const { error } = await sb.from('milestone_drafts').update({ status, updated_at: stamp }).eq('song_id', songId);
-  if (error) { showToast(error.message, 'error'); return false; }
+  if (error) { showToast(formatErrorJP(error), 'error'); return false; }
   db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== songId);
   if (status === 'dismissed' && snapshot) {
     const songTitle = (db.songs || []).find(s => s.id === songId)?.title || '対象曲';
@@ -1753,17 +2313,22 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
         ${opts.allowMuseEnqueue ? `<button type="button" id="tk-p-muse-req" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📨 Museに詳細提案を依頼</button>` : ''}
       </div>
       ${opts.draft?.progress_summary ? `<p class="text-[11px] text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-xl px-2.5 py-2">${esc(opts.draft.progress_summary)}</p>` : ''}
-      <p class="text-[11px] text-slate-500">未整理・未達成の課題からグルーピングしました。チェックを外した案は作成されません。${esc(dueHint)}</p>
+      <p class="text-[11px] text-slate-500">親マイルストーン最大${TK_MAX_PARENTS}枠ルールで整理します（類似目標は既存へ統合、個別目標は小マイルストーンへ収納）。${esc(dueHint)}</p>
       ${proposals.map((p, i) => {
-        const matchExisting = tkFindSimilarMilestone(song.id, p.title, p.task_ids);
+        const placement = tkResolveMilestonePlacement(song.id, p.title, p.task_ids, p.parent_id || '');
+        const preDue = placement.mode === 'merge' && placement.target?.due_date
+          ? String(placement.target.due_date).slice(0, 10)
+          : (placement.mode === 'sub' && placement.parent?.due_date ? String(placement.parent.due_date).slice(0, 10) : '');
         return `
         <div class="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-1.5" data-prop="${i}">
           <label class="flex items-center gap-2"><input type="checkbox" class="tk-p-chk w-4 h-4" checked>
             <input type="text" class="tk-p-title flex-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold" value="${esc(p.title)}"></label>
-          ${matchExisting ? `<p class="text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">🔗 新規作成せず既存の「${esc(matchExisting.title)}」へ自動統合されます</p>` : ''}
+          ${placement.mode === 'merge' && placement.target ? `<p class="text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">🔗 新規作成せず既存の「${esc(placement.target.title)}」へ自動統合されます</p>` : ''}
+          ${placement.mode === 'sub' && placement.parent ? `<p class="text-[10px] font-extrabold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1">↳ 親目標「${esc(placement.parent.title)}」の小マイルストーンとして追加されます</p>` : ''}
+          ${placement.mode === 'root' ? `<p class="text-[10px] font-extrabold text-emerald-800 bg-white border border-emerald-200 rounded-lg px-2 py-1">🚩 親マイルストーンとして新規作成（最大${TK_MAX_PARENTS}枠）</p>` : ''}
           <p class="text-[11px] text-slate-700">${esc(p.description)}</p>
           <p class="text-[10px] text-slate-500">💡 ${esc(p.rationale)}</p>
-          <input type="date" class="tk-p-due w-full px-2 py-1.5 rounded-lg border border-slate-200 text-[11px]" value="${esc(matchExisting?.due_date ? String(matchExisting.due_date).slice(0, 10) : '')}">
+          <input type="date" class="tk-p-due w-full px-2 py-1.5 rounded-lg border border-slate-200 text-[11px]" value="${esc(preDue)}">
           <ul class="text-[11px] text-slate-700 list-disc pl-4">${p.task_ids.map(id => {
             const t = byId.get(id);
             if (!t) return `<li>${esc(id)}</li>`;
@@ -1772,7 +2337,7 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
           }).join('')}</ul>
         </div>`;
       }).join('')}
-      <button type="button" id="tk-p-submit" class="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold">この案でマイルストーンを作成</button>
+      <button type="button" id="tk-p-submit" class="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold">この案でマイルストーンを反映</button>
       <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
     </div>`, root => {
     root.querySelector('#tk-p-muse-req')?.addEventListener('click', async e => {
@@ -1802,23 +2367,41 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
-        let made = 0;
+        let madeRoot = 0;
+        let madeSub = 0;
         let mergedCnt = 0;
         for (const el of root.querySelectorAll('[data-prop]')) {
           if (!el.querySelector('.tk-p-chk').checked) continue;
           const p = proposals[Number(el.dataset.prop)];
           const title = el.querySelector('.tk-p-title').value.trim();
           if (!title) continue;
-          const dupMs = tkFindSimilarMilestone(song.id, title, p.task_ids);
-          const ms = dupMs || await tkCreateMilestone(song.id, title, el.querySelector('.tk-p-due').value, p.description);
+          const placement = tkResolveMilestonePlacement(song.id, title, p.task_ids, p.parent_id || '');
+          let ms;
+          if (placement.mode === 'merge' && placement.target) {
+            ms = placement.target;
+          } else {
+            const parentId = placement.mode === 'sub' ? (placement.parent?.id || null) : null;
+            ms = await tkCreateMilestone(song.id, title, el.querySelector('.tk-p-due').value, p.description, parentId);
+          }
           if (!ms) continue;
-          if (await tkAssign(p.task_ids, ms.id)) { if (dupMs) mergedCnt++; else made++; }
+          if (await tkAssign(p.task_ids, ms.id)) {
+            if (placement.mode === 'merge') mergedCnt++;
+            else if (placement.mode === 'sub') madeSub++;
+            else madeRoot++;
+          }
         }
-        if (opts.draft && (made + mergedCnt) > 0) await tkMarkDraftStatus(song.id, 'applied');
+        if (opts.draft && (madeRoot + madeSub + mergedCnt) > 0) await tkMarkDraftStatus(song.id, 'applied');
         rebuildSongMilestones();
         closeModal();
         tkRerender();
-        if (made || mergedCnt) showToast(`🚩 新規${made}件作成${mergedCnt ? `・既存の類似マイルストーンへ${mergedCnt}件統合` : ''}しました`, 'success');
+        if (madeRoot || madeSub || mergedCnt) {
+          const msg = [
+            madeRoot ? `親目標${madeRoot}件作成` : '',
+            madeSub ? `小目標${madeSub}件追加` : '',
+            mergedCnt ? `既存へ${mergedCnt}件統合` : ''
+          ].filter(Boolean).join('・');
+          showToast(`🚩 ${msg}しました`, 'success');
+        }
       } finally { btn.disabled = false; }
     });
   }, { wide: true });
@@ -1858,6 +2441,19 @@ function bindTasksView() {
     }
     else if (act === 'msback') { TK.msId = ''; tkRerender(); }
     else if (act === 'msmerge') { await tkMergeSimilarMilestones(); }
+    else if (act === 'msadd') {
+      const song = tkCurrentSong();
+      if (song && typeof openAddMilestoneModal === 'function') {
+        openAddMilestoneModal(song, { onSaved: tkRerender });
+      }
+    }
+    else if (act === 'msaddsub') {
+      const parentMs = (db.milestones || []).find(m => m.id === id);
+      const song = parentMs ? (db.songs || []).find(s => s.id === parentMs.song_id) : tkCurrentSong();
+      if (song && typeof openAddMilestoneModal === 'function') {
+        openAddMilestoneModal(song, { initialParentId: id, onSaved: tkRerender });
+      }
+    }
     else if (act === 'msedit') {
       if (typeof openEditMilestoneModal === 'function') openEditMilestoneModal(id, tkRerender);
     }
@@ -1907,7 +2503,7 @@ function bindTasksView() {
       const { error } = await sb.from('tasks').update({
         review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso
       }).in('id', pendIds);
-      if (error) { showToast(error.message, 'error'); el.disabled = false; return; }
+      if (error) { showToast(formatErrorJP(error), 'error'); el.disabled = false; return; }
       (db.tasks || []).forEach(t => {
         if (pendIds.includes(t.id)) Object.assign(t, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso });
       });
@@ -1928,7 +2524,7 @@ function bindTasksView() {
       const done = ms.status !== 'completed';
       const patch = { status: done ? 'completed' : 'active', completed_at: done ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
       const { error } = await sb.from('milestones').update(patch).eq('id', id);
-      if (error) { showToast(error.message, 'error'); return; }
+      if (error) { showToast(formatErrorJP(error), 'error'); return; }
       Object.assign(ms, patch); rebuildSongMilestones(); tkRerender();
     }
   });
@@ -1945,6 +2541,21 @@ function bindTasksView() {
         .forEach(t => { if (el.checked) TK.selected.add(t.id); else TK.selected.delete(t.id); });
       tkRerender();
     }
+  });
+}
+
+window.tkSongReducibleCount = tkSongReducibleCount;
+window.tkFormatMsBadgeLabel = tkFormatMsBadgeLabel;
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    TK_MS_PILLARS,
+    TK_MAX_PARENTS,
+    tkTitleSimilar,
+    tkClassifyMilestonePillar,
+    tkBuildSongConsolidationPlan,
+    tkResolveMilestonePlacement,
+    tkMsProgress
   });
 }
 

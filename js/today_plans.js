@@ -1402,10 +1402,7 @@ function renderCreatePlanView() {
   const totalDur = formatDur(draft.practice_start, draft.practice_end);
   const isOverallTimeInvalid = timeToMin(draft.practice_end) <= timeToMin(draft.practice_start);
 
-  // 現役曲の未完了マイルストーン＆紐づく未達成課題（db.milestones / db.tasks）
-  const activeMilestones = (db.milestones || [])
-    .filter(ms => ms.status === 'active' && activeSongIdSet.has(ms.song_id))
-    .sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
+  // 現役曲の未完了マイルストーン（親最大3枠＋配下の小マイルストーン）＆紐づく未達成課題
   const openTasks = (db.tasks || []).filter(t => t.status === 'open' && (t.review_status || 'approved') === 'approved');
   const openTasksByMs = new Map();
   openTasks.forEach(t => {
@@ -1413,11 +1410,33 @@ function renderCreatePlanView() {
     if (!openTasksByMs.has(t.milestone_id)) openTasksByMs.set(t.milestone_id, []);
     openTasksByMs.get(t.milestone_id).push(t);
   });
+  const activeMilestones = [];
+  const childIdsByParentMs = new Map();
+  const msParentTitleById = new Map();
+  activeSongs.forEach(sg => {
+    const hier = typeof buildSongMilestoneHierarchy === 'function'
+      ? buildSongMilestoneHierarchy(db.milestones || [], sg.id)
+      : { parents: (db.milestones || []).filter(m => m.song_id === sg.id && m.status === 'active'), childrenByParent: new Map() };
+    hier.parents.forEach(p => {
+      const activeKids = (hier.childrenByParent.get(p.id) || []).filter(c => c.status === 'active');
+      childIdsByParentMs.set(p.id, activeKids.map(c => c.id));
+      if (p.status === 'active') activeMilestones.push(p);
+      activeKids.forEach(c => {
+        msParentTitleById.set(c.id, p.title);
+        activeMilestones.push(c);
+      });
+    });
+  });
+  const getCombinedOpenTasksForMs = msObj => {
+    if (!msObj) return [];
+    const direct = openTasksByMs.get(msObj.id) || [];
+    const kidIds = childIdsByParentMs.get(msObj.id) || [];
+    const kidTasks = kidIds.flatMap(cid => (openTasksByMs.get(cid) || []).map(t => ({ ...t, _subMsTitle: (db.milestones || []).find(x => x.id === cid)?.title || '' })));
+    return [...direct, ...kidTasks].sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999));
+  };
   const selectedMs = activeMilestones.find(ms => ms.id === draft.selectedMilestoneId) || null;
   const selectedMsSong = selectedMs ? (db.songs || []).find(s => s.id === selectedMs.song_id) : null;
-  const selectedMsTasks = selectedMs
-    ? (openTasksByMs.get(selectedMs.id) || []).slice().sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999))
-    : [];
+  const selectedMsTasks = getCombinedOpenTasksForMs(selectedMs);
   const selectedSongUnlinkedTasks = selectedMs
     ? openTasks.filter(t => t.song_id === selectedMs.song_id && !t.milestone_id).sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999))
     : [];
@@ -1568,11 +1587,12 @@ function renderCreatePlanView() {
                     ${activeMilestones.map(ms => {
                       const st = (db.songs || []).find(s => s.id === ms.song_id)?.title || '';
                       const isSel = selectedMs?.id === ms.id;
-                      const msOpenCount = (openTasksByMs.get(ms.id) || []).length;
+                      const isSubMs = msParentTitleById.has(ms.id);
+                      const msOpenCount = getCombinedOpenTasksForMs(ms).length;
                       return `
                         <button type="button" data-cp-ms-id="${esc(ms.id)}"
-                          class="cp-ms-btn px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold text-left transition max-w-full flex items-center gap-1.5 ${isSel ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-white hover:bg-emerald-100 border-emerald-200 text-slate-800'}">
-                          <span class="truncate">${esc(st ? `${st}：` : '')}${esc(ms.title)}</span>
+                          class="cp-ms-btn px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold text-left transition max-w-full flex items-center gap-1.5 ${isSel ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : (isSubMs ? 'bg-indigo-50/70 hover:bg-indigo-100 border-indigo-200 text-slate-800' : 'bg-white hover:bg-emerald-100 border-emerald-200 text-slate-800')}">
+                          <span class="truncate">${isSubMs ? '↳ ' : '🚩 '}${esc(st ? `${st}：` : '')}${esc(ms.title)}</span>
                           ${ms.due_date ? `<span class="shrink-0 opacity-80">(${esc(ms.due_date.slice(5))})</span>` : ''}
                           ${msOpenCount ? `<span class="shrink-0 px-1.5 py-0.2 rounded-full text-[9px] ${isSel ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'}">課題${msOpenCount}</span>` : ''}
                         </button>
@@ -1597,7 +1617,7 @@ function renderCreatePlanView() {
                             <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2">
                               <div class="min-w-0 flex-1">
                                 <p class="text-[11px] font-bold text-slate-800 break-words">
-                                  ${t.measure ? `<span class="inline-block px-1.5 py-0.5 mr-1 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">${esc(t.measure)}</span>` : ''}${esc(t.title)}
+                                  ${t._subMsTitle ? `<span class="inline-block px-1.5 py-0.5 mr-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">↳ ${esc(t._subMsTitle)}</span>` : ''}${t.measure ? `<span class="inline-block px-1.5 py-0.5 mr-1 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">${esc(t.measure)}</span>` : ''}${esc(t.title)}
                                 </p>
                               </div>
                               <div class="flex items-center justify-end gap-1.5 shrink-0">

@@ -291,3 +291,6 @@
 
 - 完了・反映済(2026-12-25 v20.69): マイルストーン統合・整理モーダルを刷新（分野別最大4枠・区間別・近接類似・手動選択マージ・現役全曲一括整理・空MS整理・直前Undo、曲画面にも導線追加）＋提案/夜間バッチでの既存MS優先統合による乱立防止（`js/tasks.js`, `js/songs_events.js`, `scripts/consolidate-daily.mjs`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`）。`npm test` 全12件PASS、`origin/main` へ push 済。
 - 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）の「曲・マイルストーン」または「課題・マイルストーン」の「🧹 統合・整理」から既存マイルストーンの一括統合を実機確認。
+
+- 完了・反映済(2026-12-25 v20.70): 親マイルストーン最大3枠（分野3枠／区間3枠）＋小マイルストーン（`milestones.parent_id`）2階層・統合/小目標収納モーダル・上限3枠自動振り分け・曲/課題/予定作成UI連動・単体テストを実装（`supabase/migrations/20261225010000_v20_70_sub_milestones.sql` 本番DB適用済、`npm test` 全13件PASS、`origin/main` へ push 済）。
+- 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）で `v20.70` の「🧹 3枠＋小目標に整理」・親配下の「＋小目標」作成/達成チェック・練習予定作成連動を実機確認。

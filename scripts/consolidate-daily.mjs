@@ -181,7 +181,7 @@ async function main() {
 
       const activeMs = (await rest(
         'GET',
-        'milestones?select=id,song_id,title,due_date&status=eq.active'
+        'milestones?select=*&status=eq.active'
       )) || [];
 
       const dateTag = getJstDateISO();
@@ -232,11 +232,12 @@ async function main() {
             song_id: song.id,
             song_title: song.title || song.id,
             task_count: sTasks.length,
-            target_max_milestones: 4,
+            target_max_milestones: 3,
             prefer_merge_existing: true,
+            support_sub_milestones: true,
             existing_milestones: activeMs
               .filter(m => m.song_id === song.id)
-              .map(m => ({ id: m.id, title: m.title, due_date: m.due_date || null })),
+              .map(m => ({ id: m.id, parent_id: m.parent_id || null, title: m.title, due_date: m.due_date || null })),
             tasks: sTasks.map(t => ({
               id: t.id,
               title: t.title,

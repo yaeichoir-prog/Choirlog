@@ -660,100 +660,172 @@ function renderSongsView() {
           ${(!isArchivedSong && songSubTab !== 'memos') ? `<button type="button" class="song-quick-record-trigger px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold shrink-0">✏️ つぶやく</button>` : ''}
         </div>
 
-        ${songSubTab === 'milestones' ? `
-        ${milestones.some(m => m.done) ? `<details class="bg-white rounded-3xl border border-emerald-200 p-4 shadow-sm">
+        ${songSubTab === 'milestones' ? (() => {
+          const maxParentCap = typeof MAX_PARENT_MILESTONES_PER_SONG === 'number' ? MAX_PARENT_MILESTONES_PER_SONG : 3;
+          const allSubs = milestones.flatMap(m => Array.isArray(m.children) ? m.children : []);
+          const doneSubCount = allSubs.filter(c => c.done).length;
+          const completedRetroList = [
+            ...milestones.filter(m => m.done).map(m => ({ ...m, isSub: false, parentLabel: '' })),
+            ...milestones.flatMap(m => (Array.isArray(m.children) ? m.children : []).filter(c => c.done).map(c => ({ ...c, isSub: true, parentLabel: m.label })))
+          ].sort((a, b) => String(b.done_at || b.due).localeCompare(String(a.done_at || a.due)));
+          const activeMsCnt = milestones.filter(m => !m.done).length;
+          const overParentCap = !isArchivedSong && activeMsCnt > maxParentCap;
+          const redCnt = (!isArchivedSong && typeof tkSongReducibleCount === 'function') ? tkSongReducibleCount(song.id, 'pillar', 'hierarchy') : 0;
+
+          const renderTaskCheckRows = (tasksArr, linkedArr) => `
+            ${tasksArr.map(t => {
+              const tDone = t.status === 'done';
+              const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : (!isArchivedSong && canEditPartPlan()));
+              return `
+                <div class="flex items-start gap-1.5 bg-white/90 px-2 py-1.5 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
+                  <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'}
+                    class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1 flex-wrap">
+                      ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
+                      ${(t.tags || []).map(tag => `<span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
+                    </div>
+                    <p class="text-[11px] font-bold text-slate-800 mt-0.5 break-words ${tDone ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+            ${linkedArr.map(li => `
+              <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words">
+                <span class="font-extrabold text-indigo-800">${esc(li.badge || '全体')}</span> ${esc(li.summary)}
+              </p>
+            `).join('')}
+          `;
+
+          return `
+        ${completedRetroList.length ? `<details class="bg-white rounded-3xl border border-emerald-200 p-4 shadow-sm">
           <summary class="text-xs font-extrabold text-emerald-900 cursor-pointer">📖 達成した課題の振り返り（この曲で気をつけること）</summary>
-          <ul class="mt-2 space-y-2">${milestones.filter(m => m.done).sort((a, b) => String(b.done_at || b.due).localeCompare(String(a.done_at || a.due))).map(m => {
+          <ul class="mt-2 space-y-2">${completedRetroList.map(m => {
             const msTasks = songTasks.filter(t => t.milestone_id === m.id);
             const doneDateStr = typeof toLocalDateISO === 'function' ? toLocalDateISO(m.done_at || m.due || '') : String(m.done_at || m.due || '').slice(0, 10);
-            return `<li class="text-[11px] text-slate-700"><span class="font-extrabold text-slate-900">✅ ${esc(m.label)}</span> <span class="text-slate-400">${esc(doneDateStr)}</span>${msTasks.map(t => `<br><span class="text-slate-600">・${t.measure ? `${esc(t.measure)}小節 ` : ''}${esc(t.title)}</span>`).join('')}${(Array.isArray(m.linkedIssues) ? m.linkedIssues : []).map(li => `<br><span class="text-slate-600">・${esc(li.badge || '全体')} ${esc(li.summary)}</span>`).join('')}</li>`;
+            return `<li class="text-[11px] text-slate-700"><span class="font-extrabold text-slate-900">✅ ${m.isSub ? `↳ [${esc(m.parentLabel)}] ` : ''}${esc(m.label)}</span> <span class="text-slate-400">${esc(doneDateStr)}</span>${msTasks.map(t => `<br><span class="text-slate-600">・${t.measure ? `${esc(t.measure)}小節 ` : ''}${esc(t.title)}</span>`).join('')}${(Array.isArray(m.linkedIssues) ? m.linkedIssues : []).map(li => `<br><span class="text-slate-600">・${esc(li.badge || '全体')} ${esc(li.summary)}</span>`).join('')}</li>`;
           }).join('')}</ul>
         </details>` : ''}
 
-        <!-- 目標マイルストーン（過去の曲では達成履歴として見やすく保持） -->
+        <!-- 目標マイルストーン（親最大3枠 ＋ 配下の小マイルストーン階層） -->
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
-              <h3 class="text-xs font-extrabold text-slate-900">🚩 ${isArchivedSong ? '目標マイルストーン履歴' : '目標マイルストーン'}</h3>
-              <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 text-[10px] font-extrabold">${doneMsCount}/${milestones.length} 達成</span>
+              <h3 class="text-xs font-extrabold text-slate-900">🚩 ${isArchivedSong ? '目標マイルストーン履歴' : '目標マイルストーン（最大3枠）'}</h3>
+              <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 text-[10px] font-extrabold">親 ${doneMsCount}/${milestones.length}枠${allSubs.length ? ` ・ 小目標 ${doneSubCount}/${allSubs.length}` : ''} 達成</span>
+              ${overParentCap ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-950 text-[10px] font-extrabold">⚠️ 親${activeMsCnt}件→3枠へ整理推奨</span>` : ''}
             </div>
-            ${(!isArchivedSong && canEditPartPlan()) ? (() => {
-              const activeMsCnt = milestones.filter(m => !m.done).length;
-              const redCnt = typeof tkSongReducibleCount === 'function' ? tkSongReducibleCount(song.id, 'pillar') : 0;
-              return `<div class="flex items-center gap-1.5 flex-wrap">
-                ${(activeMsCnt >= 2 || redCnt > 0) ? `<button type="button" id="consolidate-ms-btn" class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[10px] font-extrabold shrink-0">🧹 統合・整理${redCnt > 0 ? ` (-${redCnt}件案)` : ''}</button>` : ''}
-                <button type="button" id="add-ms-btn" class="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold shrink-0">＋ 目標を追加</button>
-              </div>`;
-            })() : ''}
+            ${(!isArchivedSong && canEditPartPlan()) ? `
+              <div class="flex items-center gap-1.5 flex-wrap">
+                ${(activeMsCnt >= 2 || allSubs.length >= 2 || redCnt > 0) ? `<button type="button" id="consolidate-ms-btn" class="px-2.5 py-1 rounded-xl ${overParentCap ? 'bg-amber-400 hover:bg-amber-300 border-amber-500 text-navy-950 shadow-sm' : 'bg-amber-100 hover:bg-amber-200 border-amber-300 text-amber-950'} border text-[10px] font-extrabold shrink-0">🧹 3枠＋小目標に整理${redCnt > 0 ? ` (${redCnt}件)` : ''}</button>` : ''}
+                <button type="button" id="add-ms-btn" class="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold shrink-0">＋ ${activeMsCnt >= maxParentCap ? '小目標を追加' : '目標を追加'}</button>
+              </div>
+            ` : ''}
           </div>
 
           ${milestones.length ? `
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div class="grid grid-cols-1 ${milestones.some(m => (m.children || []).length > 0) ? '' : 'md:grid-cols-2'} gap-2.5">
               ${milestones.map(ms => {
                 const hasDue = Boolean(ms.due);
                 const cd = hasDue ? countdownBadge(daysUntil(ms.due)) : null;
                 const linked = Array.isArray(ms.linkedIssues) ? ms.linkedIssues : [];
-                const msTasks = songTasks
+                const subs = Array.isArray(ms.children) ? ms.children : [];
+                const subIdSet = new Set(subs.map(c => c.id));
+                const subDoneCnt = subs.filter(c => c.done).length;
+                const directTasks = songTasks
                   .filter(t => t.milestone_id === ms.id)
                   .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999));
-                const msTaskDone = msTasks.filter(t => t.status === 'done').length;
-                const canToggleTask = !isArchivedSong && canEditPartPlan();
+                const totalMsTasks = subs.length
+                  ? songTasks.filter(t => t.milestone_id === ms.id || subIdSet.has(t.milestone_id))
+                  : directTasks;
+                const totalMsTaskDone = totalMsTasks.filter(t => t.status === 'done').length;
+                const directTaskDone = directTasks.filter(t => t.status === 'done').length;
                 const readableHistoryMode = isArchivedSong;
                 return `
-                  <div class="p-3 rounded-2xl border ${ms.done ? (readableHistoryMode ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : (readableHistoryMode ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200')} space-y-1.5">
+                  <div class="p-3 rounded-2xl border ${ms.done ? (readableHistoryMode ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : (readableHistoryMode ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200')} space-y-2">
                     <div class="flex items-start justify-between gap-2">
                       <div class="flex items-start gap-2 min-w-0">
                         <button type="button" data-toggle-ms="${esc(ms.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'}
                           class="toggle-ms-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${ms.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">🚩 親目標</span>
                             <span class="text-[10px] font-extrabold text-slate-600">📅 ${hasDue ? `${formatShortDate(ms.due)}締切` : '期日未定'}</span>
                             ${ms.done
                               ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済' + (ms.done_at ? ' ' + formatShortDate(ms.done_at) : '') + '</span>'
                               : (readableHistoryMode
                                   ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-extrabold">当時未完</span>'
                                   : (cd ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''))}
-                            ${msTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">課題 ${msTaskDone}/${msTasks.length} 完了</span>` : ''}
+                            ${subs.length ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">小目標 ${subDoneCnt}/${subs.length}</span>` : ''}
+                            ${totalMsTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">課題 ${totalMsTaskDone}/${totalMsTasks.length} 完了</span>` : ''}
                           </div>
                           <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${(ms.done && !readableHistoryMode) ? 'line-through text-slate-500' : ''}">${esc(ms.label)}</p>
                           ${ms.description ? `<p class="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(ms.description)}</p>` : ''}
                         </div>
                       </div>
                       ${(!isArchivedSong && canEditPartPlan()) ? `
-                        <div class="flex items-center gap-1 shrink-0">
+                        <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                          ${!ms.done ? `<button type="button" data-add-sub-ms="${esc(ms.id)}" class="add-sub-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50">＋小目標</button>` : ''}
                           <button type="button" data-edit-ms="${esc(ms.id)}" class="edit-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>
                           <button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50 hover:text-rose-700">削除</button>
                         </div>
                       ` : ''}
                     </div>
-                    ${(msTasks.length || linked.length) ? `
-                      <details class="pl-7" ${(!ms.done && msTasks.length + linked.length <= 4) ? 'open' : ''}>
+                    ${subs.length ? `
+                      <div class="pl-4 pt-1.5 border-t border-emerald-200/70 space-y-1.5">
+                        <p class="text-[10px] font-extrabold text-indigo-900">↳ 小マイルストーン（${subDoneCnt}/${subs.length} 達成）</p>
+                        ${subs.map(sub => {
+                          const subLinked = Array.isArray(sub.linkedIssues) ? sub.linkedIssues : [];
+                          const subTasks = songTasks
+                            .filter(t => t.milestone_id === sub.id)
+                            .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999));
+                          const subTaskDone = subTasks.filter(t => t.status === 'done').length;
+                          return `
+                            <div class="p-2.5 rounded-xl border ${sub.done ? (readableHistoryMode ? 'bg-white border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : 'bg-white border-emerald-200/90'} space-y-1">
+                              <div class="flex items-start justify-between gap-2">
+                                <div class="flex items-start gap-2 min-w-0">
+                                  <button type="button" data-toggle-ms="${esc(sub.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'}
+                                    class="toggle-ms-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${sub.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+                                  <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                      <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">↳ 小目標</span>
+                                      ${sub.due ? `<span class="text-[10px] font-bold text-slate-500">📅 ${formatShortDate(sub.due)}</span>` : ''}
+                                      ${subTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 text-[9px] font-extrabold">課題 ${subTaskDone}/${subTasks.length}</span>` : ''}
+                                      ${sub.done ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済</span>' : ''}
+                                    </div>
+                                    <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${(sub.done && !readableHistoryMode) ? 'line-through text-slate-500' : ''}">${esc(sub.label)}</p>
+                                    ${sub.description ? `<p class="text-[10px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(sub.description)}</p>` : ''}
+                                  </div>
+                                </div>
+                                ${(!isArchivedSong && canEditPartPlan()) ? `
+                                  <div class="flex items-center gap-1 shrink-0">
+                                    <button type="button" data-edit-ms="${esc(sub.id)}" class="edit-ms-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️</button>
+                                    <button type="button" data-del-ms="${esc(sub.id)}" class="del-ms-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">削除</button>
+                                  </div>
+                                ` : ''}
+                              </div>
+                              ${(subTasks.length || subLinked.length) ? `
+                                <details class="pl-6" ${(!sub.done && subTasks.length + subLinked.length <= 3) ? 'open' : ''}>
+                                  <summary class="text-[10px] font-extrabold text-emerald-800 cursor-pointer select-none py-0.5">
+                                    課題（${subTasks.length ? `${subTaskDone}/${subTasks.length} 完了` : `${subLinked.length}件`}）
+                                  </summary>
+                                  <div class="mt-1 space-y-1">
+                                    ${renderTaskCheckRows(subTasks, subLinked)}
+                                  </div>
+                                </details>
+                              ` : ''}
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
+                    ` : ''}
+                    ${(directTasks.length || linked.length) ? `
+                      <details class="pl-7" ${(!ms.done && !subs.length && directTasks.length + linked.length <= 4) ? 'open' : ''}>
                         <summary class="text-[10px] font-extrabold text-emerald-900 cursor-pointer select-none py-0.5">
-                          紐づく課題（${msTasks.length ? `${msTaskDone}/${msTasks.length} 完了` : `${linked.length}件`}）
+                          ${subs.length ? '親目標に直接紐づく課題' : '紐づく課題'}（${directTasks.length ? `${directTaskDone}/${directTasks.length} 完了` : `${linked.length}件`}）
                         </summary>
                         <div class="mt-1 space-y-1">
-                          ${msTasks.map(t => {
-                            const tDone = t.status === 'done';
-                            const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : canToggleTask);
-                            return `
-                              <div class="flex items-start gap-1.5 bg-white/90 px-2 py-1.5 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
-                                <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'}
-                                  class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
-                                <div class="min-w-0 flex-1">
-                                  <div class="flex items-center gap-1 flex-wrap">
-                                    ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
-                                    ${(t.tags || []).map(tag => `<span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
-                                  </div>
-                                  <p class="text-[11px] font-bold text-slate-800 mt-0.5 break-words ${tDone ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
-                                </div>
-                              </div>
-                            `;
-                          }).join('')}
-                          ${linked.map(li => `
-                            <p class="text-[11px] text-slate-700 bg-white/80 px-2 py-1 rounded-xl border border-slate-200/80 break-words">
-                              <span class="font-extrabold text-indigo-800">${esc(li.badge || '全体')}</span> ${esc(li.summary)}
-                            </p>
-                          `).join('')}
+                          ${renderTaskCheckRows(directTasks, linked)}
                         </div>
                       </details>
                     ` : ''}
@@ -793,7 +865,8 @@ function renderSongsView() {
             `;
           })()}
         </section>
-        ` : ''}
+        `;
+        })() : ''}
 
         ${songSubTab === 'tasks' ? `
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
@@ -964,7 +1037,7 @@ function renderSongTaskItemHTML(t, isArchivedSong) {
         <div class="flex items-center gap-1.5 flex-wrap">
           ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
           ${(t.tags || []).map(tag => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
-          ${ms ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-extrabold">🚩 ${esc(ms.title)}</span>` : ''}
+          ${ms ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-extrabold">🚩 ${esc(typeof tkFormatMsBadgeLabel === 'function' ? tkFormatMsBadgeLabel(ms) : ms.title)}</span>` : ''}
         </div>
         <p class="text-xs font-extrabold text-slate-900 break-words ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
         ${t.detail ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words">${esc(t.detail)}</p>` : ''}
@@ -1241,6 +1314,10 @@ function bindSongsEvents(opts = {}) {
     if (song) openAddMilestoneModal(song);
   });
 
+  subRoot.querySelectorAll('.add-sub-ms-btn').forEach(b => b.addEventListener('click', () => {
+    if (song) openAddMilestoneModal(song, { initialParentId: b.dataset.addSubMs });
+  }));
+
   subRoot.querySelectorAll('.edit-ms-btn').forEach(b => b.addEventListener('click', () => {
     openEditMilestoneModal(b.dataset.editMs);
   }));
@@ -1285,6 +1362,7 @@ function bindSongsEvents(opts = {}) {
         return;
       }
       db.milestones = (db.milestones || []).filter(m => m.id !== msId);
+      db.milestones.forEach(m => { if (m.parent_id === msId) m.parent_id = null; });
       (db.tasks || []).forEach(t => { if (t.milestone_id === msId) t.milestone_id = null; });
       rebuildSongMilestones();
       rerenderSongSubtabOrFull();
@@ -1516,9 +1594,21 @@ function openPartRosterModal(song) {
 }
 
 /**
- * 🚩 マイルストーン（中間目標）追加モーダル（個人メモは公開目標の紐づけ候補から除外）
+ * 🚩 マイルストーン（親目標 最大3枠 ／ 配下の小マイルストーン）追加モーダル
  */
-function openAddMilestoneModal(song) {
+function openAddMilestoneModal(song, opts = {}) {
+  const initialParentId = String(opts?.initialParentId || '');
+  const onSaved = typeof opts?.onSaved === 'function' ? opts.onSaved : null;
+  const maxParentCap = typeof MAX_PARENT_MILESTONES_PER_SONG === 'number' ? MAX_PARENT_MILESTONES_PER_SONG : 3;
+  const hier = typeof buildSongMilestoneHierarchy === 'function'
+    ? buildSongMilestoneHierarchy(db.milestones || [], song.id)
+    : { parents: (db.milestones || []).filter(m => m.song_id === song.id && m.status !== 'archived' && !m.parent_id) };
+  const activeParents = hier.parents.filter(m => m.status === 'active');
+  const capReached = activeParents.length >= maxParentCap;
+  const defaultParentId = (initialParentId && activeParents.some(p => p.id === initialParentId))
+    ? initialParentId
+    : (capReached && activeParents[0] ? activeParents[0].id : '');
+
   const activeIssues = (db.memos || [])
     .filter(m => m.kind !== 'exercise' && m.scope !== 'personal' && m.song_id === song.id && m.status !== 'cleared')
     .sort((a, b) => (a.measure_num ?? 9999) - (b.measure_num ?? 9999))
@@ -1531,10 +1621,20 @@ function openAddMilestoneModal(song) {
   openModal(`
     <div class="space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-extrabold text-slate-900">🚩 目標マイルストーンを追加</h2>
+        <h2 class="text-sm font-extrabold text-slate-900">${defaultParentId ? '↳ 小マイルストーンを追加' : '🚩 目標マイルストーンを追加'}</h2>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       <form id="ms-add-form" class="space-y-3">
+        ${activeParents.length ? `
+          <div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1">
+            <label class="block text-[10px] font-extrabold text-emerald-950">階層・追加先（親マイルストーンは1曲最大${maxParentCap}枠）</label>
+            <select id="ms-parent-id" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              ${!capReached ? `<option value="" ${!defaultParentId ? 'selected' : ''}>🚩 親マイルストーンとして追加（現在 ${activeParents.length}/${maxParentCap}枠）</option>` : ''}
+              ${activeParents.map(p => `<option value="${esc(p.id)}" ${defaultParentId === p.id ? 'selected' : ''}>↳ 「${esc(p.title)}」の小マイルストーンとして追加</option>`).join('')}
+            </select>
+            ${capReached ? `<p class="text-[10px] font-bold text-amber-800">※親マイルストーンが${maxParentCap}枠に達しているため、親の下の小マイルストーンとして追加します</p>` : ''}
+          </div>
+        ` : ''}
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標達成の締切日（任意）</label>
           <input id="ms-due" type="date" value=""
@@ -1543,7 +1643,7 @@ function openAddMilestoneModal(song) {
         </div>
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標内容 *</label>
-          <input id="ms-label" type="text" required placeholder="例：全パート暗譜通し ／ m.24〜40のブレス完全統一"
+          <input id="ms-label" type="text" required placeholder="${defaultParentId ? '例：24〜40小節のブレス統一 ／ サビの高音ピッチ' : '例：発声・音程とハーモニーを揃える'}"
             class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
         ${activeIssues.length ? `
@@ -1572,6 +1672,7 @@ function openAddMilestoneModal(song) {
       const due = rawDue || (typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(song.id) : '') || null;
       const label = root.querySelector('#ms-label').value.trim();
       if (!label) return;
+      const chosenParentId = root.querySelector('#ms-parent-id')?.value || '';
 
       const submitBtn = root.querySelector('#ms-submit-btn');
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '追加中...'; }
@@ -1585,17 +1686,19 @@ function openAddMilestoneModal(song) {
       }).filter(Boolean);
 
       try {
-        const { data: ins, error } = await sb.from('milestones').insert({
+        const row = {
           song_id: song.id, title: label, due_date: due, status: 'active', linked_issues: linkedIssues
-        }).select().single();
-        if (error) { showToast(error.message, 'error'); return; }
+        };
+        if (chosenParentId) row.parent_id = chosenParentId;
+        const { data: ins, error } = await sb.from('milestones').insert(row).select().single();
+        if (error) { showToast(formatErrorJP(error), 'error'); return; }
         db.milestones = [...(db.milestones || []), ins];
         rebuildSongMilestones();
         closeModal();
-        renderView();
-        showToast('🚩 目標マイルストーンを追加しました！', 'success');
+        if (onSaved) onSaved(); else renderView();
+        showToast(chosenParentId ? '↳ 小マイルストーンを追加しました！' : '🚩 目標マイルストーンを追加しました！', 'success');
       } catch (err) {
-        showToast(`保存エラー：${err?.message || err}`, 'error');
+        showToast(`保存エラー：${formatErrorJP(err)}`, 'error');
       } finally {
         if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '🚩 この目標を追加する'; }
       }
@@ -1606,6 +1709,14 @@ function openAddMilestoneModal(song) {
 function openEditMilestoneModal(msId, onSaved) {
   const ms = (db.milestones || []).find(m => m.id === msId);
   if (!ms || !sb || !canEditPartPlan()) return;
+  const maxParentCap = typeof MAX_PARENT_MILESTONES_PER_SONG === 'number' ? MAX_PARENT_MILESTONES_PER_SONG : 3;
+  const hier = typeof buildSongMilestoneHierarchy === 'function'
+    ? buildSongMilestoneHierarchy(db.milestones || [], ms.song_id)
+    : { parents: [], childrenByParent: new Map(), effectiveParentById: new Map() };
+  const curParentId = hier.effectiveParentById.get(ms.id) || '';
+  const otherActiveParents = hier.parents.filter(p => p.status === 'active' && p.id !== ms.id);
+  const ownChildren = hier.childrenByParent.get(ms.id) || [];
+  const blockPromoteToRoot = Boolean(curParentId) && ms.status === 'active' && otherActiveParents.length >= maxParentCap;
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(ms.song_id) : null;
   const curDue = ms.due_date ? String(ms.due_date).slice(0, 10) : '';
 
@@ -1616,6 +1727,16 @@ function openEditMilestoneModal(msId, onSaved) {
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       <form id="ms-edit-form" class="space-y-3">
+        ${(otherActiveParents.length || curParentId) ? `
+          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+            <label class="block text-[10px] font-extrabold text-slate-600">階層（親マイルストーンは最大${maxParentCap}枠）</label>
+            <select id="ms-edit-parent" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              <option value="" ${!curParentId ? 'selected' : ''} ${blockPromoteToRoot ? 'disabled' : ''}>🚩 親マイルストーン（大目標）${blockPromoteToRoot ? `［上限${maxParentCap}枠のため選択不可］` : ''}</option>
+              ${otherActiveParents.map(p => `<option value="${esc(p.id)}" ${curParentId === p.id ? 'selected' : ''}>↳ 「${esc(p.title)}」の小マイルストーンにする</option>`).join('')}
+            </select>
+            ${ownChildren.length ? `<p class="text-[10px] text-slate-500">※この目標には小目標が${ownChildren.length}件あります。別の親の小目標にすると配下の小目標も同じ親へ移動します。</p>` : ''}
+          </div>
+        ` : ''}
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標達成の締切日</label>
           <input id="ms-edit-due" type="date" value="${esc(curDue)}"
@@ -1639,6 +1760,9 @@ function openEditMilestoneModal(msId, onSaved) {
         <button type="submit" id="ms-edit-submit" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md">
           💾 変更を保存する
         </button>
+        <button type="button" id="ms-edit-delete" class="w-full py-2 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">
+          🗑️ この目標を削除する
+        </button>
       </form>
     </div>
   `, root => {
@@ -1652,6 +1776,29 @@ function openEditMilestoneModal(msId, onSaved) {
       dueEl.value = '';
       clearExplicit = true;
     });
+    root.querySelector('#ms-edit-delete')?.addEventListener('click', async e => {
+      const delBtn = e.currentTarget;
+      if (delBtn.dataset.confirmStep !== '1') {
+        delBtn.dataset.confirmStep = '1';
+        delBtn.textContent = '⚠️ 本当に削除しますか？（もう一度タップで削除）';
+        delBtn.className = 'w-full py-2 rounded-2xl bg-rose-600 text-white text-xs font-extrabold';
+        return;
+      }
+      delBtn.disabled = true;
+      const { error } = await sb.from('milestones').delete().eq('id', ms.id);
+      if (error) {
+        showToast(formatErrorJP(error), 'error');
+        delBtn.disabled = false;
+        return;
+      }
+      db.milestones = (db.milestones || []).filter(m => m.id !== ms.id);
+      db.milestones.forEach(m => { if (m.parent_id === ms.id) m.parent_id = null; });
+      (db.tasks || []).forEach(t => { if (t.milestone_id === ms.id) t.milestone_id = null; });
+      rebuildSongMilestones();
+      closeModal();
+      if (typeof onSaved === 'function') onSaved(); else renderView();
+      showToast('目標を削除しました', 'info');
+    });
     root.querySelector('#ms-edit-form').addEventListener('submit', async e => {
       e.preventDefault();
       const title = root.querySelector('#ms-edit-title').value.trim();
@@ -1661,13 +1808,26 @@ function openEditMilestoneModal(msId, onSaved) {
         ? rawDue
         : (clearExplicit ? null : ((typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(ms.song_id) : '') || null));
       const description = root.querySelector('#ms-edit-desc').value.trim() || null;
+      const parentSelect = root.querySelector('#ms-edit-parent');
+      const nextParentId = parentSelect ? (parentSelect.value || null) : (ms.parent_id || null);
       const btn = root.querySelector('#ms-edit-submit');
       btn.disabled = true;
       try {
-        const patch = { title, due_date: finalDue, description, updated_at: new Date().toISOString() };
+        const stamp = new Date().toISOString();
+        const patch = { title, due_date: finalDue, description, updated_at: stamp };
+        if (parentSelect && (ms.parent_id || null) !== nextParentId) {
+          patch.parent_id = nextParentId;
+        }
         const { error } = await sb.from('milestones').update(patch).eq('id', ms.id);
-        if (error) { showToast(error.message, 'error'); return; }
+        if (error) { showToast(formatErrorJP(error), 'error'); return; }
         Object.assign(ms, patch);
+        if (nextParentId && ownChildren.length) {
+          const childIds = ownChildren.map(c => c.id);
+          const { error: chErr } = await sb.from('milestones').update({ parent_id: nextParentId, updated_at: stamp }).in('id', childIds);
+          if (!chErr) {
+            (db.milestones || []).forEach(c => { if (childIds.includes(c.id)) { c.parent_id = nextParentId; c.updated_at = stamp; } });
+          }
+        }
         rebuildSongMilestones();
         closeModal();
         if (typeof onSaved === 'function') onSaved(); else renderView();

@@ -91,11 +91,19 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
   }
+  sandbox.ChoirPure.__setTestDb = patch => {
+    sandbox.__dbPatch = patch;
+    vm.runInContext('Object.assign(db, globalThis.__dbPatch); db.milestonesLoaded = true; rebuildSongMilestones();', ctx);
+  };
+  sandbox.ChoirPure.__getSongMilestones = songId => {
+    sandbox.__qSongId = songId;
+    return vm.runInContext('((db.songs || []).find(s => s.id === globalThis.__qSongId) || {}).milestones || []', ctx);
+  };
   return sandbox.ChoirPure;
 }
 
@@ -334,4 +342,97 @@ test('Supabase migrations and Edge Functions structure are consistent (#8/#17)',
   const gsync = fs.readFileSync(path.join(fnRoot, 'google-sync', 'index.ts'), 'utf8');
   assert.equal(gsync.includes('fetchBridgeJson'), false, 'google-sync Pull mode fetchBridgeJson must be removed');
 });
+
+test('3-pillar parent milestone cap and 2-level sub-milestone consolidation work idempotently (v20.70)', () => {
+  assert.equal(Pure.MAX_PARENT_MILESTONES_PER_SONG, 3);
+  assert.equal(Pure.TK_MAX_PARENTS, 3);
+  assert.equal(Pure.TK_MS_PILLARS.length, 3);
+
+  // 1. Cycle, archived parent, and 3-level flattening safety in buildSongMilestoneHierarchy
+  const hier = Pure.buildSongMilestoneHierarchy([
+    { id: 'p1', song_id: 's1', title: '音程と響き', status: 'active', parent_id: null },
+    { id: 'c1', song_id: 's1', title: '1〜8小節の音程', status: 'active', parent_id: 'p1' },
+    { id: 'gc1', song_id: 's1', title: '4小節和音', status: 'active', parent_id: 'c1' }, // flattened to p1
+    { id: 'orphan', song_id: 's1', title: 'アーカイブ親の子', status: 'active', parent_id: 'arch_p' },
+    { id: 'arch_p', song_id: 's1', title: '旧親', status: 'archived', parent_id: null },
+    { id: 'cyc_a', song_id: 's1', title: '循環A', status: 'active', parent_id: 'cyc_b' },
+    { id: 'cyc_b', song_id: 's1', title: '循環B', status: 'active', parent_id: 'cyc_a' }
+  ], 's1');
+  assert.deepEqual(Array.from(hier.parents, m => m.id), ['p1', 'orphan', 'cyc_a', 'cyc_b']);
+  assert.deepEqual(Array.from(hier.childrenByParent.get('p1'), m => m.id), ['c1', 'gc1']);
+
+  // 2. Consolidation of 7 cluttered milestones -> <=3 parents + deduplicated sub-milestones + empty cleanup
+  Pure.__setTestDb({
+    songs: [{ id: 'song_a', title: '大地讃頌', active: true }],
+    milestones: [
+      { id: 'm1', song_id: 'song_a', title: '1〜8小節の音程を揃える', status: 'active', created_at: '2026-12-01T00:00:00Z' },
+      { id: 'm2', song_id: 'song_a', title: '冒頭1〜8小節のピッチ安定', status: 'active', created_at: '2026-12-02T00:00:00Z' },
+      { id: 'm3', song_id: 'song_a', title: '32〜40小節 高音ハーモニー', status: 'active', created_at: '2026-12-03T00:00:00Z' },
+      { id: 'm4', song_id: 'song_a', title: '16〜24小節のリズム縦揃え', status: 'active', created_at: '2026-12-04T00:00:00Z' },
+      { id: 'm5', song_id: 'song_a', title: '40〜48小節の子音とブレス統一', status: 'active', created_at: '2026-12-05T00:00:00Z' },
+      { id: 'm6', song_id: 'song_a', title: 'クライマックスの強弱表現', status: 'active', created_at: '2026-12-06T00:00:00Z' },
+      { id: 'm_empty', song_id: 'song_a', title: '発声の課題', description: '発声に関わる未達成課題', status: 'active', created_at: '2026-12-07T00:00:00Z' }
+    ],
+    tasks: [
+      { id: 't1', song_id: 'song_a', milestone_id: 'm1', title: '冒頭ソプラノ音程', status: 'open', review_status: 'approved', tags: ['音程'] },
+      { id: 't2', song_id: 'song_a', milestone_id: 'm2', title: 'アルト5度ピッチ', status: 'done', review_status: 'approved', tags: ['音程'] },
+      { id: 't3', song_id: 'song_a', milestone_id: 'm3', title: '高音div和音', status: 'open', review_status: 'approved', tags: ['発声'] },
+      { id: 't4', song_id: 'song_a', milestone_id: 'm4', title: '付点リズムの縦', status: 'open', review_status: 'approved', tags: ['リズム'] },
+      { id: 't5', song_id: 'song_a', milestone_id: 'm5', title: '語頭の子音', status: 'open', review_status: 'approved', tags: ['言葉'] },
+      { id: 't6', song_id: 'song_a', milestone_id: 'm6', title: 'ffへのクレッシェンド', status: 'open', review_status: 'approved', tags: ['表現'] }
+    ]
+  });
+
+  const plan = Pure.tkBuildSongConsolidationPlan('song_a', 'pillar', 'hierarchy');
+  assert.equal(plan.beforeParentCount, 7);
+  assert.ok(plan.afterParentCount <= 3, `Expected <=3 parents, got ${plan.afterParentCount}`);
+  assert.equal(plan.afterParentCount, 3);
+  assert.equal(plan.emptyOnly.length, 1);
+  assert.equal(plan.mergedDupCount, 1); // m1 & m2 merged into 1 sub-milestone
+  assert.equal(plan.afterSubCount, 4);  // 2 subs in pitch_voice + 2 subs in rhythm_diction
+
+  // 3. Simulate organized state (3 parents + sub-milestones): idempotency & placement cap check
+  Pure.__setTestDb({
+    songs: [{ id: 'song_a', title: '大地讃頌', active: true }],
+    milestones: [
+      { id: 'P1', song_id: 'song_a', title: '発声・音程とハーモニーを揃える', status: 'active', parent_id: null },
+      { id: 'S1', song_id: 'song_a', title: '1〜8小節（発声・音程）の仕上げ', status: 'active', parent_id: 'P1' },
+      { id: 'S2', song_id: 'song_a', title: '32〜40小節 高音ハーモニー', status: 'completed', parent_id: 'P1' },
+      { id: 'P2', song_id: 'song_a', title: 'リズム・言葉と縦の線を揃える', status: 'active', parent_id: null },
+      { id: 'P3', song_id: 'song_a', title: '強弱バランスと曲全体の表現を仕上げる', status: 'active', parent_id: null }
+    ],
+    tasks: [
+      { id: 't1', song_id: 'song_a', milestone_id: 'S1', title: '冒頭ソプラノ音程', status: 'open', review_status: 'approved', tags: ['音程'] },
+      { id: 't2', song_id: 'song_a', milestone_id: 'S2', title: '高音div和音', status: 'done', review_status: 'approved', tags: ['発声'] }
+    ]
+  });
+
+  // Derived song.milestones has 3 parents, with P1 holding 2 children
+  const derived = Pure.__getSongMilestones('song_a');
+  assert.equal(derived.length, 3);
+  assert.equal(derived[0].children.length, 2);
+
+  // Parent progress aggregates sub-milestones' tasks & sub completion counts
+  const p1Prog = Pure.tkMsProgress('P1');
+  assert.equal(p1Prog.subTotal, 2);
+  assert.equal(p1Prog.subDone, 1);
+  assert.equal(p1Prog.total, 2);
+  assert.equal(p1Prog.done, 1);
+  assert.equal(p1Prog.pct, 50);
+
+  // Re-running consolidation on already-organized song yields 0 actions
+  const secondPlan = Pure.tkBuildSongConsolidationPlan('song_a', 'pillar', 'hierarchy');
+  assert.equal(secondPlan.actionCount, 0);
+  assert.equal(secondPlan.groups.length, 0);
+
+  // Adding a 4th milestone when 3 active parents already exist routes to 'sub' (or 'merge' if similar), never 'root'
+  const placeNew = Pure.tkResolveMilestonePlacement('song_a', '52〜60小節の転調ピッチ安定', []);
+  assert.equal(placeNew.mode, 'sub');
+  assert.equal(placeNew.parent.id, 'P1');
+
+  const placeDup = Pure.tkResolveMilestonePlacement('song_a', '2〜8小節の音程仕上げ', []);
+  assert.equal(placeDup.mode, 'merge');
+  assert.equal(placeDup.target.id, 'S1');
+});
+
 

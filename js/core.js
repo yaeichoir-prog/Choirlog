@@ -68,8 +68,12 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.69';
-if (typeof window !== 'undefined') window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
+const CHOIR_APP_VERSION = '20.70';
+const MAX_PARENT_MILESTONES_PER_SONG = 3;
+if (typeof window !== 'undefined') {
+  window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
+  window.MAX_PARENT_MILESTONES_PER_SONG = MAX_PARENT_MILESTONES_PER_SONG;
+}
 if (typeof window !== 'undefined') window.ChoirViews = window.ChoirViews || {};
 
 let sb = null;
@@ -2019,24 +2023,70 @@ async function refreshMilestonesAndTasks() {
   rebuildSongMilestones();
 }
 
-/** db.milestones から各曲の song.milestones（{id,label,due,done,done_at,linkedIssues}）を派生させる（archived は除外） */
+/**
+ * 曲単位のマイルストーン親子2階層ツリーを安全に解決する（archived除外・自己参照/循環/3階層以上の平坦化ガード付き）
+ */
+function buildSongMilestoneHierarchy(milestones, songId) {
+  const list = (Array.isArray(milestones) ? milestones : [])
+    .filter(m => m && m.status !== 'archived' && m.song_id === songId)
+    .slice()
+    .sort((a, b) =>
+      String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')) ||
+      String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    );
+  const byId = new Map(list.map(m => [m.id, m]));
+  const effectiveParentById = new Map();
+
+  list.forEach(m => {
+    if (!m.parent_id || m.parent_id === m.id || !byId.has(m.parent_id)) {
+      effectiveParentById.set(m.id, null);
+      return;
+    }
+    let cur = m.parent_id;
+    const seen = new Set([m.id]);
+    let rootId = null;
+    while (cur && byId.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      rootId = cur;
+      cur = byId.get(cur).parent_id;
+    }
+    const rootObj = rootId ? byId.get(rootId) : null;
+    const rootStillHasValidParent = Boolean(
+      rootObj && rootObj.parent_id && rootObj.parent_id !== rootObj.id && byId.has(rootObj.parent_id)
+    );
+    effectiveParentById.set(m.id, (!rootId || rootStillHasValidParent) ? null : rootId);
+  });
+
+  const parents = list.filter(m => !effectiveParentById.get(m.id));
+  const childrenByParent = new Map(parents.map(p => [p.id, []]));
+  list.forEach(m => {
+    const pid = effectiveParentById.get(m.id);
+    if (pid && childrenByParent.has(pid)) childrenByParent.get(pid).push(m);
+  });
+
+  return { list, parents, childrenByParent, effectiveParentById };
+}
+
+/** db.milestones から各曲の song.milestones（親MS＋children小MSの2階層）を派生させる（archived は除外） */
 function rebuildSongMilestones() {
   if (!db.milestonesLoaded) return;
-  const by = new Map();
-  (db.milestones || []).forEach(m => {
-    if (m.status === 'archived' || !m.song_id) return;
-    if (!by.has(m.song_id)) by.set(m.song_id, []);
-    by.get(m.song_id).push({
-      id: m.id,
-      label: m.title,
-      due: m.due_date || '',
-      done: m.status === 'completed',
-      done_at: m.completed_at || null,
-      linkedIssues: Array.isArray(m.linked_issues) ? m.linked_issues : [],
-      description: m.description || ''
-    });
+  const toEntry = (m, parentId = null) => ({
+    id: m.id,
+    parent_id: parentId,
+    label: m.title,
+    due: m.due_date || '',
+    done: m.status === 'completed',
+    done_at: m.completed_at || null,
+    linkedIssues: Array.isArray(m.linked_issues) ? m.linked_issues : [],
+    description: m.description || ''
   });
-  (db.songs || []).forEach(s => { s.milestones = by.get(s.id) || []; });
+  (db.songs || []).forEach(s => {
+    const { parents, childrenByParent } = buildSongMilestoneHierarchy(db.milestones || [], s.id);
+    s.milestones = parents.map(p => ({
+      ...toEntry(p, null),
+      children: (childrenByParent.get(p.id) || []).map(ch => toEntry(ch, p.id))
+    }));
+  });
 }
 
 function applyRealtimePayloadToLocalDb(payload) {
@@ -2128,6 +2178,7 @@ function applyRealtimePayloadToLocalDb(payload) {
     case 'milestones': {
       if (evType === 'DELETE' && oldRow?.id) {
         db.milestones = (db.milestones || []).filter(m => m.id !== oldRow.id);
+        db.milestones.forEach(m => { if (m.parent_id === oldRow.id) m.parent_id = null; });
       } else if (newRow?.id) {
         db.milestones = upsertByIdInArray(db.milestones, newRow, 'id', false);
       } else return false;
@@ -2950,6 +3001,9 @@ function formatErrorJP(err, fallback = '通信または処理に失敗しまし�
   }
   if (/JWT expired|invalid claim|refresh_token_not_found|not authenticated|PGRST301/i.test(s)) {
     return 'ログインの有効期限が切れました。再度ログインしてください。';
+  }
+  if (/parent_id.*milestones|milestones.*parent_id/i.test(s)) {
+    return '小マイルストーン用のDB更新（20261225010000_v20_70_sub_milestones.sql）を先にSupabase SQL Editorで実行してください。';
   }
   if (/row-level security|permission denied|insufficient_privilege|42501/i.test(s)) {
     return 'この操作を行う権限がありません。';
@@ -4561,7 +4615,9 @@ if (typeof globalThis !== 'undefined') {
     formatErrorJP,
     detectSection,
     parseMeasureInfo,
-    doesMusicalPartMatchTarget
+    doesMusicalPartMatchTarget,
+    MAX_PARENT_MILESTONES_PER_SONG,
+    buildSongMilestoneHierarchy
   });
 }
 

@@ -540,5 +540,68 @@ test('Concert program supports ピアノなし and changeoverMemo normalization 
   assert.equal(calc.rows[0].stageSetup.pianoLid, 'ピアノなし');
 });
 
+test('Concert program supports action rows (actor/moveFrom/moveTo/cue) and stageMaps (v20.77)', () => {
+  const norm = Pure.normalizeConcertProgram({
+    startTime: '13:30',
+    items: [
+      { id: 'a1', rowType: 'action', part: '第1部', title: '部員入場', actor: '部員全員', moveFrom: '下手袖', moveTo: 'ひな壇', cue: '影アナ終了後', durationSec: 60 },
+      { id: 'a2', rowType: 'action', part: '第1部', title: '指揮者入場', actor: '指揮者', moveFrom: '下手袖', moveTo: '舞台中央', durationSec: 60 },
+      { id: 's1', rowType: 'item', part: '第1部', title: '1曲目', durationSec: 240, changeoverSec: 0 },
+      { id: 'a3', rowType: 'action', part: '第1部', title: '指揮者退場', actor: '指揮者', moveFrom: '舞台中央', moveTo: '上手袖へ捌ける', durationSec: 60 },
+      { id: 'e1', rowType: 'ending', part: '全体', title: '終演', durationSec: 0 }
+    ]
+  });
+  assert.equal(norm.items[0].rowType, 'action');
+  assert.equal(norm.items[0].actor, '部員全員');
+  assert.equal(norm.items[0].moveFrom, '下手袖');
+  assert.equal(norm.items[0].moveTo, 'ひな壇');
+  assert.equal(norm.items[0].cue, '影アナ終了後');
+
+  const calc = Pure.computeConcertProgramSchedule(norm);
+  assert.equal(calc.rows[0].computedOrder, '進行');
+  assert.equal(calc.rows[0].startHm, '13:30');
+  assert.equal(calc.rows[1].startHm, '13:31');
+  assert.equal(calc.rows[2].computedOrder, '1'); // 曲番はactionを数えない
+  assert.equal(calc.rows[2].startHm, '13:32');
+  assert.equal(calc.rows[3].startHm, '13:36');
+  assert.equal(calc.endingHm, '13:37');
+  assert.equal(calc.totalPerfSec, 240); // 演奏合計は曲のみ
+  assert.equal(calc.partSummaries.length, 1);
+  assert.equal(calc.partSummaries[0].startHm, '13:30'); // 部の先頭actionを含む
+  assert.equal(calc.partSummaries[0].endHm, '13:37');   // 部の末尾actionを含む
+  assert.equal(calc.partSummaries[0].count, 1);
+
+  const maps = Pure.normalizeConcertStageMaps([
+    { id: 'm1', title: '第1部 立ち位置図', part: '第1部', url: 'https://example.com/stage1.png', mime: 'image/png', note: '赤バミリ=S' },
+    { id: 'm2', title: '危険URL', url: 'javascript:alert(1)' },
+    { id: 'm3', title: 'PDF舞台図', part: '全体', url: 'https://example.com/stage.pdf', mime: 'application/pdf' }
+  ]);
+  assert.equal(maps.length, 3);
+  assert.equal(maps[0].url, 'https://example.com/stage1.png');
+  assert.equal(maps[1].url, ''); // XSSスキーム無害化
+  assert.equal(Pure.resolveConcertStageMapImageUrl(maps[0]), 'https://example.com/stage1.png');
+  assert.equal(Pure.resolveConcertStageMapImageUrl(maps[2]), ''); // PDFはimgにしない
+
+  // 舞台設定の下方引き継ぎ（同部内・全曲）とディープコピー独立性
+  const progItems = [
+    { id: 'p1', rowType: 'item', part: '第1部', stageSetup: { pianoLid: 'ピアノなし', pianoStand: false, pageTurnChair: false, riser: 'ひな壇2段', soloStand: '1本', mic: '', memo: '無伴奏' } },
+    { id: 'a1', rowType: 'action', part: '第1部', stageSetup: {} },
+    { id: 'p2', rowType: 'item', part: '第1部', stageSetup: { pianoLid: '半開', pianoStand: true, pageTurnChair: false, riser: 'ひな壇3段', soloStand: '', mic: '', memo: '' } },
+    { id: 'p3', rowType: 'item', part: '第2部', stageSetup: { pianoLid: '全開', pianoStand: true, pageTurnChair: true, riser: '平舞台', soloStand: '', mic: 'MC2本', memo: '' } }
+  ];
+  const samePartCount = Pure.propagateConcertStageSetupDown(progItems, 0, true);
+  assert.equal(samePartCount, 1);
+  assert.equal(progItems[2].stageSetup.pianoLid, 'ピアノなし');
+  assert.equal(progItems[2].stageSetup.riser, 'ひな壇2段');
+  assert.equal(progItems[3].stageSetup.pianoLid, '全開'); // 第2部はそのまま
+  progItems[2].stageSetup.memo = '変更';
+  assert.equal(progItems[0].stageSetup.memo, '無伴奏'); // ディープコピー確認
+
+  const allCount = Pure.propagateConcertStageSetupDown(progItems, 0, false);
+  assert.equal(allCount, 2);
+  assert.equal(progItems[3].stageSetup.pianoLid, 'ピアノなし');
+});
+
+
 
 

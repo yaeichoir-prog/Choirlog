@@ -57,6 +57,7 @@ function hasEventDaySchedule(ev) {
   return Boolean(
     (Array.isArray(ds.timeline) && ds.timeline.length > 0) ||
     (Array.isArray(ds.program?.items) && ds.program.items.length > 0) ||
+    (Array.isArray(ds.stageMaps) && ds.stageMaps.length > 0) ||
     (Array.isArray(ds.roles) && ds.roles.length > 0) ||
     (Array.isArray(ds.packing) && ds.packing.length > 0) ||
     String(ds.gatherTime || '').trim() ||
@@ -165,6 +166,9 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
     program: typeof normalizeConcertProgram === 'function'
       ? normalizeConcertProgram(raw.program)
       : (raw.program && typeof raw.program === 'object' ? raw.program : { startTime: '13:30', items: [] }),
+    stageMaps: typeof normalizeConcertStageMaps === 'function'
+      ? normalizeConcertStageMaps(raw.stageMaps)
+      : (Array.isArray(raw.stageMaps) ? raw.stageMaps : []),
     roles: typeof normalizeConcertRoles === 'function'
       ? normalizeConcertRoles(raw.roles)
       : (Array.isArray(raw.roles) ? raw.roles : []),
@@ -251,6 +255,9 @@ function normalizeEventDaySchedule(ev) {
     program: typeof normalizeConcertProgram === 'function'
       ? normalizeConcertProgram(raw.program)
       : (raw.program && typeof raw.program === 'object' ? raw.program : { startTime: '13:30', items: [] }),
+    stageMaps: typeof normalizeConcertStageMaps === 'function'
+      ? normalizeConcertStageMaps(raw.stageMaps)
+      : (Array.isArray(raw.stageMaps) ? raw.stageMaps : []),
     roles: typeof normalizeConcertRoles === 'function'
       ? normalizeConcertRoles(raw.roles)
       : (Array.isArray(raw.roles) ? raw.roles : []),
@@ -518,6 +525,7 @@ function printEventDayScheduleSheet(ev) {
   const ds = normalizeEventDaySchedule(ev);
   const hasConcertExtras = Boolean(
     (Array.isArray(ds.program?.items) && ds.program.items.length > 0) ||
+    (Array.isArray(ds.stageMaps) && ds.stageMaps.length > 0) ||
     (Array.isArray(ds.roles) && ds.roles.length > 0) ||
     (Array.isArray(ds.packing) && ds.packing.length > 0) ||
     ev.eventType === 'concert'
@@ -836,18 +844,44 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                   </div>
                 ` : ''}
 
-                ${(ds.program?.items?.length || ds.roles?.length || ds.packing?.length) ? `
+                ${(ds.program?.items?.length || ds.stageMaps?.length || ds.roles?.length || ds.packing?.length) ? `
                   <div class="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap">
                     <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold text-indigo-950">
                       <span>🎼 進行表パック：</span>
                       ${ds.program?.items?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200">プログラム ${ds.program.items.filter(x => x.rowType === 'item').length}曲</span>` : ''}
+                      ${ds.stageMaps?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-amber-950">📐 舞台図 ${ds.stageMaps.length}枚</span>` : ''}
                       ${ds.roles?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200">係分担 ${ds.roles.length}係</span>` : ''}
                       ${ds.packing?.length ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200">積込 ${ds.packing.length}点</span>` : ''}
                     </div>
                     <button type="button" data-ev-print-day="${esc(ev.id)}"
                       class="ev-print-day-btn px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
-                      🖨️ 4種シート印刷/PDF
+                      🖨️ シート印刷/PDF
                     </button>
+                  </div>
+                ` : ''}
+
+                ${ds.stageMaps?.length ? `
+                  <div class="p-2.5 rounded-xl bg-amber-50/60 border border-amber-200 space-y-1.5">
+                    <p class="text-[10px] font-extrabold text-amber-950">📐 舞台図・立ち位置図（${ds.stageMaps.length}枚・タップで拡大）</p>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      ${ds.stageMaps.map(sm => {
+                        const imgUrl = typeof resolveConcertStageMapImageUrl === 'function' ? resolveConcertStageMapImageUrl(sm) : (sm.thumbnailUrl || '');
+                        return `
+                          <a href="${esc(sm.url || imgUrl || '#')}" target="_blank" rel="noopener noreferrer"
+                            class="block p-1.5 rounded-xl bg-white border border-amber-200 hover:bg-amber-50 transition space-y-1">
+                            ${imgUrl ? `
+                              <div style="height:6rem;" class="w-full rounded-lg overflow-hidden bg-slate-50 border border-slate-100">
+                                <img src="${esc(imgUrl)}" alt="${esc(sm.title || '舞台図')}" class="w-full h-full" style="object-fit:contain;">
+                              </div>
+                            ` : `
+                              <div style="height:6rem;" class="w-full rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center text-xs font-extrabold text-slate-600">📄 舞台図を開く ↗</div>
+                            `}
+                            <p class="text-[10px] font-extrabold text-slate-900 truncate">${esc(sm.part ? `[${sm.part}] ` : '')}${esc(sm.title || '舞台図')}</p>
+                            ${sm.note ? `<p class="text-[9px] text-slate-500 truncate">${esc(sm.note)}</p>` : ''}
+                          </a>
+                        `;
+                      }).join('')}
+                    </div>
                   </div>
                 ` : ''}
 
@@ -1744,7 +1778,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             </div>
             <button type="button" id="dsb-open-concert-print"
               class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0">
-              🖨️ 4種シート印刷/PDF
+              🖨️ シート印刷/PDF
             </button>
           </div>
         ` : ''}

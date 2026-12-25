@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.70';
+const CHOIR_APP_VERSION = '20.71';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4009,9 +4009,16 @@ function showActionToast(msg, { actionLabel = '実行', onAction = null, type = 
     error: 'bg-rose-700 text-white',
     info: 'bg-navy-900 text-white'
   }[type] || 'bg-navy-900 text-white';
+  const bgFallback = {
+    success: '#047857',
+    warn: '#f59e0b',
+    error: '#be123c',
+    info: '#0f172a'
+  }[type] || '#0f172a';
   const el = document.createElement('div');
   el.setAttribute('role', 'status');
   el.className = `pointer-events-auto px-3.5 py-2.5 rounded-2xl shadow-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-fade ${cls}`;
+  el.style.backgroundColor = bgFallback;
   el.innerHTML = `
     <span class="min-w-0 flex-1 text-left leading-snug">${esc(msg)}</span>
     <div class="flex items-center gap-1.5 shrink-0">

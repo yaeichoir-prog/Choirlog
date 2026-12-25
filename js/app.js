@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.70';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.71';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -2638,6 +2638,8 @@ function promptServiceWorkerUpdate(reg) {
   const bar = document.createElement('div');
   bar.id = 'sw-update-toast';
   bar.className = 'pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-indigo-700 text-white shadow-xl flex items-center justify-between gap-2 text-xs font-extrabold animate-fade';
+  bar.style.backgroundColor = '#4338ca';
+  bar.style.color = '#ffffff';
   bar.innerHTML = `
     <span>✨ 新しいバージョンがあります</span>
     <div class="flex items-center gap-1.5 shrink-0">

@@ -622,9 +622,20 @@ function computeFiscalYearStats(fy) {
     const dIso = curDt.toISOString().slice(0, 10);
     const moKey = String(Number(dIso.slice(5, 7)));
     const mStat = monthlyStats[moKey];
-    const dp = db.dailyPlans && db.dailyPlans[dIso];
+    const rawDp = db.dailyPlans && db.dailyPlans[dIso];
     const dayEvents = eventsByDate.get(dIso) || [];
     const daySyncs = syncByDate.get(dIso) || [];
+    const isOrphanAutoDp = Boolean(
+      rawDp &&
+      String(rawDp.updated_by || '') === 'Googleカレンダー連携' &&
+      (!Array.isArray(rawDp.timetable) || rawDp.timetable.length === 0) &&
+      !String(rawDp.actual_log || '').trim() &&
+      !(rawDp.day_schedule && typeof rawDp.day_schedule === 'object' && !Array.isArray(rawDp.day_schedule) && Object.keys(rawDp.day_schedule).length > 0) &&
+      !(rawDp.part_plans && typeof rawDp.part_plans === 'object' && Object.values(rawDp.part_plans).some(v => String(v || '').trim())) &&
+      !daySyncs.some(s => s.item_kind === 'practice' || s.item_kind === 'off') &&
+      (daySyncs.length > 0 || (typeof isOrphanGcalAutoDailyPlan === 'function' && isOrphanGcalAutoDailyPlan(dIso, rawDp)))
+    );
+    const dp = isOrphanAutoDp ? null : rawDp;
 
     if (daySyncs.length > 0) {
       mStat.calendarSyncedDays++;
@@ -1674,8 +1685,10 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
         showToast(
           cnt > 0
             ? `🧹 宣伝・挟み込み等 ${cnt}件 を「一部部員（練習カウント外）」へ変更しました${pCnt ? `（自動練習枠 ${pCnt}日分整理）` : ''}`
-            : '宣伝・挟み込み等の誤練習判定データはありませんでした',
-          cnt > 0 ? 'success' : 'info'
+            : (pCnt > 0
+                ? `🧹 残っていた自動練習枠 ${pCnt}日分 を練習カウント外へ整理しました`
+                : '宣伝・挟み込み等の誤練習判定データはありませんでした'),
+          (cnt > 0 || pCnt > 0) ? 'success' : 'info'
         );
       } catch (err) {
         const msg = String(err?.message || err);
@@ -2498,9 +2511,20 @@ function buildMonthlyDailyScheduleData(fy, month, plan) {
     const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(dateIso) : ['日', '月', '火', '水', '木', '金', '土'][wdIdx];
     const isWeekend = wdIdx === 0 || wdIdx === 6;
 
-    const dp = (db.dailyPlans && db.dailyPlans[dateIso]) || null;
+    const rawDp = (db.dailyPlans && db.dailyPlans[dateIso]) || null;
     const dayEvents = eventsByDate.get(dateIso) || [];
     const daySyncs = syncByDate.get(dateIso) || [];
+    const isOrphanAutoDp = Boolean(
+      rawDp &&
+      String(rawDp.updated_by || '') === 'Googleカレンダー連携' &&
+      (!Array.isArray(rawDp.timetable) || rawDp.timetable.length === 0) &&
+      !String(rawDp.actual_log || '').trim() &&
+      !(rawDp.day_schedule && typeof rawDp.day_schedule === 'object' && !Array.isArray(rawDp.day_schedule) && Object.keys(rawDp.day_schedule).length > 0) &&
+      !(rawDp.part_plans && typeof rawDp.part_plans === 'object' && Object.values(rawDp.part_plans).some(v => String(v || '').trim())) &&
+      !daySyncs.some(s => s.item_kind === 'practice' || s.item_kind === 'off') &&
+      (daySyncs.length > 0 || (typeof isOrphanGcalAutoDailyPlan === 'function' && isOrphanGcalAutoDailyPlan(dateIso, rawDp)))
+    );
+    const dp = isOrphanAutoDp ? null : rawDp;
     const isDpExplicitOff = dp && typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
     const hasSyncOff = daySyncs.some(s => s.item_kind === 'off');
     const syncPractice = daySyncs.find(s => s.item_kind === 'practice') || null;

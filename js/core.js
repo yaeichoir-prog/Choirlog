@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.80';
+const CHOIR_APP_VERSION = '20.81';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -3403,11 +3403,40 @@ function normalizeOffPlanGoal(rawGoal) {
   return `🌿 練習休み（${clean}）`;
 }
 
+/**
+ * Googleカレンダー自動生成かつ未編集のまま、同日の practice/off カレンダー予定が無くなった孤児 daily_plans か判定
+ */
+function isOrphanGcalAutoDailyPlan(dateIso, dpArg = null) {
+  const clean = String(dateIso || '').slice(0, 10);
+  const p = dpArg || (db.dailyPlans && db.dailyPlans[clean]);
+  if (!p || typeof p !== 'object') return false;
+  if (String(p.updated_by || '') !== 'Googleカレンダー連携') return false;
+  if (Array.isArray(p.timetable) && p.timetable.length > 0) return false;
+  if (String(p.actual_log || '').trim()) return false;
+  if (p.day_schedule && typeof p.day_schedule === 'object' && !Array.isArray(p.day_schedule) && Object.keys(p.day_schedule).length > 0) return false;
+  if (p.part_plans && typeof p.part_plans === 'object' && Object.values(p.part_plans).some(v => String(v || '').trim())) return false;
+
+  const syncList = Array.isArray(db.calendarSyncItems) ? db.calendarSyncItems : [];
+  const sameDayItems = syncList.filter(it => it && String(it.target_date || '').slice(0, 10) === clean);
+  const hasActivePracticeOrOff = sameDayItems.some(it =>
+    it.sync_state !== 'ignored' &&
+    it.sync_state !== 'calendar_deleted' &&
+    (it.item_kind === 'practice' || it.item_kind === 'off')
+  );
+  if (hasActivePracticeOrOff) return false;
+  if (sameDayItems.length > 0) return true;
+  if (typeof offsetDateISO === 'function' && clean >= offsetDateISO(-28) && clean <= offsetDateISO(70) && syncList.length > 0) {
+    return true;
+  }
+  return false;
+}
+window.isOrphanGcalAutoDailyPlan = isOrphanGcalAutoDailyPlan;
+
 function hasActivePracticePlan(dateIso = getTodayISO()) {
   const clean = String(dateIso || '').slice(0, 10);
   const p = db.dailyPlans && db.dailyPlans[clean];
   if (isExplicitOffPlan(p)) return false;
-  if (p) {
+  if (p && !isOrphanGcalAutoDailyPlan(clean, p)) {
     if (Array.isArray(p.timetable) && p.timetable.length > 0) return true;
     if (String(p.goal || '').trim()) return true;
     if (p.part_plans && Object.values(p.part_plans).some(v => String(v || '').trim())) return true;
@@ -3513,7 +3542,7 @@ function getNextPracticeDateISO(fromIso = getTodayISO()) {
 
 function getPlanByDate(dateISO) {
   const d = String(dateISO || getTodayISO()).slice(0, 10);
-  if (db.dailyPlans[d]) return db.dailyPlans[d];
+  if (db.dailyPlans[d] && !isOrphanGcalAutoDailyPlan(d, db.dailyPlans[d])) return db.dailyPlans[d];
   const defWin = getDefaultPracticeWindow(d);
   return {
     date: d,
@@ -4716,7 +4745,12 @@ if (typeof globalThis !== 'undefined') {
     parseMeasureInfo,
     doesMusicalPartMatchTarget,
     MAX_PARENT_MILESTONES_PER_SONG,
-    buildSongMilestoneHierarchy
+    buildSongMilestoneHierarchy,
+    isOrphanGcalAutoDailyPlan,
+    hasActivePracticePlan,
+    isEffectiveOffDay,
+    getPlanByDate,
+    getExternalOrHallPracticeInfo
   });
 }
 

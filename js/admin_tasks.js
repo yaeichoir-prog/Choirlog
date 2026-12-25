@@ -2247,10 +2247,10 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
             <span class="text-[10px] font-extrabold text-amber-900 shrink-0">🗓️ 当日予定作成と紐づけ:</span>
             <select id="at-sub-new-ds-mode" class="px-2 py-1 rounded-lg bg-amber-50/70 border border-amber-200 text-[10px] font-extrabold text-slate-800">
               <option value="">紐づけなし</option>
-              <option value="plan">🏛️ ホール・外部練習日の予定を作成</option>
+              <option value="plan">🗓️ 外部練習・企画日（ホール練・企画等）</option>
               <option value="event">🎤 本番イベントの当日予定を作成</option>
             </select>
-            <input id="at-sub-new-ds-date" type="date" title="当日予定を作成する練習日"
+            <input id="at-sub-new-ds-date" type="date" title="対象の実施日（未指定時は親タスク期限日）"
               class="hidden px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-bold">
           </div>
           <div class="flex items-center justify-between gap-2 flex-wrap">

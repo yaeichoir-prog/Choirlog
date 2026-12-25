@@ -826,6 +826,57 @@ test('v20.80: 定演複数テンプレート・進行内タスクチェックリ
   assert.equal(extProj.label, '年末お楽しみ企画・大掃除');
 });
 
+test('v20.81: 宣伝・一部部員予定のみ残った日の未編集GCal自動生成 daily_plans を孤児判定して練習扱いから除外', () => {
+  const P = loadChoirPureContext();
+  // 2026-12-27 は日曜日（定休日）。カレンダー予定が partial（挟み込み・やえいずむ）のみなのに旧自動生成 daily_plans が残っているケース
+  P.__setTestDb({
+    dailyPlans: {
+      '2026-12-27': {
+        date: '2026-12-27',
+        status: 'approved',
+        updated_by: 'Googleカレンダー連携',
+        practice_start: '14:30',
+        practice_end: '17:30',
+        goal: '挟み込み_代表者 ／ やえいずむ',
+        source_note: '[Googleカレンダー連携] 挟み込み_代表者 ／ やえいずむ',
+        timetable: [],
+        part_plans: {},
+        actual_log: '',
+        day_schedule: {}
+      },
+      '2026-12-28': {
+        date: '2026-12-28',
+        status: 'approved',
+        updated_by: '成岡 想太',
+        practice_start: '09:30',
+        practice_end: '12:30',
+        goal: '年末臨時練習',
+        source_note: '',
+        timetable: [{ id: 't1', title: '全体合わせ' }],
+        part_plans: {},
+        actual_log: '',
+        day_schedule: {}
+      }
+    },
+    calendarSyncItems: [
+      { id: 'c1', target_date: '2026-12-27', item_kind: 'partial', sync_state: 'synced', summary: '挟み込み_代表者' },
+      { id: 'c2', target_date: '2026-12-27', item_kind: 'partial', sync_state: 'synced', summary: 'やえいずむ' },
+      { id: 'c3', target_date: '2026-12-28', item_kind: 'partial', sync_state: 'synced', summary: '係打ち合わせ' }
+    ]
+  });
+
+  assert.equal(P.isOrphanGcalAutoDailyPlan('2026-12-27'), true);
+  assert.equal(P.hasActivePracticePlan('2026-12-27'), false);
+  assert.equal(P.isEffectiveOffDay('2026-12-27'), true);
+  // getPlanByDate も孤児自動枠を返さず初期未設定プランを返す
+  assert.equal(P.getPlanByDate('2026-12-27').status, 'draft');
+
+  // 手動編集された練習計画は同日に partial のみでも絶対に除外されない
+  assert.equal(P.isOrphanGcalAutoDailyPlan('2026-12-28'), false);
+  assert.equal(P.hasActivePracticePlan('2026-12-28'), true);
+});
+
+
 
 
 

@@ -148,7 +148,10 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(iso) : '';
     const md = `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`;
     const rel = i === 0 ? '今日' : (i === 1 ? '明日' : '');
-    const dpItem = db.dailyPlans && db.dailyPlans[iso];
+    const rawDpItem = db.dailyPlans && db.dailyPlans[iso];
+    const dpItem = (rawDpItem && typeof isOrphanGcalAutoDailyPlan === 'function' && isOrphanGcalAutoDailyPlan(iso, rawDpItem))
+      ? null
+      : rawDpItem;
     const isGcalPlan = Boolean(dpItem && (
       dpItem.updated_by === 'Googleカレンダー連携' ||
       String(dpItem.source_note || '').includes('[Googleカレンダー連携]')

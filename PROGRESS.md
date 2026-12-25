@@ -288,3 +288,6 @@
 
 - 完了(2026-12-24 v20.68): 当日予定ビルダーを練習予定タイムテーブルと同じ手動方式に変更(各行の開始/終了を選択・他行は自動で動かない・先頭/末尾へのワンタップ行程追加・標準行程は明示ボタンのみ)＋本番日の練習日予定作成を本番側へ誘導(js/event_schedule_builder.js のみ、DB変更なし)。
 - 次: 実機でUI確認。任意で「今日」画面に本番の当日予定を表示(today_plans.js)。
+
+- 完了・反映済(2026-12-25 v20.69): マイルストーン統合・整理モーダルを刷新（分野別最大4枠・区間別・近接類似・手動選択マージ・現役全曲一括整理・空MS整理・直前Undo、曲画面にも導線追加）＋提案/夜間バッチでの既存MS優先統合による乱立防止（`js/tasks.js`, `js/songs_events.js`, `scripts/consolidate-daily.mjs`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`）。`npm test` 全12件PASS、`origin/main` へ push 済。
+- 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）の「曲・マイルストーン」または「課題・マイルストーン」の「🧹 統合・整理」から既存マイルストーンの一括統合を実機確認。

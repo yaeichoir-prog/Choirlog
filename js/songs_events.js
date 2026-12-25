@@ -672,12 +672,19 @@ function renderSongsView() {
 
         <!-- 目標マイルストーン（過去の曲では達成履歴として見やすく保持） -->
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
               <h3 class="text-xs font-extrabold text-slate-900">🚩 ${isArchivedSong ? '目標マイルストーン履歴' : '目標マイルストーン'}</h3>
               <span class="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 text-[10px] font-extrabold">${doneMsCount}/${milestones.length} 達成</span>
             </div>
-            ${(!isArchivedSong && canEditPartPlan()) ? `<button type="button" id="add-ms-btn" class="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold shrink-0">＋ 目標を追加</button>` : ''}
+            ${(!isArchivedSong && canEditPartPlan()) ? (() => {
+              const activeMsCnt = milestones.filter(m => !m.done).length;
+              const redCnt = typeof tkSongReducibleCount === 'function' ? tkSongReducibleCount(song.id, 'pillar') : 0;
+              return `<div class="flex items-center gap-1.5 flex-wrap">
+                ${(activeMsCnt >= 2 || redCnt > 0) ? `<button type="button" id="consolidate-ms-btn" class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-[10px] font-extrabold shrink-0">🧹 統合・整理${redCnt > 0 ? ` (-${redCnt}件案)` : ''}</button>` : ''}
+                <button type="button" id="add-ms-btn" class="px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold shrink-0">＋ 目標を追加</button>
+              </div>`;
+            })() : ''}
           </div>
 
           ${milestones.length ? `
@@ -1223,6 +1230,12 @@ function bindSongsEvents(opts = {}) {
       b.disabled = false;
     }
   }));
+
+  subRoot.querySelector('#consolidate-ms-btn')?.addEventListener('click', () => {
+    if (song && typeof openMilestoneConsolidateModal === 'function') {
+      openMilestoneConsolidateModal(song.id, () => rerenderSongSubtabOrFull());
+    }
+  });
 
   subRoot.querySelector('#add-ms-btn')?.addEventListener('click', () => {
     if (song) openAddMilestoneModal(song);

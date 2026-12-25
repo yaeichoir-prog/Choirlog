@@ -192,6 +192,10 @@ async function main() {
         const sTasks = openTasks.filter(t => t.song_id === song.id);
         if (sTasks.length === 0) continue;
 
+        // 未割当の未完了課題がない曲は自動起票しない（既存MSがあるのに毎晩別案が増殖するのを防止）
+        const hasUnassigned = sTasks.some(t => !t.milestone_id);
+        if (!FORCE_ALL && !hasUnassigned) continue;
+
         const hasRecentChange = FORCE_ALL || sTasks.some(t =>
           (t.updated_at && t.updated_at >= recentCutoff) ||
           (t.created_at && t.created_at >= recentCutoff)
@@ -228,6 +232,8 @@ async function main() {
             song_id: song.id,
             song_title: song.title || song.id,
             task_count: sTasks.length,
+            target_max_milestones: 4,
+            prefer_merge_existing: true,
             existing_milestones: activeMs
               .filter(m => m.song_id === song.id)
               .map(m => ({ id: m.id, title: m.title, due_date: m.due_date || null })),

@@ -435,4 +435,30 @@ test('3-pillar parent milestone cap and 2-level sub-milestone consolidation work
   assert.equal(placeDup.target.id, 'S1');
 });
 
+test('Auto-archive helper detects only truly emptied active source milestones (v20.73)', () => {
+  Pure.__setTestDb({
+    songs: [{ id: 'song_x', title: '冬の底で', active: true }],
+    milestones: [
+      { id: 'old_empty', song_id: 'song_x', title: '旧目標（空）', status: 'active', parent_id: null },
+      { id: 'old_still_used', song_id: 'song_x', title: '旧目標（残課題あり）', status: 'active', parent_id: null },
+      { id: 'old_has_child', song_id: 'song_x', title: '旧親（子あり）', status: 'active', parent_id: null },
+      { id: 'child_1', song_id: 'song_x', title: '子目標', status: 'active', parent_id: 'old_has_child' },
+      { id: 'old_done', song_id: 'song_x', title: '達成済目標', status: 'completed', parent_id: null },
+      { id: 'old_linked', song_id: 'song_x', title: '紐づけ有', status: 'active', parent_id: null, linked_issues: [{ id: 'li1' }] },
+      { id: 'new_target', song_id: 'song_x', title: '新反映先', status: 'active', parent_id: null }
+    ],
+    tasks: [
+      { id: 't1', song_id: 'song_x', milestone_id: 'old_still_used', title: '残課題', status: 'open', review_status: 'approved' },
+      { id: 't2', song_id: 'song_x', milestone_id: 'new_target', title: '移動済課題', status: 'open', review_status: 'approved' }
+    ]
+  });
+
+  const emptyIds = Pure.tkFindEmptySourceMilestones(
+    'song_x',
+    ['old_empty', 'old_still_used', 'old_has_child', 'old_done', 'old_linked', 'new_target'],
+    ['new_target']
+  );
+  assert.deepEqual(Array.from(emptyIds), ['old_empty']);
+});
+
 

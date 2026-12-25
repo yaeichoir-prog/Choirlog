@@ -8,12 +8,12 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.72';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.73';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
 const TAB_SCRIPT_DEPS = {
-  today: ['js/today_plans.js'],
+  today: ['js/event_schedule_builder.js', 'js/today_plans.js'],
   createPlan: ['js/venues.js', 'js/event_schedule_builder.js', 'js/today_plans.js'],
   record: ['js/venues.js', 'js/record_diary.js'],
   voices: ['js/venues.js', 'js/record_diary.js'],

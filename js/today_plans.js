@@ -758,7 +758,31 @@ function renderTodayView() {
               `;
             })()}
 
-            ${!isOffToday && typeof renderRichPlanDayScheduleHTML === 'function' ? renderRichPlanDayScheduleHTML(dp, today, { isDiary: false }) : ''}
+            ${(() => {
+              const sameDayEvents = linkedEvItems.filter(item => item.isSameDay && item.event).map(item => item.event);
+              if (!sameDayEvents.length || typeof renderRichEventDayScheduleHTML !== 'function') return '';
+              const todayActual = getTodayISO();
+              return sameDayEvents.map(ev => {
+                const isPastEv = Boolean(ev.date && ev.date < todayActual);
+                const html = renderRichEventDayScheduleHTML(ev, isPastEv, { hideQuickUpload: true });
+                if (!html) return '';
+                return `
+                  <div class="p-3 rounded-2xl bg-amber-50/40 border border-amber-200/90 space-y-1">
+                    ${sameDayEvents.length > 1 ? `<p class="text-[11px] font-extrabold text-amber-950">🎤 ${esc(ev.name)} の当日予定</p>` : ''}
+                    ${html}
+                  </div>
+                `;
+              }).join('');
+            })()}
+
+            ${(() => {
+              const hasSameDayEv = linkedEvItems.some(item => item.isSameDay && item.event);
+              const hasExplicitPlanDs = typeof hasPlanDaySchedule === 'function' && hasPlanDaySchedule(dp);
+              if (hasSameDayEv && !hasExplicitPlanDs) return '';
+              return !isOffToday && typeof renderRichPlanDayScheduleHTML === 'function'
+                ? renderRichPlanDayScheduleHTML(dp, today, { isDiary: false })
+                : '';
+            })()}
 
             ${isOffToday ? (() => {
               const dayProjects = typeof getCalendarSyncActivitiesOnDate === 'function'
@@ -1061,6 +1085,7 @@ function bindTodayEvents() {
   ensureTodayNowSlotTicker();
   bindPracticeDateSelectorEvents();
   if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
+  if (typeof bindEventDayScheduleActions === 'function') bindEventDayScheduleActions(document);
 
   document.querySelectorAll('[data-today-fold]').forEach(det => det.addEventListener('toggle', () => {
     const k = det.getAttribute('data-today-fold');

@@ -2288,6 +2288,40 @@ async function tkMarkDraftStatus(songId, status) {
   return true;
 }
 
+/**
+ * 提案反映で課題を移動した後に「空になった元のマイルストーン」を抽出する。
+ * - 対象曲の status === 'active' のみ（達成済・既存アーカイブは対象外）
+ * - 今回の反映先（excludeIds）は除外
+ * - 紐づく課題（承認済/承認待ち含む）が 0 件、linked_issues も空、かつ非アーカイブの小マイルストーンを持たないもの
+ */
+function tkFindEmptySourceMilestones(songId, sourceMsIds, excludeIds = []) {
+  const srcSet = new Set((Array.isArray(sourceMsIds) ? sourceMsIds : []).filter(Boolean));
+  if (!songId || !srcSet.size) return [];
+  const exSet = new Set((Array.isArray(excludeIds) ? excludeIds : []).filter(Boolean));
+  const usedMsIds = new Set();
+  for (const t of (db.tasks || [])) {
+    if (t && t.song_id === songId && t.milestone_id) usedMsIds.add(t.milestone_id);
+  }
+  const hasChildParentIds = new Set();
+  for (const m of (db.milestones || [])) {
+    if (m && m.song_id === songId && m.status !== 'archived' && m.parent_id) {
+      hasChildParentIds.add(m.parent_id);
+    }
+  }
+  return (db.milestones || [])
+    .filter(m =>
+      m &&
+      m.song_id === songId &&
+      m.status === 'active' &&
+      srcSet.has(m.id) &&
+      !exSet.has(m.id) &&
+      !usedMsIds.has(m.id) &&
+      !hasChildParentIds.has(m.id) &&
+      (!Array.isArray(m.linked_issues) || m.linked_issues.length === 0)
+    )
+    .map(m => m.id);
+}
+
 function tkOpenProposalModal(song, rawProposals, opts = {}) {
   const byId = new Map(tkApprovedTasks().map(t => [t.id, t]));
   const msTitleById = new Map((db.milestones || []).map(m => [m.id, m.title]));
@@ -2370,11 +2404,18 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
         let madeRoot = 0;
         let madeSub = 0;
         let mergedCnt = 0;
+        let archivedCnt = 0;
+        const touchedPrevMsIds = new Set();
+        const targetMsIds = new Set();
         for (const el of root.querySelectorAll('[data-prop]')) {
           if (!el.querySelector('.tk-p-chk').checked) continue;
           const p = proposals[Number(el.dataset.prop)];
           const title = el.querySelector('.tk-p-title').value.trim();
           if (!title) continue;
+          for (const tid of (p.task_ids || [])) {
+            const curTask = (db.tasks || []).find(t => t.id === tid);
+            if (curTask?.milestone_id) touchedPrevMsIds.add(curTask.milestone_id);
+          }
           const placement = tkResolveMilestonePlacement(song.id, title, p.task_ids, p.parent_id || '');
           let ms;
           if (placement.mode === 'merge' && placement.target) {
@@ -2384,21 +2425,35 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
             ms = await tkCreateMilestone(song.id, title, el.querySelector('.tk-p-due').value, p.description, parentId);
           }
           if (!ms) continue;
+          targetMsIds.add(ms.id);
           if (await tkAssign(p.task_ids, ms.id)) {
             if (placement.mode === 'merge') mergedCnt++;
             else if (placement.mode === 'sub') madeSub++;
             else madeRoot++;
           }
         }
+        const emptyPrevIds = tkFindEmptySourceMilestones(song.id, [...touchedPrevMsIds], [...targetMsIds]);
+        if (emptyPrevIds.length) {
+          const stamp = new Date().toISOString();
+          const { error: aErr } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', emptyPrevIds);
+          if (!aErr) {
+            const emptySet = new Set(emptyPrevIds);
+            (db.milestones || []).forEach(m => {
+              if (emptySet.has(m.id)) { m.status = 'archived'; m.updated_at = stamp; }
+            });
+            archivedCnt = emptyPrevIds.length;
+          }
+        }
         if (opts.draft && (madeRoot + madeSub + mergedCnt) > 0) await tkMarkDraftStatus(song.id, 'applied');
         rebuildSongMilestones();
         closeModal();
         tkRerender();
-        if (madeRoot || madeSub || mergedCnt) {
+        if (madeRoot || madeSub || mergedCnt || archivedCnt) {
           const msg = [
             madeRoot ? `親目標${madeRoot}件作成` : '',
             madeSub ? `小目標${madeSub}件追加` : '',
-            mergedCnt ? `既存へ${mergedCnt}件統合` : ''
+            mergedCnt ? `既存へ${mergedCnt}件統合` : '',
+            archivedCnt ? `空になった旧目標${archivedCnt}件を整理` : ''
           ].filter(Boolean).join('・');
           showToast(`🚩 ${msg}しました`, 'success');
         }
@@ -2555,6 +2610,7 @@ if (typeof globalThis !== 'undefined') {
     tkClassifyMilestonePillar,
     tkBuildSongConsolidationPlan,
     tkResolveMilestonePlacement,
+    tkFindEmptySourceMilestones,
     tkMsProgress
   });
 }

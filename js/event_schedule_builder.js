@@ -617,7 +617,8 @@ function rawUpdatedByMatch(rawDs, uid) {
   return String(rawDs.updatedByUid || '') === String(uid);
 }
 
-function renderRichEventDayScheduleHTML(ev, isPast = false) {
+function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
+  const hideQuickUpload = Boolean(opts?.hideQuickUpload);
   const files = Array.isArray(ev?.scheduleFiles) ? ev.scheduleFiles : [];
   const extUrl = String(ev?.scheduleUrl || '').trim();
   const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
@@ -681,10 +682,12 @@ function renderRichEventDayScheduleHTML(ev, isPast = false) {
               class="ev-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
               ${hasDs ? '✏️ 当日予定・経路を編集' : '🗓️ 当日予定・経路をつくる'}
             </button>
+            ${hideQuickUpload ? '' : `
             <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
               <span>📎 資料追加</span>
               <input type="file" accept="image/*,application/pdf" multiple data-ev-quick-upload="${esc(ev.id)}" class="ev-quick-upload-inp hidden">
             </label>
+            `}
           ` : ''}
         </div>
       </div>
@@ -830,6 +833,47 @@ function renderRichEventDayScheduleHTML(ev, isPast = false) {
   `;
 }
 window.renderRichEventDayScheduleHTML = renderRichEventDayScheduleHTML;
+
+function bindEventDayScheduleActions(scopeEl = document) {
+  if (!scopeEl) return;
+  scopeEl.querySelectorAll('.ev-open-day-builder-btn').forEach(btn => {
+    if (btn.dataset.boundEvBuilder) return;
+    btn.dataset.boundEvBuilder = '1';
+    btn.addEventListener('click', () => {
+      const eid = btn.dataset.evOpenDayBuilder || '';
+      if (eid && typeof openEventDayScheduleBuilderModal === 'function') {
+        openEventDayScheduleBuilderModal(eid);
+      }
+    });
+  });
+  scopeEl.querySelectorAll('.ev-print-day-btn').forEach(btn => {
+    if (btn.dataset.boundEvPrint) return;
+    btn.dataset.boundEvPrint = '1';
+    btn.addEventListener('click', () => {
+      const eid = btn.dataset.evPrintDay || '';
+      const targetEv = typeof getEventsList === 'function'
+        ? getEventsList().find(x => String(x.id) === String(eid))
+        : null;
+      if (targetEv && typeof printEventDayScheduleSheet === 'function') {
+        printEventDayScheduleSheet(targetEv);
+      }
+    });
+  });
+  scopeEl.querySelectorAll('.ev-toggle-tl-btn').forEach(btn => {
+    if (btn.dataset.boundEvToggleTl) return;
+    btn.dataset.boundEvToggleTl = '1';
+    btn.addEventListener('click', () => {
+      const eid = btn.dataset.evToggleTl || '';
+      if (!eid) return;
+      if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
+      ui.openEventTimelineIds[eid] = !ui.openEventTimelineIds[eid];
+      const y = window.scrollY;
+      renderView();
+      window.scrollTo(0, y);
+    });
+  });
+}
+window.bindEventDayScheduleActions = bindEventDayScheduleActions;
 
 /**
  * ホール練習・外部会場練習日の当日しおり印刷／PDF保存出力

@@ -461,4 +461,17 @@ test('Auto-archive helper detects only truly emptied active source milestones (v
   assert.deepEqual(Array.from(emptyIds), ['old_empty']);
 });
 
+test('tkParseMeasureSort extracts leading positive measure number or falls back to TK_NONE (v20.74)', () => {
+  assert.equal(Pure.tkParseMeasureSort('1'), 1);
+  assert.equal(Pure.tkParseMeasureSort('12-16'), 12);
+  assert.equal(Pure.tkParseMeasureSort('１０〜１５小節'), 10);
+  assert.equal(Pure.tkParseMeasureSort('p.3 / 24小節〜'), 3);
+  assert.equal(Pure.tkParseMeasureSort('冒頭'), 9999);
+  assert.equal(Pure.tkParseMeasureSort(''), 9999);
+  assert.equal(Pure.tkParseMeasureSort(null), 9999);
+  assert.equal(Pure.tkParseMeasureSort('0'), 9999);
+  assert.equal(Pure.tkParseMeasureSort('9999'), 9999);
+});
+
+
 

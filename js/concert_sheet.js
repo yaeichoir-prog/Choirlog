@@ -1009,8 +1009,8 @@ function renderConcertProgramTabHTML(draft, ev) {
                       <input type="text" value="${esc(sm.note)}" placeholder="メモ（例: バミリ赤＝ソプラノ、青＝アルト、指揮台は中央前など）"
                         class="cs-sm-note w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
                       ${sm.url ? `
-                        <div class="flex items-center gap-2 text-[10px]">
-                          <a href="${esc(sm.url)}" target="_blank" rel="noopener noreferrer" style="max-width:260px;" class="text-indigo-700 font-extrabold hover:underline truncate">🔗 ${esc(sm.name || sm.url)} ↗</a>
+                        <div class="flex items-center gap-2 text-[10px] min-w-0">
+                          <a href="${esc(sm.url)}" target="_blank" rel="noopener noreferrer" class="text-indigo-700 font-extrabold hover:underline truncate max-w-full">🔗 ${esc(sm.name || sm.url)} ↗</a>
                         </div>
                       ` : ''}
                     </div>
@@ -1176,40 +1176,40 @@ function renderConcertProgramTabHTML(draft, ev) {
 
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 <input type="text" value="${esc(r.part)}" placeholder="部（例: 第1部）"
-                  class="cs-cp-part px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
-                <select class="cs-cp-type px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                  class="cs-cp-part w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                <select class="cs-cp-type w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
                   <option value="item" ${r.rowType === 'item' ? 'selected' : ''}>🎵 曲・演目</option>
                   <option value="action" ${r.rowType === 'action' ? 'selected' : ''}>🎯 細かい進行</option>
                   <option value="break" ${r.rowType === 'break' ? 'selected' : ''}>☕ 休憩</option>
                   <option value="ending" ${r.rowType === 'ending' ? 'selected' : ''}>🎬 終演</option>
                 </select>
-                <select class="cs-cp-tmode px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                <select class="cs-cp-tmode w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
                   <option value="auto" ${r.timeMode !== 'manual' ? 'selected' : ''}>⏱️ 自動計算</option>
                   <option value="manual" ${r.timeMode === 'manual' ? 'selected' : ''}>📌 時刻手動固定</option>
                 </select>
                 <input type="time" value="${esc(r.manualTime || r.startHm)}" ${r.timeMode === 'manual' ? '' : 'disabled'}
-                  class="cs-cp-mtime px-2 py-1 rounded-xl border text-[11px] font-bold ${r.timeMode === 'manual' ? 'bg-amber-50 border-amber-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-400'}">
+                  class="cs-cp-mtime w-full min-w-0 px-2 py-1 rounded-xl border text-[11px] font-bold ${r.timeMode === 'manual' ? 'bg-amber-50 border-amber-300 text-slate-900' : 'bg-slate-100 border-slate-200 text-slate-400'}">
               </div>
 
               ${isAction ? `
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input type="text" value="${esc(r.title)}" placeholder="進行内容（例: 指揮者入場 / 部員退場 / 司会MC）"
-                    class="cs-cp-title px-2.5 py-1.5 rounded-xl bg-white border border-emerald-300 text-xs font-extrabold text-slate-900">
+                    class="cs-cp-title w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-emerald-300 text-xs font-extrabold text-slate-900">
                   <input type="text" value="${esc(r.actor || '')}" placeholder="👤 誰が（例: 指揮者 / 伴奏者 / 部員全員 / 司会）"
-                    class="cs-cp-actor px-2.5 py-1.5 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-slate-800">
+                    class="cs-cp-actor w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-emerald-200 text-xs font-bold text-slate-800">
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
-                  <div class="flex items-center gap-1">
+                  <div class="flex items-center gap-1 min-w-0">
                     <span class="text-[10px] font-extrabold text-emerald-900 shrink-0">出発</span>
                     <input type="text" list="${posDatalistId}" value="${esc(r.moveFrom || '')}" placeholder="どこから（例: 下手袖）"
                       class="cs-cp-mfrom flex-1 min-w-0 px-2 py-1 rounded-xl bg-white border border-emerald-200 text-[11px] font-bold">
                   </div>
-                  <div class="flex items-center gap-1">
+                  <div class="flex items-center gap-1 min-w-0">
                     <span class="text-[10px] font-extrabold text-emerald-900 shrink-0">→先/捌け</span>
                     <input type="text" list="${posDatalistId}" value="${esc(r.moveTo || '')}" placeholder="どこへ・捌け先（例: 上手袖へ捌ける）"
                       class="cs-cp-mto flex-1 min-w-0 px-2 py-1 rounded-xl bg-white border border-emerald-200 text-[11px] font-bold">
                   </div>
-                  <div class="flex items-center gap-1">
+                  <div class="flex items-center gap-1 min-w-0 flex-wrap">
                     <span class="text-[10px] font-bold text-slate-600 shrink-0">所要</span>
                     <input type="number" min="0" max="60" value="${durMin}" class="cs-cp-dmin w-14 px-1.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-right">
                     <span class="text-[10px] text-slate-500">分</span>
@@ -1218,20 +1218,20 @@ function renderConcertProgramTabHTML(draft, ev) {
                   </div>
                 </div>
                 <input type="text" value="${esc(r.cue || '')}" placeholder="🎬 きっかけ・合図・細部メモ（例: 影アナ終了後、拍手終わりで下手へ捌ける）"
-                  class="cs-cp-cue w-full px-2.5 py-1.5 rounded-xl bg-white border border-emerald-200 text-[11px]">
+                  class="cs-cp-cue w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-emerald-200 text-[11px]">
               ` : `
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input type="text" value="${esc(r.title)}" placeholder="${isBreak ? '休憩' : (isEnd ? '終演・お見送り' : '曲名・ステージ名')}"
-                    class="cs-cp-title px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900">
+                    class="cs-cp-title w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold text-slate-900">
                   ${!isBreak && !isEnd ? `
                     <input type="text" value="${esc(r.composer)}" placeholder="作曲者・作詞者（任意）"
-                      class="cs-cp-composer px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+                      class="cs-cp-composer w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
                   ` : ''}
                 </div>
 
                 ${!isEnd ? `
                   <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center">
-                    <div class="flex items-center gap-1">
+                    <div class="col-span-2 sm:col-span-1 flex items-center gap-1 min-w-0">
                       <span class="text-[10px] font-bold text-slate-600 shrink-0">${isBreak ? '休憩' : '演奏'}</span>
                       <input type="number" min="0" max="180" value="${durMin}" class="cs-cp-dmin w-14 px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
                       <span class="text-[10px] text-slate-500">分</span>
@@ -1239,7 +1239,7 @@ function renderConcertProgramTabHTML(draft, ev) {
                       <span class="text-[10px] text-slate-500">秒</span>
                     </div>
                     ${!isBreak ? `
-                      <div class="flex items-center gap-1">
+                      <div class="col-span-2 sm:col-span-1 flex items-center gap-1 min-w-0">
                         <span class="text-[10px] font-bold text-slate-600 shrink-0">転換</span>
                         <input type="number" min="0" max="60" value="${chgMin}" class="cs-cp-cmin w-14 px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
                         <span class="text-[10px] text-slate-500">分</span>
@@ -1247,9 +1247,9 @@ function renderConcertProgramTabHTML(draft, ev) {
                         <span class="text-[10px] text-slate-500">秒</span>
                       </div>
                       <input type="text" value="${esc(r.conductor)}" placeholder="指揮（任意）"
-                        class="cs-cp-cond px-2 py-1 rounded-xl bg-white border border-slate-200 text-[11px]">
+                        class="cs-cp-cond w-full min-w-0 px-2 py-1 rounded-xl bg-white border border-slate-200 text-[11px]">
                       <input type="text" value="${esc(r.accompanist)}" placeholder="伴奏（任意）"
-                        class="cs-cp-acc px-2 py-1 rounded-xl bg-white border border-slate-200 text-[11px]">
+                        class="cs-cp-acc w-full min-w-0 px-2 py-1 rounded-xl bg-white border border-slate-200 text-[11px]">
                     ` : ''}
                   </div>
                 ` : ''}
@@ -1291,27 +1291,27 @@ function renderConcertProgramTabHTML(draft, ev) {
                         ` : ''}
                       </div>
                       <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        <div>
+                        <div class="min-w-0">
                           <label class="block text-[9px] font-bold text-slate-500">ピアノ・蓋</label>
-                          <select class="cs-cp-plid w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold">
+                          <select class="cs-cp-plid w-full min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold">
                             ${CONCERT_PIANO_LID_OPTIONS.map(o => `<option value="${esc(o)}" ${(r.stageSetup?.pianoLid || '') === o ? 'selected' : ''}>${esc(o || '指定なし')}</option>`).join('')}
                           </select>
                         </div>
-                        <div>
+                        <div class="min-w-0">
                           <label class="block text-[9px] font-bold text-slate-500">ひな壇</label>
-                          <select class="cs-cp-riser w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold">
+                          <select class="cs-cp-riser w-full min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold">
                             ${CONCERT_RISER_OPTIONS.map(o => `<option value="${esc(o)}" ${(r.stageSetup?.riser || '') === o ? 'selected' : ''}>${esc(o || '指定なし')}</option>`).join('')}
                           </select>
                         </div>
-                        <div>
+                        <div class="min-w-0">
                           <label class="block text-[9px] font-bold text-slate-500">ソリスト/指揮譜面台</label>
                           <input type="text" value="${esc(r.stageSetup?.soloStand || '')}" placeholder="例: ○ / 2本"
-                            class="cs-cp-sstand w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                            class="cs-cp-sstand w-full min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
                         </div>
-                        <div>
+                        <div class="min-w-0">
                           <label class="block text-[9px] font-bold text-slate-500">マイク</label>
                           <input type="text" value="${esc(r.stageSetup?.mic || '')}" placeholder="例: MC用1本"
-                            class="cs-cp-mic w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                            class="cs-cp-mic w-full min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
                         </div>
                       </div>
                       <div class="flex items-center gap-3 flex-wrap">
@@ -1424,11 +1424,11 @@ function renderConcertRolesTabHTML(draft) {
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <input type="text" value="${esc(r.gatherTime)}" placeholder="⏰ 集合時刻（例: 12:50 / 各部5分前）"
-                  class="cs-cr-gtime px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                  class="cs-cr-gtime w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
                 <input type="text" value="${esc(r.gatherPlace)}" placeholder="📍 集合場所（例: ホワイエ）"
-                  class="cs-cr-gplace px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                  class="cs-cr-gplace w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
                 <input type="text" value="${esc(r.gatherNote)}" placeholder="集合備考（任意）"
-                  class="cs-cr-gnote px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+                  class="cs-cr-gnote w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">

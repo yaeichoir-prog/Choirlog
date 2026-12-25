@@ -1659,9 +1659,9 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </div>
         </div>
         <div class="grid grid-cols-3 gap-1.5">
-          <select aria-label="開始時刻" class="dsb-tl-time px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildDayTimeOptions(row.time)}</select>
-          <select aria-label="終了時刻" class="dsb-tl-end px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildDayTimeOptions(row.endTime, '終了なし')}</select>
-          <select aria-label="種類" class="dsb-tl-kind px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+          <select aria-label="開始時刻" class="dsb-tl-time w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildDayTimeOptions(row.time)}</select>
+          <select aria-label="終了時刻" class="dsb-tl-end w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildDayTimeOptions(row.endTime, '終了なし')}</select>
+          <select aria-label="種類" class="dsb-tl-kind w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
             ${DAY_ROW_KIND_ORDER.map(k => `<option value="${k}" ${row.kind === k ? 'selected' : ''}>${esc(kindLabel(k))}</option>`).join('')}
           </select>
         </div>
@@ -1675,26 +1675,26 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
                   ${brs.length > 2 ? `<button type="button" data-dsb-br-rm-row="${idx}" data-dsb-br-rm-idx="${bIdx}" class="dsb-br-rm-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>` : ''}
                 </div>
                 <input type="text" value="${esc(br.title)}" placeholder="行動（例：楽器搬入・受付 / 全体集合）"
-                  class="dsb-br-title w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+                  class="dsb-br-title w-full min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
                 <div class="grid grid-cols-2 gap-1">
                   <input type="text" value="${esc(br.place)}" placeholder="📍場所"
-                    class="dsb-br-place px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                    class="dsb-br-place w-full min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
                   <input type="text" value="${esc(br.note)}" placeholder="補足（任意）"
-                    class="dsb-br-note px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                    class="dsb-br-note w-full min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
                 </div>
               </div>
             `).join('')}
           </div>
         ` : `
           <input type="text" value="${esc(row.title)}" placeholder="行動（例：集合・点呼 / 会場受付）"
-            class="dsb-tl-title w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+            class="dsb-tl-title w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
             <input type="text" value="${esc(row.place)}" placeholder="📍場所（例：ホール / リハ室A）"
-              class="dsb-tl-place px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
+              class="dsb-tl-place w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
             <input type="text" value="${esc(row.staff || '')}" placeholder="👤担当者（例：顧問 / アナウンス係）"
-              class="dsb-tl-staff px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
+              class="dsb-tl-staff w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
             <input type="text" value="${esc(row.note)}" placeholder="補足メモ（任意）"
-              class="dsb-tl-note px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
+              class="dsb-tl-note w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]">
           </div>
         `}
       </div>
@@ -2011,18 +2011,18 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             ` : ''}
             <div class="flex items-center gap-2 pt-1 flex-wrap">
               <button type="button" data-dsb-save="draft"
-                class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}py-2.5 px-3.5 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
+                class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}min-w-0 py-2.5 px-3.5 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
                 💾 下書き保存
               </button>
               ${canPublish ? `
                 <button type="button" data-dsb-save="published"
-                  class="dsb-save-btn flex-1 py-2.5 px-3.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
+                  class="dsb-save-btn flex-1 min-w-[160px] py-2.5 px-3.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
                   ✅ 当日予定を保存・公開する
                 </button>
               ` : ''}
               ${linkedTask ? `
                 <button type="button" data-dsb-save="submit_task"
-                  class="dsb-save-btn flex-1 py-2.5 px-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                  class="dsb-save-btn w-full py-2.5 px-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
                   📨 ${canPublish ? '公開してタスク提出・完了報告へ進む ›' : '下書き保存してタスク提出・完了報告へ進む ›'}
                 </button>
               ` : ''}

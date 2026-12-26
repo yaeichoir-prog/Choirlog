@@ -485,7 +485,7 @@ function normalizeEventDaySchedule(ev) {
 window.normalizeEventDaySchedule = normalizeEventDaySchedule;
 
 function fmtDayHm(totalMin) {
-  const clamped = Math.max(0, Math.min(23 * 60 + 55, Math.round(totalMin)));
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMin)));
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -2090,9 +2090,11 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </div>
         </div>
         <div class="grid grid-cols-3 gap-1.5">
-          <select aria-label="開始時刻" class="dsb-tl-time w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildDayTimeOptions(row.time)}</select>
-          <select aria-label="終了時刻" class="dsb-tl-end w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildDayTimeOptions(row.endTime, '終了なし')}</select>
-          <select aria-label="種類" class="dsb-tl-kind w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+          <input type="time" step="60" aria-label="開始時刻" value="${esc(row.time || '')}"
+            class="dsb-tl-time w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+          <input type="time" step="60" aria-label="終了時刻（空欄可）" value="${esc(row.endTime || '')}"
+            class="dsb-tl-end w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+          <select aria-label="種類" class="dsb-tl-kind w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
             ${DAY_ROW_KIND_ORDER.map(k => `<option value="${k}" ${row.kind === k ? 'selected' : ''}>${esc(kindLabel(k))}</option>`).join('')}
           </select>
         </div>
@@ -2178,7 +2180,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       <div class="flex items-end gap-2 flex-wrap">
         <div>
           <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">${isPlanMode ? (isProjectMode ? '🎉 企画開始時刻' : '🏛️ 練習・企画開始時刻') : '🎤 本番出演時刻'}</label>
-          <select id="dsb-gen-stage" class="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-extrabold">${buildDayTimeOptions(genStageHm)}</select>
+          <input id="dsb-gen-stage" type="time" step="60" value="${esc(genStageHm || '')}" class="px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-extrabold">
         </div>
         <button type="button" id="dsb-gen-btn"
           class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shadow-sm">⚡ この時刻から標準の行程を作る</button>
@@ -2255,6 +2257,8 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
                   ${compactMode ? '✏️ 全部開く' : '📋 コンパクト一覧'}
                 </button>
                 <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−5分</button>
+                <button type="button" data-dsb-shift="-1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−1分</button>
+                <button type="button" data-dsb-shift="1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋1分</button>
                 <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋5分</button>
                 <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-700">時刻順</button>
               </div>

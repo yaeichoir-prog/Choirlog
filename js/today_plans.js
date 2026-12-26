@@ -38,12 +38,12 @@ function resolveMyBasicFourPart() {
 }
 
 /**
- * buildTimeOptions（07:00〜20:00・5分刻み）の範囲外にならないよう時刻を安全に丸める
+ * 時刻を安全な範囲（05:00〜23:59・1分刻み）にクランプする
  */
 function clampSelectableTime(totalMin) {
-  const MIN_BOUND = 7 * 60;
-  const MAX_BOUND = 20 * 60;
-  const rounded = Math.round((Number(totalMin) || MIN_BOUND) / 5) * 5;
+  const MIN_BOUND = 5 * 60;
+  const MAX_BOUND = 23 * 60 + 59;
+  const rounded = Math.round(Number(totalMin) || MIN_BOUND);
   const clamped = Math.max(MIN_BOUND, Math.min(MAX_BOUND, rounded));
   return minToTime(clamped);
 }
@@ -1600,11 +1600,11 @@ function renderCreatePlanView() {
                 <div class="grid grid-cols-2 gap-2">
                   <div>
                     <label class="block text-[10px] font-bold text-slate-500 mb-0.5">開始</label>
-                    <select id="cp-start" class="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">${buildTimeOptions(draft.practice_start)}</select>
+                    <input id="cp-start" type="time" step="60" value="${esc(draft.practice_start || '')}" class="w-full px-2 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
                   </div>
                   <div>
                     <label class="block text-[10px] font-bold text-slate-500 mb-0.5">終了</label>
-                    <select id="cp-end" class="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">${buildTimeOptions(draft.practice_end)}</select>
+                    <input id="cp-end" type="time" step="60" value="${esc(draft.practice_end || '')}" class="w-full px-2 py-2 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
                   </div>
                 </div>
               ` : ''}
@@ -1807,8 +1807,8 @@ function renderCreatePlanView() {
                       ${hasBranches ? `
                         <div class="flex items-center justify-between gap-2 flex-wrap">
                           <div class="grid grid-cols-2 gap-1.5 min-w-[180px]">
-                            <select class="cp-slot-start px-2 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">${buildTimeOptions(slot.startTime)}</select>
-                            <select class="cp-slot-end px-2 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">${buildTimeOptions(slot.endTime)}</select>
+                            <input type="time" step="60" value="${esc(slot.startTime || '')}" class="cp-slot-start w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">
+                            <input type="time" step="60" value="${esc(slot.endTime || '')}" class="cp-slot-end w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">
                           </div>
                           <div class="flex items-center gap-1 flex-wrap">
                             <button type="button" data-cp-br-preset="fm" data-cp-slot="${idx}" class="cp-br-preset-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 女声 / 男声</button>
@@ -1853,8 +1853,8 @@ function renderCreatePlanView() {
                         </div>
                       ` : `
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                          <select class="cp-slot-start px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildTimeOptions(slot.startTime)}</select>
-                          <select class="cp-slot-end px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">${buildTimeOptions(slot.endTime)}</select>
+                          <input type="time" step="60" value="${esc(slot.startTime || '')}" class="cp-slot-start w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+                          <input type="time" step="60" value="${esc(slot.endTime || '')}" class="cp-slot-end w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
                           <select class="cp-slot-type ${showSongSelect ? '' : 'col-span-2 '}px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
                             ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${slot.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
                           </select>

@@ -499,7 +499,7 @@ function openTodaySlotDetailModal(slotIndex) {
             data-modal-rec-target="${esc(recTarget)}"
             data-modal-rec-venue="${esc(dp.venue_id || '')}"
             data-modal-rec-part="${isPart ? '1' : ''}"
-            class="today-modal-rec-btn flex-1 min-w-[140px] py-2.5 px-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
+            class="today-modal-rec-btn flex-1 min-w-[140px] py-2.5 px-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm whitespace-nowrap">
             🎙️ 録音・✏️ メモする
           </button>
           ${slotSongObj ? `<button type="button" data-modal-song="${esc(slotSongObj.id)}" class="today-modal-song-btn py-2.5 px-3.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-extrabold">🎧 曲・音源 ›</button>` : ''}

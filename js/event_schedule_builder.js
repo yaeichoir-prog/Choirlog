@@ -2285,7 +2285,7 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     ].filter(([, t]) => t);
     if (!summaryItems.length) return '';
     return `
-      <div class="p-2.5 rounded-xl bg-slate-900 text-white flex items-center gap-1.5 flex-wrap">
+      <div class="p-2.5 rounded-xl bg-navy-900 text-white flex items-center gap-1.5 flex-wrap">
         ${summaryItems.map(([label, t], i) => `
           ${i > 0 ? '<span class="text-slate-500 text-xs">›</span>' : ''}
           <span class="inline-flex items-end gap-1">

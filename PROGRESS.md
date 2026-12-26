@@ -339,4 +339,5 @@
 - 完了・反映済(2026-12-26 v20.96): スマホ幅（390px）の事務タスク画面UI崩れを修正（日付順カード内ボタン群の `shrink-0` 削除による横はみ出し・横スクロール解消、3タブバーの `px-1 whitespace-nowrap text-[10px] sm:text-[11px]` による1行揃え：`js/admin_tasks.js`, `index.html`, `sw.js`, `js/core.js`, `js/app.js`、`npm test` 全32件PASS、`origin/main` push済）。
 - 完了・反映済(2026-12-26 v20.97): 事務タスク画面を視認性重視の2階層UIへ刷新（ヘッダー作成3ボタンを「＋ 追加」メニュー化、確認待ち・昨年度候補・検索フィルタを1行折りたたみバー/モーダル化、一覧を「チェック＋14pxタイトル＋1行メタ＋›」へ圧縮し詳細・報告・当日予定・承認・コメント・編集をタップ詳細モーダルへ集約：`js/admin_tasks.js`, `index.html`, `sw.js`, `js/core.js`, `js/app.js`、`npm test` 全32件PASS、`origin/main` push済）。
 - 完了・反映済(2026-12-26 v20.98): ホーム画面を2階層UIへ整理（日付バー・全体予定ヘッダー/カレンダー種別バー・発声/パート練カードを圧縮し、タイムテーブル各コマを「時刻＋14pxタイトル＋1行抜粋＋›」へ集約してタップ詳細モーダル `openTodaySlotDetailModal` から録音・曲・発声・パート練へ遷移：`js/today_plans.js`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`npm test` 全32件PASS、`origin/main` push済）。
-- 次: 公開URL実機でホーム画面（v20.98）を確認し、同基準で当日予定ビルダー（`js/event_schedule_builder.js`）の視認性整理へ進む。
+- 完了・反映済(2026-12-26 v20.99): 当日予定ビルダーの2階層UI整理（全幅初期コンパクト一覧・タップ単一行展開・シフト折りたたみ・閲覧カード整理）および事務タスク編集モーダルの横はみ出し/サブタスク詳細折りたたみ修正（`js/event_schedule_builder.js`, `js/admin_tasks.js`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`npm test` 全32件PASS、`origin/main` push済）。
+- 次: 公開URL実機でホーム画面（v20.98）・当日予定ビルダー＆事務タスク編集モーダル（v20.99）を確認し、残りの画面整理や運用フィードバックへ対応する。

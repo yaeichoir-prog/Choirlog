@@ -926,29 +926,29 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
   };
 
   return `
-    <div class="pt-2.5 border-t border-slate-100 space-y-2.5">
+    <div class="pt-2.5 border-t border-slate-100 space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <p class="text-[11px] font-extrabold text-slate-800">🗓️ 当日スケジュール・経路・配布資料</p>
+        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+          <p class="text-xs font-extrabold text-slate-900">🗓️ 当日予定・経路</p>
           ${hasDs ? (isDraftOnly
-            ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">下書き</span>'
-            : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">公開中</span>') : ''}
+            ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">下書き</span>'
+            : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">公開中</span>') : ''}
         </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap shrink-0">
           ${hasDs ? `
             <button type="button" data-ev-print-day="${esc(ev.id)}"
-              class="ev-print-day-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-extrabold">
-              🖨️ しおり印刷/PDF
+              class="ev-print-day-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold">
+              🖨️ しおり
             </button>
           ` : ''}
           ${canEditSchedule ? `
             <button type="button" data-ev-open-day-builder="${esc(ev.id)}"
-              class="ev-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-              ${hasDs ? '✏️ 当日予定・経路を編集' : '🗓️ 当日予定・経路をつくる'}
+              class="ev-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+              ${hasDs ? '✏️ 編集' : '🗓️ 作成'}
             </button>
             ${hideQuickUpload ? '' : `
-            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
-              <span>📎 資料追加</span>
+            <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold cursor-pointer">
+              <span>📎 資料</span>
               <input type="file" accept="image/*,application/pdf" multiple data-ev-quick-upload="${esc(ev.id)}" class="ev-quick-upload-inp hidden">
             </label>
             `}
@@ -957,31 +957,31 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
       </div>
 
       ${hasDs && (!isDraftOnly || canViewDraft) ? `
-        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
           <!-- ひと目サマリー（集合・本番・解散） -->
           <div class="grid grid-cols-3 gap-1.5">
-            <div class="p-2 rounded-xl bg-white border border-indigo-200">
-              <p class="text-[9px] font-extrabold text-indigo-700">⏰ 集合</p>
-              <p class="text-xs font-extrabold text-slate-900">${esc(ds.gatherTime || '未定')}</p>
-              ${ds.gatherPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.gatherPlace)}</p>` : ''}
+            <div class="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 min-w-0">
+              <p class="text-[10px] font-extrabold text-indigo-700">⏰ 集合</p>
+              <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.gatherTime || '未定')}</p>
+              ${ds.gatherPlace ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(ds.gatherPlace)}</p>` : ''}
             </div>
-            <div class="p-2 rounded-xl bg-white border border-amber-300">
-              <p class="text-[9px] font-extrabold text-amber-900">🎤 本番出演</p>
-              <p class="text-xs font-extrabold text-slate-900">${esc(ds.stageTime || '—')}</p>
-              ${venueName ? `<p class="text-[10px] text-slate-600 truncate">${esc(venueName)}</p>` : ''}
+            <div class="px-2.5 py-2 rounded-xl bg-white border border-amber-300 min-w-0">
+              <p class="text-[10px] font-extrabold text-amber-900">🎤 本番</p>
+              <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.stageTime || '—')}</p>
+              ${venueName ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(venueName)}</p>` : ''}
             </div>
-            <div class="p-2 rounded-xl bg-white border border-slate-200">
-              <p class="text-[9px] font-extrabold text-slate-600">🏠 解散予定</p>
-              <p class="text-xs font-extrabold text-slate-900">${esc(ds.dismissTime || '—')}</p>
-              ${ds.dismissPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.dismissPlace)}</p>` : ''}
+            <div class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 min-w-0">
+              <p class="text-[10px] font-extrabold text-slate-600">🏠 解散</p>
+              <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.dismissTime || '—')}</p>
+              ${ds.dismissPlace ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(ds.dismissPlace)}</p>` : ''}
             </div>
           </div>
 
           <!-- 経路メモ ＆ 1タップGoogleマップ/乗換案内 -->
           ${(ds.routeMemo?.summary || ds.routeMemo?.fare || ds.routeMemo?.routeUrl || links.googleUrl) ? `
-            <div class="p-2.5 rounded-xl bg-white border border-sky-200 space-y-1.5">
+            <div class="px-2.5 py-2 rounded-xl bg-white border border-sky-200 space-y-1.5">
               ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
-                <p class="text-[11px] font-bold text-slate-800 break-words">
+                <p class="text-xs font-bold text-slate-800 break-words leading-snug">
                   🚃 ${esc(ds.routeMemo.summary || '移動ルート')}${ds.routeMemo.fare ? ` <span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[10px] font-extrabold">💰 ${esc(ds.routeMemo.fare)}</span>` : ''}
                 </p>
               ` : ''}
@@ -989,13 +989,13 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                 ${ds.routeMemo?.routeUrl ? `
                   <a href="${esc(ds.routeMemo.routeUrl)}" target="_blank" rel="noopener noreferrer"
                     class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
-                    🔗 指定ルートを開く ↗
+                    🔗 指定ルート ↗
                   </a>
                 ` : ''}
                 ${links.googleUrl ? `
                   <a href="${esc(links.googleUrl)}" target="_blank" rel="noopener noreferrer"
                     class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
-                    🗺️ Googleマップ経路 ↗
+                    🗺️ マップ経路 ↗
                   </a>
                 ` : ''}
                 ${(ds.originPlace && (ds.transitToStation || venueName)) ? `
@@ -1013,9 +1013,9 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
           ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
             <div class="space-y-2">
               <button type="button" data-ev-toggle-tl="${esc(ev.id)}"
-                class="ev-toggle-tl-btn w-full py-1.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
-                <span>${isTlOpen ? '▲ 詳細タイムスケジュール・当日タスクを閉じる' : `▼ 詳細タイムスケジュール${evChkStat.total ? `・当日タスク(${evChkStat.done}/${evChkStat.total})` : '・持ち物'}を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
-                <span class="text-[10px] text-indigo-600">${isTlOpen ? '閉じる' : '開く ›'}</span>
+                class="ev-toggle-tl-btn w-full py-2 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-xs font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
+                <span>${isTlOpen ? '▲ 詳細タイムラインを閉じる' : `▼ 詳細タイムライン${evChkStat.total ? `・タスク(${evChkStat.done}/${evChkStat.total})` : '・持ち物'}${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
+                <span class="text-xs text-slate-400 shrink-0">${isTlOpen ? '▲' : '›'}</span>
               </button>
               ${isTlOpen ? `
                 ${ds.timeline.length ? `
@@ -1024,22 +1024,22 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                       const brs = Array.isArray(r.branches) ? r.branches : [];
                       if (brs.length > 0) {
                         return `
-                          <div class="p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5">
+                          <div class="px-3 py-2.5 rounded-2xl bg-white border border-violet-200 space-y-1.5">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${kindBadgeCls(r.kind)}">
+                              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${kindBadgeCls(r.kind)}">
                                 ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
                               </span>
-                              <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐（同時並行）</span>
+                              <span class="px-1.5 py-0.5 rounded-md bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐</span>
                             </div>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                               ${brs.map(br => `
                                 <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
                                   <div class="flex items-center gap-1 flex-wrap">
-                                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">${esc(br.groupLabel)}</span>
+                                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">${esc(br.groupLabel)}</span>
                                     ${br.place ? `<span class="text-[10px] font-bold text-indigo-700">📍${esc(br.place)}</span>` : ''}
                                   </div>
-                                  <p class="text-xs font-extrabold text-slate-900 break-words">${esc(br.title)}</p>
-                                  ${br.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(br.note)}</p>` : ''}
+                                  <p class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(br.title)}</p>
+                                  ${br.note ? `<p class="text-xs text-slate-500 break-words">${esc(br.note)}</p>` : ''}
                                   ${renderDayTimelineChecksListHTML(br.checks, { targetType: 'event', targetId: ev.id, rowId: r.id, branchId: br.id, canCheck: canCheckTasks })}
                                 </div>
                               `).join('')}
@@ -1047,16 +1047,21 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                           </div>
                         `;
                       }
+                      const metaParts = [
+                        r.place ? `📍${r.place}` : '',
+                        r.staff ? `👤${r.staff}` : ''
+                      ].filter(Boolean);
                       return `
-                        <div class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 flex items-start gap-2 text-xs">
-                          <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
-                            ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
-                          </span>
-                          <div class="min-w-0 flex-1">
-                            <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}${r.staff ? ` <span class="text-[10px] font-bold text-emerald-800">👤${esc(r.staff)}</span>` : ''}</p>
-                            ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
-                            ${renderDayTimelineChecksListHTML(r.checks, { targetType: 'event', targetId: ev.id, rowId: r.id, canCheck: canCheckTasks })}
+                        <div class="px-3 py-2 rounded-2xl bg-white border border-slate-200 space-y-0.5">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
+                              ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
+                            </span>
+                            ${metaParts.length ? `<span class="text-[11px] font-bold text-slate-500 truncate">${esc(metaParts.join(' ・ '))}</span>` : ''}
                           </div>
+                          <p class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(r.title)}</p>
+                          ${r.note ? `<p class="text-xs text-slate-500 break-words">${esc(r.note)}</p>` : ''}
+                          ${renderDayTimelineChecksListHTML(r.checks, { targetType: 'event', targetId: ev.id, rowId: r.id, canCheck: canCheckTasks })}
                         </div>
                       `;
                     }).join('')}
@@ -1410,50 +1415,50 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   };
 
   return `
-    <div class="p-3.5 rounded-2xl ${isProj ? 'bg-pink-50/80 border-pink-200' : 'bg-sky-50/70 border-sky-200'} border space-y-2.5">
+    <div class="p-3 rounded-2xl ${isProj ? 'bg-pink-50/80 border-pink-200' : 'bg-sky-50/70 border-sky-200'} border space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <p class="text-xs font-extrabold text-slate-900">${isProj ? '🎉 企画・行事 当日スケジュール・進行' : '🗓️ 外部練習・企画 当日スケジュール・経路'}</p>
+        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+          <p class="text-xs font-extrabold text-slate-900">${isProj ? '🎉 企画・行事 当日予定' : '🗓️ 外部練習・企画 当日予定'}</p>
           ${isDraftOnly
-            ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">下書き</span>'
-            : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">公開中</span>'}
+            ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">下書き</span>'
+            : '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">公開中</span>'}
         </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="flex items-center gap-1.5 flex-wrap shrink-0">
           <button type="button" data-plan-print-day="${esc(cleanDate)}"
-            class="plan-print-day-btn px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-[10px] font-extrabold">
-            🖨️ しおり印刷/PDF
+            class="plan-print-day-btn px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-800 text-[11px] font-extrabold">
+            🖨️ しおり
           </button>
           ${canEditSchedule ? `
             <button type="button" data-plan-open-day-builder="${esc(cleanDate)}"
-              class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-              ✏️ 当日予定・進行を編集
+              class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+              ✏️ 編集
             </button>
           ` : ''}
         </div>
       </div>
 
       <div class="grid grid-cols-3 gap-1.5">
-        <div class="p-2 rounded-xl bg-white border border-indigo-200">
-          <p class="text-[9px] font-extrabold text-indigo-700">⏰ 集合</p>
-          <p class="text-xs font-extrabold text-slate-900">${esc(ds.gatherTime || '未定')}</p>
-          ${ds.gatherPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.gatherPlace)}</p>` : ''}
+        <div class="px-2.5 py-2 rounded-xl bg-white border border-indigo-200 min-w-0">
+          <p class="text-[10px] font-extrabold text-indigo-700">⏰ 集合</p>
+          <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.gatherTime || '未定')}</p>
+          ${ds.gatherPlace ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(ds.gatherPlace)}</p>` : ''}
         </div>
-        <div class="p-2 rounded-xl bg-white border border-amber-300">
-          <p class="text-[9px] font-extrabold text-amber-900">${isProj ? '🎉 企画開始' : '🏛️ 開始'}</p>
-          <p class="text-xs font-extrabold text-slate-900">${esc(ds.stageTime || '—')}</p>
-          ${venueName ? `<p class="text-[10px] text-slate-600 truncate">${esc(venueName)}</p>` : ''}
+        <div class="px-2.5 py-2 rounded-xl bg-white border border-amber-300 min-w-0">
+          <p class="text-[10px] font-extrabold text-amber-900">${isProj ? '🎉 開始' : '🏛️ 開始'}</p>
+          <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.stageTime || '—')}</p>
+          ${venueName ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(venueName)}</p>` : ''}
         </div>
-        <div class="p-2 rounded-xl bg-white border border-slate-200">
-          <p class="text-[9px] font-extrabold text-slate-600">🏠 解散予定</p>
-          <p class="text-xs font-extrabold text-slate-900">${esc(ds.dismissTime || '—')}</p>
-          ${ds.dismissPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.dismissPlace)}</p>` : ''}
+        <div class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 min-w-0">
+          <p class="text-[10px] font-extrabold text-slate-600">🏠 解散</p>
+          <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.dismissTime || '—')}</p>
+          ${ds.dismissPlace ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(ds.dismissPlace)}</p>` : ''}
         </div>
       </div>
 
       ${(ds.routeMemo?.summary || ds.routeMemo?.fare || ds.routeMemo?.routeUrl || links.googleUrl) ? `
-        <div class="p-2.5 rounded-xl bg-white border border-sky-200 space-y-1.5">
+        <div class="px-2.5 py-2 rounded-xl bg-white border border-sky-200 space-y-1.5">
           ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
-            <p class="text-[11px] font-bold text-slate-800 break-words">
+            <p class="text-xs font-bold text-slate-800 break-words leading-snug">
               🚃 ${esc(ds.routeMemo.summary || '移動ルート')}${ds.routeMemo.fare ? ` <span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[10px] font-extrabold">💰 ${esc(ds.routeMemo.fare)}</span>` : ''}
             </p>
           ` : ''}
@@ -1461,13 +1466,13 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
             ${ds.routeMemo?.routeUrl ? `
               <a href="${esc(ds.routeMemo.routeUrl)}" target="_blank" rel="noopener noreferrer"
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
-                🔗 指定ルートを開く ↗
+                🔗 指定ルート ↗
               </a>
             ` : ''}
             ${links.googleUrl ? `
               <a href="${esc(links.googleUrl)}" target="_blank" rel="noopener noreferrer"
                 class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
-                🗺️ Googleマップ経路 ↗
+                🗺️ マップ経路 ↗
               </a>
             ` : ''}
             ${(ds.originPlace && (ds.transitToStation || venueName)) ? `
@@ -1484,9 +1489,9 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
       ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
         <div class="space-y-2">
           <button type="button" data-plan-toggle-tl="${esc(cleanDate)}"
-            class="plan-toggle-tl-btn w-full py-1.5 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
-            <span>${isTlOpen ? '▲ 当日タイムライン・進行タスクを閉じる' : `▼ 当日タイムライン${planChkStat.total ? `・当日タスク(${planChkStat.done}/${planChkStat.total})` : '・持ち物'}を見る${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
-            <span class="text-[10px] text-indigo-600">${isTlOpen ? '閉じる' : '開く ›'}</span>
+            class="plan-toggle-tl-btn w-full py-2 px-3 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-xs font-extrabold text-indigo-800 flex items-center justify-between gap-2 transition">
+            <span>${isTlOpen ? '▲ 当日タイムラインを閉じる' : `▼ 当日タイムライン${planChkStat.total ? `・タスク(${planChkStat.done}/${planChkStat.total})` : '・持ち物'}${ds.timeline.length ? `（${ds.timeline.length}工程）` : ''}`}</span>
+            <span class="text-xs text-slate-400 shrink-0">${isTlOpen ? '▲' : '›'}</span>
           </button>
           ${isTlOpen ? `
             ${ds.timeline.length ? `
@@ -1495,22 +1500,22 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
                   const brs = Array.isArray(r.branches) ? r.branches : [];
                   if (brs.length > 0) {
                     return `
-                      <div class="p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5">
+                      <div class="px-3 py-2.5 rounded-2xl bg-white border border-violet-200 space-y-1.5">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${kindBadgeCls(r.kind)}">
+                          <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${kindBadgeCls(r.kind)}">
                             ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
                           </span>
-                          <span class="px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐（同時並行）</span>
+                          <span class="px-1.5 py-0.5 rounded-md bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐</span>
                         </div>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                           ${brs.map(br => `
                             <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
                               <div class="flex items-center gap-1 flex-wrap">
-                                <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">${esc(br.groupLabel)}</span>
+                                <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">${esc(br.groupLabel)}</span>
                                 ${br.place ? `<span class="text-[10px] font-bold text-indigo-700">📍${esc(br.place)}</span>` : ''}
                               </div>
-                              <p class="text-xs font-extrabold text-slate-900 break-words">${esc(br.title)}</p>
-                              ${br.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(br.note)}</p>` : ''}
+                              <p class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(br.title)}</p>
+                              ${br.note ? `<p class="text-xs text-slate-500 break-words">${esc(br.note)}</p>` : ''}
                               ${renderDayTimelineChecksListHTML(br.checks, { targetType: 'plan', targetId: cleanDate, rowId: r.id, branchId: br.id, canCheck: canCheckTasks })}
                             </div>
                           `).join('')}
@@ -1518,16 +1523,21 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
                       </div>
                     `;
                   }
+                  const metaParts = [
+                    r.place ? `📍${r.place}` : '',
+                    r.staff ? `👤${r.staff}` : ''
+                  ].filter(Boolean);
                   return `
-                    <div class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 flex items-start gap-2 text-xs">
-                      <span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
-                        ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
-                      </span>
-                      <div class="min-w-0 flex-1">
-                        <p class="font-extrabold text-slate-900 break-words">${esc(r.title)}${r.place ? ` <span class="text-[10px] font-bold text-indigo-700">📍${esc(r.place)}</span>` : ''}${r.staff ? ` <span class="text-[10px] font-bold text-emerald-800">👤${esc(r.staff)}</span>` : ''}</p>
-                        ${r.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(r.note)}</p>` : ''}
-                        ${renderDayTimelineChecksListHTML(r.checks, { targetType: 'plan', targetId: cleanDate, rowId: r.id, canCheck: canCheckTasks })}
+                    <div class="px-3 py-2 rounded-2xl bg-white border border-slate-200 space-y-0.5">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${kindBadgeCls(r.kind)}">
+                          ${esc(r.time || '--:--')}${r.endTime ? `-${esc(r.endTime)}` : ''}
+                        </span>
+                        ${metaParts.length ? `<span class="text-[11px] font-bold text-slate-500 truncate">${esc(metaParts.join(' ・ '))}</span>` : ''}
                       </div>
+                      <p class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(r.title)}</p>
+                      ${r.note ? `<p class="text-xs text-slate-500 break-words">${esc(r.note)}</p>` : ''}
+                      ${renderDayTimelineChecksListHTML(r.checks, { targetType: 'plan', targetId: cleanDate, rowId: r.id, canCheck: canCheckTasks })}
                     </div>
                   `;
                 }).join('')}
@@ -1835,7 +1845,7 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
   let addPos = 'end';
   let genStageHm = draft.stageTime || (isPlanMode ? '09:30' : '11:30');
   let activeTab = (!isPlanMode && ['timeline', 'program', 'roles', 'packing'].includes(options.initialTab)) ? options.initialTab : 'timeline';
-  let compactMode = (typeof window !== 'undefined' && window.innerWidth < 640 && draft.timeline.length >= 4);
+  let compactMode = true;
   const expandedRowIds = new Set();
   const stageWord = isPlanMode ? (isProjectMode ? '企画開始' : '練習・企画開始') : '本番出演';
   const safeReturnTab = resolveBuilderReturnTab(returnTab || (typeof ui !== 'undefined' ? ui.tab : ''), isPlanMode);
@@ -1993,52 +2003,61 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     const addAttr = bIdx >= 0
       ? `data-dsb-add-chk-row="${idx}" data-dsb-add-chk-br="${bIdx}"`
       : `data-dsb-add-chk-row="${idx}"`;
-    return `
-      <div class="pt-1.5 border-t border-indigo-200 space-y-1.5">
-        <div class="flex items-center justify-between gap-1.5 flex-wrap">
-          <span class="text-[10px] font-extrabold text-emerald-900">✅ 当日の進行内タスク${list.length ? `（${list.filter(c => c.done).length}/${list.length}）` : '（当日チェック可能）'}</span>
+    if (!list.length) {
+      return `
+        <div class="pt-1 border-t border-slate-200 flex items-center justify-between gap-2">
+          <span class="text-[10px] font-bold text-slate-500">✅ 当日タスクなし</span>
           <button type="button" ${addAttr}
             class="dsb-add-chk-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
-            ＋当日タスクを追加
+            ＋ タスク追加
           </button>
         </div>
-        ${list.length ? `
-          <div class="space-y-1.5">
-            ${list.map((chk, cIdx) => `
-              <div data-chk-id="${esc(chk.id)}" class="dsb-chk-item p-2 rounded-xl bg-white border border-emerald-200/90 space-y-1.5">
-                <div class="flex items-center gap-1.5 min-w-0">
-                  <input type="checkbox" title="完了チェック" class="dsb-chk-done rounded accent-indigo-600 shrink-0" ${chk.done ? 'checked' : ''}>
-                  <span class="text-[9px] font-extrabold text-emerald-700 shrink-0">${cIdx + 1}.</span>
-                  <input type="text" value="${esc(chk.text)}" placeholder="当日やること（例：受付設営 / 音源チェック / 鍵返却）"
-                    data-dsb-chk-enter-row="${idx}" data-dsb-chk-enter-br="${bIdx}"
-                    class="dsb-chk-text flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-emerald-200 text-[11px] font-bold text-slate-900">
-                  <div class="flex items-center gap-0.5 shrink-0">
-                    <button type="button" title="上へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="-1" ${cIdx === 0 ? 'disabled' : ''}
-                      class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▲</button>
-                    <button type="button" title="下へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="1" ${cIdx === list.length - 1 ? 'disabled' : ''}
-                      class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === list.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼</button>
-                    <button type="button" title="タスクを削除" data-dsb-rm-chk-row="${idx}" data-dsb-rm-chk-br="${bIdx}" data-dsb-rm-chk-idx="${cIdx}"
-                      class="dsb-rm-chk-btn w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
-                  </div>
-                </div>
-                <div class="flex items-start gap-1.5 pl-5 min-w-0">
-                  <span class="text-[10px] font-bold text-slate-500 shrink-0 pt-1">👤担当</span>
-                  <div class="flex-1 min-w-0">
-                    ${renderRoleOrTextInput({
-                      inputCls: 'dsb-chk-asg',
-                      value: chk.assignee || '',
-                      roleNames,
-                      placeholder: roleNames.length ? '係を選択（任意）' : '担当・係（任意）',
-                      allowAll: true,
-                      compact: true,
-                      ariaLabel: 'タスク担当・係'
-                    })}
-                  </div>
+      `;
+    }
+    return `
+      <div class="pt-1.5 border-t border-emerald-200 space-y-1.5">
+        <div class="flex items-center justify-between gap-1.5 flex-wrap">
+          <span class="text-[10px] font-extrabold text-emerald-900">✅ 当日タスク（${list.filter(c => c.done).length}/${list.length}）</span>
+          <button type="button" ${addAttr}
+            class="dsb-add-chk-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
+            ＋ 追加
+          </button>
+        </div>
+        <div class="space-y-1.5">
+          ${list.map((chk, cIdx) => `
+            <div data-chk-id="${esc(chk.id)}" class="dsb-chk-item p-2 rounded-xl bg-white border border-emerald-200/90 space-y-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <input type="checkbox" title="完了チェック" class="dsb-chk-done rounded accent-indigo-600 shrink-0" ${chk.done ? 'checked' : ''}>
+                <span class="text-[10px] font-extrabold text-emerald-700 shrink-0">${cIdx + 1}.</span>
+                <input type="text" value="${esc(chk.text)}" placeholder="当日やること（例：受付設営 / 鍵返却）"
+                  data-dsb-chk-enter-row="${idx}" data-dsb-chk-enter-br="${bIdx}"
+                  class="dsb-chk-text flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-emerald-200 text-xs font-bold text-slate-900">
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button type="button" title="上へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="-1" ${cIdx === 0 ? 'disabled' : ''}
+                    class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▲</button>
+                  <button type="button" title="下へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="1" ${cIdx === list.length - 1 ? 'disabled' : ''}
+                    class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === list.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼</button>
+                  <button type="button" title="タスクを削除" data-dsb-rm-chk-row="${idx}" data-dsb-rm-chk-br="${bIdx}" data-dsb-rm-chk-idx="${cIdx}"
+                    class="dsb-rm-chk-btn w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
                 </div>
               </div>
-            `).join('')}
-          </div>
-        ` : ''}
+              <div class="flex items-start gap-1.5 pl-5 min-w-0">
+                <span class="text-[10px] font-bold text-slate-500 shrink-0 pt-1">👤</span>
+                <div class="flex-1 min-w-0">
+                  ${renderRoleOrTextInput({
+                    inputCls: 'dsb-chk-asg',
+                    value: chk.assignee || '',
+                    roleNames,
+                    placeholder: roleNames.length ? '係を選択（任意）' : '担当・係（任意）',
+                    allowAll: true,
+                    compact: true,
+                    ariaLabel: 'タスク担当・係'
+                  })}
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
       </div>
     `;
   };
@@ -2061,59 +2080,56 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     const borderCls = endInvalid ? 'border-rose-300' : (warn ? 'border-amber-300' : (hasBrs ? 'border-violet-300' : 'border-indigo-200/90'));
     const isCollapsed = compactMode && !expandedRowIds.has(String(row.id));
     if (isCollapsed) {
-      const timeStr = `${row.time || '--:--'}${row.endTime ? `〜${row.endTime}` : ''}`;
+      const timeStr = `${row.time || '--:--'}${row.endTime ? `-${row.endTime}` : ''}`;
       const chkCount = hasBrs
         ? brs.reduce((sum, b) => sum + (Array.isArray(b.checks) ? b.checks.filter(c => String(c?.text || '').trim()).length : 0), 0)
         : (Array.isArray(row.checks) ? row.checks.filter(c => String(c?.text || '').trim()).length : 0);
       const summaryTitle = hasBrs
         ? brs.map(b => `【${b.groupLabel || '分岐'}】${b.title || '別行動'}`).join(' ／ ')
         : (row.title || '（行動未入力）');
+      const metaParts = [
+        (!hasBrs && row.place) ? `📍${row.place}` : '',
+        (!hasBrs && row.staff) ? `👤${row.staff}` : '',
+        chkCount > 0 ? `✅タスク${chkCount}件` : ''
+      ].filter(Boolean);
       return `
-        <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-2.5 rounded-2xl ${hasBrs ? 'bg-violet-50/70' : (row.kind === 'stage' ? 'bg-amber-50/90' : 'bg-white')} border ${borderCls} shadow-sm">
-          <div class="flex items-start justify-between gap-2">
-            <button type="button" data-dsb-expand-row="${esc(row.id)}" class="dsb-expand-row-btn text-left min-w-0 flex-1 space-y-1">
+        <div data-tl-id="${esc(row.id)}" class="dsb-tl-row rounded-2xl ${hasBrs ? 'bg-violet-50/70' : (row.kind === 'stage' ? 'bg-amber-50/90' : 'bg-white')} border ${borderCls} hover:bg-slate-50 transition">
+          <button type="button" data-dsb-expand-row="${esc(row.id)}"
+            class="dsb-expand-row-btn w-full text-left px-3 py-2.5 flex items-center justify-between gap-2">
+            <div class="min-w-0 flex-1 space-y-0.5">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-1.5 py-0.5 rounded-md bg-navy-900 text-white text-[11px] font-extrabold shrink-0">${esc(timeStr)}</span>
-                <span class="text-[10px] font-extrabold text-slate-500">${esc(kindLabel(row.kind))}${durMin !== null ? `・${durMin}分` : ''}</span>
-                ${hasBrs ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9px] font-extrabold">🔀 分岐</span>' : ''}
+                <span class="text-xs font-extrabold text-navy-900 shrink-0">${esc(timeStr)}</span>
+                ${durMin !== null ? `<span class="text-[10px] font-bold text-slate-500">${durMin}分</span>` : ''}
+                <span class="text-[10px] font-bold text-indigo-700">${esc(kindLabel(row.kind))}</span>
+                ${hasBrs ? `<span class="px-1.5 py-0.5 rounded-md bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${brs.length}分岐</span>` : ''}
               </div>
-              <p class="text-xs font-extrabold text-slate-900 break-words leading-snug">${esc(summaryTitle)}</p>
-              <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-bold text-slate-600">
-                ${(!hasBrs && row.place) ? `<span>📍${esc(row.place)}</span>` : ''}
-                ${(!hasBrs && row.staff) ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800">👤${esc(row.staff)}</span>` : ''}
-                ${chkCount > 0 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800">✅タスク${chkCount}件</span>` : ''}
-                ${warn ? `<span class="${endInvalid ? 'text-rose-700' : 'text-amber-800'}">${esc(warn)}</span>` : ''}
-              </div>
-            </button>
-            <div class="flex flex-col gap-1 shrink-0">
-              <button type="button" data-dsb-expand-row="${esc(row.id)}"
-                class="dsb-expand-row-btn px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">
-                ✏️ 編集
-              </button>
-              <button type="button" data-dsb-ins-below="${idx}"
-                class="dsb-ins-below-btn px-2 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-slate-700 text-[10px] font-extrabold">
-                ＋下
-              </button>
+              <p class="text-sm font-extrabold text-slate-900 break-words leading-snug">${esc(summaryTitle)}</p>
+              ${(metaParts.length || warn) ? `
+                <p class="text-[11px] font-bold ${warn ? (endInvalid ? 'text-rose-700' : 'text-amber-800') : 'text-slate-500'} truncate">
+                  ${esc([metaParts.join(' ・ '), warn].filter(Boolean).join(' ｜ '))}
+                </p>
+              ` : ''}
             </div>
-          </div>
+            <span class="text-sm font-bold text-slate-400 shrink-0">›</span>
+          </button>
         </div>
-        ${gap > 0 ? `<p class="text-center text-[10px] font-extrabold text-emerald-700">⏳ 空き ${gap}分</p>` : ''}
+        ${gap > 0 ? `<p class="text-center text-[10px] font-bold text-emerald-700">⏳ 空き ${gap}分</p>` : ''}
       `;
     }
     return `
-      <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-2.5 sm:p-3 rounded-2xl ${hasBrs ? 'bg-violet-50/60' : (row.kind === 'stage' ? 'bg-amber-50/80' : 'bg-indigo-50/50')} border ${borderCls} space-y-2">
+      <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-3 rounded-2xl ${hasBrs ? 'bg-violet-50/60' : (row.kind === 'stage' ? 'bg-amber-50/80' : 'bg-indigo-50/50')} border ${borderCls} space-y-2">
         <div class="flex items-center justify-between gap-1.5 flex-wrap">
-          <span class="text-[10px] font-extrabold ${warn ? (endInvalid ? 'text-rose-700' : 'text-amber-800') : 'text-indigo-950'}">
-            #${idx + 1}${durMin !== null ? `（${durMin}分）` : ''}${warn ? ` ${warn}` : ''}
+          <span class="text-[11px] font-extrabold ${warn ? (endInvalid ? 'text-rose-700' : 'text-amber-800') : 'text-indigo-950'}">
+            #${idx + 1}${durMin !== null ? `・${durMin}分` : ''}${warn ? ` ${warn}` : ''}
           </span>
           <div class="flex items-center gap-1 flex-wrap">
             ${compactMode ? `
               <button type="button" data-dsb-collapse-row="${esc(row.id)}"
-                class="dsb-collapse-row-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">▲ たたむ</button>
+                class="dsb-collapse-row-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">▲ 閉じる</button>
             ` : ''}
             <button type="button" data-dsb-ins-below="${idx}" title="この行のすぐ下に新しい行程を作成"
-              class="dsb-ins-below-btn px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-              ＋下に作成
+              class="dsb-ins-below-btn px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
+              ＋下
             </button>
             ${hasBrs ? `
               <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn px-2 py-1 rounded-lg bg-violet-600 text-white text-[10px] font-extrabold">＋分岐</button>
@@ -2193,16 +2209,21 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
   };
 
   const renderTimelineToolbarHTML = rows => (rows.length ? `
-    <div class="flex items-center gap-1 flex-wrap">
+    <div class="flex items-center gap-1.5 flex-wrap">
       <button type="button" id="dsb-toggle-compact-btn"
-        class="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold ${compactMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-900 border-indigo-200'}">
-        ${compactMode ? '✏️ 全部開く' : '📋 コンパクト一覧'}
+        class="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold ${compactMode ? 'bg-indigo-50 text-indigo-900 border-indigo-200' : 'bg-indigo-600 text-white border-indigo-600'}">
+        ${compactMode ? '✏️ 全展開' : '📋 一覧に戻す'}
       </button>
-      <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−5分</button>
-      <button type="button" data-dsb-shift="-1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−1分</button>
-      <button type="button" data-dsb-shift="1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋1分</button>
-      <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋5分</button>
-      <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-700">時刻順</button>
+      <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-indigo-200 text-[10px] font-extrabold text-indigo-700">↕ 時刻順</button>
+      <details class="relative">
+        <summary style="list-style:none" class="cursor-pointer select-none px-2 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-[10px] font-extrabold text-slate-700">⏱️ 全体シフト ▾</summary>
+        <div class="mt-1 flex items-center gap-1 flex-wrap p-1.5 rounded-xl bg-slate-50 border border-slate-200">
+          <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−5分</button>
+          <button type="button" data-dsb-shift="-1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−1分</button>
+          <button type="button" data-dsb-shift="1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋1分</button>
+          <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋5分</button>
+        </div>
+      </details>
     </div>
   ` : '');
 
@@ -2233,10 +2254,9 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         : [];
       if (!conflicts.length) {
         roleHtml = `
-          <div class="px-2.5 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] font-bold text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
-            <span>✅ 係分担（${roleNames.length}係）と連動中・同時刻の係重複なし</span>
-            <span class="text-emerald-700">※「🖨️ シート印刷/PDF」から各係ごとの時間割を配布できます</span>
-          </div>
+          <p class="px-2.5 py-1 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] font-bold text-emerald-900">
+            ✅ 係分担（${roleNames.length}係）と連動中・同時刻の係重複なし
+          </p>
         `;
       } else {
         roleHtml = `
@@ -2279,7 +2299,7 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
 
   const renderTimelineRowsWrapHTML = rows => (rows.length ? `
     <button type="button" id="dsb-add-top-btn"
-      class="w-full py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">↑ 前の行程を追加</button>
+      class="w-full py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-dashed border-indigo-200 text-indigo-700 text-[11px] font-extrabold">↑ 先頭に行程を追加</button>
     <div id="dsb-tl-list" class="space-y-1.5">
       ${rows.map((row, idx) => renderRowHTML(row, idx, rows)).join('')}
     </div>
@@ -2930,7 +2950,9 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         return;
       }
       if (btn.classList.contains('dsb-expand-row-btn')) {
+        syncDomToDraft(root);
         const rid = String(btn.dataset.dsbExpandRow || '');
+        expandedRowIds.clear();
         if (rid) expandedRowIds.add(rid);
         refreshTimelineOnly(root);
         return;
@@ -3173,25 +3195,21 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     mountEl.innerHTML = `
       <div id="day-schedule-builder-root" class="space-y-3 sm:space-y-4">
         <!-- ページヘッダー＆タブバー -->
-        <div class="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5">
-          <div class="flex items-start justify-between gap-2 flex-wrap">
-            <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <button type="button" id="dsb-back-btn"
-                  class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold shrink-0">
-                  ← 戻る
-                </button>
-                <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
-                ${isPlanMode ? `<span class="px-2 py-0.5 rounded-lg ${isProjectMode ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-100 text-amber-950'} text-[10px] font-extrabold">${isProjectMode ? '🎉 企画・行事日' : '🗓️ 外部練習・企画日'}</span>` : ''}
-                ${venueName ? `<span class="text-[10px] sm:text-[11px] font-bold text-slate-600 truncate">📍 ${esc(venueName)}</span>` : ''}
-              </div>
-              <h2 class="text-base sm:text-lg font-extrabold text-slate-900 break-words">🗓️ ${esc(targetTitle)}</h2>
+        <div class="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+              <button type="button" id="dsb-back-btn"
+                class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold shrink-0">
+                ← 戻る
+              </button>
+              <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
+              ${isPlanMode ? `<span class="px-2 py-0.5 rounded-lg ${isProjectMode ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-100 text-amber-950'} text-[10px] font-extrabold">${isProjectMode ? '🎉 企画' : '🗓️ 外部・企画'}</span>` : ''}
             </div>
-            <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+            <div class="flex items-center gap-1.5 shrink-0">
               ${!isPlanMode ? `
                 <button type="button" id="dsb-open-concert-print"
                   class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0">
-                  🖨️ <span class="hidden sm:inline">シート</span>印刷/PDF
+                  🖨️ 印刷/PDF
                 </button>
               ` : ''}
               <button type="button" data-dsb-save="${canPublish ? 'published' : 'draft'}"
@@ -3199,6 +3217,10 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
                 ${canPublish ? '✅ 保存・公開' : '💾 下書き保存'}
               </button>
             </div>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-base sm:text-lg font-extrabold text-slate-900 break-words leading-snug">🗓️ ${esc(targetTitle)}</h2>
+            ${venueName ? `<p class="text-[11px] font-bold text-slate-500 truncate mt-0.5">📍 ${esc(venueName)}</p>` : ''}
           </div>
 
           ${!isPlanMode ? `

@@ -786,9 +786,9 @@ function renderMultiEventPickerHTML(events, selectedSet, prefix, { emptyLabel = 
     : emptyLabel;
 
   return `
-    <div id="${prefix}-wrap" class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-      <div class="flex items-center justify-between gap-2">
-        <span id="${prefix}-summary" class="text-[11px] font-extrabold ${selectedList.length ? 'text-indigo-900' : 'text-slate-500'} truncate">${esc(summaryText)}</span>
+    <div id="${prefix}-wrap" class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 min-w-0">
+      <div class="flex items-center justify-between gap-2 min-w-0">
+        <span id="${prefix}-summary" class="text-[11px] font-extrabold ${selectedList.length ? 'text-indigo-900' : 'text-slate-500'} truncate min-w-0 flex-1">${esc(summaryText)}</span>
         <button type="button" id="${prefix}-clear" class="${selectedList.length ? '' : 'hidden '}px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-600 shrink-0">クリア</button>
       </div>
       ${ordered.length ? `
@@ -797,10 +797,10 @@ function renderMultiEventPickerHTML(events, selectedSet, prefix, { emptyLabel = 
             const on = selectedSet.has(ev.id);
             const isPast = typeof daysUntil === 'function' && daysUntil(ev.date) < 0;
             return `
-              <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white hover:bg-indigo-50/50 text-slate-800 border-slate-200'}">
+              <label class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer select-none transition min-w-0 ${on ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm' : 'bg-white hover:bg-indigo-50/50 text-slate-800 border-slate-200'}">
                 <input type="checkbox" class="${prefix}-chk rounded text-indigo-600 shrink-0" value="${esc(ev.id)}" ${on ? 'checked' : ''}>
                 <span class="text-[10px] font-extrabold ${on ? 'text-indigo-100' : (isPast ? 'text-slate-400' : 'text-indigo-700')} shrink-0">${esc(ev.date || '')}</span>
-                <span class="truncate flex-1">${esc(ev.name || '')}</span>
+                <span class="truncate flex-1 min-w-0">${esc(ev.name || '')}</span>
                 ${isPast ? `<span class="text-[9px] font-extrabold ${on ? 'text-indigo-200' : 'text-slate-400'} shrink-0">終了</span>` : ''}
               </label>
             `;
@@ -2521,47 +2521,47 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
   let showNewSubAsgPicker = false;
 
   openModal(`
-    <form id="atask-form" class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-extrabold text-slate-900">
+    <form id="atask-form" style="overflow-x:hidden" class="space-y-3 min-w-0 max-w-full">
+      <div class="flex items-center justify-between gap-2 min-w-0">
+        <h2 class="text-sm font-extrabold text-slate-900 truncate">
           ${isClone ? '📋 過去タスクを複製して新規作成' : (base ? '✏️ 事務タスクを編集' : '➕ 新しい事務タスクを作成')}
         </h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
       </div>
 
-      <div>
+      <div class="min-w-0">
         <label class="block text-[10px] font-extrabold text-slate-700 mb-1">タスク名 *</label>
         <input id="at-title" type="text" required maxlength="100" value="${esc(initialTitle)}"
           placeholder="例：定期演奏会プログラム原稿の回収・入稿"
-          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
       </div>
 
-      <div class="grid grid-cols-2 gap-2">
-        <div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="min-w-0">
           <label class="block text-[10px] font-extrabold text-slate-700 mb-1">カテゴリ</label>
           <input id="at-cat" type="text" list="at-cat-presets" maxlength="30" value="${esc(initialCat)}"
             placeholder="例：定期演奏会"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           <datalist id="at-cat-presets">
             ${ADMIN_TASK_CATEGORY_PRESETS.map(c => `<option value="${esc(c)}"></option>`).join('')}
           </datalist>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-extrabold text-slate-700 mb-1">年度</label>
           <input id="at-fy" type="number" min="2020" max="2040" value="${esc(initialFY)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-2">
-        <div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="min-w-0">
           <label class="block text-[10px] font-extrabold text-slate-700 mb-1">期限（任意）</label>
           <input id="at-due" type="date" value="${esc(initialDue)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 max-w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-[10px] font-extrabold text-slate-700 mb-1">優先度</label>
-          <select id="at-prio" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="at-prio" class="w-full min-w-0 max-w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="high" ${initialPrio === 'high' ? 'selected' : ''}>🔥 急ぎ</option>
             <option value="normal" ${initialPrio === 'normal' ? 'selected' : ''}>通常</option>
             <option value="low" ${initialPrio === 'low' ? 'selected' : ''}>🌿 急がない</option>
@@ -2569,35 +2569,35 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         </div>
       </div>
 
-      <div>
-        <label class="block text-[10px] font-extrabold text-slate-700 mb-1">🎤 紐づく本番イベント（任意・複数選択可：アンコン複数チーム等）</label>
+      <div class="min-w-0">
+        <label class="block text-[10px] font-extrabold text-slate-700 mb-1">🎤 紐づく本番イベント（任意・複数選択可）</label>
         ${renderMultiEventPickerHTML(events, initialEventIds, 'at-ev')}
       </div>
 
-      <div>
+      <div class="min-w-0">
         <label class="block text-[10px] font-extrabold text-slate-700 mb-1">詳細・引き継ぎメモ（任意）</label>
-        <textarea id="at-desc" rows="5" placeholder="手順や提出先・注意点・来年度への引き継ぎ事項などを詳しく書けます"
-          class="w-full min-h-[110px] resize-y px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(initialDesc)}</textarea>
+        <textarea id="at-desc" rows="4" placeholder="手順や提出先・注意点・来年度への引き継ぎ事項などを詳しく書けます"
+          class="w-full min-w-0 resize-y px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(initialDesc)}</textarea>
       </div>
 
       <!-- 提出フォーム設定 -->
-      <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2">
-        <label class="inline-flex items-center gap-2 text-xs font-extrabold text-sky-950 cursor-pointer">
-          <input type="checkbox" id="at-req-sub" ${initialReqSub ? 'checked' : ''} class="w-4 h-4 rounded text-indigo-600">
-          <span>📝 完了時に提出フォームを求める（報告コメント・URL）</span>
+      <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2 min-w-0">
+        <label class="flex items-start gap-2 text-xs font-extrabold text-sky-950 cursor-pointer">
+          <input type="checkbox" id="at-req-sub" ${initialReqSub ? 'checked' : ''} class="w-4 h-4 mt-0.5 rounded text-indigo-600 shrink-0">
+          <span class="min-w-0 break-words">📝 完了時に提出フォームを求める（報告コメント・URL）</span>
         </label>
         <div id="at-sub-prompt-wrap" class="${initialReqSub ? '' : 'hidden'}">
           <input id="at-sub-prompt" type="text" maxlength="160" value="${esc(initialSubPrompt)}"
-            placeholder="提出内容の案内（任意：例 原稿のGoogleドライブURLを貼ってください）"
-            class="w-full px-3 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold">
+            placeholder="提出内容の案内（任意：例 原稿のURLを貼ってください）"
+            class="w-full min-w-0 px-3 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold">
         </div>
       </div>
 
       <!-- 担当者複数選択 -->
-      <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1.5">
-        <div class="flex items-center justify-between">
-          <p class="text-[10px] font-extrabold text-indigo-950">👥 担当者（複数選択可・誰か1人の完了でタスク完了）</p>
-          <span id="at-assignee-count" class="text-[10px] font-extrabold text-indigo-700">${initialAssignees.size}名選択</span>
+      <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1.5 min-w-0">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-[10px] font-extrabold text-indigo-950">👥 担当者（複数選択可）</p>
+          <span id="at-assignee-count" class="text-[10px] font-extrabold text-indigo-700 shrink-0">${initialAssignees.size}名選択</span>
         </div>
         <div id="at-assignee-list" class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
           ${members.map(m => {
@@ -2614,46 +2614,48 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
       </div>
 
       <!-- サブタスク管理（長大な既存リストでも即追加＆ピッカー見切れ防止のため追加欄を上部に配置） -->
-      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 min-w-0">
         <div class="flex items-center justify-between gap-2">
-          <p class="text-[10px] font-extrabold text-slate-800">☑️ サブタスク（期限・詳細・複数担当 / 自動で期限順表示）</p>
-          <span id="at-sub-count" class="text-[10px] font-extrabold text-slate-500">${draftSubtasks.length}件</span>
+          <p class="text-[10px] font-extrabold text-slate-800">☑️ サブタスク（期限順で自動整列）</p>
+          <span id="at-sub-count" class="text-[10px] font-extrabold text-slate-500 shrink-0">${draftSubtasks.length}件</span>
         </div>
-        <div id="at-sub-add-box" class="p-2.5 rounded-xl bg-white border border-indigo-200 space-y-2">
+        <div id="at-sub-add-box" class="p-2.5 rounded-xl bg-white border border-indigo-200 space-y-2 min-w-0">
           <p class="text-[10px] font-extrabold text-indigo-900">＋ サブタスクを追加</p>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
             <input id="at-sub-new-title" type="text" maxlength="80" placeholder="サブタスク名を入力..."
               class="sm:col-span-2 w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <input id="at-sub-new-due" type="date" title="サブタスク期限（任意）"
-              class="w-full min-w-0 px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+              class="w-full min-w-0 max-w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           </div>
           <textarea id="at-sub-new-desc" rows="2" placeholder="サブタスクの詳細・手順メモ（任意）"
-            class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] leading-relaxed"></textarea>
+            class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed"></textarea>
           <div class="space-y-1">
             <label class="inline-flex items-center gap-1.5 text-[10px] font-extrabold text-sky-900 cursor-pointer">
               <input type="checkbox" id="at-sub-new-req" class="rounded text-indigo-600">
               <span>📝 提出フォームを求める</span>
             </label>
             <input id="at-sub-new-prompt" type="text" maxlength="120" placeholder="提出案内（任意：例 フォーム回答結果のメモ）"
-              class="hidden w-full px-2.5 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
+              class="hidden w-full min-w-0 px-2.5 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
           </div>
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="text-[10px] font-extrabold text-amber-900 shrink-0">🗓️ 当日予定作成と紐づけ:</span>
-            <select id="at-sub-new-ds-mode" class="px-2 py-1 rounded-lg bg-amber-50/70 border border-amber-200 text-[10px] font-extrabold text-slate-800">
-              <option value="">紐づけなし</option>
-              <option value="plan">🗓️ 外部練習・企画日（ホール練・企画等）</option>
-              <option value="event">🎤 本番イベントの当日予定を作成</option>
-            </select>
-            <input id="at-sub-new-ds-date" type="date" title="対象の実施日（未指定時は親タスク期限日）"
-              class="hidden px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-bold">
+          <div class="space-y-1.5">
+            <label class="block text-[10px] font-extrabold text-amber-900">🗓️ 当日予定作成と紐づけ</label>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <select id="at-sub-new-ds-mode" class="w-full min-w-0 max-w-full px-2 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200 text-[11px] font-extrabold text-slate-800">
+                <option value="">紐づけなし</option>
+                <option value="plan">🗓️ 外部練習・企画日</option>
+                <option value="event">🎤 本番イベント</option>
+              </select>
+              <input id="at-sub-new-ds-date" type="date" title="対象の実施日（未指定時は親タスク期限日）"
+                class="hidden w-full min-w-0 max-w-full px-2 py-1 rounded-lg bg-white border border-amber-300 text-xs font-bold">
+            </div>
           </div>
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
               <button type="button" id="at-sub-new-asg-toggle"
-                class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
-                👥 担当者を選択 (<span id="at-sub-new-asg-count">0</span>名)
+                class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold shrink-0">
+                👥 担当 (<span id="at-sub-new-asg-count">0</span>名)
               </button>
-              <span id="at-sub-new-asg-preview" class="text-[10px] text-slate-500 truncate">担当なし</span>
+              <span id="at-sub-new-asg-preview" class="text-[10px] text-slate-500 truncate min-w-0">担当なし</span>
             </div>
             <button type="button" id="at-sub-add-btn" class="px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-extrabold shrink-0">＋ 追加</button>
           </div>
@@ -2666,12 +2668,12 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
             `).join('')}
           </div>
         </div>
-        <div id="at-sub-list" class="space-y-2"></div>
+        <div id="at-sub-list" class="space-y-2 min-w-0"></div>
       </div>
 
-      <div class="sticky bottom-0 bg-white flex items-center gap-2 pt-2.5 pb-1 border-t border-slate-200">
-        <button type="button" data-close-modal="1" class="px-4 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">キャンセル</button>
-        <button type="submit" id="at-save-btn" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+      <div class="sticky bottom-0 z-20 bg-white flex items-center gap-2 pt-2.5 pb-1 border-t border-slate-200">
+        <button type="button" data-close-modal="1" class="px-3 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold shrink-0">キャンセル</button>
+        <button type="submit" id="at-save-btn" class="flex-1 min-w-0 py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm truncate">
           💾 ${isClone ? '複製して作成する' : (base ? '変更を保存する' : 'タスクを作成する')}
         </button>
       </div>
@@ -2770,49 +2772,32 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         const asgIds = getSubtaskAssigneeIds(s);
         const asgNames = asgIds.map(uid => resolveMemberDisplayName(uid, '部員'));
         const isPickerOpen = expandedSubAsgIdx === idx;
+        const curDsMode = s.schedule_target_type || (s.action_type === 'day_schedule' ? (initialEventIds.size > 0 ? 'event' : 'plan') : '');
+        const optSummary = [
+          s.description ? 'メモあり' : '',
+          s.require_submission ? '📝提出必須' : '',
+          curDsMode === 'plan' ? '🗓️外部・企画' : (curDsMode === 'event' ? '🎤本番予定' : '')
+        ].filter(Boolean);
         return `
-          <div data-sub-card-idx="${idx}" class="p-2 rounded-xl bg-white border border-slate-200 space-y-1.5">
-            <div class="flex items-center gap-1.5">
+          <div data-sub-card-idx="${idx}" class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2 min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0">
               <input type="text" data-sub-title-idx="${idx}" value="${esc(s.title)}" placeholder="サブタスク名"
-                class="at-sub-title-in flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold">
-              <button type="button" data-sub-del-idx="${idx}" class="at-sub-del-btn px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-extrabold shrink-0" title="サブタスクを削除">×</button>
+                class="at-sub-title-in flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              <button type="button" data-sub-del-idx="${idx}" class="at-sub-del-btn px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold shrink-0" title="サブタスクを削除">×</button>
             </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[10px] font-bold text-slate-500 shrink-0">📅 期限</span>
-              <input type="date" data-sub-due-idx="${idx}" value="${esc(s.due_date || '')}" title="期限"
-                class="at-sub-due-in px-2 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-bold">
-            </div>
-            <textarea data-sub-desc-idx="${idx}" rows="1" placeholder="サブタスク詳細・メモ（任意）"
-              class="at-sub-desc-in w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px] leading-relaxed">${esc(s.description || '')}</textarea>
-            <div class="space-y-1">
-              <label class="inline-flex items-center gap-1.5 text-[10px] font-extrabold text-sky-900 cursor-pointer">
-                <input type="checkbox" data-sub-req-idx="${idx}" class="at-sub-req-chk rounded text-indigo-600" ${s.require_submission ? 'checked' : ''}>
-                <span>📝 提出を求める</span>
-              </label>
-              <input type="text" data-sub-prompt-idx="${idx}" value="${esc(s.submission_prompt || '')}" maxlength="120" placeholder="提出案内（任意）"
-                class="at-sub-prompt-in ${s.require_submission ? '' : 'hidden'} w-full px-2 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[10px] font-bold">
-            </div>
-            ${(() => {
-              const curDsMode = s.schedule_target_type || (s.action_type === 'day_schedule' ? (initialEventIds.size > 0 ? 'event' : 'plan') : '');
-              return `
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-[10px] font-extrabold text-amber-900 shrink-0">🗓️ 当日予定紐づけ</span>
-                  <select data-sub-dsmode-idx="${idx}" class="at-sub-dsmode-sel px-2 py-0.5 rounded-lg bg-amber-50/70 border border-amber-200 text-[10px] font-extrabold text-slate-800">
-                    <option value="" ${curDsMode === '' ? 'selected' : ''}>なし</option>
-                    <option value="plan" ${curDsMode === 'plan' ? 'selected' : ''}>🗓️ 外部練習・企画日（ホール練・企画等）</option>
-                    <option value="event" ${curDsMode === 'event' ? 'selected' : ''}>🎤 本番イベント</option>
-                  </select>
-                  <input type="date" data-sub-dsdate-idx="${idx}" value="${esc(s.schedule_target_date || '')}" title="対象の実施日（未指定時は親タスク期限日）"
-                    class="at-sub-dsdate-in ${curDsMode === 'plan' ? '' : 'hidden'} px-2 py-0.5 rounded-lg bg-white border border-amber-300 text-[10px] font-bold">
-                </div>
-              `;
-            })()}
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button type="button" data-sub-asg-toggle="${idx}"
-                class="at-sub-asg-toggle px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">
-                👥 担当(${asgIds.length}) ${isPickerOpen ? '▲' : '▼'}
-              </button>
-              <span class="text-[10px] text-slate-600 truncate">${asgNames.length ? esc(asgNames.join('・')) : '担当なし'}</span>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 items-center">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[10px] font-bold text-slate-500 shrink-0">📅 期限</span>
+                <input type="date" data-sub-due-idx="${idx}" value="${esc(s.due_date || '')}" title="期限"
+                  class="at-sub-due-in flex-1 min-w-0 max-w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              </div>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <button type="button" data-sub-asg-toggle="${idx}"
+                  class="at-sub-asg-toggle px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold shrink-0">
+                  👥 担当(${asgIds.length}) ${isPickerOpen ? '▲' : '▼'}
+                </button>
+                <span class="text-[10px] text-slate-600 truncate min-w-0 flex-1">${asgNames.length ? esc(asgNames.join('・')) : '担当なし'}</span>
+              </div>
             </div>
             ${isPickerOpen ? `
               <div class="pt-1.5 border-t border-slate-100 flex flex-wrap gap-1 max-h-28 overflow-y-auto">
@@ -2827,6 +2812,36 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                 }).join('')}
               </div>
             ` : ''}
+            <details class="pt-1 border-t border-slate-100">
+              <summary class="cursor-pointer select-none text-[10px] font-bold text-slate-500 flex items-center justify-between gap-2">
+                <span>⚙️ 詳細・提出・当日予定設定</span>
+                <span class="text-[10px] font-extrabold text-indigo-700 truncate">${optSummary.length ? esc(optSummary.join('・')) : 'なし'}</span>
+              </summary>
+              <div class="mt-2 space-y-2 min-w-0">
+                <textarea data-sub-desc-idx="${idx}" rows="2" placeholder="サブタスク詳細・メモ（任意）"
+                  class="at-sub-desc-in w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(s.description || '')}</textarea>
+                <div class="space-y-1">
+                  <label class="inline-flex items-center gap-1.5 text-[10px] font-extrabold text-sky-900 cursor-pointer">
+                    <input type="checkbox" data-sub-req-idx="${idx}" class="at-sub-req-chk rounded text-indigo-600" ${s.require_submission ? 'checked' : ''}>
+                    <span>📝 提出を求める</span>
+                  </label>
+                  <input type="text" data-sub-prompt-idx="${idx}" value="${esc(s.submission_prompt || '')}" maxlength="120" placeholder="提出案内（任意）"
+                    class="at-sub-prompt-in ${s.require_submission ? '' : 'hidden'} w-full min-w-0 px-2 py-1 rounded-lg bg-sky-50/70 border border-sky-200 text-[11px] font-bold">
+                </div>
+                <div class="space-y-1">
+                  <span class="block text-[10px] font-extrabold text-amber-900">🗓️ 当日予定紐づけ</span>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <select data-sub-dsmode-idx="${idx}" class="at-sub-dsmode-sel w-full min-w-0 max-w-full px-2 py-1 rounded-lg bg-amber-50/70 border border-amber-200 text-[11px] font-extrabold text-slate-800">
+                      <option value="" ${curDsMode === '' ? 'selected' : ''}>なし</option>
+                      <option value="plan" ${curDsMode === 'plan' ? 'selected' : ''}>🗓️ 外部練習・企画日</option>
+                      <option value="event" ${curDsMode === 'event' ? 'selected' : ''}>🎤 本番イベント</option>
+                    </select>
+                    <input type="date" data-sub-dsdate-idx="${idx}" value="${esc(s.schedule_target_date || '')}" title="対象の実施日（未指定時は親タスク期限日）"
+                      class="at-sub-dsdate-in ${curDsMode === 'plan' ? '' : 'hidden'} w-full min-w-0 max-w-full px-2 py-1 rounded-lg bg-white border border-amber-300 text-xs font-bold">
+                  </div>
+                </div>
+              </div>
+            </details>
           </div>
         `;
       }).join('') : '<p class="text-[10px] text-slate-400">サブタスクはまだありません</p>';

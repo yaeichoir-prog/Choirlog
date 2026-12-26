@@ -3799,6 +3799,52 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-kb-gather { background: #e0e7ff; color: #3730a3; }
       .cs-kb-rehearsal { background: #d1fae5; color: #047857; }
 
+      /* 進行内タスク：1タスク1行・チェックボックス縦整列（html2canvas/印刷対応） */
+      .cs-chk-list {
+        margin-top: 4px;
+        padding-top: 3px;
+        border-top: 1px dashed #cbd5e1;
+        font-weight: 500;
+      }
+      .cs-chk-list-plain {
+        margin-top: 2px;
+        padding-top: 0;
+        border-top: none;
+      }
+      .cs-chk-row {
+        display: table;
+        width: 100%;
+        table-layout: fixed;
+        font-size: ${posterMode ? '10.6px' : '9px'};
+        line-height: 1.45;
+        color: #1e293b;
+        margin-top: 1.5px;
+      }
+      .cs-chk-row:first-child { margin-top: 0; }
+      .cs-chk-box {
+        display: table-cell;
+        width: ${posterMode ? '15px' : '13px'};
+        vertical-align: top;
+        color: #475569;
+        font-weight: 700;
+      }
+      .cs-chk-txt {
+        display: table-cell;
+        vertical-align: top;
+        word-break: break-word;
+      }
+      .cs-chk-who {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 4px;
+        border-radius: 3px;
+        background: #f1f5f9;
+        color: #475569;
+        font-size: ${posterMode ? '9.2px' : '8px'};
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
       /* プログラム進行表：部見出し帯・曲行強調・進行行コンパクト */
       .cs-part-banner-tr td {
         background: #e2e8f0 !important;
@@ -4168,6 +4214,19 @@ function wrapNowrapConcertTokens(text) {
   return esc(text || '').replace(/(\d+分\d{2}秒|\d+曲|\d{1,2}:\d{2}(?:〜\d{1,2}:\d{2})?)/g, '<span class="cs-num">$1</span>');
 }
 
+function renderConcertPrintCheckListHTML(chks, opts = {}) {
+  const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+  if (!list.length) return '';
+  const showAssignee = opts.showAssignee !== false;
+  const cls = opts.noBorderTop ? 'cs-chk-list cs-chk-list-plain' : 'cs-chk-list';
+  return `<div class="${cls}">${list.map(c => {
+    const who = (showAssignee && c.assignee)
+      ? `<span class="cs-chk-who">${esc(c.assignee)}</span>`
+      : '';
+    return `<div class="cs-chk-row"><span class="cs-chk-box">${c.done ? '☑' : '□'}</span><span class="cs-chk-txt">${esc(c.text)}${who}</span></div>`;
+  }).join('')}</div>`;
+}
+
 function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
   const incTimeline = opts.timeline !== false;
   const incProgram = opts.program !== false;
@@ -4239,19 +4298,17 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
       });
     }
 
-    const fmtConcertTlChecks = chks => {
-      const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
-      if (!list.length) return '';
-      return `<div style="margin-top:2px;font-size:8.8px;color:#334155;font-weight:700;">${list.map(c => `${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? `(${esc(c.assignee)})` : ''}`).join(' ／ ')}</div>`;
-    };
+    const fmtConcertTlChecks = chks => renderConcertPrintCheckListHTML(chks, { showAssignee: true });
+    const countValidChecks = chks => (Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()).length : 0);
     const tlTableRows = [];
     if (tl.length) {
       tl.forEach(r => {
         const brs = Array.isArray(r.branches) ? r.branches : [];
         const timeRange = `${esc(r.time || '')}${r.endTime ? `〜${esc(r.endTime)}` : ''}`;
         if (brs.length) {
+          const brEstHeight = brs.reduce((sum, br) => sum + 34 + countValidChecks(br.checks) * 16, 0);
           tlTableRows.push({
-            estHeight: 38 * brs.length,
+            estHeight: Math.max(38 * brs.length, brEstHeight),
             html: brs.map((br, bIdx) => `
               <tr>
                 ${bIdx === 0 ? `<td class="cs-center cs-bold cs-num" rowspan="${brs.length}">${timeRange}<div style="font-size:8.5px;color:#64748b;font-weight:700;">同時並行</div></td>` : ''}
@@ -4267,9 +4324,9 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
         const staffHtml = r.staff ? `<span class="cs-bold">${esc(r.staff)}</span>` : '';
         const noteHtml = r.note ? wrapNowrapConcertTokens(r.note) : '';
         const combinedNote = [staffHtml, noteHtml].filter(Boolean).join('<span style="color:#94a3b8;"> ／ </span>');
-        const chkCount = Array.isArray(r.checks) ? r.checks.filter(c => c && String(c.text || '').trim()).length : 0;
+        const chkCount = countValidChecks(r.checks);
         tlTableRows.push({
-          estHeight: 34 + (chkCount ? 14 : 0),
+          estHeight: 34 + chkCount * 16,
           html: `
             <tr class="${info.cls}">
               <td class="cs-center cs-bold cs-num">${timeRange}</td>
@@ -4582,7 +4639,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
           ${linkedGroups.map(grp => `
             <div style="margin-bottom:4px;padding:3px 6px;border:1px solid #a7f3d0;border-radius:4px;background:#ffffff;">
               <div style="font-weight:800;color:#065f46;margin-bottom:2px;">⏰ ${esc(grp.timeLabel)} ｜ ${esc(grp.slotTitle)}</div>
-              ${grp.checks.map(lc => `<div style="padding-left:6px;color:#0f172a;">${lc.done ? '☑' : '□'} ${esc(lc.text)}</div>`).join('')}
+              ${renderConcertPrintCheckListHTML(grp.checks, { showAssignee: false, noBorderTop: true })}
             </div>
           `).join('')}
         </div>
@@ -4590,7 +4647,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
 
       roleBlocks.push({
         type: 'html',
-        estHeight: 195 + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 14) : 0),
+        estHeight: 195 + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 16) : 0),
         html: `
           <div class="cs-role-box">
             <div class="cs-role-hd">
@@ -4679,11 +4736,9 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
                 const isDirect = en.category === 'direct';
                 const rowCls = isDirect ? 'cs-tl-stage' : (en.category === 'context' ? 'cs-tl-break' : '');
                 const badgeCls = isDirect ? 'cs-kb-stage' : (en.category === 'all' ? 'cs-kb-gather' : 'cs-kb-break');
-                const chkHtml = Array.isArray(en.checks) && en.checks.length
-                  ? `<div style="margin-top:3px;font-size:9.2px;color:#0f172a;">${en.checks.map(c => `<div>${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? ` <span style="color:#475569;">(${esc(c.assignee)})</span>` : ''}</div>`).join('')}</div>`
-                  : '';
+                const chkHtml = renderConcertPrintCheckListHTML(en.checks, { showAssignee: true });
                 return {
-                  estHeight: 30 + (en.checks?.length || 0) * 14,
+                  estHeight: 30 + (en.checks?.length || 0) * 16,
                   html: `
                     <tr class="${rowCls}">
                       <td class="cs-center cs-bold cs-num">${esc(en.time || '—')}${en.endTime ? `〜${esc(en.endTime)}` : ''}</td>
@@ -4803,11 +4858,9 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
                 const isDirect = en.category === 'direct';
                 const rowCls = isDirect ? 'cs-tl-stage' : (en.category === 'context' ? 'cs-tl-break' : '');
                 const badgeCls = isDirect ? 'cs-kb-stage' : (en.category === 'all' ? 'cs-kb-gather' : 'cs-kb-break');
-                const chkHtml = Array.isArray(en.checks) && en.checks.length
-                  ? `<div style="margin-top:3px;font-size:9.2px;color:#0f172a;">${en.checks.map(c => `<div>${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? ` <span style="color:#475569;">(${esc(c.assignee)})</span>` : ''}</div>`).join('')}</div>`
-                  : '';
+                const chkHtml = renderConcertPrintCheckListHTML(en.checks, { showAssignee: true });
                 return {
-                  estHeight: 30 + (en.checks?.length || 0) * 14,
+                  estHeight: 30 + (en.checks?.length || 0) * 16,
                   html: `
                     <tr class="${rowCls}">
                       <td class="cs-center cs-bold cs-num">${esc(en.time || '—')}${en.endTime ? `〜${esc(en.endTime)}` : ''}</td>
@@ -5227,6 +5280,7 @@ if (typeof globalThis !== 'undefined') {
     CONCERT_PROGRAM_TEMPLATE_CATALOG,
     buildConcertProgramTemplateByKey,
     buildDefaultConcertRolesTemplate,
+    renderConcertPrintCheckListHTML,
     buildConcertSheetPagesHTML
   });
 }

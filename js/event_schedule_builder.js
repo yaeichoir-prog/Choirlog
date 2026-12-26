@@ -797,9 +797,11 @@ function printEventDayScheduleSheet(ev) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
-                const fmtPrintChks = chks => Array.isArray(chks) && chks.length
-                  ? `<div class="ap-subtext">${chks.map(c => `${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? `(${esc(c.assignee)})` : ''}`).join(' ／ ')}</div>`
-                  : '';
+                const fmtPrintChks = chks => {
+                  const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+                  if (!list.length) return '';
+                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #cbd5e1;font-weight:500;">${list.map(c => `<div style="display:table;width:100%;table-layout:fixed;font-size:9px;line-height:1.45;color:#1e293b;margin-top:1.5px;"><span style="display:table-cell;width:13px;vertical-align:top;color:#475569;font-weight:700;">${c.done ? '☑' : '□'}</span><span style="display:table-cell;vertical-align:top;word-break:break-word;">${esc(c.text)}${c.assignee ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;background:#f1f5f9;color:#475569;font-size:8px;font-weight:700;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+                };
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
@@ -1246,9 +1248,11 @@ function printPlanDayScheduleSheet(dateIso) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
-                const fmtPrintChks = chks => Array.isArray(chks) && chks.length
-                  ? `<div class="ap-subtext">${chks.map(c => `${c.done ? '☑' : '□'} ${esc(c.text)}${c.assignee ? `(${esc(c.assignee)})` : ''}`).join(' ／ ')}</div>`
-                  : '';
+                const fmtPrintChks = chks => {
+                  const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+                  if (!list.length) return '';
+                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #cbd5e1;font-weight:500;">${list.map(c => `<div style="display:table;width:100%;table-layout:fixed;font-size:9px;line-height:1.45;color:#1e293b;margin-top:1.5px;"><span style="display:table-cell;width:13px;vertical-align:top;color:#475569;font-weight:700;">${c.done ? '☑' : '□'}</span><span style="display:table-cell;vertical-align:top;word-break:break-word;">${esc(c.text)}${c.assignee ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;background:#f1f5f9;color:#475569;font-size:8px;font-weight:700;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+                };
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">

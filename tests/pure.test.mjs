@@ -811,9 +811,10 @@ test('v20.80: 定演複数テンプレート・進行内タスクチェックリ
     normEvDs,
     { timeline: true, program: false, roles: false, packing: false }
   );
-  assert.ok(tlPages[0].includes('☑ ポスター掲示(受付係)'));
-  assert.ok(tlPages[0].includes('□ プログラム挟み込み最終確認(広報係)'));
-  assert.ok(tlPages[0].includes('☑ バミリ貼り(舞台係)'));
+  assert.ok(tlPages[0].includes('ポスター掲示') && tlPages[0].includes('受付係'));
+  assert.ok(tlPages[0].includes('プログラム挟み込み最終確認') && tlPages[0].includes('広報係'));
+  assert.ok(tlPages[0].includes('バミリ貼り') && tlPages[0].includes('舞台係'));
+  assert.ok(tlPages[0].includes('class="cs-chk-row"'));
 
   // 3. Googleカレンダーの企画日（item_kind === 'project'）でも当日予定対象（isProject: true）として検知される
   P.__setTestDb({
@@ -1509,6 +1510,57 @@ test('v20.94: その他の係設定後に別係を追加しても重複判定さ
   // 個人予定表: 受付も舞台も担当していないu3には「楽屋待機(その他の係)」が出る
   const mt3 = P.buildConcertMemberTimetableEntries(ds, 'id:u3', catalog);
   assert.ok(mt3.entries.some(e => e.title.includes('楽屋待機') && e.badge === 'その他'));
+});
+
+test('PDF/print check list renders each task on its own aligned row without slash joining (v20.95)', () => {
+  const P = loadChoirPureContext();
+  const html = P.renderConcertPrintCheckListHTML([
+    { id: 'c1', text: 'プログラムを手渡し', assignee: '受付', done: false },
+    { id: 'c2', text: '来場者アンケート手渡し', assignee: '受付', done: true },
+    { id: 'c3', text: '   ', assignee: '', done: false }
+  ]);
+  assert.ok(html.includes('class="cs-chk-list"'));
+  assert.equal((html.match(/class="cs-chk-row"/g) || []).length, 2);
+  assert.ok(html.includes('□') && html.includes('☑'));
+  assert.ok(!html.includes(' ／ '));
+
+  // buildConcertSheetPagesHTML の進行表・係分担表・係別時間割でも cs-chk-row で1タスク1行出力される
+  const ev = { name: '定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' };
+  const ds = {
+    timeline: [
+      {
+        id: 't1',
+        time: '17:00',
+        endTime: '17:27',
+        title: '開場',
+        branches: [
+          {
+            id: 'b1',
+            groupLabel: '受付',
+            title: '受付',
+            checks: [
+              { id: 'ck1', text: 'プログラム手渡し', assignee: '受付', done: false },
+              { id: 'ck2', text: 'アンケート手渡し', assignee: '受付', done: false }
+            ]
+          }
+        ]
+      }
+    ],
+    roles: [{ id: 'r1', name: '受付', shifts: [{ id: 's1', label: '全体', members: ['山田花子'] }] }],
+    program: { startTime: '17:30', items: [] },
+    packing: []
+  };
+  const pages = P.buildConcertSheetPagesHTML(ev, ds, {
+    timeline: true,
+    program: false,
+    roles: true,
+    roleTimetables: true,
+    memberTimetables: false,
+    packing: false
+  });
+  const joined = pages.join('\n');
+  assert.ok(joined.includes('class="cs-chk-row"'));
+  assert.ok(!joined.includes('プログラム手渡し(受付) ／ アンケート手渡し(受付)'));
 });
 
 

@@ -1622,6 +1622,581 @@ function formatCompactDueBadgeInfo(dueISO, isDone = false) {
   };
 }
 
+function formatSimpleDueMeta(dueISO, isDone = false) {
+  const iso = String(dueISO || '').trim().slice(0, 10);
+  if (!iso) {
+    return { text: '期限なし', cls: 'text-slate-400', bucket: 'nodate', days: null };
+  }
+  const labelDate = formatCompactDueWithDow(iso);
+  if (isDone) {
+    return { text: labelDate, cls: 'text-slate-400', bucket: 'done', days: null };
+  }
+  const d = daysUntil(iso);
+  if (d < 0) {
+    return { text: `超過 ${labelDate}`, cls: 'text-rose-600 font-extrabold', bucket: 'overdue', days: d };
+  }
+  if (d === 0) {
+    return { text: `今日 ${labelDate}`, cls: 'text-rose-600 font-extrabold', bucket: 'soon', days: d };
+  }
+  if (d <= 3) {
+    return { text: `${labelDate}（あと${d}日）`, cls: 'text-amber-700 font-extrabold', bucket: 'soon', days: d };
+  }
+  if (d <= 7) {
+    return { text: `${labelDate}（あと${d}日）`, cls: 'text-amber-800 font-bold', bucket: 'soon', days: d };
+  }
+  if (d <= 31) {
+    return { text: labelDate, cls: 'text-slate-600 font-bold', bucket: 'month', days: d };
+  }
+  return { text: labelDate, cls: 'text-slate-500', bucket: 'later', days: d };
+}
+
+function formatSimpleAssigneeText(assigneeIds, myUid) {
+  const ids = Array.isArray(assigneeIds) ? assigneeIds.filter(Boolean) : [];
+  if (!ids.length) return '<span class="text-slate-400">未割当</span>';
+  const hasMe = Boolean(myUid && ids.includes(myUid));
+  const others = ids.filter(id => id !== myUid).map(id => resolveMemberDisplayName(id, '部員'));
+  if (hasMe) {
+    const rest = others.length;
+    return `<span class="text-indigo-700 font-extrabold">自分</span>${rest > 0 ? `<span class="text-slate-500"> ほか${rest}</span>` : ''}`;
+  }
+  const first = others[0] || '部員';
+  const rest = others.length - 1;
+  return `<span class="text-slate-600">${esc(first)}${rest > 0 ? ` ほか${rest}` : ''}</span>`;
+}
+
+function openAdminTaskAddMenuModal() {
+  if (!canManageAdminTasks()) return;
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">＋ 事務タスクを追加</h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+      </div>
+      <div class="space-y-2">
+        <button type="button" id="atask-menu-new"
+          class="w-full p-3.5 rounded-2xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-3 transition">
+          <div class="min-w-0">
+            <p class="text-sm font-extrabold text-slate-900">＋ 新規タスクを作成</p>
+            <p class="text-xs text-slate-500 mt-0.5">タイトル・期限・担当者・サブタスクを手動で登録</p>
+          </div>
+          <span class="text-slate-400 font-bold shrink-0">›</span>
+        </button>
+        <button type="button" id="atask-menu-tpl"
+          class="w-full p-3.5 rounded-2xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-3 transition">
+          <div class="min-w-0">
+            <p class="text-sm font-extrabold text-slate-900">🧩 テンプレートから一括作成</p>
+            <p class="text-xs text-slate-500 mt-0.5">本番日・実施日から逆算したタスク一式を自動生成</p>
+          </div>
+          <span class="text-slate-400 font-bold shrink-0">›</span>
+        </button>
+        <button type="button" id="atask-menu-bulk"
+          class="w-full p-3.5 rounded-2xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-3 transition">
+          <div class="min-w-0">
+            <p class="text-sm font-extrabold text-slate-900">📦 過去タスクから一括複製</p>
+            <p class="text-xs text-slate-500 mt-0.5">昨年度の行事・カテゴリ単位で今年度へコピー</p>
+          </div>
+          <span class="text-slate-400 font-bold shrink-0">›</span>
+        </button>
+      </div>
+    </div>
+  `, root => {
+    root.querySelector('#atask-menu-new')?.addEventListener('click', () => {
+      closeModal();
+      openAdminTaskEditorModal(null);
+    });
+    root.querySelector('#atask-menu-tpl')?.addEventListener('click', () => {
+      closeModal();
+      openAdminTaskTemplateModal();
+    });
+    root.querySelector('#atask-menu-bulk')?.addEventListener('click', () => {
+      closeModal();
+      openBulkCloneAdminTasksModal();
+    });
+  });
+}
+
+function openAdminTaskPendingVerifyModal() {
+  if (!canVerifyAdminTask()) return;
+  const all = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
+  const items = getPendingVerifyItems(all);
+  if (!items.length) {
+    closeModal();
+    renderView();
+    return;
+  }
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div>
+          <h2 class="text-sm font-extrabold text-slate-900">👀 確認・承認待ち（${items.length}件）</h2>
+          <p class="text-[11px] text-slate-500 mt-0.5">承認すると担当生徒へ通知されます</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+      <div class="space-y-2.5">
+        ${items.map(item => {
+          const isSub = item.kind === 'sub';
+          const target = isSub ? item.sub : item.task;
+          const who = isSub
+            ? (target.done_by ? resolveMemberDisplayName(target.done_by, '部員') : '部員')
+            : (target.completed_by ? resolveMemberDisplayName(target.completed_by, '部員') : '部員');
+          const dataAttrs = isSub
+            ? `data-verify-task="${esc(item.task.id)}" data-verify-sub="${esc(item.sub.id)}"`
+            : `data-verify-task="${esc(item.task.id)}" data-verify-sub=""`;
+          return `
+            <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <div class="min-w-0">
+                <p class="text-sm font-extrabold text-slate-900 break-words">${esc(isSub ? item.sub.title : item.task.title)}</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                  ${isSub ? `${esc(item.task.title)} ・ ` : ''}${esc(who)}${item.doneAt ? `（${esc(formatShortDate(item.doneAt))}）` : ''}
+                </p>
+              </div>
+              ${renderSubmissionBoxHTML(target, true)}
+              <div class="flex items-center gap-2 pt-0.5">
+                <button type="button" ${dataAttrs}
+                  class="pv-verify-btn flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+                  ✓ 確認・承認
+                </button>
+                <button type="button" ${dataAttrs}
+                  class="pv-comment-btn px-3 py-2 rounded-xl bg-white hover:bg-amber-50 border border-slate-200 text-slate-700 text-xs font-extrabold">
+                  💬 コメント付
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `, root => {
+    root.querySelectorAll('.pv-verify-btn').forEach(btn => btn.addEventListener('click', async () => {
+      const taskId = btn.dataset.verifyTask;
+      const subId = btn.dataset.verifySub || '';
+      const raw = (db.adminTasks || []).find(x => x.id === taskId);
+      const t = normalizeAdminTask(raw);
+      if (!t) return;
+      const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+      btn.disabled = true;
+      btn.textContent = '処理中...';
+      try {
+        await verifyAdminTaskTarget(t, sub, null);
+        renderView();
+        showToast(`👀「${sub ? sub.title : t.title}」を確認・承認しました`, 'success');
+        openAdminTaskPendingVerifyModal();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '✓ 確認・承認';
+        showToast(`確認エラー：${err?.message || err}`, 'error');
+      }
+    }));
+    root.querySelectorAll('.pv-comment-btn').forEach(btn => btn.addEventListener('click', () => {
+      const taskId = btn.dataset.verifyTask;
+      const subId = btn.dataset.verifySub || '';
+      const raw = (db.adminTasks || []).find(x => x.id === taskId);
+      const t = normalizeAdminTask(raw);
+      if (!t) return;
+      const sub = subId ? t.subtasks.find(s => s.id === subId) : null;
+      openAdminTaskVerifyModal(t, sub);
+    }));
+  }, { wide: true });
+}
+
+function openAdminTaskSeasonalModal() {
+  if (!canManageAdminTasks()) return;
+  const all = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
+  const suggestions = getLastYearSeasonalSuggestions(all);
+  if (!suggestions.length) {
+    closeModal();
+    return;
+  }
+  const curFY = getCurrentFiscalYear();
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div>
+          <h2 class="text-sm font-extrabold text-slate-900">🗓️ 昨年度同時期のタスク候補（${suggestions.length}件）</h2>
+          <p class="text-[11px] text-slate-500 mt-0.5">${esc(curFY - 1)}年度の同時期タスクを今年度へ複製できます</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+      <div class="space-y-2">
+        ${suggestions.map(st => `
+          <div class="flex items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-bold text-slate-900 break-words">${esc(st.title)}</p>
+              <p class="text-[11px] text-slate-500 mt-0.5">
+                ${[st.category, st.due_date ? `昨年 ${formatShortDate(st.due_date)}` : '', st.subtasks.length ? `子${st.subtasks.length}件` : ''].filter(Boolean).map(esc).join(' ・ ')}
+              </p>
+            </div>
+            <button type="button" data-sm-clone="${esc(st.id)}"
+              class="sm-clone-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0">
+              複製
+            </button>
+          </div>
+        `).join('')}
+      </div>
+      ${suggestions.length > 1 ? `
+        <button type="button" id="sm-clone-all"
+          class="w-full py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold shadow-sm">
+          📦 すべて今年度へまとめて複製（${suggestions.length}件）
+        </button>
+      ` : ''}
+    </div>
+  `, root => {
+    root.querySelectorAll('.sm-clone-btn').forEach(btn => btn.addEventListener('click', () => {
+      const raw = (db.adminTasks || []).find(x => x.id === btn.dataset.smClone);
+      if (raw) openAdminTaskEditorModal(raw, { isClone: true });
+    }));
+    root.querySelector('#sm-clone-all')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (!confirm(`昨年度同時期の候補 ${suggestions.length}件 を ${curFY}年度へ一括複製しますか？（担当・期限・完了状態はリセットされます）`)) return;
+      btn.disabled = true;
+      btn.textContent = '複製中...';
+      try {
+        const nowIso = new Date().toISOString();
+        const rows = suggestions.map(t => ({
+          id: genId('atask'),
+          title: t.title,
+          description: t.description,
+          category: t.category,
+          event_id: null,
+          fiscal_year: curFY,
+          due_date: null,
+          priority: t.priority,
+          assignee_ids: [],
+          subtasks: t.subtasks.map(s => ({
+            id: genId('sub'),
+            title: s.title,
+            description: s.description || '',
+            due_date: '',
+            done: false,
+            assignee_ids: [],
+            assignee_id: '',
+            require_submission: Boolean(s.require_submission),
+            submission_prompt: s.submission_prompt || ''
+          })),
+          require_submission: Boolean(t.require_submission),
+          submission_prompt: t.submission_prompt || '',
+          submission_note: '',
+          submission_url: '',
+          verified_by: null,
+          verified_at: null,
+          advisor_comment: '',
+          status: 'open',
+          completed_by: null,
+          completed_at: null,
+          created_by: currentUser?.id || null,
+          created_at: nowIso,
+          updated_at: nowIso
+        }));
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { data, error } = await sb.from('admin_tasks').insert(rows).select();
+        if (error) throw error;
+        (data || rows).forEach(r => {
+          db.adminTasks = upsertByIdInArray(db.adminTasks, r, 'id', true);
+        });
+        closeModal();
+        renderView();
+        showToast(`📦 昨年度同時期のタスク ${rows.length}件 を ${curFY}年度へ複製しました`, 'success');
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = `📦 すべて今年度へまとめて複製（${suggestions.length}件）`;
+        showToast(`一括複製エラー：${err?.message || err}`, 'error');
+      }
+    });
+  });
+}
+
+function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {}) {
+  const raw = (db.adminTasks || []).find(x => x && x.id === taskId);
+  const t = normalizeAdminTask(raw);
+  if (!t) return;
+  const st = subId ? t.subtasks.find(s => s.id === subId) : null;
+  const isSub = Boolean(st);
+  const targetObj = isSub ? st : t;
+  const myUid = currentUser?.id || '';
+  const canManage = canManageAdminTasks();
+  const canToggle = isSub ? canToggleAdminSubtask(t, st, myUid) : canToggleAdminTask(t);
+  const isDone = isSub ? Boolean(st.done) : (t.status === 'done' || t.status === 'archived');
+  const title = isSub ? st.title : t.title;
+  const dueDate = isSub ? (st.due_date || t.due_date || '') : (t.due_date || '');
+  const dueMeta = formatSimpleDueMeta(dueDate, isDone);
+  const asgIds = isSub ? getSubtaskAssigneeIds(st) : (t.assignee_ids || []);
+  const asgNames = asgIds.length ? asgIds.map(id => resolveMemberDisplayName(id, '部員')).join('、') : '未割当';
+  const evName = getTaskEventsLabel(t);
+  const rawNote = isSub ? cleanSubtaskNoteForDisplay(st.description, asgIds.length > 0) : String(t.description || '').trim();
+  const reqSub = isSub ? Boolean(st.require_submission) : Boolean(t.require_submission);
+  const subPrompt = isSub ? String(st.submission_prompt || '').trim() : String(t.submission_prompt || '').trim();
+  const dsMeta = !isPastMode ? getDayScheduleButtonMetaForTaskItem(t, isSub ? st : null) : { show: false };
+  const comments = Array.isArray(t.comments) ? t.comments : [];
+  const doneBy = isSub ? st.done_by : t.completed_by;
+  const doneAt = isSub ? st.done_at : t.completed_at;
+
+  openModal(`
+    <div class="space-y-4">
+      <div class="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
+        <div class="min-w-0 flex-1 space-y-1">
+          ${isSub ? `<p class="text-xs font-bold text-slate-500 break-words">${esc(t.title)}</p>` : ''}
+          <h2 class="text-base font-extrabold leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${esc(title)}</h2>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-slate-500 font-bold shrink-0">期限</span>
+          <span class="${dueMeta.cls}">${esc(dueMeta.text)}</span>
+        </div>
+        <div class="flex items-start justify-between gap-2">
+          <span class="text-slate-500 font-bold shrink-0">担当</span>
+          <span class="text-slate-800 font-bold text-right break-words">${esc(asgNames)}</span>
+        </div>
+        ${evName || t.category ? `
+          <div class="flex items-start justify-between gap-2">
+            <span class="text-slate-500 font-bold shrink-0">${evName ? '本番' : 'カテゴリ'}</span>
+            <span class="text-slate-700 font-bold text-right break-words">${esc(evName || t.category)}</span>
+          </div>
+        ` : ''}
+        ${t.priority === 'high' && !isDone ? `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-500 font-bold">優先度</span>
+            <span class="text-rose-600 font-extrabold">急ぎ</span>
+          </div>
+        ` : ''}
+        ${reqSub ? `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-500 font-bold">提出</span>
+            <span class="text-sky-800 font-extrabold">提出・報告必須</span>
+          </div>
+        ` : ''}
+        ${isDone && doneAt ? `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-500 font-bold">完了</span>
+            <span class="text-emerald-700 font-bold">${esc(doneBy ? resolveMemberDisplayName(doneBy, '部員') : 'メンバー')}（${esc(formatShortDate(doneAt))}）</span>
+          </div>
+        ` : ''}
+      </div>
+
+      ${rawNote ? `
+        <div class="space-y-1">
+          <p class="text-[11px] font-extrabold text-slate-500">詳細・メモ</p>
+          <p class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(rawNote)}</p>
+        </div>
+      ` : ''}
+
+      ${!isDone && subPrompt ? `
+        <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-xs text-sky-900 font-bold whitespace-pre-wrap break-words">
+          提出案内：${esc(subPrompt)}
+        </div>
+      ` : ''}
+
+      ${renderSubmissionBoxHTML(targetObj, false)}
+      ${renderVerificationBarHTML(t, isSub ? st : null)}
+
+      <div class="space-y-2 pt-1">
+        ${dsMeta.show ? `
+          <button type="button" id="atd-daybuilder-btn"
+            class="w-full py-2.5 px-3 rounded-2xl ${dsMeta.isCreated ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-xs font-extrabold shadow-sm">
+            ${esc(dsMeta.label)}${dsMeta.badgeText ? `（${esc(dsMeta.badgeText)}）` : ''}
+          </button>
+        ` : ''}
+        ${canToggle && !isPastMode ? `
+          <div class="flex items-center gap-2">
+            <button type="button" id="atd-toggle-btn"
+              class="flex-1 py-2.5 px-3 rounded-2xl ${isDone ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'} text-xs font-extrabold">
+              ${isDone ? '↩️ 未完了に戻す' : (reqSub ? '📨 提出して完了にする' : '✓ 完了にする')}
+            </button>
+            ${(!reqSub || isDone) ? `
+              <button type="button" id="atd-submit-btn"
+                class="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-indigo-50 text-slate-700 text-xs font-extrabold shrink-0">
+                ${isDone ? ((targetObj.submission_note || targetObj.submission_url) ? '提出編集' : '報告追記') : '📝 報告'}
+              </button>
+            ` : ''}
+          </div>
+        ` : ''}
+        ${canManage ? `
+          <div class="flex items-center gap-2 pt-1 border-t border-slate-100">
+            ${!isPastMode ? `
+              <button type="button" id="atd-edit-btn"
+                class="flex-1 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 text-xs font-extrabold">
+                ✏️ 編集${isSub ? '（親タスク）' : ''}
+              </button>
+            ` : ''}
+            <button type="button" id="atd-clone-btn"
+              class="flex-1 py-2 rounded-xl ${isPastMode ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-slate-100 hover:bg-amber-50 text-slate-700'} text-xs font-extrabold">
+              📋 ${isPastMode ? '今年度へ複製' : '複製'}
+            </button>
+            <button type="button" id="atd-del-btn"
+              class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold shrink-0">
+              削除
+            </button>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="pt-3 border-t border-slate-100 space-y-2">
+        <p class="text-xs font-extrabold text-slate-700">💬 コメント（${comments.length}）</p>
+        ${comments.length ? `
+          <div class="space-y-1.5">
+            ${comments.map(c => {
+              const name = c.author_id ? resolveMemberDisplayName(c.author_id, c.author_name || '部員') : (c.author_name || '部員');
+              const isMe = c.author_id && c.author_id === currentUser?.id;
+              return `
+                <div class="p-2.5 rounded-xl ${isMe ? 'bg-indigo-50/70 border-indigo-200/80' : 'bg-slate-50 border-slate-200/80'} border space-y-0.5">
+                  <div class="flex items-center justify-between gap-2 text-[10px]">
+                    <span class="font-extrabold ${isMe ? 'text-indigo-900' : 'text-slate-700'}">${esc(name)}</span>
+                    <span class="text-slate-400">${c.created_at ? esc(formatShortDate(c.created_at)) : ''}</span>
+                  </div>
+                  <p class="text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed">${esc(c.body)}</p>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '<p class="text-xs text-slate-400">まだコメントはありません</p>'}
+        ${(typeof isActiveMemberProfile !== 'function' || isActiveMemberProfile()) ? `
+          <form id="atd-comment-form" class="flex items-center gap-1.5 pt-1">
+            <input id="atd-comment-input" type="text" maxlength="1000" placeholder="コメントを入力..."
+              class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-400">
+            <button type="submit" id="atd-comment-send" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0">送信</button>
+          </form>
+        ` : ''}
+      </div>
+    </div>
+  `, root => {
+    const reopenDetail = () => openAdminTaskDetailModal(taskId, subId, { isPastMode });
+
+    root.querySelector('#atd-daybuilder-btn')?.addEventListener('click', () => {
+      closeModal();
+      launchDayScheduleFromAdminTask(t, isSub ? st : null);
+    });
+
+    root.querySelector('#atd-submit-btn')?.addEventListener('click', () => {
+      openAdminTaskSubmitModal(t, isSub ? st : null);
+    });
+
+    root.querySelector('#atd-toggle-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (!isDone && reqSub) {
+        openAdminTaskSubmitModal(t, isSub ? st : null);
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = '更新中...';
+      try {
+        if (isSub) {
+          const nextDone = !st.done;
+          await updateAdminSubtaskAtomic(t.id, st.id, {
+            done: nextDone,
+            done_by: nextDone ? (currentUser?.id || '') : '',
+            done_at: nextDone ? new Date().toISOString() : null,
+            verified_by: nextDone ? st.verified_by : '',
+            verified_at: nextDone ? st.verified_at : null,
+            advisor_comment: nextDone ? st.advisor_comment : ''
+          });
+          if (nextDone && ui.dismissedParentDonePrompt) delete ui.dismissedParentDonePrompt[t.id];
+          renderView();
+          reopenDetail();
+        } else {
+          const nextDone = t.status === 'open';
+          const savedTask = await updateAdminTaskStatusAtomic(t.id, {
+            status: nextDone ? 'done' : 'open',
+            completed_by: nextDone ? (currentUser?.id || null) : null,
+            completed_at: nextDone ? new Date().toISOString() : null,
+            verified_by: nextDone ? t.verified_by : null,
+            verified_at: nextDone ? t.verified_at : null,
+            advisor_comment: nextDone ? t.advisor_comment : ''
+          });
+          let museRes = null;
+          if (nextDone) museRes = await requestMuseTemplateUpdateForCompletedTask(savedTask);
+          closeModal();
+          renderView();
+          showToast(
+            nextDone
+              ? (museRes?.ok
+                  ? `🤖「${t.title}」を終了し、Museへテンプレ${museRes.templateLabel ? `（${museRes.templateLabel}）` : ''}の更新を依頼しました！`
+                  : `✅「${t.title}」を完了にしました`)
+              : `↩️「${t.title}」を進行中に戻しました`,
+            'success'
+          );
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = isDone ? '↩️ 未完了に戻す' : '✓ 完了にする';
+        showToast(`更新エラー：${err?.message || err}`, 'error');
+      }
+    });
+
+    root.querySelectorAll('.atask-verify-btn').forEach(btn => btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await verifyAdminTaskTarget(t, isSub ? st : null, null);
+        renderView();
+        showToast(`👀「${title}」を確認・承認しました`, 'success');
+        reopenDetail();
+      } catch (err) {
+        btn.disabled = false;
+        showToast(`確認エラー：${err?.message || err}`, 'error');
+      }
+    }));
+
+    root.querySelectorAll('.atask-verify-comment-btn').forEach(btn => btn.addEventListener('click', () => {
+      openAdminTaskVerifyModal(t, isSub ? st : null);
+    }));
+
+    root.querySelectorAll('.atask-unverify-btn').forEach(btn => btn.addEventListener('click', async () => {
+      if (!confirm('顧問の確認・承認を取り消しますか？')) return;
+      btn.disabled = true;
+      try {
+        await unverifyAdminTaskTarget(t, isSub ? st : null);
+        renderView();
+        showToast('↩️ 確認・承認を取り消しました', 'success');
+        reopenDetail();
+      } catch (err) {
+        btn.disabled = false;
+        showToast(`取消エラー：${err?.message || err}`, 'error');
+      }
+    }));
+
+    root.querySelector('#atd-edit-btn')?.addEventListener('click', () => {
+      openAdminTaskEditorModal(raw, { isClone: false });
+    });
+    root.querySelector('#atd-clone-btn')?.addEventListener('click', () => {
+      openAdminTaskEditorModal(raw, { isClone: true });
+    });
+    root.querySelector('#atd-del-btn')?.addEventListener('click', async () => {
+      if (!confirm(`事務タスク「${t.title}」を削除しますか？`)) return;
+      try {
+        await deleteAdminTaskRow(t.id);
+        closeModal();
+        renderView();
+        showToast('🗑️ 事務タスクを削除しました', 'success');
+      } catch (err) {
+        showToast(`削除エラー：${err?.message || err}`, 'error');
+      }
+    });
+
+    root.querySelector('#atd-comment-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const inp = root.querySelector('#atd-comment-input');
+      const btn = root.querySelector('#atd-comment-send');
+      const text = String(inp?.value || '').trim();
+      if (!text) {
+        showToast('コメントを入力してください', 'warn');
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = '送信中…'; }
+      try {
+        await addAdminTaskComment(t.id, text);
+        renderView();
+        showToast('💬 コメントを送信しました', 'success');
+        reopenDetail();
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = '送信'; }
+        showToast(`コメント送信エラー：${err?.message || err}`, 'error');
+      }
+    });
+  });
+}
+
 function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPastMode = false } = {}) {
   const t = unit.task;
   const st = unit.sub;
@@ -1632,49 +2207,37 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
 
   if (isParentFinish) {
     const canToggle = canToggleAdminTask(t);
-    if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
-    const isCommentOpen = isFirstForParent && ui.openAdminTaskCommentIds.has(t.id);
     return `
-      <article ${isFirstForParent ? `data-atask-card="${esc(t.id)}"` : ''} class="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 space-y-2 shadow-sm">
+      <article ${isFirstForParent ? `data-atask-card="${esc(t.id)}"` : ''} class="px-3.5 py-3 rounded-2xl bg-emerald-50 border border-emerald-300 space-y-2">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="min-w-0 flex-1">
-            <p class="text-xs font-extrabold text-emerald-950">🎉 全サブタスク完了：${esc(t.title)}</p>
-            <p class="text-[10px] font-bold text-emerald-800 mt-0.5">全${t.subtasks.length}件が完了しました。終了すると実績をもとにMuseへテンプレート更新を依頼します。</p>
+            <p class="text-sm font-extrabold text-emerald-950">🎉 全サブタスク完了：${esc(t.title)}</p>
+            <p class="text-xs text-emerald-800 mt-0.5">全${t.subtasks.length}件完了。終了するとMuseへテンプレ更新を依頼します。</p>
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            ${canToggle ? `
-              <button type="button" data-atask-toggle="${esc(t.id)}"
-                class="atask-toggle-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
-                🤖 全タスク終了＆Museにテンプレ更新依頼
-              </button>
-            ` : ''}
-            ${canManage ? `
-              <button type="button" data-atask-edit="${esc(t.id)}"
-                class="atask-edit-btn px-2 py-1.5 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
-                ✏️
-              </button>
-            ` : ''}
-          </div>
+          ${canToggle ? `
+            <button type="button" data-atask-toggle="${esc(t.id)}"
+              class="atask-toggle-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">
+              終了＆Museへ依頼
+            </button>
+          ` : ''}
         </div>
-        ${isCommentOpen ? renderAdminTaskCommentsHTML(t, { isPastMode }) : ''}
       </article>
     `;
   }
 
   const isDone = Boolean(unit.isDone);
   const canToggle = isSub ? canToggleAdminSubtask(t, st, myUid) : canToggleAdminTask(t);
-  const dueBadge = formatCompactDueBadgeInfo(unit.dueDate, isDone);
+  const dueMeta = formatSimpleDueMeta(unit.dueDate, isDone);
   const asgIds = isSub ? getSubtaskAssigneeIds(st) : (t.assignee_ids || []);
   const isMine = myUid && (isSub ? isUserAssignedToSubtask(t, st, myUid) : isUserAssignedToAdminTask(t, myUid));
   const title = isSub ? st.title : t.title;
   const reqSub = isSub ? Boolean(st.require_submission) : Boolean(t.require_submission);
-  const subPrompt = isSub ? st.submission_prompt : t.submission_prompt;
-  const rawNote = isSub ? cleanSubtaskNoteForDisplay(st.description, asgIds.length > 0) : String(t.description || '').trim();
   const targetObj = isSub ? st : t;
   const commentCount = Array.isArray(t.comments) ? t.comments.length : 0;
   if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
   const isCommentOpen = isFirstForParent && ui.openAdminTaskCommentIds.has(t.id);
   const evName = !isSub ? getTaskEventsLabel(t) : '';
+  const contextLabel = isSub ? t.title : (evName || t.category || '');
   const preferredEvId = (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all') ? ui.adminTaskEventFilter : '';
   const linkedEvObj = isFirstForParent ? resolvePrimaryLinkedEventForTask(t, preferredEvId) : null;
   const linkedEvDate = String(linkedEvObj?.date || '').slice(0, 10);
@@ -1683,6 +2246,13 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
     : '';
   const hasEventDateMismatch = isFirstForParent && !isDone && !isPastMode && Boolean(expectedParentDue) && Boolean(t.due_date) && String(t.due_date).slice(0, 10) !== expectedParentDue && canManage;
 
+  const statusTag = (() => {
+    if (isDone && targetObj.verified_at) return '<span class="text-emerald-700 font-bold">確認済</span>';
+    if (isDone && reqSub && !targetObj.verified_at) return '<span class="text-amber-700 font-bold">確認待ち</span>';
+    if (!isDone && reqSub) return '<span class="text-sky-800 font-bold">要提出</span>';
+    return '';
+  })();
+
   const toggleAttrs = isSub
     ? `data-atask-sub-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}"`
     : `data-atask-toggle="${esc(t.id)}"`;
@@ -1690,77 +2260,37 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
 
   return `
     <article ${isFirstForParent ? `data-atask-card="${esc(t.id)}"` : ''}
-      class="p-3 rounded-2xl bg-white border ${isDone ? 'border-slate-200 opacity-75' : (isMine ? 'border-indigo-300 shadow-sm' : 'border-slate-200 shadow-sm')} space-y-1.5">
+      class="px-3 py-2.5 rounded-2xl bg-white border ${isDone ? 'border-slate-200 opacity-65' : (isMine ? 'border-indigo-300' : 'border-slate-200')} space-y-2 transition">
       ${hasEventDateMismatch ? `
-        <div class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
-          <span class="text-[10px] font-extrabold text-amber-950">⚠️「${esc(t.title)}」期限(${esc(formatShortDate(t.due_date))})と本番日(${esc(formatShortDate(linkedEvDate))})がズレています</span>
+        <div class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+          <span class="text-[11px] font-bold text-amber-900 truncate">⚠️ 本番日(${esc(formatShortDate(linkedEvDate))})と期限にズレ</span>
           <button type="button" data-atask-sync-evdate="${esc(t.id)}"
-            class="atask-sync-evdate-btn px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shrink-0">
-            🔄 同期
+            class="atask-sync-evdate-btn px-2.5 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold shrink-0">
+            同期
           </button>
         </div>
       ` : ''}
 
-      <div class="flex items-start gap-2.5">
+      <div class="flex items-center gap-2.5">
         <button type="button" ${toggleAttrs} ${canToggle ? '' : 'disabled'}
-          class="${toggleBtnCls} mt-0.5 w-5 h-5 rounded-lg border-2 flex items-center justify-center shrink-0 text-[10px] font-extrabold transition ${isDone ? 'bg-emerald-500 border-emerald-500 text-white' : (canToggle ? 'bg-white border-indigo-400 hover:bg-indigo-50 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">
+          class="${toggleBtnCls} w-6 h-6 rounded-lg border-2 flex items-center justify-center shrink-0 text-xs font-extrabold transition ${isDone ? 'bg-emerald-500 border-emerald-500 text-white' : (canToggle ? 'bg-white border-slate-300 hover:border-indigo-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">
           ✓
         </button>
 
-        <div class="min-w-0 flex-1 space-y-1">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${dueBadge.cls}">${esc(dueBadge.text)}</span>
-            ${t.priority === 'high' && !isDone ? '<span class="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[9px] font-extrabold shrink-0">🔥 急ぎ</span>' : ''}
-            ${reqSub ? '<span class="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-extrabold shrink-0">📝 提出</span>' : ''}
-            <span class="text-xs font-extrabold break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${esc(title)}</span>
-          </div>
-
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-              ${isSub ? `<span class="text-[10px] font-bold text-slate-500 truncate max-w-[200px]">📂 ${esc(t.title)}</span>` : ''}
-              ${(!isSub && evName) ? `<span class="text-[10px] font-bold text-amber-900 truncate max-w-[200px]">🎤 ${esc(evName)}</span>` : ''}
-              ${(!isSub && !evName && t.category) ? `<span class="text-[10px] font-bold text-slate-500">🏷️ ${esc(t.category)}</span>` : ''}
-              ${formatAssigneeSummaryHTML(asgIds, myUid)}
-            </div>
-
-            <div class="flex items-center gap-1 ml-auto flex-wrap justify-end max-w-full min-w-0">
-              ${!isPastMode ? (() => {
-                const dsMeta = getDayScheduleButtonMetaForTaskItem(t, isSub ? st : null);
-                if (!dsMeta.show) return '';
-                return `
-                  ${dsMeta.badgeText ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-950 text-[9px] font-extrabold">${esc(dsMeta.badgeText)}</span>` : ''}
-                  <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${isSub ? esc(st.id) : ''}"
-                    class="atask-daybuilder-btn px-2 py-0.5 rounded-lg ${dsMeta.isCreated ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
-                    ${esc(dsMeta.label)}
-                  </button>
-                `;
-              })() : ''}
-              ${canToggle && !isPastMode ? `
-                <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${isSub ? esc(st.id) : ''}"
-                  class="atask-submit-btn px-2 py-0.5 rounded-lg ${isDone ? 'bg-slate-50 hover:bg-sky-50 border border-slate-200 text-slate-700' : (reqSub ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-slate-50 hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[10px] font-extrabold">
-                  ${isDone ? ((targetObj.submission_note || targetObj.submission_url) ? '📝 提出編集' : '📝 報告追記') : (reqSub ? '📨 提出して完了' : '📝 報告')}
-                </button>
-              ` : ''}
-              ${isFirstForParent ? `
-                <button type="button" data-atask-toggle-comments="${esc(t.id)}"
-                  class="atask-toggle-comments-btn px-1.5 py-0.5 rounded-lg ${isCommentOpen || commentCount ? 'bg-indigo-50 text-indigo-800 border border-indigo-200' : 'bg-slate-50 text-slate-500 border border-slate-200'} text-[10px] font-extrabold" title="コメント">
-                  💬${commentCount ? commentCount : ''}
-                </button>
-              ` : ''}
-              ${canManage ? `
-                <button type="button" data-atask-edit="${esc(t.id)}"
-                  class="atask-edit-btn px-1.5 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-800 text-[10px] font-extrabold" title="タスク編集">
-                  ✏️
-                </button>
-              ` : ''}
+        <button type="button" data-atask-detail="${esc(t.id)}" data-detail-sub="${isSub ? esc(st.id) : ''}" data-detail-past="${isPastMode ? '1' : ''}"
+          class="atask-detail-btn flex-1 min-w-0 text-left flex items-center gap-2">
+          <div class="flex-1 min-w-0 space-y-0.5">
+            <p class="text-sm font-bold leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${t.priority === 'high' && !isDone ? '<span class="text-rose-600 mr-1">●</span>' : ''}${esc(title)}</p>
+            <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11px] leading-snug">
+              <span class="${dueMeta.cls}">${esc(dueMeta.text)}</span>
+              ${contextLabel ? `<span class="text-slate-500 truncate max-w-[200px]">${esc(contextLabel)}</span>` : ''}
+              ${formatSimpleAssigneeText(asgIds, myUid)}
+              ${statusTag}
+              ${isFirstForParent && commentCount > 0 ? `<span class="text-slate-400">💬${commentCount}</span>` : ''}
             </div>
           </div>
-
-          ${rawNote ? `<p class="text-[11px] text-slate-600 leading-relaxed break-words whitespace-pre-wrap">${esc(rawNote)}</p>` : ''}
-          ${(!isDone && subPrompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(subPrompt)}</p>` : ''}
-          ${renderSubmissionBoxHTML(targetObj, true)}
-          ${renderVerificationBarHTML(t, isSub ? st : null)}
-        </div>
+          <span class="text-slate-400 text-base font-bold shrink-0">›</span>
+        </button>
       </div>
 
       ${isCommentOpen ? renderAdminTaskCommentsHTML(t, { isPastMode }) : ''}
@@ -1783,7 +2313,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
     ? (t.due_date || '')
     : getEffectiveAdminTaskDueDate(t, { uid: isMineMode ? myUid : '' });
   const displayDueISO = effectiveDue === '9999-12-31' ? '' : effectiveDue;
-  const dueBadge = formatCompactDueBadgeInfo(displayDueISO, isDone);
+  const dueMeta = formatSimpleDueMeta(displayDueISO, isDone);
 
   const evName = getTaskEventsLabel(t);
   const preferredEvId = (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all') ? ui.adminTaskEventFilter : '';
@@ -1797,7 +2327,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
   if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
 
   const hasOpenComments = ui.openAdminTaskCommentIds.has(t.id);
-  const isExpanded = subTotal === 0 || ui.openAdminTaskGroupIds.has(t.id) || hasOpenComments;
+  const isExpanded = subTotal > 0 && (ui.openAdminTaskGroupIds.has(t.id) || hasOpenComments);
   const showDoneSubs = isPastMode || ui.openAdminTaskDoneSubIds.has(t.id);
 
   const sortedSubs = sortSubtasksByDueDate(t.subtasks);
@@ -1808,250 +2338,114 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
   const doneSubs = sortedSubs.filter(st => st.done);
   const nextUndoneSub = (isMineMode ? myUndoneSubs[0] : undoneSubs[0]) || null;
 
-  const renderSubtaskItemHTML = (st, highlightMine = false) => {
+  const renderSimpleSubRowHTML = st => {
     const stAsgIds = getSubtaskAssigneeIds(st);
     const stCanToggle = canToggleAdminSubtask(t, st, myUid);
-    const stDue = formatCompactDueBadgeInfo(st.due_date || '', st.done);
-    const cleanNote = cleanSubtaskNoteForDisplay(st.description, stAsgIds.length > 0);
+    const stDue = formatSimpleDueMeta(st.due_date || '', st.done);
+    const stStatus = st.done && st.verified_at
+      ? '<span class="text-emerald-700 font-bold">確認済</span>'
+      : (st.done && st.require_submission && !st.verified_at
+          ? '<span class="text-amber-700 font-bold">確認待ち</span>'
+          : (!st.done && st.require_submission ? '<span class="text-sky-800 font-bold">要提出</span>' : ''));
     return `
-      <div class="p-2 rounded-xl border ${highlightMine ? 'bg-white border-indigo-300 shadow-sm' : ((!st.done && stAsgIds.includes(myUid)) ? 'bg-indigo-50/40 border-indigo-200' : 'bg-slate-50 border-slate-100')} space-y-1">
-        <div class="flex items-start gap-2">
-          <button type="button" data-atask-sub-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" ${stCanToggle ? '' : 'disabled'}
-            class="atask-sub-toggle-btn mt-0.5 w-4 h-4 rounded-md border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${st.done ? 'bg-emerald-500 border-emerald-500 text-white' : (stCanToggle ? 'bg-white border-slate-300 hover:border-indigo-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent')}">
-            ✓
-          </button>
-          <div class="flex-1 min-w-0 space-y-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${st.due_date ? `<span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold shrink-0 ${stDue.cls}">${esc(stDue.text)}</span>` : ''}
-              <span class="text-[11px] font-extrabold break-words ${st.done ? 'line-through text-slate-400' : 'text-slate-800'}">${esc(st.title)}</span>
-              ${st.require_submission ? '<span class="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-extrabold shrink-0">📝 提出</span>' : ''}
+      <div class="flex items-center gap-2.5 py-2 border-t border-slate-100">
+        <button type="button" data-atask-sub-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" ${stCanToggle ? '' : 'disabled'}
+          class="atask-sub-toggle-btn w-5 h-5 rounded-md border-2 flex items-center justify-center text-[10px] font-extrabold shrink-0 ${st.done ? 'bg-emerald-500 border-emerald-500 text-white' : (stCanToggle ? 'bg-white border-slate-300 hover:border-indigo-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent')}">
+          ✓
+        </button>
+        <button type="button" data-atask-detail="${esc(t.id)}" data-detail-sub="${esc(st.id)}" data-detail-past="${isPastMode ? '1' : ''}"
+          class="atask-detail-btn flex-1 min-w-0 text-left flex items-center gap-2">
+          <div class="flex-1 min-w-0 space-y-0.5">
+            <p class="text-xs font-bold leading-snug break-words ${st.done ? 'line-through text-slate-400' : 'text-slate-900'}">${esc(st.title)}</p>
+            <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11px] leading-snug">
+              ${st.due_date ? `<span class="${stDue.cls}">${esc(stDue.text)}</span>` : ''}
+              ${formatSimpleAssigneeText(stAsgIds, myUid)}
+              ${stStatus}
             </div>
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1 flex-wrap">
-                ${formatAssigneeSummaryHTML(stAsgIds, myUid)}
-              </div>
-              <div class="flex items-center gap-1 flex-wrap">
-                ${!isPastMode ? (() => {
-                  const dsMeta = getDayScheduleButtonMetaForTaskItem(t, st);
-                  if (!dsMeta.show) return '';
-                  return `
-                    ${dsMeta.badgeText ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-950 text-[9px] font-extrabold shrink-0">${esc(dsMeta.badgeText)}</span>` : ''}
-                    <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub="${esc(st.id)}"
-                      class="atask-daybuilder-btn px-2 py-0.5 rounded-lg ${dsMeta.isCreated ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[9px] font-extrabold shrink-0">
-                      ${esc(dsMeta.label)}
-                    </button>
-                  `;
-                })() : ''}
-                ${stCanToggle && !isPastMode ? `
-                  <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub="${esc(st.id)}"
-                    class="atask-submit-btn px-2 py-0.5 rounded-lg ${st.done ? 'bg-white hover:bg-sky-50 border border-sky-200 text-sky-900' : (st.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-white hover:bg-sky-50 border border-slate-200 text-slate-700')} text-[9px] font-extrabold shrink-0">
-                    ${st.done ? ((st.submission_note || st.submission_url) ? '📝 提出編集' : '📝 報告追記') : (st.require_submission ? '📨 提出して完了' : '📝 報告')}
-                  </button>
-                ` : ''}
-              </div>
-            </div>
-            ${cleanNote ? `<p class="text-[10px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(cleanNote)}</p>` : ''}
-            ${(!st.done && st.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(st.submission_prompt)}</p>` : ''}
-            ${renderSubmissionBoxHTML(st, true)}
-            ${st.done && st.done_at ? `
-              <p class="text-[9px] font-bold text-emerald-700">
-                ✅ ${esc(st.done_by ? resolveMemberDisplayName(st.done_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(st.done_at))}）
-              </p>
-            ` : ''}
-            ${renderVerificationBarHTML(t, st)}
           </div>
-        </div>
+          <span class="text-slate-400 text-sm font-bold shrink-0">›</span>
+        </button>
       </div>
     `;
   };
 
+  // サブタスクなしの単体タスクは日付順と同じシンプル1行カードにする
+  if (subTotal === 0) {
+    return renderAdminTaskDateUnitCardHTML({ kind: 'task', task: t, sub: null, dueDate: t.due_date || '', isDone }, { isFirstForParent: true, isPastMode });
+  }
+
   return `
-    <article data-atask-card="${esc(t.id)}" class="p-3.5 rounded-3xl bg-white border ${isDone ? 'border-slate-200 opacity-85' : (isMine ? 'border-indigo-300 shadow-sm' : 'border-slate-200 shadow-sm')} space-y-2">
+    <article data-atask-card="${esc(t.id)}" class="px-3.5 py-3 rounded-2xl bg-white border ${isDone ? 'border-slate-200 opacity-75' : (isMine ? 'border-indigo-300' : 'border-slate-200')} space-y-2">
       ${allSubsDoneNeedsParent ? `
-        <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-400 flex items-center justify-between gap-2 flex-wrap">
-          <div class="min-w-0">
-            <p class="text-xs font-extrabold text-emerald-950">🎉 全サブタスク（${subTotal}件）が完了しました</p>
-            <p class="text-[10px] font-bold text-emerald-800">終了すると実績をもとにMuseへテンプレート更新を依頼します</p>
-          </div>
+        <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-xs font-extrabold text-emerald-950">🎉 全${subTotal}件完了</span>
           <div class="flex items-center gap-1.5 shrink-0">
             ${canToggle ? `
               <button type="button" data-atask-toggle="${esc(t.id)}"
-                class="atask-toggle-btn px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-                🤖 全タスク終了＆Museにテンプレ更新依頼
+                class="atask-toggle-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">
+                終了＆Museへ依頼
               </button>
             ` : ''}
             <button type="button" data-dismiss-parent-done="${esc(t.id)}"
-              class="atask-dismiss-parent-btn px-2 py-1 rounded-xl bg-white hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
+              class="atask-dismiss-parent-btn px-2 py-1 rounded-xl bg-white border border-emerald-200 text-emerald-800 text-[11px] font-bold">
               あとで
             </button>
           </div>
         </div>
       ` : ''}
 
-      <div class="flex items-start gap-2.5">
-        <button type="button" data-atask-toggle="${esc(t.id)}" ${canToggle ? '' : 'disabled'}
-          class="atask-toggle-btn mt-0.5 w-5 h-5 rounded-lg border-2 flex items-center justify-center shrink-0 text-[10px] font-extrabold transition ${isDone ? 'bg-emerald-500 border-emerald-500 text-white' : (canToggle ? 'bg-white border-indigo-400 hover:bg-indigo-50 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}"
-          title="${canToggle ? (isDone ? '未完了に戻す' : '完了にする') : '担当者または幹部のみ完了操作できます'}">
-          ✓
+      <div class="flex items-start gap-2">
+        <button type="button" data-atask-group-toggle="${esc(t.id)}"
+          class="atask-group-toggle-btn flex-1 min-w-0 text-left space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${t.priority === 'high' && !isDone ? '<span class="text-rose-600 mr-1">●</span>' : ''}${esc(t.title)}</h3>
+            <span class="text-xs font-extrabold text-slate-500 shrink-0">${subDone}/${subTotal} ${isExpanded ? '▲' : '▼'}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <div class="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full bg-emerald-500 transition-all" style="width:${subPct}%"></div>
+            </div>
+            <span class="text-[11px] ${dueMeta.cls} shrink-0">${displayDueISO ? esc(dueMeta.text) : (isPastMode ? `${esc(t.fiscal_year)}年度` : '')}</span>
+          </div>
+          ${(!isExpanded && nextUndoneSub) ? `
+            <p class="text-[11px] text-slate-500 truncate">次：${esc(nextUndoneSub.title)}${nextUndoneSub.due_date ? `（${esc(formatCompactDueWithDow(nextUndoneSub.due_date))}）` : ''}</p>
+          ` : ''}
         </button>
 
-        <div class="min-w-0 flex-1 space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-              ${displayDueISO ? `<span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${dueBadge.cls}">${esc(subTotal > 0 && !isDone ? `直近 ${dueBadge.text}` : dueBadge.text)}</span>` : ''}
-              ${isPastMode ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-extrabold">${esc(t.fiscal_year)}年度</span>` : ''}
-              ${t.priority === 'high' && !isDone ? '<span class="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 text-[9px] font-extrabold">🔥 急ぎ</span>' : ''}
-              ${evName ? `<span class="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-950 text-[9px] font-extrabold truncate max-w-[200px]">🎤 ${esc(evName)}</span>` : (t.category ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-extrabold">${esc(t.category)}</span>` : '')}
-            </div>
-
-            ${subTotal > 0 ? `
-              <button type="button" data-atask-group-toggle="${esc(t.id)}"
-                class="atask-group-toggle-btn px-2 py-1 rounded-xl ${isExpanded ? 'bg-indigo-50 text-indigo-900 border border-indigo-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-[10px] font-extrabold shrink-0">
-                ${subDone}/${subTotal} ${isExpanded ? '▲' : '▼'}
-              </button>
-            ` : ''}
-          </div>
-
-          <h3 class="text-sm font-extrabold ${isDone ? 'line-through text-slate-400' : 'text-slate-900'} break-words ${subTotal > 0 ? 'cursor-pointer' : ''}" ${subTotal > 0 ? `data-atask-group-toggle="${esc(t.id)}"` : ''}>
-            ${esc(t.title)}
-          </h3>
-
-          ${subTotal > 0 ? `
-            <div class="flex items-center gap-2">
-              <div class="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                <div class="h-full bg-emerald-500 transition-all" style="width:${subPct}%"></div>
-              </div>
-              <span class="text-[10px] font-bold text-slate-500 shrink-0">完了 ${subDone}/${subTotal}</span>
-            </div>
-          ` : `
-            <div class="flex items-center gap-1.5 flex-wrap">
-              ${formatAssigneeSummaryHTML(t.assignee_ids, myUid)}
-              ${t.require_submission ? '<span class="px-1.5 py-0.5 rounded-md bg-sky-50 border border-sky-200 text-sky-900 text-[9px] font-extrabold">📝 提出あり</span>' : ''}
-            </div>
-          `}
-
-          ${hasEventDateMismatch ? `
-            <div class="p-2 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
-              <p class="text-[10px] font-extrabold text-amber-950">⚠️ 本番日(${esc(formatShortDate(linkedEvDate))})と期限(${esc(formatShortDate(t.due_date))})のズレ</p>
-              <button type="button" data-atask-sync-evdate="${esc(t.id)}"
-                class="atask-sync-evdate-btn px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shrink-0">
-                🔄 期限を同期
-              </button>
-            </div>
-          ` : ''}
-
-          ${(!isExpanded && subTotal > 0) ? (
-            (isMineMode && myUndoneSubs.length) ? `
-              <div class="pt-1 space-y-1">
-                ${myUndoneSubs.map(st => renderSubtaskItemHTML(st, true)).join('')}
-              </div>
-            ` : (nextUndoneSub ? `
-              <div class="pt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-600">
-                <span class="truncate">▶ 次：<strong class="text-slate-800">${esc(nextUndoneSub.title)}</strong>${nextUndoneSub.due_date ? `（${esc(formatCompactDueWithDow(nextUndoneSub.due_date))}）` : ''}</span>
-                <button type="button" data-atask-group-toggle="${esc(t.id)}" class="atask-group-toggle-btn text-[10px] font-extrabold text-indigo-700 shrink-0">他${Math.max(0, undoneSubs.length - 1)}件 ▼</button>
-              </div>
-            ` : '')
-          ) : ''}
-
-          ${subTotal === 0 ? `
-            ${t.description ? `<p class="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(t.description)}</p>` : ''}
-            ${(!isDone && t.submission_prompt) ? `<p class="text-[10px] font-bold text-sky-800 break-words">📌 ${esc(t.submission_prompt)}</p>` : ''}
-            ${renderSubmissionBoxHTML(t, false)}
-            ${isDone && t.completed_at ? `<p class="text-[10px] font-bold text-emerald-700">✅ ${esc(t.completed_by ? resolveMemberDisplayName(t.completed_by, '部員') : 'メンバー')} が完了（${esc(formatShortDate(t.completed_at))}）</p>` : ''}
-            ${!isPastMode && (canToggle || isDayScheduleRelatedTaskItem(t, null)) ? `
-              <div class="pt-0.5 flex items-center gap-1.5 flex-wrap">
-                ${(() => {
-                  const dsMeta = getDayScheduleButtonMetaForTaskItem(t, null);
-                  if (!dsMeta.show) return '';
-                  return `
-                    ${dsMeta.badgeText ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-950 text-[10px] font-extrabold">${esc(dsMeta.badgeText)}</span>` : ''}
-                    <button type="button" data-atask-daybuilder="${esc(t.id)}" data-daybuilder-sub=""
-                      class="atask-daybuilder-btn px-2.5 py-1 rounded-xl ${dsMeta.isCreated ? 'bg-emerald-100 hover:bg-emerald-200 text-emerald-950 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
-                      ${esc(dsMeta.label)}
-                    </button>
-                  `;
-                })()}
-                ${canToggle ? `
-                  <button type="button" data-atask-submit="${esc(t.id)}" data-submit-sub=""
-                    class="atask-submit-btn px-2.5 py-1 rounded-xl ${isDone ? 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900' : (t.require_submission ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm' : 'bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900')} text-[10px] font-extrabold">
-                    ${isDone ? ((t.submission_note || t.submission_url) ? '📝 提出内容を編集' : '📝 報告・URLを追記') : (t.require_submission ? '📨 提出して完了' : '📝 報告を添えて完了')}
-                  </button>
-                ` : ''}
-              </div>
-            ` : ''}
-            ${renderVerificationBarHTML(t, null)}
-          ` : ''}
-        </div>
+        <button type="button" data-atask-detail="${esc(t.id)}" data-detail-sub="" data-detail-past="${isPastMode ? '1' : ''}"
+          class="atask-detail-btn px-2 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-600 text-xs font-extrabold shrink-0" title="親タスクの詳細・操作">
+          詳細
+        </button>
       </div>
 
-      ${(isExpanded && subTotal > 0) ? `
-        <div class="pl-7 space-y-1.5 pt-1 border-t border-slate-100">
-          ${t.description ? `<p class="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-xl whitespace-pre-wrap break-words">${esc(t.description)}</p>` : ''}
-          ${undoneSubs.length ? `
-            <div class="space-y-1.5">
-              ${undoneSubs.map(st => renderSubtaskItemHTML(st, isMineMode && isUserAssignedToSubtask(t, st, myUid))).join('')}
-            </div>
-          ` : ''}
+      ${hasEventDateMismatch ? `
+        <div class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+          <span class="text-[11px] font-bold text-amber-900 truncate">⚠️ 本番日(${esc(formatShortDate(linkedEvDate))})と期限にズレ</span>
+          <button type="button" data-atask-sync-evdate="${esc(t.id)}"
+            class="atask-sync-evdate-btn px-2.5 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold shrink-0">
+            同期
+          </button>
+        </div>
+      ` : ''}
+
+      ${isExpanded ? `
+        <div class="pt-1">
+          ${undoneSubs.map(renderSimpleSubRowHTML).join('')}
           ${doneSubs.length ? `
-            <div class="pt-0.5 space-y-1.5">
+            <div class="pt-2">
               ${!isPastMode ? `
                 <button type="button" data-atask-donesub-toggle="${esc(t.id)}"
-                  class="atask-donesub-toggle-btn text-[10px] font-extrabold text-slate-500 hover:text-indigo-700">
-                  ✅ 完了済みのサブタスク（${doneSubs.length}件）を${showDoneSubs ? '隠す ▲' : '表示 ▼'}
+                  class="atask-donesub-toggle-btn text-[11px] font-bold text-slate-500 hover:text-indigo-700">
+                  完了済み（${doneSubs.length}件）を${showDoneSubs ? '隠す ▲' : '表示 ▼'}
                 </button>
               ` : ''}
-              ${showDoneSubs ? `<div class="space-y-1.5">${doneSubs.map(st => renderSubtaskItemHTML(st, false)).join('')}</div>` : ''}
+              ${showDoneSubs ? `<div class="mt-1">${doneSubs.map(renderSimpleSubRowHTML).join('')}</div>` : ''}
             </div>
           ` : ''}
         </div>
       ` : ''}
 
-      ${isExpanded ? `
-        ${renderAdminTaskCommentsHTML(t, { isPastMode })}
-        ${canManage ? `
-          <div class="pl-7 pt-1 flex items-center gap-1.5 flex-wrap border-t border-slate-100">
-            ${isPastMode ? `
-              <button type="button" data-atask-clone="${esc(t.id)}"
-                class="atask-clone-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-                📋 今年度へ複製
-              </button>
-            ` : `
-              <button type="button" data-atask-edit="${esc(t.id)}"
-                class="atask-edit-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-800 text-[10px] font-extrabold">
-                ✏️ 編集・サブタスク
-              </button>
-              <button type="button" data-atask-clone="${esc(t.id)}"
-                class="atask-clone-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-amber-50 text-slate-700 hover:text-amber-900 text-[10px] font-extrabold">
-                📋 複製
-              </button>
-            `}
-            <button type="button" data-atask-del="${esc(t.id)}"
-              class="atask-del-btn ml-auto px-2 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[10px] font-extrabold">
-              🗑️ 削除
-            </button>
-          </div>
-        ` : ''}
-      ` : (canManage ? `
-        <div class="pl-7 flex items-center justify-between gap-2 pt-0.5">
-          <button type="button" data-atask-toggle-comments="${esc(t.id)}"
-            class="atask-toggle-comments-btn text-[10px] font-bold text-slate-500 hover:text-indigo-700">
-            💬 コメント${t.comments.length ? `(${t.comments.length})` : ''}
-          </button>
-          <div class="flex items-center gap-1">
-            ${isPastMode ? `
-              <button type="button" data-atask-clone="${esc(t.id)}"
-                class="atask-clone-btn px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[10px] font-extrabold">
-                📋 複製
-              </button>
-            ` : `
-              <button type="button" data-atask-edit="${esc(t.id)}"
-                class="atask-edit-btn px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-600 text-[10px] font-extrabold">
-                ✏️ 編集
-              </button>
-            `}
-          </div>
-        </div>
-      ` : '')}
+      ${hasOpenComments ? renderAdminTaskCommentsHTML(t, { isPastMode }) : ''}
     </article>
   `;
 }
@@ -4222,16 +4616,16 @@ function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilte
   }
 
   const bucketDefs = [
-    { key: 'overdue', label: '🚨 期限超過', cls: 'text-rose-700 bg-rose-50 border-rose-200' },
-    { key: 'soon', label: '🔥 今日〜7日以内', cls: 'text-amber-900 bg-amber-50 border-amber-200' },
-    { key: 'month', label: '📅 1か月以内', cls: 'text-indigo-900 bg-indigo-50 border-indigo-200' },
-    { key: 'later', label: '🗓️ 来月以降', cls: 'text-slate-700 bg-slate-100 border-slate-200' },
-    { key: 'nodate', label: '📌 期限未設定', cls: 'text-slate-600 bg-slate-100 border-slate-200' }
+    { key: 'overdue', label: '期限超過', cls: 'text-rose-700' },
+    { key: 'soon', label: '今日〜7日以内', cls: 'text-amber-800' },
+    { key: 'month', label: '1か月以内', cls: 'text-slate-700' },
+    { key: 'later', label: '来月以降', cls: 'text-slate-500' },
+    { key: 'nodate', label: '期限未設定', cls: 'text-slate-500' }
   ];
 
   const bucketMap = new Map(bucketDefs.map(b => [b.key, []]));
   for (const u of activeUnits) {
-    const info = formatCompactDueBadgeInfo(u.dueDate, false);
+    const info = formatSimpleDueMeta(u.dueDate, false);
     const bKey = bucketMap.has(info.bucket) ? info.bucket : 'nodate';
     bucketMap.get(bKey).push(u);
   }
@@ -4243,8 +4637,8 @@ function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilte
     if (!items.length) continue;
     sectionsHtml.push(`
       <div class="space-y-1.5">
-        <div class="flex items-center gap-1.5 pt-1">
-          <span class="px-2.5 py-0.5 rounded-full border text-[10px] font-extrabold ${b.cls}">${b.label}（${items.length}）</span>
+        <div class="flex items-center justify-between px-1 pt-1">
+          <span class="text-xs font-extrabold ${b.cls}">${b.label}（${items.length}）</span>
         </div>
         <div class="space-y-1.5">
           ${items.map(u => {
@@ -4327,29 +4721,24 @@ function renderAdminTasksView() {
   const all = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
   const myUid = currentUser?.id || '';
   const canManage = canManageAdminTasks();
-  const tab = getEffectiveAdminTaskTab(); // 一般部員は初期値 'mine'（自分担当・日付順）
-  const viewMode = ui.adminTaskViewMode || 'date'; // 'date' | 'group'
+  const tab = getEffectiveAdminTaskTab();
+  const viewMode = ui.adminTaskViewMode || 'date';
   const catFilter = ui.adminTaskCatFilter || 'all';
   const eventFilter = ui.adminTaskEventFilter || 'all';
   const assigneeFilter = ui.adminTaskAssigneeFilter || 'all';
   const fyFilter = ui.adminTaskFyFilter || 'all';
-  const hasActiveFilter = Boolean(
-    eventFilter !== 'all' ||
-    catFilter !== 'all' ||
-    (tab === 'all' && assigneeFilter !== 'all') ||
-    (tab === 'past' && fyFilter !== 'all') ||
-    String(ui.adminTaskKw || '').trim() ||
-    viewMode !== 'date'
-  );
-  const showFilterBox = canManage || tab === 'past' || hasActiveFilter || Boolean(ui.adminTaskMemberFiltersOpen);
+  const activeFilterCount =
+    (catFilter !== 'all' ? 1 : 0) +
+    (tab === 'all' && assigneeFilter !== 'all' ? 1 : 0) +
+    (tab === 'past' && fyFilter !== 'all' ? 1 : 0) +
+    (String(ui.adminTaskKw || '').trim() ? 1 : 0);
+  const showFilterBox = Boolean(ui.adminTaskFilterOpen || activeFilterCount > 0);
 
-  // ⑧ サブタスク基準の件数カウント
   const openUnitCount = countAdminTaskUnits(all, { mode: 'open' });
   const myOpenUnitCount = countAdminTaskUnits(all, { mode: 'mine', uid: myUid });
   const pastUnitCount = countAdminTaskUnits(all, { mode: 'past' });
   const pendingVerifyItems = canVerifyAdminTask() ? getPendingVerifyItems(all) : [];
 
-  // ⑨ 昨年度同時期タスク自動提案（幹部のみ・allタブ）
   const seasonalSuggestions = (canManage && tab === 'all' && !ui.adminTaskHideSeasonal)
     ? getLastYearSeasonalSuggestions(all)
     : [];
@@ -4359,217 +4748,136 @@ function renderAdminTasksView() {
   const activeMembers = getActiveAssignableMembers();
 
   return `
-    <div class="space-y-3">
-      <!-- ヘッダー・作成ボタン -->
-      <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm space-y-2.5">
-        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
-          <div class="min-w-0">
-            <h2 class="text-base font-extrabold">📋 事務タスク管理</h2>
-            <p class="text-[11px] text-indigo-200 mt-0.5">期限が近い順に確認・完了報告・過去タスクの再利用ができます</p>
-          </div>
+    <div class="space-y-2.5">
+      <!-- コンパクトヘッダー＆3タブ -->
+      <section class="p-3.5 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-extrabold">📋 事務タスク</h2>
           ${canManage ? `
-            <div class="flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
-              <button type="button" id="atask-tpl-open"
-                class="px-2.5 py-1.5 rounded-xl bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-300/40 text-emerald-100 text-[11px] font-extrabold whitespace-nowrap transition">
-                🧩 テンプレから
-              </button>
-              <button type="button" id="atask-bulk-clone-open"
-                class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-[11px] font-extrabold whitespace-nowrap transition">
-                📦 過去から一括
-              </button>
-              <button type="button" id="atask-new-btn"
-                class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold whitespace-nowrap shadow-sm transition">
-                ＋ タスク作成
-              </button>
-            </div>
+            <button type="button" id="atask-add-menu-btn"
+              class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm transition">
+              ＋ 追加
+            </button>
           ` : ''}
         </div>
 
-        <!-- 自分担当 / 全体 / 過去 タブ（一般部員は「自分担当」先頭） -->
         <div class="grid grid-cols-3 gap-1 bg-white/10 p-1 rounded-2xl">
           ${!canManage ? `
             <button type="button" data-atab="mine"
               class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'mine' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
-              🙋 自分担当 (${myOpenUnitCount})
+              自分担当 (${myOpenUnitCount})
             </button>
             <button type="button" data-atab="all"
               class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'all' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
-              📋 全体 (${openUnitCount})
+              全体 (${openUnitCount})
             </button>
           ` : `
             <button type="button" data-atab="all"
               class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'all' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
-              📋 全体 (${openUnitCount})
+              全体 (${openUnitCount})
             </button>
             <button type="button" data-atab="mine"
               class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'mine' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
-              🙋 自分担当 (${myOpenUnitCount})
+              自分担当 (${myOpenUnitCount})
             </button>
           `}
           <button type="button" data-atab="past"
             class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'past' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
-            🗂️ 過去・完了 (${pastUnitCount})
+            過去・完了 (${pastUnitCount})
           </button>
         </div>
       </section>
 
       ${pendingVerifyItems.length ? `
-        <!-- 顧問・指導者向け：確認・承認待ち（既読代わり） -->
-        <section class="p-3.5 rounded-3xl bg-emerald-50/90 border border-emerald-300 space-y-2 shadow-sm">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <p class="text-xs font-extrabold text-emerald-950">👀 顧問の確認・承認待ち（${pendingVerifyItems.length}件）</p>
-            <span class="text-[10px] font-bold text-emerald-800">確認ボタンを押すと生徒へ既読・承認が通知されます</span>
-          </div>
-          <div class="space-y-1.5">
-            ${pendingVerifyItems.slice(0, 6).map(item => {
-              const isSub = item.kind === 'sub';
-              const target = isSub ? item.sub : item.task;
-              const who = isSub
-                ? (target.done_by ? resolveMemberDisplayName(target.done_by, '部員') : '部員')
-                : (target.completed_by ? resolveMemberDisplayName(target.completed_by, '部員') : '部員');
-              const dataAttrs = isSub
-                ? `data-verify-task="${esc(item.task.id)}" data-verify-sub="${esc(item.sub.id)}"`
-                : `data-verify-task="${esc(item.task.id)}" data-verify-sub=""`;
-              return `
-                <div class="p-2.5 rounded-2xl bg-white border border-emerald-200 space-y-1.5">
-                  <div class="flex items-start justify-between gap-2 flex-wrap">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-1 flex-wrap">
-                        <span class="px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">${isSub ? '☑️ サブタスク' : '✅ タスク'}</span>
-                        <span class="text-[10px] font-bold text-slate-500">${esc(who)}・${item.doneAt ? esc(formatShortDate(item.doneAt)) : ''}</span>
-                      </div>
-                      <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words">${esc(isSub ? item.sub.title : item.task.title)}</p>
-                      ${isSub ? `<p class="text-[10px] text-slate-500 truncate">📂 ${esc(item.task.title)}</p>` : ''}
-                    </div>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <button type="button" ${dataAttrs}
-                        class="atask-verify-btn px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shadow-sm">
-                        👀 確認・承認
-                      </button>
-                      <button type="button" ${dataAttrs}
-                        class="atask-verify-comment-btn px-2 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
-                        💬
-                      </button>
-                    </div>
-                  </div>
-                  ${renderSubmissionBoxHTML(target, true)}
-                </div>
-              `;
-            }).join('')}
-            ${pendingVerifyItems.length > 6 ? `<p class="text-[10px] font-bold text-emerald-800 text-right">ほか ${pendingVerifyItems.length - 6}件</p>` : ''}
-          </div>
-        </section>
+        <button type="button" id="atask-open-pending-verify"
+          class="w-full px-3.5 py-2.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 flex items-center justify-between gap-2 text-left transition">
+          <span class="text-xs font-extrabold text-emerald-950">👀 顧問の確認・承認待ち（${pendingVerifyItems.length}件）</span>
+          <span class="text-xs font-extrabold text-emerald-700 shrink-0">確認する ›</span>
+        </button>
       ` : ''}
 
       ${seasonalSuggestions.length ? `
-        <!-- ⑨ 昨年度同時期タスク自動提案 -->
-        <section class="p-3.5 rounded-3xl bg-amber-50/90 border border-amber-200 space-y-2">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <p class="text-xs font-extrabold text-amber-950">🗓️ 昨年度の同時期（${esc(getCurrentFiscalYear() - 1)}年度）のタスク候補（${seasonalSuggestions.length}件）</p>
-              <p class="text-[10px] text-amber-800 mt-0.5">ワンタップで今年度へ複製できます。</p>
-            </div>
-            <div class="flex items-center gap-1 shrink-0">
-              ${seasonalSuggestions.length > 1 ? `
-                <button type="button" id="atask-seasonal-clone-all"
-                  class="px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shadow-sm">
-                  📦 まとめて複製
-                </button>
-              ` : ''}
-              <button type="button" id="atask-seasonal-hide" title="今回非表示にする"
-                class="w-6 h-6 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-extrabold">×</button>
-            </div>
-          </div>
-          <div class="space-y-1.5">
-            ${seasonalSuggestions.slice(0, 4).map(st => `
-              <div class="flex items-center justify-between gap-2 p-2 rounded-2xl bg-white border border-amber-200/80">
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-1 flex-wrap">
-                    ${st.category ? `<span class="px-1.5 py-0.5 rounded-md bg-violet-50 text-violet-800 text-[9px] font-extrabold">${esc(st.category)}</span>` : ''}
-                    ${st.due_date ? `<span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[9px] font-extrabold">昨年 ${esc(formatShortDate(st.due_date))}</span>` : ''}
-                    ${st.subtasks.length ? `<span class="text-[9px] font-bold text-slate-400">子${st.subtasks.length}件</span>` : ''}
-                  </div>
-                  <p class="text-xs font-extrabold text-slate-900 truncate mt-0.5">${esc(st.title)}</p>
-                </div>
-                <button type="button" data-atask-clone="${esc(st.id)}"
-                  class="atask-clone-btn px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">
-                  📋 複製
-                </button>
-              </div>
-            `).join('')}
-          </div>
-        </section>
-      ` : ''}
-
-      <!-- 表示切替 ＆ 絞り込みバー（一般部員は初期折りたたみで「自分担当・日付順」に集中） -->
-      ${!canManage && tab !== 'past' && !hasActiveFilter ? `
-        <div class="flex items-center justify-between gap-2 px-1">
-          <span class="text-[11px] font-extrabold text-slate-600">📅 ${tab === 'mine' ? 'あなたが担当するタスク（期限が近い順）' : '部全体の進行中タスク（期限が近い順）'}</span>
-          <button type="button" id="atask-toggle-member-filters"
-            class="px-2.5 py-1 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-[10px] font-extrabold text-slate-600 shrink-0">
-            ${showFilterBox ? '▲ 絞り込みを閉じる' : '🔍 検索・表示切替'}
+        <div class="px-3.5 py-2 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+          <button type="button" id="atask-open-seasonal" class="flex-1 min-w-0 text-left flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold text-amber-950 truncate">🗓️ 昨年度同時期の候補（${seasonalSuggestions.length}件）</span>
+            <span class="text-xs font-extrabold text-amber-800 shrink-0">見る ›</span>
           </button>
+          <button type="button" id="atask-seasonal-hide" title="今回非表示にする"
+            class="w-6 h-6 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-extrabold shrink-0">×</button>
         </div>
       ` : ''}
-      <section class="${showFilterBox ? '' : 'hidden '}p-3 rounded-2xl bg-white border border-slate-200 space-y-2">
-        ${eventFilter !== 'all' ? `
-          <div class="flex items-center justify-between gap-2 flex-wrap px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-extrabold text-amber-950">
-            <span class="truncate">🎤 本番で絞り込み中：${esc(getEventNameById(eventFilter) || '指定本番')}</span>
-            <div class="flex items-center gap-2 shrink-0">
-              <label class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 cursor-pointer">
-                <input type="checkbox" id="atask-ev-show-done" ${ui.adminTaskEventShowDone !== false ? 'checked' : ''} class="rounded text-indigo-600">
-                <span>完了済も含む</span>
-              </label>
-              <button type="button" id="atask-clear-ev-f" class="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[10px]">× 解除</button>
-            </div>
+
+      ${eventFilter !== 'all' ? `
+        <div class="flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-extrabold text-amber-950">
+          <span class="truncate">🎤 ${esc(getEventNameById(eventFilter) || '指定本番')}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <label class="inline-flex items-center gap-1 text-[11px] font-bold text-amber-900 cursor-pointer">
+              <input type="checkbox" id="atask-ev-show-done" ${ui.adminTaskEventShowDone !== false ? 'checked' : ''} class="rounded text-indigo-600">
+              <span>完了済も含む</span>
+            </label>
+            <button type="button" id="atask-clear-ev-f" class="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-[11px]">× 解除</button>
           </div>
-        ` : ''}
-
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          ${tab !== 'past' ? `
-            <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 border border-slate-200">
-              <button type="button" data-atask-vmode="date"
-                class="atask-vmode-btn px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${viewMode === 'date' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
-                📅 日付順
-              </button>
-              <button type="button" data-atask-vmode="group"
-                class="atask-vmode-btn px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${viewMode === 'group' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
-                📂 行事・まとまり別
-              </button>
-            </div>
-          ` : ''}
-          <input id="atask-kw" type="search" value="${esc(ui.adminTaskKw || '')}" placeholder="🔍 タスク・サブタスクを検索..."
-            class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
+      ` : ''}
 
+      <!-- 1行ツールバー（表示切替 ＋ 検索・絞込トグル） -->
+      <div class="flex items-center justify-between gap-2">
+        ${tab !== 'past' ? `
+          <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 border border-slate-200">
+            <button type="button" data-atask-vmode="date"
+              class="atask-vmode-btn px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${viewMode === 'date' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'}">
+              日付順
+            </button>
+            <button type="button" data-atask-vmode="group"
+              class="atask-vmode-btn px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${viewMode === 'group' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'}">
+              行事別
+            </button>
+          </div>
+        ` : '<span class="text-xs font-bold text-slate-500 px-1">過去・完了タスク</span>'}
+        <button type="button" id="atask-toggle-filters"
+          class="px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${activeFilterCount > 0 ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white border-slate-200 text-slate-600'}">
+          🔍 検索・絞込${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${showFilterBox ? '▲' : '▼'}
+        </button>
+      </div>
+
+      <!-- 折りたたみ検索・絞り込みパネル -->
+      <section class="${showFilterBox ? '' : 'hidden '}p-3 rounded-2xl bg-white border border-slate-200 space-y-2">
+        <input id="atask-kw" type="search" value="${esc(ui.adminTaskKw || '')}" placeholder="キーワード検索..."
+          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         <div class="flex flex-wrap gap-1.5">
           <select id="atask-cat-f" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-            <option value="all">🏷️ 全カテゴリ</option>
+            <option value="all">全カテゴリ</option>
             ${categories.map(c => `<option value="${esc(c)}" ${catFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
           </select>
           ${tab === 'all' ? `
             <select id="atask-asg-f" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <option value="all">👥 全担当者</option>
+              <option value="all">全担当者</option>
               <option value="__unassigned__" ${assigneeFilter === '__unassigned__' ? 'selected' : ''}>未割当のみ</option>
               ${activeMembers.map(m => `<option value="${esc(m.id)}" ${assigneeFilter === m.id ? 'selected' : ''}>${esc(m.nickname || '部員')}</option>`).join('')}
             </select>
           ` : ''}
           ${tab === 'past' ? `
             <select id="atask-fy-f" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <option value="all">📅 全年度</option>
+              <option value="all">全年度</option>
               ${fiscalYears.map(y => `<option value="${esc(y)}" ${String(fyFilter) === String(y) ? 'selected' : ''}>${esc(y)}年度</option>`).join('')}
             </select>
           ` : ''}
+          ${activeFilterCount > 0 ? `
+            <button type="button" id="atask-reset-filters"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-extrabold">
+              クリア
+            </button>
+          ` : ''}
         </div>
         ${tab === 'past' ? `
-          <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 cursor-pointer">
+          <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 cursor-pointer">
             <input type="checkbox" id="atask-past-only-done" ${ui.adminTaskPastOnlyDone !== false ? 'checked' : ''} class="rounded text-indigo-600">
-            <span>完了済みのみ表示（オフにすると過去年度の進行中も含めて参照・複製できます）</span>
+            <span>完了済みのみ表示</span>
           </label>
         ` : ''}
       </section>
 
-      <!-- タスク一覧（検索時はこの領域のみ部分更新し、入力カーソル・IMEを維持） -->
+      <!-- タスク一覧 -->
       <section id="atask-list-region">
         ${renderAdminTasksListRegionHTML(all)}
       </section>
@@ -4585,6 +4893,14 @@ function bindAdminTasksListActions(scopeEl) {
     renderView();
     window.scrollTo(0, y);
   };
+
+  // 詳細モーダル起動
+  scopeEl.querySelectorAll('.atask-detail-btn').forEach(btn => btn.addEventListener('click', () => {
+    const tid = btn.dataset.ataskDetail || '';
+    const sid = btn.dataset.detailSub || '';
+    const isPastMode = btn.dataset.detailPast === '1';
+    if (tid) openAdminTaskDetailModal(tid, sid, { isPastMode });
+  }));
 
   scopeEl.querySelector('#atask-flat-done-toggle')?.addEventListener('click', () => {
     ui.adminTaskFlatShowDone = !ui.adminTaskFlatShowDone;
@@ -4875,72 +5191,12 @@ function bindAdminTasksListActions(scopeEl) {
 }
 
 function bindAdminTasksView() {
-  document.getElementById('atask-new-btn')?.addEventListener('click', () => openAdminTaskEditorModal(null));
-  document.getElementById('atask-tpl-open')?.addEventListener('click', () => openAdminTaskTemplateModal());
-  document.getElementById('atask-bulk-clone-open')?.addEventListener('click', () => openBulkCloneAdminTasksModal());
+  document.getElementById('atask-add-menu-btn')?.addEventListener('click', () => openAdminTaskAddMenuModal());
+  document.getElementById('atask-open-pending-verify')?.addEventListener('click', () => openAdminTaskPendingVerifyModal());
+  document.getElementById('atask-open-seasonal')?.addEventListener('click', () => openAdminTaskSeasonalModal());
   document.getElementById('atask-seasonal-hide')?.addEventListener('click', () => {
     ui.adminTaskHideSeasonal = true;
     renderView();
-  });
-  document.getElementById('atask-seasonal-clone-all')?.addEventListener('click', async e => {
-    const btn = e.currentTarget;
-    const all = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
-    const targets = getLastYearSeasonalSuggestions(all);
-    if (!targets.length) return;
-    const curFY = getCurrentFiscalYear();
-    if (!confirm(`昨年度同時期の候補 ${targets.length}件 を ${curFY}年度へ一括複製しますか？（担当・期限・完了状態はリセットされます）`)) return;
-    btn.disabled = true;
-    btn.textContent = '複製中...';
-    try {
-      const nowIso = new Date().toISOString();
-      const rows = targets.map(t => ({
-        id: genId('atask'),
-        title: t.title,
-        description: t.description,
-        category: t.category,
-        event_id: null,
-        fiscal_year: curFY,
-        due_date: null,
-        priority: t.priority,
-        assignee_ids: [],
-        subtasks: t.subtasks.map(s => ({
-          id: genId('sub'),
-          title: s.title,
-          description: s.description || '',
-          due_date: '',
-          done: false,
-          assignee_ids: [],
-          assignee_id: '',
-          require_submission: Boolean(s.require_submission),
-          submission_prompt: s.submission_prompt || ''
-        })),
-        require_submission: Boolean(t.require_submission),
-        submission_prompt: t.submission_prompt || '',
-        submission_note: '',
-        submission_url: '',
-        verified_by: null,
-        verified_at: null,
-        advisor_comment: '',
-        status: 'open',
-        completed_by: null,
-        completed_at: null,
-        created_by: currentUser?.id || null,
-        created_at: nowIso,
-        updated_at: nowIso
-      }));
-      if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { data, error } = await sb.from('admin_tasks').insert(rows).select();
-      if (error) throw error;
-      (data || rows).forEach(r => {
-        db.adminTasks = upsertByIdInArray(db.adminTasks, r, 'id', true);
-      });
-      renderView();
-      showToast(`📦 昨年度同時期のタスク ${rows.length}件 を ${curFY}年度へ複製しました`, 'success');
-    } catch (err) {
-      btn.disabled = false;
-      btn.textContent = '📦 まとめて複製';
-      showToast(`一括複製エラー：${err?.message || err}`, 'error');
-    }
   });
 
   document.querySelectorAll('.atab-btn').forEach(b => b.addEventListener('click', () => {
@@ -4948,8 +5204,16 @@ function bindAdminTasksView() {
     renderView();
   }));
 
-  document.getElementById('atask-toggle-member-filters')?.addEventListener('click', () => {
-    ui.adminTaskMemberFiltersOpen = !ui.adminTaskMemberFiltersOpen;
+  document.getElementById('atask-toggle-filters')?.addEventListener('click', () => {
+    ui.adminTaskFilterOpen = !ui.adminTaskFilterOpen;
+    renderView();
+  });
+
+  document.getElementById('atask-reset-filters')?.addEventListener('click', () => {
+    ui.adminTaskKw = '';
+    ui.adminTaskCatFilter = 'all';
+    ui.adminTaskAssigneeFilter = 'all';
+    ui.adminTaskFyFilter = 'all';
     renderView();
   });
 

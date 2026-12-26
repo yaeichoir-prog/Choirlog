@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.91';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.92';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -20,6 +20,7 @@ const TAB_SCRIPT_DEPS = {
   diary: ['js/venues.js', 'js/absence_advisor.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/record_diary.js'],
   songs: ['js/events.js', 'js/song_database.js', 'js/tasks.js', 'js/record_diary.js', 'js/songs_events.js'],
   events: ['js/venues.js', 'js/event_records.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/stage_history.js', 'js/events.js'],
+  dayScheduleBuilder: ['js/venues.js', 'js/concert_sheet.js', 'js/admin_tasks.js', 'js/event_schedule_builder.js'],
   manageEvents: ['js/venues.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/song_database.js', 'js/events.js'],
   stageHistory: ['js/venues.js', 'js/event_records.js', 'js/events.js', 'js/song_database.js', 'js/stage_history.js'],
   venues: ['js/events.js', 'js/venues.js'],
@@ -173,6 +174,15 @@ let _historyInitialized = false;
 let _isRestoringHistory = false;
 let _lastHistoryKey = '';
 
+function canLeaveCurrentView(nextTab) {
+  if (ui.tab === 'dayScheduleBuilder' && nextTab !== 'dayScheduleBuilder') {
+    if (typeof window.confirmLeaveDayScheduleBuilder === 'function') {
+      return window.confirmLeaveDayScheduleBuilder();
+    }
+  }
+  return true;
+}
+
 function getHistoryViewKey() {
   return `${ui.tab || 'today'}::${ui.tab === 'diary' ? (ui.diarySubTab || 'diary') : ''}`;
 }
@@ -226,6 +236,10 @@ function initAppHistoryNavigation() {
 
     const st = e.state;
     if (st && st.choirlog && !st.guard && st.tab) {
+      if (!canLeaveCurrentView(st.tab)) {
+        pushCurrentHistoryState(false);
+        return;
+      }
       _isRestoringHistory = true;
       try {
         ui.tab = st.tab;
@@ -240,6 +254,10 @@ function initAppHistoryNavigation() {
     }
 
     if ((ui.tab || 'today') !== 'today') {
+      if (!canLeaveCurrentView('today')) {
+        pushCurrentHistoryState(false);
+        return;
+      }
       _isRestoringHistory = true;
       try {
         ui.tab = 'today';
@@ -385,7 +403,9 @@ function bindViewEvents() {
     bindPageMiniTutorialEvents(ui.tab);
   }
   document.querySelectorAll('.jump-tab-btn').forEach(btn => btn.addEventListener('click', () => {
-    ui.tab = btn.dataset.jumpTab;
+    const nextTab = btn.dataset.jumpTab;
+    if (!canLeaveCurrentView(nextTab)) return;
+    ui.tab = nextTab;
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
@@ -545,6 +565,7 @@ function getGroupCollapsedSummary(group) {
 
 function handleNavMenuAction(tab, subTab, action) {
   if (tab) {
+    if (!canLeaveCurrentView(tab)) return;
     if (subTab) ui.diarySubTab = subTab;
     ui.tab = tab;
     renderView();
@@ -2857,7 +2878,9 @@ function bindAuthEvents() {
 // ----------------------------------------------------------------------------
 function bindShellEvents() {
   document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => {
-    ui.tab = btn.dataset.nav;
+    const nextTab = btn.dataset.nav;
+    if (!canLeaveCurrentView(nextTab)) return;
+    ui.tab = nextTab;
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));

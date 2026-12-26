@@ -1419,6 +1419,22 @@ test('v20.91: 予定作成タイムテーブルの隙間連結＆所要時間ク
   assert.equal(packed[2].endTime, '16:45');
 });
 
+test('v20.92: 当日予定ビルダーの専用ページ化（戻り先解決・未保存変更判定）', () => {
+  const P = loadChoirPureContext();
+  assert.equal(P.resolveBuilderReturnTab('events', false), 'events');
+  assert.equal(P.resolveBuilderReturnTab('today', true), 'today');
+  assert.equal(P.resolveBuilderReturnTab('dayScheduleBuilder', false), 'events', '自分自身を戻り先にしない');
+  assert.equal(P.resolveBuilderReturnTab('dayScheduleBuilder', true), 'today', '企画モードで自分自身ならtodayへ戻す');
+  assert.equal(P.resolveBuilderReturnTab('', false), 'events');
+
+  const base = { gatherTime: '09:00', timeline: [{ id: 'r1', time: '09:00', title: '集合' }] };
+  const snap = JSON.stringify(base);
+  assert.equal(P.isDayScheduleDraftDirty(base, snap), false);
+  const edited = { ...base, timeline: [{ id: 'r1', time: '09:15', title: '集合' }] };
+  assert.equal(P.isDayScheduleDraftDirty(edited, snap), true);
+});
+
+
 
 
 

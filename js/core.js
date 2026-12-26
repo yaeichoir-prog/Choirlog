@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.91';
+const CHOIR_APP_VERSION = '20.92';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1981,6 +1981,7 @@ async function deleteSingleRepertoireItemInSupabase(itemId) {
 // 3.8 Realtime O(1) インメモリ差分パッチ ＆ 画面復帰時（visibilitychange）の軽量同期
 // ----------------------------------------------------------------------------
 function isSafeForAutoRender() {
+  if (ui.tab === 'dayScheduleBuilder') return false;
   if (ui.isRecording || ui.isSubmittingRec) return false;
   if (ui.playingMemoId || ui.playingLibId || ui.playingRepId || ui.playingSongRefKey) return false;
   const modalOverlay = document.getElementById('modal-overlay');

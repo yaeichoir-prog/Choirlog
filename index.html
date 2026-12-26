@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.91">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.92">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
@@ -227,6 +227,18 @@
       padding: 8px 10px calc(env(safe-area-inset-bottom, 0px) + 10px) 10px;
       border-top: 1px solid #e2e8f0;
       box-shadow: 0 -4px 12px rgba(15, 23, 42, 0.06);
+    }
+    .dsb-page-savebar {
+      position: sticky;
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 60px);
+      z-index: 20;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 -4px 14px rgba(15, 23, 42, 0.08);
+    }
+    @media (min-width: 1024px) {
+      .dsb-page-savebar {
+        bottom: 12px;
+      }
     }
     @media (min-width: 640px) {
       .dsb-tab-grid {
@@ -516,7 +528,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.91', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.92', { updateViaCache: 'none' })
           .then(function (reg) {
             window.__choirSwRegistration = reg;
             var notifyWaiting = function () {
@@ -932,11 +944,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.91"></script>
-  <script src="js/memo_tags.js?v=20.91"></script>
-  <script src="js/today_plans.js?v=20.91"></script>
-  <script src="js/notify.js?v=20.91"></script>
-  <script src="js/tutorial.js?v=20.91"></script>
-  <script src="js/app.js?v=20.91"></script>
+  <script src="js/core.js?v=20.92"></script>
+  <script src="js/memo_tags.js?v=20.92"></script>
+  <script src="js/today_plans.js?v=20.92"></script>
+  <script src="js/notify.js?v=20.92"></script>
+  <script src="js/tutorial.js?v=20.92"></script>
+  <script src="js/app.js?v=20.92"></script>
 </body>
 </html>

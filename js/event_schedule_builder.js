@@ -1750,7 +1750,38 @@ function deriveDayKeyTimes(timeline) {
   };
 }
 
-function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = '', dateIso = '', options = {} }) {
+function resolveBuilderReturnTab(currentTab, isPlanMode = false) {
+  const t = String(currentTab || '').trim();
+  if (!t || t === 'dayScheduleBuilder') return isPlanMode ? 'today' : 'events';
+  return t;
+}
+
+function isDayScheduleDraftDirty(draft, initialSnapshot) {
+  try {
+    return JSON.stringify(draft) !== String(initialSnapshot || '');
+  } catch (_) {
+    return false;
+  }
+}
+
+let _dsbActiveSession = null;
+
+function confirmLeaveDayScheduleBuilder() {
+  const sess = _dsbActiveSession;
+  if (!sess) return true;
+  if (sess.rootEl && typeof sess.syncDomToDraft === 'function') {
+    sess.syncDomToDraft(sess.rootEl);
+  }
+  if (isDayScheduleDraftDirty(sess.draft, sess.initialSnapshot)) {
+    const ok = confirm('編集中の内容が保存されていません。保存せずに移動しますか？');
+    if (!ok) return false;
+  }
+  _dsbActiveSession = null;
+  return true;
+}
+window.confirmLeaveDayScheduleBuilder = confirmLeaveDayScheduleBuilder;
+
+function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', dateIso = '', options = {}, returnTab = '' }) {
   const isPlanMode = targetType === 'plan';
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   const ev = !isPlanMode ? allEvents.find(e => String(e.id) === String(eventId)) : null;
@@ -1758,15 +1789,15 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
 
   if (!isPlanMode && !ev) {
     showToast('対象の本番予定が見つかりません', 'warn');
-    return;
+    return null;
   }
   if (isPlanMode && !/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
     showToast('対象の練習日（YYYY-MM-DD）が不正です', 'warn');
-    return;
+    return null;
   }
   if (!profile?.is_approved) {
     showToast('承認済みメンバーのみ利用できます', 'warn');
-    return;
+    return null;
   }
 
   const linkedTask = options.taskId
@@ -1796,15 +1827,21 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
   );
   const draft = isPlanMode ? normalizePlanDaySchedule(dp, cleanDate) : normalizeEventDaySchedule(ev);
   const initialSnapshot = JSON.stringify(draft);
-  let modalRootEl = null;
-  let reopenSelf = null;
 
-  let addPos = 'end'; // ワンタップ追加の挿入位置：'top'（前に＝逆算で組む） | 'end'（後ろに）
+  let addPos = 'end';
   let genStageHm = draft.stageTime || (isPlanMode ? '09:30' : '11:30');
   let activeTab = (!isPlanMode && ['timeline', 'program', 'roles', 'packing'].includes(options.initialTab)) ? options.initialTab : 'timeline';
   let compactMode = (typeof window !== 'undefined' && window.innerWidth < 640 && draft.timeline.length >= 4);
   const expandedRowIds = new Set();
   const stageWord = isPlanMode ? (isProjectMode ? '企画開始' : '練習・企画開始') : '本番出演';
+  const safeReturnTab = resolveBuilderReturnTab(returnTab || (typeof ui !== 'undefined' ? ui.tab : ''), isPlanMode);
+
+  const getCurrentEvent = () => (
+    !isPlanMode
+      ? (((typeof getEventsList === 'function' ? getEventsList() : db.events) || []).find(e => String(e.id) === String(ev.id)) || ev)
+      : null
+  );
+
   const kindLabel = k => {
     if (k === 'stage') return isPlanMode ? (isProjectMode ? '🎉 企画本編' : '🏛️ 練習/企画') : '🎤 本番';
     const m = DAY_ROW_KIND_META[k] || DAY_ROW_KIND_META.normal;
@@ -1830,7 +1867,50 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     });
   };
 
+  const syncSingleRowDomToDraft = rowEl => {
+    if (!rowEl) return;
+    const row = draft.timeline.find(r => String(r.id) === String(rowEl.dataset.tlId));
+    if (!row) return;
+    const q = s => rowEl.querySelector(s);
+    if (q('.dsb-tl-time')) row.time = q('.dsb-tl-time').value.trim();
+    if (q('.dsb-tl-end')) row.endTime = q('.dsb-tl-end').value.trim();
+    if (q('.dsb-tl-kind')) row.kind = q('.dsb-tl-kind').value || 'normal';
+    const brCards = rowEl.querySelectorAll('.dsb-tl-branch-card');
+    if (brCards.length) {
+      const prevBrMap = new Map((Array.isArray(row.branches) ? row.branches : []).map(b => [String(b.id), b]));
+      row.branches = Array.from(brCards).map((bc, bIdx) => {
+        const bid = bc.dataset.tlBrId || `dstb_${bIdx + 1}`;
+        const prevBr = prevBrMap.get(String(bid));
+        return {
+          id: bid,
+          groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim(),
+          title: (bc.querySelector('.dsb-br-title')?.value || '').trim(),
+          place: (bc.querySelector('.dsb-br-place')?.value || '').trim(),
+          note: (bc.querySelector('.dsb-br-note')?.value || '').trim(),
+          done: Boolean(prevBr?.done),
+          doneBy: String(prevBr?.doneBy || ''),
+          doneAt: String(prevBr?.doneAt || ''),
+          checks: readChecksFromContainer(bc, prevBr?.checks)
+        };
+      });
+      row.title = row.branches.map(b => `${b.groupLabel}:${b.title || '別行動'}`).join(' ／ ');
+      row.place = '';
+      row.note = '';
+    } else {
+      if (q('.dsb-tl-title')) row.title = q('.dsb-tl-title').value.trim();
+      if (q('.dsb-tl-place')) row.place = q('.dsb-tl-place').value.trim();
+      if (q('.dsb-tl-staff')) row.staff = q('.dsb-tl-staff').value.trim();
+      if (q('.dsb-tl-note')) row.note = q('.dsb-tl-note').value.trim();
+      if (rowEl.querySelector('.dsb-chk-item') || Array.isArray(row.checks)) {
+        if (rowEl.querySelector('.dsb-add-chk-btn')) {
+          row.checks = readChecksFromContainer(rowEl, row.checks);
+        }
+      }
+    }
+  };
+
   const syncDomToDraft = root => {
+    if (!root) return;
     const val = sel => (root.querySelector(sel)?.value || '').trim();
     if (root.querySelector('#dsb-origin')) draft.originPlace = val('#dsb-origin');
     if (root.querySelector('#dsb-dest')) draft.destinationPlace = val('#dsb-dest');
@@ -1849,43 +1929,8 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       draft.precautions = (root.querySelector('#dsb-precautions')?.value || '').trim();
     }
 
-    root.querySelectorAll('.dsb-tl-row').forEach((rowEl, idx) => {
-      const row = draft.timeline.find(r => String(r.id) === String(rowEl.dataset.tlId));
-      if (!row) return;
-      const q = s => rowEl.querySelector(s);
-      if (q('.dsb-tl-time')) row.time = q('.dsb-tl-time').value.trim();
-      if (q('.dsb-tl-end')) row.endTime = q('.dsb-tl-end').value.trim();
-      if (q('.dsb-tl-kind')) row.kind = q('.dsb-tl-kind').value || 'normal';
-      const brCards = rowEl.querySelectorAll('.dsb-tl-branch-card');
-      if (brCards.length) {
-        const prevBrMap = new Map((Array.isArray(row.branches) ? row.branches : []).map(b => [String(b.id), b]));
-        row.branches = Array.from(brCards).map((bc, bIdx) => {
-          const bid = bc.dataset.tlBrId || `dstb_${idx + 1}_${bIdx + 1}`;
-          const prevBr = prevBrMap.get(String(bid));
-          return {
-            id: bid,
-            groupLabel: (bc.querySelector('.dsb-br-group')?.value || '').trim(),
-            title: (bc.querySelector('.dsb-br-title')?.value || '').trim(),
-            place: (bc.querySelector('.dsb-br-place')?.value || '').trim(),
-            note: (bc.querySelector('.dsb-br-note')?.value || '').trim(),
-            done: Boolean(prevBr?.done),
-            doneBy: String(prevBr?.doneBy || ''),
-            doneAt: String(prevBr?.doneAt || ''),
-            checks: readChecksFromContainer(bc, prevBr?.checks)
-          };
-        });
-        row.title = row.branches.map(b => `${b.groupLabel}:${b.title || '別行動'}`).join(' ／ ');
-        row.place = '';
-        row.note = '';
-      } else {
-        if (q('.dsb-tl-title')) row.title = q('.dsb-tl-title').value.trim();
-        if (q('.dsb-tl-place')) row.place = q('.dsb-tl-place').value.trim();
-        if (q('.dsb-tl-staff')) row.staff = q('.dsb-tl-staff').value.trim();
-        if (q('.dsb-tl-note')) row.note = q('.dsb-tl-note').value.trim();
-        row.checks = readChecksFromContainer(rowEl, row.checks);
-      }
-    });
-    if (!isPlanMode && typeof syncConcertTabsToDraft === 'function') {
+    root.querySelectorAll('.dsb-tl-row').forEach(rowEl => syncSingleRowDomToDraft(rowEl));
+    if (!isPlanMode && activeTab !== 'timeline' && typeof syncConcertTabsToDraft === 'function') {
       syncConcertTabsToDraft(root, draft);
     }
   };
@@ -2143,10 +2188,128 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     `;
   };
 
-  const renderBuilder = root => {
-    const curEv = !isPlanMode
-      ? (((typeof getEventsList === 'function' ? getEventsList() : db.events) || []).find(e => String(e.id) === String(ev.id)) || ev)
-      : null;
+  const renderTimelineToolbarHTML = rows => (rows.length ? `
+    <div class="flex items-center gap-1 flex-wrap">
+      <button type="button" id="dsb-toggle-compact-btn"
+        class="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold ${compactMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-900 border-indigo-200'}">
+        ${compactMode ? '✏️ 全部開く' : '📋 コンパクト一覧'}
+      </button>
+      <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−5分</button>
+      <button type="button" data-dsb-shift="-1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−1分</button>
+      <button type="button" data-dsb-shift="1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋1分</button>
+      <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋5分</button>
+      <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-700">時刻順</button>
+    </div>
+  ` : '');
+
+  const renderTimelineAlertsHTML = rows => {
+    const dupHtml = (!isPlanMode && typeof hasDuplicateConcertTimelineRows === 'function' && hasDuplicateConcertTimelineRows(rows)) ? `
+      <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
+        <p class="text-[11px] font-extrabold text-amber-950">⚠️ 進行表に重複した行があります（プログラム反映のダブりを整理できます）</p>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${(Array.isArray(draft.program?.items) && draft.program.items.length) ? `
+            <button type="button" id="dsb-resync-prog-tl-btn"
+              class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
+              🔄 プログラムの最新時刻で更新（重複解消）
+            </button>
+          ` : ''}
+          <button type="button" id="dsb-dedupe-tl-btn"
+            class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
+            🧹 重複行だけ削除
+          </button>
+        </div>
+      </div>
+    ` : '';
+
+    const roleNames = getRoleNamesForPicker();
+    let roleHtml = '';
+    if (!isPlanMode && roleNames.length && rows.length) {
+      const conflicts = typeof detectConcertRoleConflicts === 'function'
+        ? detectConcertRoleConflicts(rows, draft.roles)
+        : [];
+      if (!conflicts.length) {
+        roleHtml = `
+          <div class="px-2.5 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] font-bold text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
+            <span>✅ 係分担（${roleNames.length}係）と連動中・同時刻の係重複なし</span>
+            <span class="text-emerald-700">※「🖨️ シート印刷/PDF」から各係ごとの時間割を配布できます</span>
+          </div>
+        `;
+      } else {
+        roleHtml = `
+          <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 space-y-1">
+            <p class="text-[11px] font-extrabold text-rose-900">⚠️ 係・兼任メンバーの同時刻重複を検出（${conflicts.length}件）</p>
+            <ul class="space-y-0.5 text-[10px] font-bold text-rose-800">
+              ${conflicts.slice(0, 6).map(cf => `
+                <li>・<span class="px-1 py-0.2 rounded bg-white border border-rose-200">${esc(cf.timeRange)}</span> ${cf.type === 'member' ? '👤兼任重複' : '🏷️係重複'} <strong>${esc(cf.label)}</strong>：「${esc(cf.items[0])}」と「${esc(cf.items[1])}」</li>
+              `).join('')}
+              ${conflicts.length > 6 ? `<li class="text-rose-600">…ほか ${conflicts.length - 6} 件</li>` : ''}
+            </ul>
+          </div>
+        `;
+      }
+    }
+    return [dupHtml, roleHtml].filter(Boolean).join('');
+  };
+
+  const renderSummaryBarHTML = rows => {
+    const keyTimes = deriveDayKeyTimes(rows);
+    const summaryItems = [
+      ['⏰ 集合', keyTimes.gatherTime],
+      ['🚃 出発', keyTimes.departTime],
+      [isPlanMode ? (isProjectMode ? '🎉 開始' : '🏛️ 開始') : '🎤 本番', keyTimes.stageTime],
+      ['🏠 解散', keyTimes.dismissTime]
+    ].filter(([, t]) => t);
+    if (!summaryItems.length) return '';
+    return `
+      <div class="p-2.5 rounded-xl bg-slate-900 text-white flex items-center gap-1.5 flex-wrap">
+        ${summaryItems.map(([label, t], i) => `
+          ${i > 0 ? '<span class="text-slate-500 text-xs">›</span>' : ''}
+          <span class="inline-flex items-end gap-1">
+            <span class="text-[10px] font-bold text-slate-300">${label}</span>
+            <span class="text-sm font-extrabold">${esc(t)}</span>
+          </span>
+        `).join('')}
+      </div>
+    `;
+  };
+
+  const renderTimelineRowsWrapHTML = rows => (rows.length ? `
+    <button type="button" id="dsb-add-top-btn"
+      class="w-full py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">↑ 前の行程を追加</button>
+    <div id="dsb-tl-list" class="space-y-1.5">
+      ${rows.map((row, idx) => renderRowHTML(row, idx, rows)).join('')}
+    </div>
+  ` : '');
+
+  const renderAttachmentsBoxHTML = () => {
+    if (isPlanMode) return '';
+    const curEv = getCurrentEvent();
+    const files = Array.isArray(curEv?.scheduleFiles) ? curEv.scheduleFiles : [];
+    return `
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
+        <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+          <span>📤 画像・PDFを添付する</span>
+          <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
+        </label>
+      </div>
+      ${files.length ? `
+        <div class="flex flex-wrap gap-1.5">
+          ${files.map(f => `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
+              <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
+              ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
+                <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
+              ` : ''}
+            </span>
+          `).join('')}
+        </div>
+      ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
+    `;
+  };
+
+  const renderTimelineTabHTML = () => {
+    const curEv = getCurrentEvent();
     const files = (!isPlanMode && Array.isArray(curEv?.scheduleFiles)) ? curEv.scheduleFiles : [];
     const rows = draft.timeline;
     const keyTimes = deriveDayKeyTimes(rows);
@@ -2159,12 +2322,6 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       arriveTimeHm: searchArriveHm
     });
     const presets = getDayRowPresets(isPlanMode, draft, venueName, isProjectMode);
-    const summaryItems = [
-      ['⏰ 集合', keyTimes.gatherTime],
-      ['🚃 出発', keyTimes.departTime],
-      [isPlanMode ? (isProjectMode ? '🎉 開始' : '🏛️ 開始') : '🎤 本番', keyTimes.stageTime],
-      ['🏠 解散', keyTimes.dismissTime]
-    ].filter(([, t]) => t);
     const genPanelInner = `
       <div class="flex items-end gap-2 flex-wrap">
         <div>
@@ -2177,42 +2334,880 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       <p class="text-[10px] font-bold text-slate-500">集合〜移動〜受付〜${isPlanMode ? (isProjectMode ? '企画本編' : '練習・企画') : 'リハ〜本番'}〜解散のたたき台を作ります。あとは各行の時刻を自由に直してください（他の行は勝手に動きません）。</p>
     `;
 
-    root.innerHTML = `
-      <div class="space-y-3 sm:space-y-4">
-        <!-- 固定ヘッダー＆4タブバー（スマホでも常時切替・印刷・閉じるにアクセス可能） -->
-        <div class="dsb-sticky-top space-y-2">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
+    return `
+      <!-- Step 1: 当日タイムテーブル -->
+      <section class="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-xs font-extrabold text-slate-900">① ⏱️ 当日タイムテーブル（<span id="dsb-tl-count">${rows.length}</span>行）</p>
+          <div id="dsb-tl-toolbar">${renderTimelineToolbarHTML(rows)}</div>
+        </div>
+
+        <div id="dsb-tl-alerts" class="space-y-2">${renderTimelineAlertsHTML(rows)}</div>
+        <div id="dsb-summary-bar">${renderSummaryBarHTML(rows)}</div>
+
+        ${rows.length ? `
+          <details class="p-2.5 rounded-xl bg-amber-50/60 border border-amber-200">
+            <summary class="cursor-pointer select-none text-[10px] font-extrabold text-amber-950">⚡ ${stageWord}時刻から標準の行程で作り直す（今の行程は置き換え）</summary>
+            <div class="mt-2 space-y-1.5">${genPanelInner}</div>
+          </details>
+        ` : `
+          <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2">
+            <p class="text-[11px] font-extrabold text-amber-950">まずは${stageWord}時刻からたたき台を作るか、下の「よく使う行程」から1行ずつ追加してください</p>
+            ${genPanelInner}
+          </div>
+        `}
+
+        <details class="p-2.5 rounded-xl bg-slate-50 border border-slate-200" ${rows.length ? '' : 'open'}>
+          <summary class="cursor-pointer select-none text-[10px] font-extrabold text-slate-700">＋ よく使う行程をワンタップ追加${rows.length ? '（タップで開く）' : ''}</summary>
+          <div class="mt-2 space-y-2">
+            <div class="inline-flex bg-white p-0.5 rounded-xl border border-slate-200 gap-0.5">
+              <button type="button" data-dsb-addpos="top"
+                class="dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${addPos === 'top' ? 'bg-navy-900 text-white' : 'text-slate-600'}">⬆ 先頭に（逆算で組む）</button>
+              <button type="button" data-dsb-addpos="end"
+                class="dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${addPos === 'end' ? 'bg-navy-900 text-white' : 'text-slate-600'}">⬇ 末尾に</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${presets.map(p => `
+                <button type="button" data-dsb-preset="${esc(p.key)}"
+                  class="dsb-preset-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-slate-800">
+                  ${esc(p.label)}${p.dur ? `<span class="text-slate-400 font-bold"> ${p.dur}分</span>` : ''}
+                </button>
+              `).join('')}
+            </div>
+            <p class="text-[10px] font-bold text-slate-500">「⬆ 先頭に」を選ぶと、いちばん上の行の開始時刻に終わるように前へ追加します（${stageWord}から前へ順に積み上げる逆算）。</p>
+          </div>
+        </details>
+
+        <div id="dsb-tl-list-wrap" class="space-y-1.5">${renderTimelineRowsWrapHTML(rows)}</div>
+        <button type="button" id="dsb-add-tl-btn"
+          class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">＋ 次の行程を追加</button>
+      </section>
+
+      <!-- Step 2: ルート・乗換案内 -->
+      <details class="p-3 sm:p-4 rounded-2xl bg-sky-50/70 border border-sky-200">
+        <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
+          <span>② 🗺️ 電車・ルート検索（<span id="dsb-route-arrive-label">${esc(searchArriveHm)}</span> 着）</span>
+          <span id="dsb-route-summary-preview" class="text-[10px] font-bold text-sky-900 truncate max-w-[220px]">${draft.routeMemo.summary ? `✅ ${esc(draft.routeMemo.summary)}` : 'タップで開く'}</span>
+        </summary>
+        <div class="mt-2.5 space-y-2.5">
+          ${vObj?.access_info ? `<p class="text-[10px] font-bold text-sky-900">会場DB: ${esc(vObj.access_info)}</p>` : ''}
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">出発駅・学校（次回も記憶）</label>
+              <input id="dsb-origin" type="text" value="${esc(draft.originPlace)}" placeholder="例: 海老名駅"
+                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+            </div>
+            <div>
+              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">到着駅（乗換案内用・会場DB補完）</label>
+              <input id="dsb-station" type="text" value="${esc(draft.transitToStation)}" placeholder="例: 日本大通り駅"
+                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+            </div>
+            <div>
+              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">目的地・会場（Googleマップ用）</label>
+              <input id="dsb-dest" type="text" value="${esc(draft.destinationPlace)}" placeholder="例: 神奈川県民ホール"
+                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+            <a id="dsb-link-yahoo" href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
+              class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+              🚃 Yahoo!乗換案内（<span class="dsb-arrive-hm">${esc(searchArriveHm)}</span>駅着）↗
+            </a>
+            <a id="dsb-link-jorudan" href="${esc(links.jorudanUrl)}" target="_blank" rel="noopener noreferrer"
+              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-sky-300 text-sky-900 text-[11px] font-extrabold">
+              🚆 ジョルダン（<span class="dsb-arrive-hm">${esc(searchArriveHm)}</span>着）↗
+            </a>
+            <a id="dsb-link-gmap" href="${esc(links.googleUrl || 'https://www.google.com/maps')}" target="_blank" rel="noopener noreferrer"
+              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
+              🗺️ Googleマップ ↗
+            </a>
+          </div>
+          <p class="text-[10px] font-bold text-sky-900">💡 検索の到着時刻は①の「🚃 移動」行の終了時刻（なければ受付時刻）です。調べた列車に合わせて①の時刻を直してください。</p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+            <div class="sm:col-span-2">
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">調べた利用列車・ルートメモ（しおりに表示）</label>
+              <input id="dsb-route-summary" type="text" value="${esc(draft.routeMemo.summary)}"
+                placeholder="例: 08:38 海老名発 小田急急行 → 横浜乗換 → 09:26 日本大通り着"
+                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">交通費メモ（任意）</label>
+              <input id="dsb-route-fare" type="text" value="${esc(draft.routeMemo.fare)}"
+                placeholder="例: 片道680円(IC)"
+                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+            </div>
+          </div>
+          <div>
+            <input id="dsb-route-url" type="url" value="${esc(draft.routeMemo.routeUrl)}"
+              placeholder="乗換案内・Googleマップの検索結果共有URLを貼り付けると部員が1タップで開けます（任意）"
+              class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+          </div>
+        </div>
+      </details>
+
+      <!-- Step 3: 持ち物・服装・注意事項 & 配布資料（PDF/画像）添付 -->
+      <details class="p-3 sm:p-4 rounded-2xl bg-slate-50 border border-slate-200">
+        <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
+          <span>③ 🎒 持ち物・服装・注意事項 ＆ 📎 資料添付</span>
+          <span class="text-[10px] font-bold text-slate-500">${[
+            draft.belongings ? '持ち物あり' : '',
+            draft.attire ? '服装あり' : '',
+            (!isPlanMode && files.length) ? `資料${files.length}件` : ''
+          ].filter(Boolean).join('・') || 'タップで開く'}</span>
+        </summary>
+        <div class="mt-2.5 space-y-2.5">
+          <div class="flex items-center gap-1 flex-wrap">
+            <span class="text-[10px] font-bold text-slate-500">持ち物ワンタップ追加：</span>
+            ${BELONGINGS_QUICK_PRESETS.map(item => `
+              <button type="button" data-dsb-add-bel="${esc(item)}"
+                class="dsb-add-bel-btn px-2 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-bold text-slate-700">
+                ＋${esc(item)}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">🎒 持ち物リスト</label>
+              <textarea id="dsb-belongings" rows="3" placeholder="・楽譜（黒ファイル）&#10;・交通系ICカード..."
+                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.belongings)}</textarea>
+            </div>
+            <div class="space-y-1.5">
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">👔 服装・身だしなみ</label>
+                <input id="dsb-attire" type="text" value="${esc(draft.attire)}" placeholder="例: 正装（ブレザー・ネクタイ/リボン・黒靴）"
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+              </div>
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">⚠️ 注意事項・緊急連絡</label>
+                <textarea id="dsb-precautions" rows="2" placeholder="例: 電車遅延時は無理せずアプリ欠席連絡＆顧問へ連絡"
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.precautions)}</textarea>
+              </div>
+            </div>
+          </div>
+
+          ${!isPlanMode ? `
+            <div id="dsb-attachments-box" class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
+              ${renderAttachmentsBoxHTML()}
+            </div>
+          ` : ''}
+        </div>
+      </details>
+    `;
+  };
+
+  const updateTabCounters = root => {
+    if (!root || isPlanMode) return;
+    const setCnt = (id, n) => {
+      const el = root.querySelector(`#${id}`);
+      if (el) el.textContent = n > 0 ? `(${n})` : '';
+    };
+    setCnt('dsb-tab-cnt-timeline', draft.timeline.length);
+    setCnt('dsb-tab-cnt-program', Array.isArray(draft.program?.items) ? draft.program.items.filter(x => x.rowType === 'item').length : 0);
+    setCnt('dsb-tab-cnt-roles', Array.isArray(draft.roles) ? draft.roles.length : 0);
+    setCnt('dsb-tab-cnt-packing', Array.isArray(draft.packing) ? draft.packing.length : 0);
+    root.querySelectorAll('.dsb-tab-btn').forEach(btn => {
+      const active = btn.dataset.dsbTab === activeTab;
+      btn.className = `dsb-tab-btn px-2 py-2 sm:py-1.5 rounded-xl text-[11px] font-extrabold transition text-center ${active ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-700 hover:bg-white'}`;
+    });
+  };
+
+  const refreshSearchHrefs = root => {
+    if (!root) return;
+    const kt = deriveDayKeyTimes(draft.timeline);
+    const stHm = kt.stationArriveTime || kt.mustArriveTime || '09:30';
+    const lk = buildTransitSearchLinks({
+      origin: draft.originPlace,
+      destination: draft.destinationPlace || venueName,
+      stationDest: draft.transitToStation || venueName,
+      dateIso: cleanDate,
+      arriveTimeHm: stHm
+    });
+    const gEl = root.querySelector('#dsb-link-gmap');
+    const yEl = root.querySelector('#dsb-link-yahoo');
+    const jEl = root.querySelector('#dsb-link-jorudan');
+    if (gEl) gEl.href = lk.googleUrl || 'https://www.google.com/maps';
+    if (yEl) yEl.href = lk.yahooUrl;
+    if (jEl) jEl.href = lk.jorudanUrl;
+    const arriveLbl = root.querySelector('#dsb-route-arrive-label');
+    if (arriveLbl) arriveLbl.textContent = stHm;
+    root.querySelectorAll('.dsb-arrive-hm').forEach(el => { el.textContent = stHm; });
+  };
+
+  const bindTimelineRolePickers = (root, scopeEl) => {
+    if (typeof bindConcertRolePickerEvents !== 'function' || !scopeEl) return;
+    const onCreateRoleFromTimeline = !isPlanMode ? (roleName => {
+      syncDomToDraft(root);
+      if (typeof ensureConcertRoleInDraft === 'function') {
+        const res = ensureConcertRoleInDraft(draft, roleName);
+        if (res?.created) {
+          showToast(`✨ 係「${res.role.name}」を新しく作成して割り当てました`, 'success');
+        }
+      }
+      refreshTimelineOnly(root);
+    }) : null;
+    bindConcertRolePickerEvents(scopeEl, () => {
+      syncDomToDraft(root);
+      const alertsEl = root.querySelector('#dsb-tl-alerts');
+      if (alertsEl) alertsEl.innerHTML = renderTimelineAlertsHTML(draft.timeline);
+    }, onCreateRoleFromTimeline);
+  };
+
+  const refreshTimelineOnly = root => {
+    if (!root || activeTab !== 'timeline') return;
+    const rows = draft.timeline;
+    const countEl = root.querySelector('#dsb-tl-count');
+    if (countEl) countEl.textContent = String(rows.length);
+    const toolbarEl = root.querySelector('#dsb-tl-toolbar');
+    if (toolbarEl) toolbarEl.innerHTML = renderTimelineToolbarHTML(rows);
+    const alertsEl = root.querySelector('#dsb-tl-alerts');
+    if (alertsEl) alertsEl.innerHTML = renderTimelineAlertsHTML(rows);
+    const sumEl = root.querySelector('#dsb-summary-bar');
+    if (sumEl) sumEl.innerHTML = renderSummaryBarHTML(rows);
+    const listWrap = root.querySelector('#dsb-tl-list-wrap');
+    if (listWrap) {
+      listWrap.innerHTML = renderTimelineRowsWrapHTML(rows);
+      bindTimelineRolePickers(root, listWrap);
+    }
+    root.querySelectorAll('.dsb-addpos-btn').forEach(b => {
+      const isActive = (b.dataset.dsbAddpos === 'top') === (addPos === 'top');
+      b.className = `dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${isActive ? 'bg-navy-900 text-white' : 'text-slate-600'}`;
+    });
+    updateTabCounters(root);
+    refreshSearchHrefs(root);
+  };
+
+  const renderActiveTabPanel = root => {
+    if (!root) return;
+    const panel = root.querySelector('#dsb-tab-panel');
+    if (!panel) return;
+    const curEv = getCurrentEvent();
+    if (!isPlanMode && activeTab === 'program' && typeof renderConcertProgramTabHTML === 'function') {
+      panel.innerHTML = renderConcertProgramTabHTML(draft, curEv);
+    } else if (!isPlanMode && activeTab === 'roles' && typeof renderConcertRolesTabHTML === 'function') {
+      panel.innerHTML = renderConcertRolesTabHTML(draft);
+    } else if (!isPlanMode && activeTab === 'packing' && typeof renderConcertPackingTabHTML === 'function') {
+      panel.innerHTML = renderConcertPackingTabHTML(draft);
+    } else {
+      panel.innerHTML = renderTimelineTabHTML();
+      const listWrap = panel.querySelector('#dsb-tl-list-wrap');
+      if (listWrap) bindTimelineRolePickers(root, listWrap);
+    }
+
+    if (!isPlanMode && activeTab !== 'timeline' && typeof bindConcertTabActions === 'function') {
+      bindConcertTabActions(panel, draft, curEv, venueName, () => {
+        renderActiveTabPanel(root);
+      }, nextTab => {
+        activeTab = nextTab || 'timeline';
+        renderActiveTabPanel(root);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      });
+    }
+    updateTabCounters(root);
+  };
+
+  const leaveToReturnTab = (force = false) => {
+    if (!force && !confirmLeaveDayScheduleBuilder()) return;
+    _dsbActiveSession = null;
+    ui.tab = safeReturnTab;
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const appendCheckToRowOrBranch = (rIdx, bIdx = -1) => {
+    const row = draft.timeline[rIdx];
+    if (!row) return null;
+    const defaultAsg = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx])
+      ? String(row.branches[bIdx].groupLabel || '')
+      : String(row.staff || '');
+    const newChk = { id: genId('dtc'), text: '', assignee: defaultAsg, done: false, doneBy: '', doneAt: '' };
+    if (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) {
+      if (!Array.isArray(row.branches[bIdx].checks)) row.branches[bIdx].checks = [];
+      row.branches[bIdx].checks.push(newChk);
+    } else {
+      if (!Array.isArray(row.checks)) row.checks = [];
+      row.checks.push(newChk);
+    }
+    return newChk;
+  };
+
+  const handleSave = async (root, btn) => {
+    if (!sb) return;
+    syncDomToDraft(root);
+    if (draft.timeline.length) {
+      const kt = deriveDayKeyTimes(draft.timeline);
+      if (kt.gatherTime) draft.gatherTime = kt.gatherTime;
+      if (kt.gatherPlace) draft.gatherPlace = kt.gatherPlace;
+      if (kt.mustArriveTime) draft.mustArriveTime = kt.mustArriveTime;
+      if (kt.mustArrivePlace) draft.mustArrivePlace = kt.mustArrivePlace;
+      if (kt.stageTime) draft.stageTime = kt.stageTime;
+      if (kt.dismissTime) draft.dismissTime = kt.dismissTime;
+      if (kt.dismissPlace) draft.dismissPlace = kt.dismissPlace;
+    }
+    const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
+    const mode = btn.dataset.dsbSave || (canPublish ? 'published' : 'draft');
+    const wantPublish = canPublish && mode !== 'draft';
+    if (wantPublish) {
+      const hasAnyExplicitTime = Boolean(
+        draft.gatherTime ||
+        draft.mustArriveTime ||
+        draft.stageTime ||
+        (Array.isArray(draft.timeline) && draft.timeline.some(r => r && r.time)) ||
+        (Array.isArray(draft.program?.items) && draft.program.items.length > 0) ||
+        (Array.isArray(draft.roles) && draft.roles.length > 0) ||
+        (Array.isArray(draft.packing) && draft.packing.length > 0)
+      );
+      if (!hasAnyExplicitTime) {
+        showToast('公開する前に集合・本番時刻、行程、またはプログラム等を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
+        return;
+      }
+    }
+    draft.status = wantPublish ? 'published' : 'draft';
+
+    if (draft.originPlace) {
+      try { localStorage.setItem('choirlog_default_origin', draft.originPlace); } catch (_) {}
+    }
+
+    const curEv = getCurrentEvent();
+    root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = true; });
+    try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      const rpcName = isPlanMode ? 'save_plan_day_schedule' : 'save_event_day_schedule';
+      const expectedTs = isPlanMode
+        ? (dp?.updated_at || null)
+        : (curEv?.updatedAt || null);
+      const rpcArgs = isPlanMode
+        ? {
+            p_date: cleanDate,
+            p_day_schedule: draft,
+            p_default_origin: draft.originPlace || null,
+            p_expected_updated_at: expectedTs
+          }
+        : {
+            p_event_id: String(curEv.id),
+            p_day_schedule: draft,
+            p_default_origin: draft.originPlace || null,
+            p_expected_updated_at: expectedTs
+          };
+      let { data, error } = await sb.rpc(rpcName, rpcArgs);
+      if (error && /p_expected_updated_at|function .* does not exist/i.test(String(error.message || ''))) {
+        const { p_expected_updated_at: _exp, ...legacyArgs } = rpcArgs;
+        const retry = await sb.rpc(rpcName, legacyArgs);
+        data = retry.data;
+        error = retry.error;
+      }
+
+      if (error) {
+        const msg = String(error.message || '');
+        if (/save_plan_day_schedule|does not exist|schema cache/i.test(msg) && isPlanMode) {
+          showToast('先に Supabase SQL Editor で docs/migration_plan_branches_v20_62.sql を実行してください', 'error');
+        } else if (/save_event_day_schedule|does not exist|schema cache/i.test(msg)) {
+          showToast('先に Supabase SQL Editor で docs/migration_gcal_filter_v20_60.sql を実行してください', 'error');
+        } else {
+          showToast(`保存エラー：${msg}`, 'error');
+        }
+        root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = false; });
+        return;
+      }
+      if (!data?.ok) {
+        showToast(data?.error || '保存に失敗しました', 'error');
+        root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = false; });
+        return;
+      }
+
+      const savedSchedule = data.daySchedule || draft;
+      const appliedStatus = String(data.status || savedSchedule.status || draft.status);
+      if (isPlanMode) {
+        db.dailyPlans = db.dailyPlans || {};
+        if (data.plan && typeof data.plan === 'object') {
+          db.dailyPlans[cleanDate] = data.plan;
+        } else {
+          const existingDp = db.dailyPlans[cleanDate] || (typeof getPlanByDate === 'function' ? getPlanByDate(cleanDate) : { date: cleanDate });
+          db.dailyPlans[cleanDate] = { ...existingDp, date: cleanDate, day_schedule: savedSchedule, updated_at: data.updatedAt || existingDp.updated_at };
+        }
+      } else {
+        const targetEvObj = (db.events || []).find(x => String(x.id) === String(curEv.id));
+        if (targetEvObj) {
+          targetEvObj.daySchedule = savedSchedule;
+          if (data.updatedAt) targetEvObj.updatedAt = String(data.updatedAt);
+        }
+      }
+
+      leaveToReturnTab(true);
+      showToast(
+        appliedStatus === 'draft'
+          ? `💾 「${targetTitle}」の当日予定を下書き保存しました`
+          : `✅ 「${targetTitle}」の当日予定を公開しました！`,
+        'success'
+      );
+
+      if (mode === 'submit_task' && linkedTask && typeof openAdminTaskSubmitModal === 'function') {
+        const summaryLine = [
+          `【${formatShortDate(cleanDate)} ${targetTitle} 当日予定・経路作成済】`,
+          draft.gatherTime ? `・集合：${draft.gatherTime}${draft.gatherPlace ? `（${draft.gatherPlace}）` : ''}` : '',
+          draft.stageTime ? `・${isPlanMode ? '練習開始' : '本番出演'}：${draft.stageTime}` : '',
+          draft.dismissTime ? `・解散予定：${draft.dismissTime}` : '',
+          draft.routeMemo?.summary ? `・移動経路：${draft.routeMemo.summary}${draft.routeMemo.fare ? `（${draft.routeMemo.fare}）` : ''}` : ''
+        ].filter(Boolean).join('\n');
+
+        const targetTaskItem = linkedSub || linkedTask;
+        if (!String(targetTaskItem.submission_note || '').trim()) {
+          targetTaskItem.submission_note = summaryLine;
+        }
+        setTimeout(() => {
+          openAdminTaskSubmitModal(linkedTask, linkedSub);
+        }, 80);
+      }
+    } catch (err) {
+      showToast(`通信エラー：${err?.message || err}`, 'error');
+      root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = false; });
+    }
+  };
+
+  const bindDelegatedEvents = root => {
+    if (root.dataset.dsbBound === '1') return;
+    root.dataset.dsbBound = '1';
+
+    const blankPreset = { kind: 'normal', title: '', dur: 15, place: '' };
+    const focusRowTitle = rowObj => {
+      if (!rowObj) return;
+      root.querySelector(`[data-tl-id="${String(rowObj.id).replace(/"/g, '')}"] .dsb-tl-title`)?.focus();
+    };
+    const focusCheckInput = chkObj => {
+      if (!chkObj) return;
+      root.querySelector(`[data-chk-id="${String(chkObj.id).replace(/"/g, '')}"] .dsb-chk-text`)?.focus();
+    };
+
+    // O(1) 入力同期（再描画ゼロ・全DOM走査ゼロ）
+    root.addEventListener('input', e => {
+      const t = e.target;
+      if (!t || !t.tagName) return;
+      const id = t.id || '';
+      if (id === 'dsb-origin' || id === 'dsb-dest' || id === 'dsb-station') {
+        if (id === 'dsb-origin') draft.originPlace = t.value.trim();
+        else if (id === 'dsb-dest') draft.destinationPlace = t.value.trim();
+        else if (id === 'dsb-station') draft.transitToStation = t.value.trim();
+        refreshSearchHrefs(root);
+        return;
+      }
+      if (id === 'dsb-gen-stage') { genStageHm = t.value.trim() || genStageHm; return; }
+      if (id === 'dsb-route-summary') {
+        draft.routeMemo.summary = t.value.trim();
+        const pv = root.querySelector('#dsb-route-summary-preview');
+        if (pv) pv.textContent = draft.routeMemo.summary ? `✅ ${draft.routeMemo.summary}` : 'タップで開く';
+        return;
+      }
+      if (id === 'dsb-route-fare') { draft.routeMemo.fare = t.value.trim(); return; }
+      if (id === 'dsb-route-url') { draft.routeMemo.routeUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(t.value.trim()) : ''; return; }
+      if (id === 'dsb-belongings') { draft.belongings = t.value.trim(); return; }
+      if (id === 'dsb-attire') { draft.attire = t.value.trim(); return; }
+      if (id === 'dsb-precautions') { draft.precautions = t.value.trim(); return; }
+
+      const rowEl = t.closest('.dsb-tl-row');
+      if (rowEl) {
+        syncSingleRowDomToDraft(rowEl);
+      }
+    });
+
+    // 時刻・種別・チェックボックス・資料アップロードの change 委譲
+    root.addEventListener('change', async e => {
+      const t = e.target;
+      if (!t) return;
+
+      if (t.id === 'dsb-upload-inp') {
+        const curEv = getCurrentEvent();
+        const uploadFiles = Array.from(t.files || []);
+        t.value = '';
+        if (!uploadFiles.length || !sb || !curEv) return;
+        showToast(`📤 資料（${uploadFiles.length}件）をアップロード中…`, 'info');
+        try {
+          let latestList = null;
+          for (const file of uploadFiles) {
+            const meta = await uploadEventScheduleFile(curEv.id, file, curEv.name || '');
+            const { data, error } = await sb.rpc('append_event_schedule_file', { p_event_id: curEv.id, p_file: meta });
+            if (error) throw new Error(error.message);
+            latestList = Array.isArray(data) ? data : null;
+          }
+          if (latestList) {
+            const target = (db.events || []).find(x => String(x.id) === String(curEv.id));
+            if (target) target.scheduleFiles = latestList;
+          }
+          const box = root.querySelector('#dsb-attachments-box');
+          if (box) box.innerHTML = renderAttachmentsBoxHTML();
+          showToast(`📎 資料（${uploadFiles.length}件）を添付しました`, 'success');
+        } catch (err) {
+          showToast(`アップロードエラー: ${err?.message || err}`, 'error');
+        }
+        return;
+      }
+
+      const rowEl = t.closest('.dsb-tl-row');
+      if (!rowEl) return;
+      const row = draft.timeline.find(r => String(r.id) === String(rowEl.dataset.tlId));
+      if (!row) return;
+
+      if (t.classList.contains('dsb-tl-time')) {
+        const oldS = parseDayHm(row.time);
+        const oldE = parseDayHm(row.endTime);
+        row.time = t.value.trim();
+        const newS = parseDayHm(row.time);
+        if (oldS !== null && oldE !== null && oldE > oldS && newS !== null) {
+          row.endTime = fmtDayHm(newS + (oldE - oldS));
+        }
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (t.classList.contains('dsb-tl-end')) {
+        row.endTime = t.value.trim();
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (t.classList.contains('dsb-tl-kind')) {
+        row.kind = t.value || 'normal';
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (t.classList.contains('dsb-chk-done')) {
+        syncSingleRowDomToDraft(rowEl);
+      }
+    });
+
+    // Enter で進行内タスクを連続追加
+    root.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      const inp = e.target?.closest?.('.dsb-chk-text');
+      if (!inp) return;
+      e.preventDefault();
+      const rowEl = inp.closest('.dsb-tl-row');
+      if (rowEl) syncSingleRowDomToDraft(rowEl);
+      const rIdx = Number(inp.dataset.dsbChkEnterRow);
+      const bIdx = inp.dataset.dsbChkEnterBr !== undefined ? Number(inp.dataset.dsbChkEnterBr) : -1;
+      const created = appendCheckToRowOrBranch(rIdx, bIdx);
+      refreshTimelineOnly(root);
+      focusCheckInput(created);
+    });
+
+    // 全ボタンの click 委譲
+    root.addEventListener('click', async e => {
+      const btn = e.target?.closest?.('button');
+      if (!btn || !root.contains(btn)) return;
+
+      if (btn.id === 'dsb-back-btn') {
+        leaveToReturnTab(false);
+        return;
+      }
+      if (btn.id === 'dsb-open-concert-print') {
+        syncDomToDraft(root);
+        const curEv = getCurrentEvent();
+        if (typeof openConcertPrintModal === 'function' && curEv) {
+          openConcertPrintModal(curEv, draft);
+        }
+        return;
+      }
+      if (btn.classList.contains('dsb-save-btn')) {
+        await handleSave(root, btn);
+        return;
+      }
+      if (btn.classList.contains('dsb-tab-btn')) {
+        syncDomToDraft(root);
+        activeTab = btn.dataset.dsbTab || 'timeline';
+        renderActiveTabPanel(root);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
+      if (btn.id === 'dsb-toggle-compact-btn') {
+        syncDomToDraft(root);
+        compactMode = !compactMode;
+        if (!compactMode) expandedRowIds.clear();
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-expand-row-btn')) {
+        const rid = String(btn.dataset.dsbExpandRow || '');
+        if (rid) expandedRowIds.add(rid);
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-collapse-row-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const rid = String(btn.dataset.dsbCollapseRow || '');
+        if (rid) expandedRowIds.delete(rid);
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.id === 'dsb-resync-prog-tl-btn') {
+        if (typeof mergeProgramIntoConcertTimeline !== 'function') return;
+        syncDomToDraft(root);
+        draft.timeline = mergeProgramIntoConcertTimeline(draft.timeline, draft.program, venueName);
+        refreshTimelineOnly(root);
+        showToast('🔄 重複行を解消し、プログラムの最新時刻を進行表へ反映しました', 'success');
+        return;
+      }
+      if (btn.id === 'dsb-dedupe-tl-btn') {
+        if (typeof dedupeConcertTimelineRows !== 'function') return;
+        syncDomToDraft(root);
+        const before = draft.timeline.length;
+        draft.timeline = dedupeConcertTimelineRows(draft.timeline);
+        refreshTimelineOnly(root);
+        showToast(`🧹 重複していた ${before - draft.timeline.length}行 を削除しました`, 'success');
+        return;
+      }
+      if (btn.id === 'dsb-gen-btn') {
+        syncDomToDraft(root);
+        if (draft.timeline.length && !confirm('今の行程を標準の行程で置き換えますか？')) return;
+        draft.timeline = buildStandardDayRows(isPlanMode, draft, venueName, genStageHm, isProjectMode);
+        renderActiveTabPanel(root);
+        showToast('⚡ たたき台を作りました。各行の時刻は自由に直せます（他の行は動きません）', 'success');
+        return;
+      }
+      if (btn.classList.contains('dsb-addpos-btn')) {
+        addPos = btn.dataset.dsbAddpos === 'top' ? 'top' : 'end';
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-preset-btn')) {
+        const presets = getDayRowPresets(isPlanMode, draft, venueName, isProjectMode);
+        const p = presets.find(x => x.key === btn.dataset.dsbPreset);
+        if (!p) return;
+        insertPresetRow(p, addPos);
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.id === 'dsb-add-tl-btn') {
+        const r = insertPresetRow(blankPreset, 'end');
+        refreshTimelineOnly(root);
+        focusRowTitle(r);
+        return;
+      }
+      if (btn.id === 'dsb-add-top-btn') {
+        const r = insertPresetRow(blankPreset, 'top');
+        refreshTimelineOnly(root);
+        focusRowTitle(r);
+        return;
+      }
+      if (btn.classList.contains('dsb-ins-below-btn')) {
+        const afterIdx = Number(btn.dataset.dsbInsBelow);
+        const r = insertRowBelowIndex(afterIdx, blankPreset);
+        refreshTimelineOnly(root);
+        focusRowTitle(r);
+        return;
+      }
+      if (btn.classList.contains('dsb-add-chk-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const rIdx = Number(btn.dataset.dsbAddChkRow);
+        const bIdx = btn.dataset.dsbAddChkBr !== undefined ? Number(btn.dataset.dsbAddChkBr) : -1;
+        const created = appendCheckToRowOrBranch(rIdx, bIdx);
+        refreshTimelineOnly(root);
+        focusCheckInput(created);
+        return;
+      }
+      if (btn.classList.contains('dsb-mv-chk-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const rIdx = Number(btn.dataset.dsbMvChkRow);
+        const bIdx = Number(btn.dataset.dsbMvChkBr);
+        const cIdx = Number(btn.dataset.dsbMvChkIdx);
+        const dir = Number(btn.dataset.dsbMvChkDir) || 0;
+        const to = cIdx + dir;
+        const row = draft.timeline[rIdx];
+        if (!row) return;
+        const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
+        if (Array.isArray(arr) && cIdx >= 0 && to >= 0 && to < arr.length) {
+          const [moved] = arr.splice(cIdx, 1);
+          arr.splice(to, 0, moved);
+          refreshTimelineOnly(root);
+        }
+        return;
+      }
+      if (btn.classList.contains('dsb-rm-chk-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const rIdx = Number(btn.dataset.dsbRmChkRow);
+        const bIdx = Number(btn.dataset.dsbRmChkBr);
+        const cIdx = Number(btn.dataset.dsbRmChkIdx);
+        const row = draft.timeline[rIdx];
+        if (!row) return;
+        const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
+        if (Array.isArray(arr) && cIdx >= 0 && cIdx < arr.length) {
+          arr.splice(cIdx, 1);
+          refreshTimelineOnly(root);
+        }
+        return;
+      }
+      if (btn.classList.contains('dsb-shift-btn')) {
+        syncDomToDraft(root);
+        const delta = Number(btn.dataset.dsbShift) || 0;
+        if (!delta) return;
+        const shiftStr = v => {
+          const m = parseDayHm(v);
+          return m !== null ? fmtDayHm(m + delta) : v;
+        };
+        draft.timeline = draft.timeline.map(r => ({ ...r, time: shiftStr(r.time), endTime: shiftStr(r.endTime) }));
+        refreshTimelineOnly(root);
+        showToast(`⏱️ 全体を ${delta > 0 ? `+${delta}` : delta}分 ずらしました`, 'info');
+        return;
+      }
+      if (btn.id === 'dsb-sort-tl-btn') {
+        syncDomToDraft(root);
+        draft.timeline.sort((a, b) => (parseDayHm(a.time) ?? 9999) - (parseDayHm(b.time) ?? 9999));
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-mv-btn')) {
+        syncDomToDraft(root);
+        const idx = Number(btn.dataset.dsbMv);
+        const to = idx + (Number(btn.dataset.dsbDir) || 0);
+        if (idx < 0 || to < 0 || to >= draft.timeline.length) return;
+        const [moved] = draft.timeline.splice(idx, 1);
+        draft.timeline.splice(to, 0, moved);
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-rm-tl-btn')) {
+        syncDomToDraft(root);
+        const idx = Number(btn.dataset.dsbRmIdx);
+        if (!(idx >= 0 && idx < draft.timeline.length)) return;
+        draft.timeline.splice(idx, 1);
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-br-enable-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const row = draft.timeline[Number(btn.dataset.dsbBrEnable)];
+        if (!row) return;
+        const firstGroup = (row.staff && row.staff !== '全員' && row.staff !== 'その他') ? row.staff : '';
+        row.branches = [
+          { id: genId('dstb'), groupLabel: firstGroup, title: row.title || '', place: row.place || '', note: row.note || '', done: false, doneBy: '', doneAt: '', checks: Array.isArray(row.checks) ? [...row.checks] : [] },
+          { id: genId('dstb'), groupLabel: 'その他', title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] }
+        ];
+        row.checks = [];
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-br-disable-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const row = draft.timeline[Number(btn.dataset.dsbBrDisable)];
+        if (!row) return;
+        const first = Array.isArray(row.branches) ? row.branches[0] : null;
+        if (first) {
+          row.title = first.title || '';
+          row.place = first.place || '';
+          row.note = first.note || '';
+          row.checks = Array.isArray(row.branches)
+            ? row.branches.flatMap(b => Array.isArray(b.checks) ? b.checks : [])
+            : [];
+        }
+        row.branches = [];
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-br-add-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const row = draft.timeline[Number(btn.dataset.dsbBrAdd)];
+        if (!row) return;
+        if (!Array.isArray(row.branches)) row.branches = [];
+        row.branches.push({ id: genId('dstb'), groupLabel: `グループ${row.branches.length + 1}`, title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] });
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-br-rm-btn')) {
+        const rowEl = btn.closest('.dsb-tl-row');
+        if (rowEl) syncSingleRowDomToDraft(rowEl);
+        const row = draft.timeline[Number(btn.dataset.dsbBrRmRow)];
+        const bIdx = Number(btn.dataset.dsbBrRmIdx);
+        if (!row || !Array.isArray(row.branches) || row.branches.length <= 2) return;
+        row.branches.splice(bIdx, 1);
+        refreshTimelineOnly(root);
+        return;
+      }
+      if (btn.classList.contains('dsb-add-bel-btn')) {
+        const item = btn.dataset.dsbAddBel || '';
+        const ta = root.querySelector('#dsb-belongings');
+        if (!item) return;
+        const curVal = ta ? ta.value : draft.belongings;
+        if (curVal.includes(item)) return;
+        const nextVal = curVal.trim() ? `${curVal.trim()}\n・${item}` : `・${item}`;
+        draft.belongings = nextVal;
+        if (ta) ta.value = nextVal;
+        return;
+      }
+      if (btn.classList.contains('dsb-del-file-btn')) {
+        const curEv = getCurrentEvent();
+        if (!curEv) return;
+        const fid = btn.dataset.dsbDelFid || '';
+        const furl = btn.dataset.dsbDelUrl || '';
+        if (!confirm('この添付資料を削除しますか？')) return;
+        try {
+          const { data, error } = await sb.rpc('remove_event_schedule_file', {
+            p_event_id: curEv.id,
+            p_file_id: fid,
+            p_file_url: furl
+          });
+          if (error) throw new Error(error.message);
+          const target = (db.events || []).find(x => String(x.id) === String(curEv.id));
+          if (target && Array.isArray(data)) target.scheduleFiles = data;
+          const box = root.querySelector('#dsb-attachments-box');
+          if (box) box.innerHTML = renderAttachmentsBoxHTML();
+          showToast('🗑️ 添付資料を削除しました', 'info');
+        } catch (err) {
+          showToast(`削除エラー: ${err?.message || err}`, 'error');
+        }
+      }
+    });
+  };
+
+  const renderPageShell = mountEl => {
+    const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
+    mountEl.innerHTML = `
+      <div id="day-schedule-builder-root" class="space-y-3 sm:space-y-4">
+        <!-- ページヘッダー＆タブバー -->
+        <div class="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+          <div class="flex items-start justify-between gap-2 flex-wrap">
+            <div class="min-w-0 flex-1 space-y-1">
               <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" id="dsb-back-btn"
+                  class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold shrink-0">
+                  ← 戻る
+                </button>
                 <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
                 ${isPlanMode ? `<span class="px-2 py-0.5 rounded-lg ${isProjectMode ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-100 text-amber-950'} text-[10px] font-extrabold">${isProjectMode ? '🎉 企画・行事日' : '🗓️ 外部練習・企画日'}</span>` : ''}
                 ${venueName ? `<span class="text-[10px] sm:text-[11px] font-bold text-slate-600 truncate">📍 ${esc(venueName)}</span>` : ''}
               </div>
-              <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 truncate">🗓️ ${esc(targetTitle)}</h2>
+              <h2 class="text-base sm:text-lg font-extrabold text-slate-900 break-words">🗓️ ${esc(targetTitle)}</h2>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
               ${!isPlanMode ? `
                 <button type="button" id="dsb-open-concert-print"
                   class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0">
                   🖨️ <span class="hidden sm:inline">シート</span>印刷/PDF
                 </button>
               ` : ''}
-              <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+              <button type="button" data-dsb-save="${canPublish ? 'published' : 'draft'}"
+                class="dsb-save-btn px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-extrabold shadow-sm shrink-0">
+                ${canPublish ? '✅ 保存・公開' : '💾 下書き保存'}
+              </button>
             </div>
           </div>
 
           ${!isPlanMode ? `
-            <!-- 本番進行表 4タブバー（スマホは2×2グリッド・PCは4列で見切れゼロ） -->
-            <div class="dsb-tab-grid grid grid-cols-2 bg-slate-100 p-1 rounded-2xl gap-1 w-full">
+            <div id="dsb-tabs-bar" class="dsb-tab-grid grid grid-cols-2 bg-slate-100 p-1 rounded-2xl gap-1 w-full">
               ${[
-                ['timeline', `📅 進行表${rows.length ? `(${rows.length})` : ''}`],
-                ['program', `🎼 プログラム${draft.program?.items?.length ? `(${draft.program.items.filter(x => x.rowType === 'item').length})` : ''}`],
-                ['roles', `👥 係分担${draft.roles?.length ? `(${draft.roles.length})` : ''}`],
-                ['packing', `📦 積込${draft.packing?.length ? `(${draft.packing.length})` : ''}`]
-              ].map(([k, lbl]) => `
+                ['timeline', '📅 進行表', 'dsb-tab-cnt-timeline'],
+                ['program', '🎼 プログラム', 'dsb-tab-cnt-program'],
+                ['roles', '👥 係分担', 'dsb-tab-cnt-roles'],
+                ['packing', '📦 積込', 'dsb-tab-cnt-packing']
+              ].map(([k, lbl, cntId]) => `
                 <button type="button" data-dsb-tab="${k}"
                   class="dsb-tab-btn px-2 py-2 sm:py-1.5 rounded-xl text-[11px] font-extrabold transition text-center ${activeTab === k ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-700 hover:bg-white'}">
-                  ${esc(lbl)}
+                  ${esc(lbl)}<span id="${cntId}"></span>
                 </button>
               `).join('')}
             </div>
@@ -2228,846 +3223,96 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </div>
         ` : ''}
 
-        ${(!isPlanMode && activeTab === 'program' && typeof renderConcertProgramTabHTML === 'function')
-          ? renderConcertProgramTabHTML(draft, curEv)
-          : (!isPlanMode && activeTab === 'roles' && typeof renderConcertRolesTabHTML === 'function')
-            ? renderConcertRolesTabHTML(draft)
-            : (!isPlanMode && activeTab === 'packing' && typeof renderConcertPackingTabHTML === 'function')
-              ? renderConcertPackingTabHTML(draft)
-              : `
-        <!-- Step 1: 当日タイムテーブル（練習予定と同じく各行の時刻を手で決める） -->
-        <section class="p-2.5 sm:p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2.5 sm:space-y-3">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <p class="text-xs font-extrabold text-slate-900">① ⏱️ 当日タイムテーブル（${rows.length}行）</p>
-            ${rows.length ? `
-              <div class="flex items-center gap-1 flex-wrap">
-                <button type="button" id="dsb-toggle-compact-btn"
-                  class="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold ${compactMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-900 border-indigo-200'}">
-                  ${compactMode ? '✏️ 全部開く' : '📋 コンパクト一覧'}
-                </button>
-                <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−5分</button>
-                <button type="button" data-dsb-shift="-1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−1分</button>
-                <button type="button" data-dsb-shift="1" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋1分</button>
-                <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋5分</button>
-                <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-700">時刻順</button>
-              </div>
+        <!-- タブ本体コンテナ（ここだけ部分切替） -->
+        <div id="dsb-tab-panel" class="space-y-3 sm:space-y-4"></div>
+
+        <!-- 下部保存バー（専用ページ版） -->
+        <div class="dsb-page-savebar p-3 sm:p-3.5 rounded-2xl bg-white/95 border border-slate-200 shadow-sm space-y-1.5">
+          ${!canPublish ? `
+            <p class="text-[10px] font-bold text-indigo-800 bg-indigo-50/80 border border-indigo-200 px-2.5 py-1 rounded-xl">
+              💡 下書き保存・タスク提出後、幹部・パーリーまたは顧問が確認して公開します
+            </p>
+          ` : ''}
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" data-dsb-save="draft"
+              class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}min-w-0 py-2.5 px-3 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
+              💾 下書き保存
+            </button>
+            ${canPublish ? `
+              <button type="button" data-dsb-save="published"
+                class="dsb-save-btn flex-1 min-w-[160px] py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
+                ✅ 保存・公開する
+              </button>
+            ` : ''}
+            ${linkedTask ? `
+              <button type="button" data-dsb-save="submit_task"
+                class="dsb-save-btn w-full py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                📨 ${canPublish ? '公開してタスク提出へ進む ›' : '下書き保存してタスク提出へ進む ›'}
+              </button>
             ` : ''}
           </div>
-
-          ${(!isPlanMode && typeof hasDuplicateConcertTimelineRows === 'function' && hasDuplicateConcertTimelineRows(rows)) ? `
-            <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
-              <p class="text-[11px] font-extrabold text-amber-950">⚠️ 進行表に重複した行があります（プログラム反映のダブりを整理できます）</p>
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${(Array.isArray(draft.program?.items) && draft.program.items.length) ? `
-                  <button type="button" id="dsb-resync-prog-tl-btn"
-                    class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-                    🔄 プログラムの最新時刻で更新（重複解消）
-                  </button>
-                ` : ''}
-                <button type="button" id="dsb-dedupe-tl-btn"
-                  class="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
-                  🧹 重複行だけ削除
-                </button>
-              </div>
-            </div>
-          ` : ''}
-
-          ${(() => {
-            const roleNames = getRoleNamesForPicker();
-            if (isPlanMode || !roleNames.length || !rows.length) return '';
-            const conflicts = typeof detectConcertRoleConflicts === 'function'
-              ? detectConcertRoleConflicts(rows, draft.roles)
-              : [];
-            if (!conflicts.length) {
-              return `
-                <div class="px-2.5 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[10px] font-bold text-emerald-900 flex items-center justify-between gap-2 flex-wrap">
-                  <span>✅ 係分担（${roleNames.length}係）と連動中・同時刻の係重複なし</span>
-                  <span class="text-emerald-700">※「🖨️ シート印刷/PDF」から各係ごとの時間割を配布できます</span>
-                </div>
-              `;
-            }
-            return `
-              <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 space-y-1">
-                <p class="text-[11px] font-extrabold text-rose-900">⚠️ 係・兼任メンバーの同時刻重複を検出（${conflicts.length}件）</p>
-                <ul class="space-y-0.5 text-[10px] font-bold text-rose-800">
-                  ${conflicts.slice(0, 6).map(cf => `
-                    <li>・<span class="px-1 py-0.2 rounded bg-white border border-rose-200">${esc(cf.timeRange)}</span> ${cf.type === 'member' ? '👤兼任重複' : '🏷️係重複'} <strong>${esc(cf.label)}</strong>：「${esc(cf.items[0])}」と「${esc(cf.items[1])}」</li>
-                  `).join('')}
-                  ${conflicts.length > 6 ? `<li class="text-rose-600">…ほか ${conflicts.length - 6} 件</li>` : ''}
-                </ul>
-              </div>
-            `;
-          })()}
-
-          ${summaryItems.length ? `
-            <div class="p-2.5 rounded-xl bg-slate-900 text-white flex items-center gap-1.5 flex-wrap">
-              ${summaryItems.map(([label, t], i) => `
-                ${i > 0 ? '<span class="text-slate-500 text-xs">›</span>' : ''}
-                <span class="inline-flex items-end gap-1">
-                  <span class="text-[10px] font-bold text-slate-300">${label}</span>
-                  <span class="text-sm font-extrabold">${esc(t)}</span>
-                </span>
-              `).join('')}
-            </div>
-          ` : ''}
-
-          ${rows.length ? `
-            <details class="p-2.5 rounded-xl bg-amber-50/60 border border-amber-200">
-              <summary class="cursor-pointer select-none text-[10px] font-extrabold text-amber-950">⚡ ${stageWord}時刻から標準の行程で作り直す（今の行程は置き換え）</summary>
-              <div class="mt-2 space-y-1.5">${genPanelInner}</div>
-            </details>
-          ` : `
-            <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-2">
-              <p class="text-[11px] font-extrabold text-amber-950">まずは${stageWord}時刻からたたき台を作るか、下の「よく使う行程」から1行ずつ追加してください</p>
-              ${genPanelInner}
-            </div>
-          `}
-
-          <details class="p-2.5 rounded-xl bg-slate-50 border border-slate-200" ${rows.length ? '' : 'open'}>
-            <summary class="cursor-pointer select-none text-[10px] font-extrabold text-slate-700">＋ よく使う行程をワンタップ追加${rows.length ? '（タップで開く）' : ''}</summary>
-            <div class="mt-2 space-y-2">
-              <div class="inline-flex bg-white p-0.5 rounded-xl border border-slate-200 gap-0.5">
-                <button type="button" data-dsb-addpos="top"
-                  class="dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${addPos === 'top' ? 'bg-navy-900 text-white' : 'text-slate-600'}">⬆ 先頭に（逆算で組む）</button>
-                <button type="button" data-dsb-addpos="end"
-                  class="dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${addPos === 'end' ? 'bg-navy-900 text-white' : 'text-slate-600'}">⬇ 末尾に</button>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                ${presets.map(p => `
-                  <button type="button" data-dsb-preset="${esc(p.key)}"
-                    class="dsb-preset-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-slate-800">
-                    ${esc(p.label)}${p.dur ? `<span class="text-slate-400 font-bold"> ${p.dur}分</span>` : ''}
-                  </button>
-                `).join('')}
-              </div>
-              <p class="text-[10px] font-bold text-slate-500">「⬆ 先頭に」を選ぶと、いちばん上の行の開始時刻に終わるように前へ追加します（${stageWord}から前へ順に積み上げる逆算）。</p>
-            </div>
-          </details>
-
-          ${rows.length ? `
-            <button type="button" id="dsb-add-top-btn"
-              class="w-full py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">↑ 前の行程を追加</button>
-            <div class="space-y-1.5">
-              ${rows.map((row, idx) => renderRowHTML(row, idx, rows)).join('')}
-            </div>
-          ` : ''}
-          <button type="button" id="dsb-add-tl-btn"
-            class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">＋ 次の行程を追加</button>
-        </section>
-
-        <!-- Step 2: ルート・乗換案内（折りたたみ式でタイムテーブル作業を邪魔しない） -->
-        <details class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200">
-          <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
-            <span>② 🗺️ 電車・ルート検索（${esc(searchArriveHm)} 着）</span>
-            <span class="text-[10px] font-bold text-sky-900 truncate max-w-[220px]">${draft.routeMemo.summary ? `✅ ${esc(draft.routeMemo.summary)}` : 'タップで開く'}</span>
-          </summary>
-          <div class="mt-2.5 space-y-2.5">
-            ${vObj?.access_info ? `<p class="text-[10px] font-bold text-sky-900">会場DB: ${esc(vObj.access_info)}</p>` : ''}
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div>
-                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">出発駅・学校（次回も記憶）</label>
-                <input id="dsb-origin" type="text" value="${esc(draft.originPlace)}" placeholder="例: 海老名駅"
-                  class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-              </div>
-              <div>
-                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">到着駅（乗換案内用・会場DB補完）</label>
-                <input id="dsb-station" type="text" value="${esc(draft.transitToStation)}" placeholder="例: 日本大通り駅"
-                  class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-              </div>
-              <div>
-                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">目的地・会場（Googleマップ用）</label>
-                <input id="dsb-dest" type="text" value="${esc(draft.destinationPlace)}" placeholder="例: 神奈川県民ホール"
-                  class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-              </div>
-            </div>
-
-            <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-              <a id="dsb-link-yahoo" href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
-                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
-                🚃 Yahoo!乗換案内（${esc(searchArriveHm)}駅着）↗
-              </a>
-              <a id="dsb-link-jorudan" href="${esc(links.jorudanUrl)}" target="_blank" rel="noopener noreferrer"
-                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-sky-300 text-sky-900 text-[11px] font-extrabold">
-                🚆 ジョルダン（${esc(searchArriveHm)}着）↗
-              </a>
-              <a id="dsb-link-gmap" href="${esc(links.googleUrl || 'https://www.google.com/maps')}" target="_blank" rel="noopener noreferrer"
-                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
-                🗺️ Googleマップ ↗
-              </a>
-            </div>
-            <p class="text-[10px] font-bold text-sky-900">💡 検索の到着時刻は①の「🚃 移動」行の終了時刻（なければ受付時刻）です。調べた列車に合わせて①の時刻を直してください。</p>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-              <div class="sm:col-span-2">
-                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">調べた利用列車・ルートメモ（しおりに表示）</label>
-                <input id="dsb-route-summary" type="text" value="${esc(draft.routeMemo.summary)}"
-                  placeholder="例: 08:38 海老名発 小田急急行 → 横浜乗換 → 09:26 日本大通り着"
-                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-              </div>
-              <div>
-                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">交通費メモ（任意）</label>
-                <input id="dsb-route-fare" type="text" value="${esc(draft.routeMemo.fare)}"
-                  placeholder="例: 片道680円(IC)"
-                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-              </div>
-            </div>
-            <div>
-              <input id="dsb-route-url" type="url" value="${esc(draft.routeMemo.routeUrl)}"
-                placeholder="乗換案内・Googleマップの検索結果共有URLを貼り付けると部員が1タップで開けます（任意）"
-                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-            </div>
-          </div>
-        </details>
-
-        <!-- Step 3: 持ち物・服装・注意事項 & 配布資料（PDF/画像）添付 -->
-        <details class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
-          <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
-            <span>③ 🎒 持ち物・服装・注意事項 ＆ 📎 資料添付</span>
-            <span class="text-[10px] font-bold text-slate-500">${[
-              draft.belongings ? '持ち物あり' : '',
-              draft.attire ? '服装あり' : '',
-              (!isPlanMode && files.length) ? `資料${files.length}件` : ''
-            ].filter(Boolean).join('・') || 'タップで開く'}</span>
-          </summary>
-          <div class="mt-2.5 space-y-2.5">
-            <div class="flex items-center gap-1 flex-wrap">
-              <span class="text-[10px] font-bold text-slate-500">持ち物ワンタップ追加：</span>
-              ${BELONGINGS_QUICK_PRESETS.map(item => `
-                <button type="button" data-dsb-add-bel="${esc(item)}"
-                  class="dsb-add-bel-btn px-2 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-bold text-slate-700">
-                  ＋${esc(item)}
-                </button>
-              `).join('')}
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div>
-                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">🎒 持ち物リスト</label>
-                <textarea id="dsb-belongings" rows="3" placeholder="・楽譜（黒ファイル）&#10;・交通系ICカード..."
-                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.belongings)}</textarea>
-              </div>
-              <div class="space-y-1.5">
-                <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">👔 服装・身だしなみ</label>
-                  <input id="dsb-attire" type="text" value="${esc(draft.attire)}" placeholder="例: 正装（ブレザー・ネクタイ/リボン・黒靴）"
-                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-                </div>
-                <div>
-                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">⚠️ 注意事項・緊急連絡</label>
-                  <textarea id="dsb-precautions" rows="2" placeholder="例: 電車遅延時は無理せずアプリ欠席連絡＆顧問へ連絡"
-                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.precautions)}</textarea>
-                </div>
-              </div>
-            </div>
-
-            ${!isPlanMode ? `
-              <!-- 画像・PDF資料の直接添付（本番イベント用） -->
-              <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
-                <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
-                  <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
-                    <span>📤 画像・PDFを添付する</span>
-                    <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
-                  </label>
-                </div>
-                ${files.length ? `
-                  <div class="flex flex-wrap gap-1.5">
-                    ${files.map(f => `
-                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
-                        <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
-                        ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
-                          <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
-                        ` : ''}
-                      </span>
-                    `).join('')}
-                  </div>
-                ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
-              </div>
-            ` : ''}
-          </div>
-        </details>
-        `}
-
-        <!-- 保存ボタン群（下部固定バー：スマホでもスクロールなしでいつでも保存可能） -->
-        <div class="dsb-sticky-bottom space-y-1.5">
-          ${(() => {
-            const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
-            return `
-              ${!canPublish ? `
-                <p class="text-[10px] font-bold text-indigo-800 bg-indigo-50/80 border border-indigo-200 px-2.5 py-1 rounded-xl">
-                  💡 下書き保存・タスク提出後、幹部・パーリーまたは顧問が確認して公開します
-                </p>
-              ` : ''}
-              <div class="flex items-center gap-2 flex-wrap">
-                <button type="button" data-dsb-save="draft"
-                  class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}min-w-0 py-2.5 px-3 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
-                  💾 下書き保存
-                </button>
-                ${canPublish ? `
-                  <button type="button" data-dsb-save="published"
-                    class="dsb-save-btn flex-1 min-w-[160px] py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
-                    ✅ 保存・公開する
-                  </button>
-                ` : ''}
-                ${linkedTask ? `
-                  <button type="button" data-dsb-save="submit_task"
-                    class="dsb-save-btn w-full py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-                    📨 ${canPublish ? '公開してタスク提出へ進む ›' : '下書き保存してタスク提出へ進む ›'}
-                  </button>
-                ` : ''}
-              </div>
-            `;
-          })()}
         </div>
       </div>
     `;
-
-    const rerender = () => renderBuilder(root);
-    const withSync = fn => () => {
-      syncDomToDraft(root);
-      fn();
-    };
-
-    // 再描画で作り直された✕ボタンへ毎回クローズハンドラを付与
-    root.querySelectorAll('[data-close-modal="1"]').forEach(btn => {
-      if (!btn.getAttribute('aria-label')) btn.setAttribute('aria-label', '閉じる');
-      btn.addEventListener('click', () => closeModal());
-    });
-
-    // タブ切替＆印刷モーダル起動（本番モード）
-    root.querySelectorAll('.dsb-tab-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        activeTab = btn.dataset.dsbTab || 'timeline';
-        rerender();
-        const mb = document.getElementById('modal-box');
-        if (mb) mb.scrollTop = 0;
-      }));
-    });
-    root.querySelector('#dsb-toggle-compact-btn')?.addEventListener('click', withSync(() => {
-      compactMode = !compactMode;
-      if (!compactMode) expandedRowIds.clear();
-      rerender();
-    }));
-    root.querySelectorAll('.dsb-expand-row-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const rid = String(btn.dataset.dsbExpandRow || '');
-        if (rid) expandedRowIds.add(rid);
-        rerender();
-      }));
-    });
-    root.querySelectorAll('.dsb-collapse-row-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const rid = String(btn.dataset.dsbCollapseRow || '');
-        if (rid) expandedRowIds.delete(rid);
-        rerender();
-      }));
-    });
-    root.querySelector('#dsb-open-concert-print')?.addEventListener('click', withSync(() => {
-      if (typeof openConcertPrintModal === 'function') {
-        openConcertPrintModal(curEv, draft, { onReturn: reopenSelf });
-      }
-    }));
-    if (!isPlanMode && activeTab !== 'timeline' && typeof bindConcertTabActions === 'function') {
-      bindConcertTabActions(root, draft, curEv, venueName, rerender, nextTab => {
-        activeTab = nextTab;
-        rerender();
-      });
-    }
-
-    // 出発地・目的地入力中に検索リンクURLをリアルタイム更新
-    const refreshSearchHrefs = () => {
-      syncDomToDraft(root);
-      const kt = deriveDayKeyTimes(draft.timeline);
-      const stHm = kt.stationArriveTime || kt.mustArriveTime || '09:30';
-      const lk = buildTransitSearchLinks({
-        origin: draft.originPlace,
-        destination: draft.destinationPlace || venueName,
-        stationDest: draft.transitToStation || venueName,
-        dateIso: cleanDate,
-        arriveTimeHm: stHm
-      });
-      const gEl = root.querySelector('#dsb-link-gmap');
-      const yEl = root.querySelector('#dsb-link-yahoo');
-      const jEl = root.querySelector('#dsb-link-jorudan');
-      if (gEl) gEl.href = lk.googleUrl || 'https://www.google.com/maps';
-      if (yEl) yEl.href = lk.yahooUrl;
-      if (jEl) jEl.href = lk.jorudanUrl;
-    };
-    root.querySelectorAll('.dsb-live-in').forEach(el => el.addEventListener('input', refreshSearchHrefs));
-
-    // 標準行程の一括作成（明示操作のみ）
-    root.querySelector('#dsb-resync-prog-tl-btn')?.addEventListener('click', withSync(() => {
-      if (typeof mergeProgramIntoConcertTimeline !== 'function') return;
-      draft.timeline = mergeProgramIntoConcertTimeline(draft.timeline, draft.program, venueName);
-      rerender();
-      showToast('🔄 重複行を解消し、プログラムの最新時刻を進行表へ反映しました', 'success');
-    }));
-
-    root.querySelector('#dsb-dedupe-tl-btn')?.addEventListener('click', withSync(() => {
-      if (typeof dedupeConcertTimelineRows !== 'function') return;
-      const before = draft.timeline.length;
-      draft.timeline = dedupeConcertTimelineRows(draft.timeline);
-      rerender();
-      showToast(`🧹 重複していた ${before - draft.timeline.length}行 を削除しました`, 'success');
-    }));
-
-    root.querySelector('#dsb-gen-btn')?.addEventListener('click', withSync(() => {
-      if (draft.timeline.length && !confirm('今の行程を標準の行程で置き換えますか？')) return;
-      draft.timeline = buildStandardDayRows(isPlanMode, draft, venueName, genStageHm, isProjectMode);
-      rerender();
-      showToast('⚡ たたき台を作りました。各行の時刻は自由に直せます（他の行は動きません）', 'success');
-    }));
-
-    // よく使う行程のワンタップ追加
-    root.querySelectorAll('.dsb-addpos-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        addPos = btn.dataset.dsbAddpos === 'top' ? 'top' : 'end';
-        rerender();
-      }));
-    });
-    root.querySelectorAll('.dsb-preset-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const p = presets.find(x => x.key === btn.dataset.dsbPreset);
-        if (!p) return;
-        insertPresetRow(p, addPos);
-        rerender();
-      }));
-    });
-
-    const blankPreset = { kind: 'normal', title: '', dur: 15, place: '' };
-    const focusRowTitle = rowObj => root.querySelector(`[data-tl-id="${String(rowObj.id).replace(/"/g, '')}"] .dsb-tl-title`)?.focus();
-    root.querySelector('#dsb-add-tl-btn')?.addEventListener('click', withSync(() => {
-      const r = insertPresetRow(blankPreset, 'end');
-      rerender();
-      focusRowTitle(r);
-    }));
-    root.querySelector('#dsb-add-top-btn')?.addEventListener('click', withSync(() => {
-      const r = insertPresetRow(blankPreset, 'top');
-      rerender();
-      focusRowTitle(r);
-    }));
-    root.querySelectorAll('.dsb-ins-below-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const afterIdx = Number(btn.dataset.dsbInsBelow);
-        const r = insertRowBelowIndex(afterIdx, blankPreset);
-        rerender();
-        focusRowTitle(r);
-      }));
-    });
-
-    const appendCheckToRowOrBranch = (rIdx, bIdx = -1) => {
-      const row = draft.timeline[rIdx];
-      if (!row) return null;
-      const defaultAsg = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx])
-        ? String(row.branches[bIdx].groupLabel || '')
-        : String(row.staff || '');
-      const newChk = { id: genId('dtc'), text: '', assignee: defaultAsg, done: false, doneBy: '', doneAt: '' };
-      if (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) {
-        if (!Array.isArray(row.branches[bIdx].checks)) row.branches[bIdx].checks = [];
-        row.branches[bIdx].checks.push(newChk);
-      } else {
-        if (!Array.isArray(row.checks)) row.checks = [];
-        row.checks.push(newChk);
-      }
-      return newChk;
-    };
-    const focusCheckInput = chkObj => {
-      if (!chkObj) return;
-      root.querySelector(`[data-chk-id="${String(chkObj.id).replace(/"/g, '')}"] .dsb-chk-text`)?.focus();
-    };
-    root.querySelectorAll('.dsb-add-chk-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const rIdx = Number(btn.dataset.dsbAddChkRow);
-        const bIdx = btn.dataset.dsbAddChkBr !== undefined ? Number(btn.dataset.dsbAddChkBr) : -1;
-        const created = appendCheckToRowOrBranch(rIdx, bIdx);
-        rerender();
-        focusCheckInput(created);
-      }));
-    });
-    root.querySelectorAll('.dsb-chk-text').forEach(inp => {
-      inp.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && !e.isComposing) {
-          e.preventDefault();
-          const rIdx = Number(inp.dataset.dsbChkEnterRow);
-          const bIdx = inp.dataset.dsbChkEnterBr !== undefined ? Number(inp.dataset.dsbChkEnterBr) : -1;
-          syncDomToDraft(root);
-          const created = appendCheckToRowOrBranch(rIdx, bIdx);
-          rerender();
-          focusCheckInput(created);
-        }
-      });
-    });
-    root.querySelectorAll('.dsb-mv-chk-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const rIdx = Number(btn.dataset.dsbMvChkRow);
-        const bIdx = Number(btn.dataset.dsbMvChkBr);
-        const cIdx = Number(btn.dataset.dsbMvChkIdx);
-        const dir = Number(btn.dataset.dsbMvChkDir) || 0;
-        const to = cIdx + dir;
-        const row = draft.timeline[rIdx];
-        if (!row) return;
-        const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
-        if (Array.isArray(arr) && cIdx >= 0 && to >= 0 && to < arr.length) {
-          const [moved] = arr.splice(cIdx, 1);
-          arr.splice(to, 0, moved);
-          rerender();
-        }
-      }));
-    });
-    root.querySelectorAll('.dsb-rm-chk-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const rIdx = Number(btn.dataset.dsbRmChkRow);
-        const bIdx = Number(btn.dataset.dsbRmChkBr);
-        const cIdx = Number(btn.dataset.dsbRmChkIdx);
-        const row = draft.timeline[rIdx];
-        if (!row) return;
-        const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
-        if (Array.isArray(arr) && cIdx >= 0 && cIdx < arr.length) {
-          arr.splice(cIdx, 1);
-          rerender();
-        }
-      }));
-    });
-    if (typeof bindConcertRolePickerEvents === 'function') {
-      const onCreateRoleFromTimeline = !isPlanMode ? (roleName => {
-        syncFromDom();
-        if (typeof ensureConcertRoleInDraft === 'function') {
-          const res = ensureConcertRoleInDraft(draft, roleName);
-          if (res?.created) {
-            showToast(`✨ 係「${res.role.name}」を新しく作成して割り当てました`, 'success');
-          }
-        }
-        rerender();
-      }) : null;
-      bindConcertRolePickerEvents(root, withSync(rerender), onCreateRoleFromTimeline);
-    }
-
-    // 各行の時刻：開始を動かしたらその行の所要時間を保って終了も追従（他の行は動かさない）
-    root.querySelectorAll('.dsb-tl-row').forEach(rowEl => {
-      const row = draft.timeline.find(r => String(r.id) === String(rowEl.dataset.tlId));
-      rowEl.querySelector('.dsb-tl-time')?.addEventListener('change', () => {
-        const oldS = parseDayHm(row?.time);
-        const oldE = parseDayHm(row?.endTime);
-        syncDomToDraft(root);
-        const newS = parseDayHm(row?.time);
-        if (row && oldS !== null && oldE !== null && oldE > oldS && newS !== null) {
-          row.endTime = fmtDayHm(newS + (oldE - oldS));
-        }
-        rerender();
-      });
-    });
-    root.querySelectorAll('.dsb-tl-end, .dsb-tl-kind').forEach(el => el.addEventListener('change', withSync(rerender)));
-
-    root.querySelectorAll('.dsb-shift-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const delta = Number(btn.dataset.dsbShift) || 0;
-        if (!delta) return;
-        const shiftStr = v => {
-          const m = parseDayHm(v);
-          return m !== null ? fmtDayHm(m + delta) : v;
-        };
-        draft.timeline = draft.timeline.map(r => ({ ...r, time: shiftStr(r.time), endTime: shiftStr(r.endTime) }));
-        rerender();
-        showToast(`⏱️ 全体を ${delta > 0 ? `+${delta}` : delta}分 ずらしました`, 'info');
-      }));
-    });
-
-    root.querySelector('#dsb-sort-tl-btn')?.addEventListener('click', withSync(() => {
-      draft.timeline.sort((a, b) => (parseDayHm(a.time) ?? 9999) - (parseDayHm(b.time) ?? 9999));
-      rerender();
-    }));
-
-    root.querySelectorAll('.dsb-mv-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const idx = Number(btn.dataset.dsbMv);
-        const to = idx + (Number(btn.dataset.dsbDir) || 0);
-        if (idx < 0 || to < 0 || to >= draft.timeline.length) return;
-        const [moved] = draft.timeline.splice(idx, 1);
-        draft.timeline.splice(to, 0, moved);
-        rerender();
-      }));
-    });
-
-    root.querySelectorAll('.dsb-rm-tl-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const idx = Number(btn.dataset.dsbRmIdx);
-        if (!(idx >= 0 && idx < draft.timeline.length)) return;
-        draft.timeline.splice(idx, 1);
-        rerender();
-      }));
-    });
-
-    root.querySelectorAll('.dsb-br-enable-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const row = draft.timeline[Number(btn.dataset.dsbBrEnable)];
-        if (!row) return;
-        const firstGroup = (row.staff && row.staff !== '全員' && row.staff !== 'その他') ? row.staff : '';
-        row.branches = [
-          { id: genId('dstb'), groupLabel: firstGroup, title: row.title || '', place: row.place || '', note: row.note || '', done: false, doneBy: '', doneAt: '', checks: Array.isArray(row.checks) ? [...row.checks] : [] },
-          { id: genId('dstb'), groupLabel: 'その他', title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] }
-        ];
-        row.checks = [];
-        rerender();
-      }));
-    });
-
-    root.querySelectorAll('.dsb-br-disable-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const row = draft.timeline[Number(btn.dataset.dsbBrDisable)];
-        if (!row) return;
-        const first = Array.isArray(row.branches) ? row.branches[0] : null;
-        if (first) {
-          row.title = first.title || '';
-          row.place = first.place || '';
-          row.note = first.note || '';
-          row.checks = Array.isArray(row.branches)
-            ? row.branches.flatMap(b => Array.isArray(b.checks) ? b.checks : [])
-            : [];
-        }
-        row.branches = [];
-        rerender();
-      }));
-    });
-
-    root.querySelectorAll('.dsb-br-add-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const row = draft.timeline[Number(btn.dataset.dsbBrAdd)];
-        if (!row) return;
-        if (!Array.isArray(row.branches)) row.branches = [];
-        row.branches.push({ id: genId('dstb'), groupLabel: `グループ${row.branches.length + 1}`, title: '', place: '', note: '', done: false, doneBy: '', doneAt: '', checks: [] });
-        rerender();
-      }));
-    });
-
-    root.querySelectorAll('.dsb-br-rm-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const row = draft.timeline[Number(btn.dataset.dsbBrRmRow)];
-        const bIdx = Number(btn.dataset.dsbBrRmIdx);
-        if (!row || !Array.isArray(row.branches) || row.branches.length <= 2) return;
-        row.branches.splice(bIdx, 1);
-        rerender();
-      }));
-    });
-
-    root.querySelectorAll('.dsb-add-bel-btn').forEach(btn => {
-      btn.addEventListener('click', withSync(() => {
-        const item = btn.dataset.dsbAddBel || '';
-        if (!item || draft.belongings.includes(item)) return;
-        draft.belongings = draft.belongings ? `${draft.belongings}\n・${item}` : `・${item}`;
-        rerender();
-      }));
-    });
-
-    // 資料の直接アップロード
-    root.querySelector('#dsb-upload-inp')?.addEventListener('change', async e => {
-      syncDomToDraft(root);
-      const uploadFiles = Array.from(e.target.files || []);
-      e.target.value = '';
-      if (!uploadFiles.length || !sb) return;
-      showToast(`📤 資料（${uploadFiles.length}件）をアップロード中…`, 'info');
-      try {
-        let latestList = null;
-        for (const file of uploadFiles) {
-          const meta = await uploadEventScheduleFile(curEv.id, file, curEv.name || '');
-          const { data, error } = await sb.rpc('append_event_schedule_file', { p_event_id: curEv.id, p_file: meta });
-          if (error) throw new Error(error.message);
-          latestList = Array.isArray(data) ? data : null;
-        }
-        if (latestList) {
-          const target = (db.events || []).find(x => String(x.id) === String(curEv.id));
-          if (target) target.scheduleFiles = latestList;
-        }
-        renderBuilder(root);
-        renderView();
-        showToast(`📎 資料（${uploadFiles.length}件）を添付しました`, 'success');
-      } catch (err) {
-        showToast(`アップロードエラー: ${err?.message || err}`, 'error');
-      }
-    });
-
-    root.querySelectorAll('.dsb-del-file-btn').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        syncDomToDraft(root);
-        const fid = btn.dataset.dsbDelFid || '';
-        const furl = btn.dataset.dsbDelUrl || '';
-        if (!confirm('この添付資料を削除しますか？')) return;
-        try {
-          const { data, error } = await sb.rpc('remove_event_schedule_file', {
-            p_event_id: curEv.id,
-            p_file_id: fid,
-            p_file_url: furl
-          });
-          if (error) throw new Error(error.message);
-          const target = (db.events || []).find(x => String(x.id) === String(curEv.id));
-          if (target && Array.isArray(data)) target.scheduleFiles = data;
-          renderBuilder(root);
-          renderView();
-          showToast('🗑️ 添付資料を削除しました', 'info');
-        } catch (err) {
-          showToast(`削除エラー: ${err?.message || err}`, 'error');
-        }
-      });
-    });
-
-    // 保存 ＆（オプション）事務タスク提出画面へ引き継ぎ
-    root.querySelectorAll('.dsb-save-btn').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (!sb) return;
-        syncDomToDraft(root);
-        if (draft.timeline.length) {
-          // タイムテーブルを正として、しおり・一覧表示用の代表時刻／場所を同期
-          const kt = deriveDayKeyTimes(draft.timeline);
-          if (kt.gatherTime) draft.gatherTime = kt.gatherTime;
-          if (kt.gatherPlace) draft.gatherPlace = kt.gatherPlace;
-          if (kt.mustArriveTime) draft.mustArriveTime = kt.mustArriveTime;
-          if (kt.mustArrivePlace) draft.mustArrivePlace = kt.mustArrivePlace;
-          if (kt.stageTime) draft.stageTime = kt.stageTime;
-          if (kt.dismissTime) draft.dismissTime = kt.dismissTime;
-          if (kt.dismissPlace) draft.dismissPlace = kt.dismissPlace;
-        }
-        const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
-        const mode = btn.dataset.dsbSave || (canPublish ? 'published' : 'draft');
-        const wantPublish = canPublish && mode !== 'draft';
-        if (wantPublish) {
-          const hasAnyExplicitTime = Boolean(
-            draft.gatherTime ||
-            draft.mustArriveTime ||
-            draft.stageTime ||
-            (Array.isArray(draft.timeline) && draft.timeline.some(r => r && r.time)) ||
-            (Array.isArray(draft.program?.items) && draft.program.items.length > 0) ||
-            (Array.isArray(draft.roles) && draft.roles.length > 0) ||
-            (Array.isArray(draft.packing) && draft.packing.length > 0)
-          );
-          if (!hasAnyExplicitTime) {
-            showToast('公開する前に集合・本番時刻、行程、またはプログラム等を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
-            return;
-          }
-        }
-        draft.status = wantPublish ? 'published' : 'draft';
-
-        if (draft.originPlace) {
-          try { localStorage.setItem('choirlog_default_origin', draft.originPlace); } catch (_) {}
-        }
-
-        root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = true; });
-        try {
-          if (typeof markLocalWrite === 'function') markLocalWrite();
-          const rpcName = isPlanMode ? 'save_plan_day_schedule' : 'save_event_day_schedule';
-          const expectedTs = isPlanMode
-            ? (dp?.updated_at || null)
-            : (curEv?.updatedAt || null);
-          const rpcArgs = isPlanMode
-            ? {
-                p_date: cleanDate,
-                p_day_schedule: draft,
-                p_default_origin: draft.originPlace || null,
-                p_expected_updated_at: expectedTs
-              }
-            : {
-                p_event_id: String(curEv.id),
-                p_day_schedule: draft,
-                p_default_origin: draft.originPlace || null,
-                p_expected_updated_at: expectedTs
-              };
-          let { data, error } = await sb.rpc(rpcName, rpcArgs);
-          // 旧シグネチャ（3引数）環境への後方互換フォールバック
-          if (error && /p_expected_updated_at|function .* does not exist/i.test(String(error.message || ''))) {
-            const { p_expected_updated_at: _exp, ...legacyArgs } = rpcArgs;
-            const retry = await sb.rpc(rpcName, legacyArgs);
-            data = retry.data;
-            error = retry.error;
-          }
-
-          if (error) {
-            const msg = String(error.message || '');
-            if (/save_plan_day_schedule|does not exist|schema cache/i.test(msg) && isPlanMode) {
-              showToast('先に Supabase SQL Editor で docs/migration_plan_branches_v20_62.sql を実行してください', 'error');
-            } else if (/save_event_day_schedule|does not exist|schema cache/i.test(msg)) {
-              showToast('先に Supabase SQL Editor で docs/migration_gcal_filter_v20_60.sql を実行してください', 'error');
-            } else {
-              showToast(`保存エラー：${msg}`, 'error');
-            }
-            root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = false; });
-            return;
-          }
-          if (!data?.ok) {
-            showToast(data?.error || '保存に失敗しました', 'error');
-            root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = false; });
-            return;
-          }
-
-          const savedSchedule = data.daySchedule || draft;
-          const appliedStatus = String(data.status || savedSchedule.status || draft.status);
-          if (isPlanMode) {
-            db.dailyPlans = db.dailyPlans || {};
-            if (data.plan && typeof data.plan === 'object') {
-              db.dailyPlans[cleanDate] = data.plan;
-            } else {
-              const existingDp = db.dailyPlans[cleanDate] || (typeof getPlanByDate === 'function' ? getPlanByDate(cleanDate) : { date: cleanDate });
-              db.dailyPlans[cleanDate] = { ...existingDp, date: cleanDate, day_schedule: savedSchedule, updated_at: data.updatedAt || existingDp.updated_at };
-            }
-          } else {
-            const targetEvObj = (db.events || []).find(x => String(x.id) === String(curEv.id));
-            if (targetEvObj) {
-              targetEvObj.daySchedule = savedSchedule;
-              if (data.updatedAt) targetEvObj.updatedAt = String(data.updatedAt);
-            }
-          }
-
-          closeModal(true);
-          renderView();
-          showToast(
-            appliedStatus === 'draft'
-              ? `💾 「${targetTitle}」の当日予定を下書き保存しました`
-              : `✅ 「${targetTitle}」の当日予定を公開しました！`,
-            'success'
-          );
-
-          if (mode === 'submit_task' && linkedTask && typeof openAdminTaskSubmitModal === 'function') {
-            const summaryLine = [
-              `【${formatShortDate(cleanDate)} ${targetTitle} 当日予定・経路作成済】`,
-              draft.gatherTime ? `・集合：${draft.gatherTime}${draft.gatherPlace ? `（${draft.gatherPlace}）` : ''}` : '',
-              draft.stageTime ? `・${isPlanMode ? '練習開始' : '本番出演'}：${draft.stageTime}` : '',
-              draft.dismissTime ? `・解散予定：${draft.dismissTime}` : '',
-              draft.routeMemo?.summary ? `・移動経路：${draft.routeMemo.summary}${draft.routeMemo.fare ? `（${draft.routeMemo.fare}）` : ''}` : ''
-            ].filter(Boolean).join('\n');
-
-            const targetTaskItem = linkedSub || linkedTask;
-            if (!String(targetTaskItem.submission_note || '').trim()) {
-              targetTaskItem.submission_note = summaryLine;
-            }
-            setTimeout(() => {
-              openAdminTaskSubmitModal(linkedTask, linkedSub);
-            }, 80);
-          }
-        } catch (err) {
-          showToast(`通信エラー：${err?.message || err}`, 'error');
-          root.querySelectorAll('.dsb-save-btn').forEach(b => { b.disabled = false; });
-        }
-      });
-    });
+    const root = mountEl.querySelector('#day-schedule-builder-root');
+    session.rootEl = root;
+    bindDelegatedEvents(root);
+    renderActiveTabPanel(root);
   };
 
-  reopenSelf = () => {
-    openModal('<div id="day-schedule-builder-root"></div>', root => {
-      modalRootEl = root.querySelector('#day-schedule-builder-root') || root;
-      renderBuilder(modalRootEl);
-    }, {
-      wide: true,
-      mobileFull: true,
-      lockClose: true,
-      beforeClose: () => {
-        if (modalRootEl) syncDomToDraft(modalRootEl);
-        if (JSON.stringify(draft) !== initialSnapshot) {
-          return confirm('編集中の内容が保存されていません。保存せずに閉じますか？');
-        }
-        return true;
-      }
-    });
+  const session = {
+    targetType,
+    eventId,
+    dateIso: cleanDate,
+    isPlanMode,
+    targetTitle,
+    draft,
+    initialSnapshot,
+    returnTab: safeReturnTab,
+    rootEl: null,
+    syncDomToDraft,
+    renderPageShell,
+    leaveToReturnTab
   };
-  reopenSelf();
+  return session;
 }
+
+function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = '', dateIso = '', options = {} }) {
+  const prevTab = typeof ui !== 'undefined' ? ui.tab : '';
+  const sess = createDayScheduleBuilderSession({ targetType, eventId, dateIso, options, returnTab: prevTab });
+  if (!sess) return;
+  _dsbActiveSession = sess;
+  if (typeof closeModal === 'function') closeModal(true);
+  ui.tab = 'dayScheduleBuilder';
+  renderView();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function renderDayScheduleBuilderPage() {
+  const root = document.getElementById('main-root');
+  if (!root) return;
+  if (!_dsbActiveSession) {
+    root.innerHTML = `
+      <div class="p-6 rounded-3xl bg-white border border-slate-200 shadow-sm text-center space-y-3">
+        <p class="text-sm font-extrabold text-slate-900">🗓️ 編集中の当日予定・進行表がありません</p>
+        <p class="text-xs font-bold text-slate-500">本番カードや「今日」画面から対象の本番・企画を選んで開いてください。</p>
+        <div class="flex items-center justify-center gap-2 flex-wrap">
+          <button type="button" data-jump-tab="events" class="jump-tab-btn px-4 py-2 rounded-2xl bg-navy-900 text-white text-xs font-extrabold">🎤 本番一覧へ</button>
+          <button type="button" data-jump-tab="today" class="jump-tab-btn px-4 py-2 rounded-2xl bg-slate-100 text-slate-800 text-xs font-extrabold">🏠 今日の練習計画へ</button>
+        </div>
+      </div>
+    `;
+    if (typeof bindViewEvents === 'function') bindViewEvents();
+    return;
+  }
+  _dsbActiveSession.renderPageShell(root);
+}
+
+window.ChoirViews = window.ChoirViews || {};
+window.ChoirViews.dayScheduleBuilder = {
+  getTitle: () => _dsbActiveSession ? `🗓️ ${_dsbActiveSession.targetTitle || '当日予定・進行表'}` : '🗓️ 当日予定・進行表',
+  render: renderDayScheduleBuilderPage
+};
 
 function openEventDayScheduleBuilderModal(eventId, options = {}) {
   openUnifiedDayScheduleBuilderModal({ targetType: 'event', eventId, options });
@@ -3124,6 +3369,8 @@ if (typeof globalThis !== 'undefined') {
     summarizeDayTimelineChecks,
     normalizeEventDaySchedule,
     normalizePlanDaySchedule,
+    resolveBuilderReturnTab,
+    isDayScheduleDraftDirty,
     getExternalOrHallPracticeInfo: typeof getExternalOrHallPracticeInfo === 'function' ? getExternalOrHallPracticeInfo : undefined
   });
 }

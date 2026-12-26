@@ -3289,10 +3289,8 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
 }
 
 function renderDayScheduleBuilderPage() {
-  const root = document.getElementById('main-root');
-  if (!root) return;
   if (!_dsbActiveSession) {
-    root.innerHTML = `
+    return `
       <div class="p-6 rounded-3xl bg-white border border-slate-200 shadow-sm text-center space-y-3">
         <p class="text-sm font-extrabold text-slate-900">🗓️ 編集中の当日予定・進行表がありません</p>
         <p class="text-xs font-bold text-slate-500">本番カードや「今日」画面から対象の本番・企画を選んで開いてください。</p>
@@ -3302,16 +3300,22 @@ function renderDayScheduleBuilderPage() {
         </div>
       </div>
     `;
-    if (typeof bindViewEvents === 'function') bindViewEvents();
-    return;
   }
-  _dsbActiveSession.renderPageShell(root);
+  return '<div id="dsb-page-mount"></div>';
+}
+
+function bindDayScheduleBuilderPage() {
+  if (!_dsbActiveSession) return;
+  const mountEl = document.getElementById('dsb-page-mount');
+  if (!mountEl) return;
+  _dsbActiveSession.renderPageShell(mountEl);
 }
 
 window.ChoirViews = window.ChoirViews || {};
 window.ChoirViews.dayScheduleBuilder = {
   getTitle: () => _dsbActiveSession ? `🗓️ ${_dsbActiveSession.targetTitle || '当日予定・進行表'}` : '🗓️ 当日予定・進行表',
-  render: renderDayScheduleBuilderPage
+  render: renderDayScheduleBuilderPage,
+  bind: bindDayScheduleBuilderPage
 };
 
 function openEventDayScheduleBuilderModal(eventId, options = {}) {

@@ -104,6 +104,7 @@ function loadChoirPureContext() {
     sandbox.__qSongId = songId;
     return vm.runInContext('((db.songs || []).find(s => s.id === globalThis.__qSongId) || {}).milestones || []', ctx);
   };
+  sandbox.ChoirPure.__views = sandbox.ChoirViews;
   return sandbox.ChoirPure;
 }
 
@@ -1432,6 +1433,16 @@ test('v20.92: 当日予定ビルダーの専用ページ化（戻り先解決・
   assert.equal(P.isDayScheduleDraftDirty(base, snap), false);
   const edited = { ...base, timeline: [{ id: 'r1', time: '09:15', title: '集合' }] };
   assert.equal(P.isDayScheduleDraftDirty(edited, snap), true);
+});
+
+test('v20.93: ChoirViews.dayScheduleBuilder の render（HTML文字列返却）と bind 契約', () => {
+  const P = loadChoirPureContext();
+  const view = P.__views?.dayScheduleBuilder;
+  assert.ok(view && typeof view.render === 'function' && typeof view.bind === 'function');
+  const html = view.render();
+  assert.equal(typeof html, 'string');
+  assert.ok(html.length > 0 && !html.includes('undefined'));
+  assert.ok(html.includes('編集中の当日予定・進行表がありません'));
 });
 
 

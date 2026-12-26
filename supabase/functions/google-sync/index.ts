@@ -741,9 +741,11 @@ async function applyCalendarEventsDiff(params: {
       const calNote = dayAgg && dayAgg.notes.length > 0
         ? `[Googleカレンダー連携] ${dayAgg.notes.join(" ／ ")}`
         : `[Googleカレンダー連携] ${ev.title}${ev.location ? `（@${ev.location}）` : ""}`.trim();
-      const autoGoalText = dayAgg
-        ? dayAgg.goals.join(" ／ ")
-        : (isGenericPracticeTitle(ev.title) ? "" : ev.title);
+      const autoGoalText = "";
+      const calTitleCandidates = new Set<string>([
+        ...(dayAgg ? dayAgg.goals : []),
+        ev.title || "",
+      ].map((s) => String(s || "").trim()).filter(Boolean));
 
       if (!existingPlan) {
         const newPlan: Record<string, unknown> = {
@@ -768,10 +770,19 @@ async function applyCalendarEventsDiff(params: {
       } else {
         linkedPlanDate = ev.targetDate;
         const isAutoManagedPlan = String(existingPlan.updated_by || "") === "Googleカレンダー連携";
+        const prevGoalTrim = String(existingPlan.goal || "").trim();
+        const isStaleAutoTitleGoal = Boolean(
+          isAutoManagedPlan &&
+          itemKind === "practice" &&
+          prevGoalTrim &&
+          !prevGoalTrim.startsWith("🌿") &&
+          (calTitleCandidates.has(prevGoalTrim) || (dayAgg && prevGoalTrim === dayAgg.goals.join(" ／ ")))
+        );
         const autoWindowDrifted = isAutoManagedPlan && itemKind === "practice" && (
           String(existingPlan.practice_start || "") !== pStart ||
           String(existingPlan.practice_end || "") !== pEnd ||
-          String(existingPlan.source_note || "") !== calNote
+          String(existingPlan.source_note || "") !== calNote ||
+          isStaleAutoTitleGoal
         );
         if (isNew || isChanged || autoWindowDrifted) {
           const hasManualTimetable = Array.isArray(existingPlan.timetable) && existingPlan.timetable.length > 0;
@@ -800,8 +811,8 @@ async function applyCalendarEventsDiff(params: {
               ...existingPlan,
               practice_start: shouldApplyCalWindow ? pStart : (existingPlan.practice_start || pStart),
               practice_end: shouldApplyCalWindow ? pEnd : (existingPlan.practice_end || pEnd),
-              goal: (isAutoOffGoal || (!prevGoal.trim() && autoGoalText))
-                ? autoGoalText
+              goal: (isAutoOffGoal || isStaleAutoTitleGoal)
+                ? ""
                 : prevGoal,
               source_note: (!String(existingPlan.source_note || "").trim() || String(existingPlan.source_note || "").startsWith("[Googleカレンダー連携]"))
                 ? calNote

@@ -738,25 +738,23 @@ function renderTodayView() {
                 : [];
               if (!gcalPracticeItems.length) return '';
               return `
-                <div class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-1.5">
+                <div class="px-3 py-2 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-1.5">
                   ${gcalPracticeItems.map(it => `
-                    <div class="flex items-center justify-between gap-2 flex-wrap text-[11px]">
-                      <span class="font-extrabold text-sky-950 min-w-0 break-words">📅 カレンダー連携中：「${esc(it.summary || '練習予定')}」</span>
-                      <div class="flex items-center gap-1 shrink-0 flex-wrap">
-                        <span class="text-[10px] font-bold text-slate-500">練習でない場合：</span>
-                        <button type="button" data-quick-cal-btn="${esc(it.id)}" data-quick-cal-to="partial"
-                          class="quick-cal-kind-btn px-2 py-0.5 rounded-lg bg-white hover:bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
-                          👥 宣伝・一部部員へ（練習除外）
-                        </button>
-                        <button type="button" data-quick-cal-btn="${esc(it.id)}" data-quick-cal-to="project"
-                          class="quick-cal-kind-btn px-2 py-0.5 rounded-lg bg-white hover:bg-pink-100 border border-pink-200 text-pink-900 text-[10px] font-extrabold">
-                          🎉 企画へ
-                        </button>
-                        <button type="button" data-quick-cal-btn="${esc(it.id)}" data-quick-cal-to="other"
-                          class="quick-cal-kind-btn px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[10px] font-extrabold">
-                          📌 その他へ
-                        </button>
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                      <div class="min-w-0 flex-1">
+                        <p class="font-extrabold text-sky-950 truncate">📅 ${esc(it.summary || '練習予定')}</p>
+                        <p class="text-[10px] font-bold text-sky-700/90">カレンダー連携中（練習カウント対象）</p>
                       </div>
+                      <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
+                        style="max-width:148px"
+                        class="quick-cal-kind-sel shrink-0 px-2 py-1 rounded-xl bg-white border border-sky-200 text-[10px] font-extrabold text-slate-700">
+                        <option value="practice" selected>🎵 練習</option>
+                        <option value="project">🎉 企画へ変更</option>
+                        <option value="partial">👥 一部部員・宣伝へ</option>
+                        <option value="event">🎤 本番へ変更</option>
+                        <option value="off">🌿 休みへ変更</option>
+                        <option value="other">📌 その他へ変更</option>
+                      </select>
                     </div>
                   `).join('')}
                 </div>
@@ -857,13 +855,18 @@ function renderTodayView() {
                 ` : ''}
               </div>
               `;
-            })() : `
+            })() : (() => {
+              const effectiveGoal = typeof getEffectivePracticeGoal === 'function'
+                ? getEffectivePracticeGoal(today, dp)
+                : (dp.goal || '');
+              return `
               <div class="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-1">
                 <p class="text-[10px] font-extrabold text-indigo-700">🎯 今日の練習ゴール</p>
-                <p class="text-xs md:text-sm font-extrabold text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${esc(dp.goal || 'まだ今日の練習ゴールが登録されていません')}</p>
+                <p class="text-xs md:text-sm font-extrabold text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${esc(effectiveGoal || 'まだ今日の練習ゴールが登録されていません')}</p>
                 ${dp.source_note ? `<p class="text-[10px] font-bold text-indigo-600 break-words">📌 ${esc(dp.source_note)}</p>` : ''}
               </div>
-            `}
+              `;
+            })()}
 
             ${dp.advisor_comment ? `
               <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950 whitespace-pre-wrap break-words">
@@ -1398,7 +1401,9 @@ function ensurePlanDraft() {
       isOffMode: Boolean(explicitOff),
       practice_start: pStart,
       practice_end: pEnd,
-      goal: dp.goal || '',
+      goal: (!explicitOff && typeof getEffectivePracticeGoal === 'function')
+        ? getEffectivePracticeGoal(today, dp)
+        : (dp.goal || ''),
       source_note: dp.source_note || '',
       event_id: defaultEventId,
       venue_id: String(dp.venue_id || ''),

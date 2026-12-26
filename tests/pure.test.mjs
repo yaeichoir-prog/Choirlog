@@ -91,7 +91,7 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
@@ -1399,6 +1399,24 @@ test('v20.90: daily_plans 未生成でも practice カレンダー予定があ�
   // カレンダー予定が無い 2027-01-09 は従来どおり「カレンダー予定なしのお休み」
   assert.equal(P.hasActivePracticePlan('2027-01-09'), false);
   assert.equal(P.isCalendarManagedEmptyOffDay('2027-01-09'), true);
+});
+
+test('v20.91: 予定作成タイムテーブルの隙間連結＆所要時間クイック適用', () => {
+  const P = loadChoirPureContext();
+  const s1 = P.applySlotDurationMinutes({ id: 't1', startTime: '15:35', endTime: '15:50', typeId: 'exercise' }, 20);
+  assert.equal(s1.endTime, '15:55');
+
+  const packed = P.packTimetableSlotsSequentially([
+    { id: 't1', startTime: '15:35', endTime: '15:50', typeId: 'exercise' },
+    { id: 't2', startTime: '16:10', endTime: '16:35', typeId: 'part' },
+    { id: 't3', startTime: '16:50', endTime: '17:20', typeId: 'all' }
+  ], '15:35', '17:00');
+  assert.equal(packed[0].startTime, '15:35');
+  assert.equal(packed[0].endTime, '15:50');
+  assert.equal(packed[1].startTime, '15:50');
+  assert.equal(packed[1].endTime, '16:15');
+  assert.equal(packed[2].startTime, '16:15');
+  assert.equal(packed[2].endTime, '16:45');
 });
 
 

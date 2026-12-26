@@ -331,4 +331,5 @@
 - 完了・反映済(2026-12-26 v20.88): 本番・外部練習/企画カードのひと目サマリー、しおり印刷・定演シート印刷（`.cs-keybar`）、ビルダー内サマリー・提出自動文面から固定の「会場必着・受付」枠を削除し3枠（集合／開始・本番／解散）へ整理（進行表の「必着/受付」行種別・データ互換維持：`js/event_schedule_builder.js`, `js/concert_sheet.js`, `index.html`, `sw.js`, `js/core.js`, `js/app.js`、`node --test` 全25件PASS、`origin/main` push済）。
 - 完了・反映済(2026-12-26 v20.89): 今日の練習計画の「カレンダー連携中」UIをタイトル＋種別切替プルダウン（`.quick-cal-kind-sel`）へ整理しスマホはみ出し解消、カレンダー予定タイトル（例：「初詣企画」）の練習ゴール自動混入防止＆企画のみ日の通常練習誤判定を修正（`js/today_plans.js`, `js/core.js`, `supabase/functions/google-sync/index.ts`, `tests/pure.test.mjs`, `js/app.js`, `sw.js`, `index.html`、`node --test` 全26件PASS）。
 - 完了・反映済(2026-12-26 v20.90): `daily_plans` 未生成でも `item_kind === 'practice'` カレンダー予定がある日を練習あり判定＆時間帯・注記自動補完（手動OFF優先）とし、「練習お休み（カレンダー予定なし）」と「📅 部活（練習カウント対象）」の矛盾表示を解消（`js/core.js`, `js/today_plans.js`, `tests/pure.test.mjs`, `js/app.js`, `sw.js`, `index.html`、`node --test` 全27件PASS、`origin/main` push済）。
-- 次: 予定作成画面（`createPlan`）のパフォーマンス改善・PC/スマホ双方で使いやすいUI刷新（計画承認後に着手）。
+- 完了・反映済(2026-12-26 v20.91): 予定作成画面（`createPlan`）の軽量化＆UI刷新（毎キー全DOM走査廃止・イベント委譲＆部分再描画によるフォーカス維持、左カラム折りたたみ＆`sticky`見切れ解消、所要時間チップ・`🔗 隙間なく詰める`・種別ワンクリック追加・上部/下部保存バー：`js/today_plans.js`, `tests/pure.test.mjs`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`node --test` 全28件PASS、`origin/main` push済）。
+- 次: 公開URL（PC・スマホ）で `v20.90`（1/5カレンダー連携表示）と `v20.91`（予定作成画面の軽快さ・操作性）を実機確認し、追加要望へ対応。

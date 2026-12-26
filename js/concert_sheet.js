@@ -223,7 +223,19 @@ function normalizeConcertPacking(raw) {
       place: String(p.place || '').trim(),
       note: String(p.note || '').trim(),
       checkOut: Boolean(p.checkOut),
-      checkBack: Boolean(p.checkBack)
+      checkBack: Boolean(p.checkBack),
+      subItems: Array.isArray(p.subItems)
+        ? p.subItems
+            .filter(s => s && typeof s === 'object')
+            .map((s, sIdx) => ({
+              id: String(s.id || `cks_${idx + 1}_${sIdx + 1}`),
+              name: String(s.name || '').trim(),
+              qty: String(s.qty ?? '1').trim(),
+              note: String(s.note || '').trim(),
+              checkOut: Boolean(s.checkOut),
+              checkBack: Boolean(s.checkBack)
+            }))
+        : []
     }));
 }
 
@@ -814,28 +826,9 @@ function buildConcertRoleTimetableEntries(ds, roleName) {
   const targetRole = String(roleName || '').trim();
   if (!ds || !targetRole) return [];
   const normRoles = normalizeConcertRoles(ds.roles);
-  const roleObj = normRoles.find(r => r.name === targetRole) || null;
   const entries = [];
 
-  // 1) 係独自の集合時刻（HH:MM形式の場合に時系列へ自動配置）
-  if (roleObj?.gatherTime) {
-    const gMatch = String(roleObj.gatherTime).match(/(\d{1,2}:\d{2})/);
-    const gHm = gMatch ? gMatch[1] : '';
-    const gSec = gHm ? parseConcertHmToSec(gHm) : null;
-    entries.push({
-      sortSec: gSec !== null ? gSec - 1 : -1,
-      time: gHm || roleObj.gatherTime,
-      endTime: '',
-      category: 'direct',
-      badge: '係集合',
-      title: `【${targetRole}】集合・点呼`,
-      place: roleObj.gatherPlace || '',
-      note: roleObj.gatherNote || '',
-      checks: []
-    });
-  }
-
-  // 2) 進行表（timeline）＋進行内タスク
+  // 1) 進行表（timeline）＋進行内タスク（集合時刻も進行表から自動導出）
   const tl = dedupeConcertTimelineRows(Array.isArray(ds.timeline) ? ds.timeline : []);
   tl.forEach((row, rIdx) => {
     if (!row || typeof row !== 'object') return;
@@ -1075,6 +1068,44 @@ function collectConcertRoleLinkedChecks(timeline, roles, roleName) {
 }
 
 /**
+ * 係にリンクされた当日タスクを進行表の時間帯（行・分岐）ごとにブロック分けする
+ */
+function groupConcertRoleLinkedChecksBySlot(linkedChecks) {
+  const list = Array.isArray(linkedChecks) ? linkedChecks : [];
+  const map = new Map();
+  list.forEach(lc => {
+    if (!lc || typeof lc !== 'object') return;
+    const rowId = String(lc.rowId || '');
+    const branchId = String(lc.branchId || '');
+    const key = `${rowId}::${branchId}`;
+    let grp = map.get(key);
+    if (!grp) {
+      const time = String(lc.time || '').trim();
+      const endTime = String(lc.endTime || '').trim();
+      const timeLabel = time ? (endTime ? `${time}〜${endTime}` : time) : '時刻未定';
+      const groupLabel = String(lc.groupLabel || '').trim();
+      const rowTitle = String(lc.rowTitle || '').trim() || '進行行';
+      const slotTitle = groupLabel ? `【${groupLabel}】${rowTitle}` : rowTitle;
+      grp = {
+        key,
+        rowId,
+        branchId,
+        time,
+        endTime,
+        timeLabel,
+        groupLabel,
+        rowTitle,
+        slotTitle,
+        checks: []
+      };
+      map.set(key, grp);
+    }
+    grp.checks.push(lc);
+  });
+  return Array.from(map.values());
+}
+
+/**
  * 係カードから当日タスクを追加する際の、進行表行・分岐プルダウン候補を作成
  */
 function listConcertTimelineTaskTargets(timeline) {
@@ -1214,27 +1245,7 @@ function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMember
 
   const entries = [];
 
-  // 1) 担当する各係の独自集合時刻
-  roleDetails.forEach((roleObj, idx) => {
-    if (!roleObj?.gatherTime) return;
-    const gMatch = String(roleObj.gatherTime).match(/(\d{1,2}:\d{2})/);
-    const gHm = gMatch ? gMatch[1] : '';
-    const gSec = gHm ? parseConcertHmToSec(gHm) : null;
-    entries.push({
-      sortSec: gSec !== null ? gSec - 1 + idx * 0.01 : -1 + idx * 0.01,
-      time: gHm || roleObj.gatherTime,
-      endTime: '',
-      category: 'direct',
-      badge: '係集合',
-      roleTags: [roleObj.name],
-      title: `【${roleObj.name}】集合・点呼`,
-      place: roleObj.gatherPlace || '',
-      note: roleObj.gatherNote || '',
-      checks: []
-    });
-  });
-
-  // 2) 進行表（timeline）＋進行内タスク
+  // 1) 進行表（timeline）＋進行内タスク（係ごとの集合時刻も進行表から自動導出）
   const tl = dedupeConcertTimelineRows(Array.isArray(ds.timeline) ? ds.timeline : []);
   tl.forEach((row, rIdx) => {
     if (!row || typeof row !== 'object') return;
@@ -1833,7 +1844,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
   const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);
   const base6 = [
     {
-      id: mkId('cr'), name: '受付', gatherTime: '12:50', gatherPlace: 'ホワイエ', gatherNote: '開場前準備〜（以降は担当時間帯ごとに集合）',
+      id: mkId('cr'), name: '受付', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□ホール入口にポスターを掲示する\n□受付机・椅子を設営する\n□プログラム・チラシの挟み込み確認\n□避難誘導経路をホールスタッフと確認する',
       showTasks: '【持ち物】筆記用具・付箋・はさみ・プログラム・アンケート・回収箱\n・プログラムを手渡しする\n・お花・差し入れ預かり時は付箋に宛先と氏名を記入してもらう',
@@ -1845,7 +1856,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       ]
     },
     {
-      id: mkId('cr'), name: 'ドアマン', gatherTime: '12:50', gatherPlace: 'ホワイエ', gatherNote: '開場前準備〜（各扉配置）',
+      id: mkId('cr'), name: 'ドアマン', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□開場前に全ての扉が開いているか確認\n□丸椅子を各扉横に配置\n□避難誘導経路を確認',
       showTasks: '・演奏中の客席出入りを制限（曲間のみ案内）\n・開演1分前／休憩終了1分前に全扉を閉める\n・休憩開始と同時に扉を開放・固定する',
@@ -1857,7 +1868,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       ]
     },
     {
-      id: mkId('cr'), name: '舞台転換', gatherTime: '各部5分前', gatherPlace: '下手袖', gatherNote: 'ピアノ蓋・譜面台・椅子・マイク',
+      id: mkId('cr'), name: '舞台転換', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□進行表・プログラムの舞台設営一覧を確認\n□軍手を用意（ピアノ移動時着用）\n□袖の待機位置と合図を確認',
       showTasks: '・曲間・部間でピアノ蓋・譜面台・椅子・マイクを素早くセッティング\n・セッティング完了後、担当教員・ステージマネージャーに合図',
@@ -1869,7 +1880,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       ]
     },
     {
-      id: mkId('cr'), name: 'ひな壇・バミリ', gatherTime: '09:05', gatherPlace: '舞台中央', gatherNote: '軍手を持参して集合',
+      id: mkId('cr'), name: 'ひな壇・バミリ', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□2人組を決めておく\n□反響板・ホールスタッフの指示後にひな壇3段を設営\n□立ち位置のバミリ貼り（色分け確認）',
       showTasks: '【持ち物】軍手・バミリテープ・はさみ\n・安全第一で声をかけ合いながら作業する',
@@ -1877,7 +1888,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       shifts: [{ id: mkId('cs'), label: '担当者', members: [] }]
     },
     {
-      id: mkId('cr'), name: 'アナウンス・影アナ', gatherTime: '担当5分前', gatherPlace: '下手袖', gatherNote: '開演前・曲間・休憩・終演',
+      id: mkId('cr'), name: 'アナウンス・影アナ', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□最新プログラムとアナウンス原稿の読み仮名・曲順を確認\n□マイク音量テスト（GP時）',
       showTasks: '【持ち物】アナウンス原稿・最新プログラム\n・10分前／3分前（1ベル）／開演／休憩／終演アナウンス\n・時刻は目安のため必ず担当教員の合図を待つ',
@@ -1888,7 +1899,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       ]
     },
     {
-      id: mkId('cr'), name: '鍵・楽屋・タイムキーパー', gatherTime: '09:05', gatherPlace: '下手袖', gatherNote: '楽屋掲示・鍵管理・GP計時',
+      id: mkId('cr'), name: '鍵・楽屋・タイムキーパー', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□各楽屋・リハ室に案内掲示を貼る\n□GP・リハの計時（ストップウォッチ準備）',
       showTasks: '【持ち物】ストップウォッチ・楽屋掲示・養生テープ\n・演奏中の楽屋鍵を下手で管理',
@@ -1900,7 +1911,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
   return [
     ...base6,
     {
-      id: mkId('cr'), name: 'ステージマネージャー・袖進行', gatherTime: 'GP15分前', gatherPlace: '下手袖', gatherNote: 'ホール舞台担当・指揮者・アナウンス連携',
+      id: mkId('cr'), name: 'ステージマネージャー・袖進行', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□進行表・転換表を袖に掲示\n□ホール舞台スタッフとベル・照明きっかけ確認',
       showTasks: '【持ち物】進行表・ペンライト・インカム(会場借用時)\n・入退場キュー出し、袖の静粛管理',
@@ -1908,7 +1919,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       shifts: [{ id: mkId('cs'), label: '下手チーフ・上手担当', members: [] }]
     },
     {
-      id: mkId('cr'), name: '花束・差し入れ受付', gatherTime: '12:50', gatherPlace: 'ホワイエ受付横', gatherNote: '受付係と連携',
+      id: mkId('cr'), name: '花束・差し入れ受付', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□預かり札・マジック・長机と保管場所（楽屋）を準備',
       showTasks: '・宛先部員名と差出人様氏名を札に記入して貼り付け\n・休憩中・終演後に楽屋へ運搬し本人渡し漏れを防ぐ',
@@ -1916,7 +1927,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       shifts: [{ id: mkId('cs'), label: '開場〜終演', members: [] }]
     },
     {
-      id: mkId('cr'), name: '客席誘導・ロビー案内', gatherTime: '12:50', gatherPlace: 'ホワイエ', gatherNote: '車椅子・招待席・満席時誘導',
+      id: mkId('cr'), name: '客席誘導・ロビー案内', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□招待席・関係者席・親子室の位置を確認\n□お手洗い案内ルートを確認',
       showTasks: '・空席へのご案内、ベビーカー預かり案内、終演後の規制退場・お見送り整列誘導',
@@ -1924,7 +1935,7 @@ function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
       shifts: [{ id: mkId('cs'), label: '開場前〜休憩', members: [] }]
     },
     {
-      id: mkId('cr'), name: '記録撮影・広報（写真・動画）', gatherTime: 'GP開始前', gatherPlace: '客席後方', gatherNote: 'カメラ・三脚・SD容量・充電確認',
+      id: mkId('cr'), name: '記録撮影・広報（写真・動画）', gatherTime: '', gatherPlace: '', gatherNote: '',
       teacher: '',
       prepTasks: '□固定ビデオカメラの画角・音声レベル・バッテリー電源接続を確認\n□GP/舞台裏オフショット撮影',
       showTasks: '【持ち物】カメラ・三脚・予備バッテリー・延長コード\n・各部開始前に録画RECランプ点灯を必ず再確認',
@@ -1941,7 +1952,14 @@ function buildDefaultConcertPackingTemplate() {
     { id: mkId('ck'), category: 'instruments', name: '譜面台（伴奏・ソロ用）', qty: '2', owner: '', place: '下手袖', note: '', checkOut: false, checkBack: false },
     { id: mkId('ck'), category: 'instruments', name: '軍手（ひな壇・運搬用）', qty: '15', owner: '', place: '楽屋前廊下', note: '', checkOut: false, checkBack: false },
     { id: mkId('ck'), category: 'instruments', name: 'バミリテープ・はさみ', qty: '1式', owner: '', place: '下手袖', note: '', checkOut: false, checkBack: false },
-    { id: mkId('ck'), category: 'staff', name: '受付セット（筆記具・付箋・回収箱）', qty: '1', owner: '', place: '受付・ホワイエ', note: '', checkOut: false, checkBack: false },
+    {
+      id: mkId('ck'), category: 'staff', name: '受付セット', qty: '1式', owner: '', place: '受付・ホワイエ', note: 'コンテナ・カゴにまとめて積込', checkOut: false, checkBack: false,
+      subItems: [
+        { id: mkId('cks'), name: '筆記用具・油性マジック', qty: '1式', note: '', checkOut: false, checkBack: false },
+        { id: mkId('cks'), name: '付箋・はさみ・テープ', qty: '1式', note: '花束・差し入れ預かり用', checkOut: false, checkBack: false },
+        { id: mkId('cks'), name: 'アンケート用紙・回収箱', qty: '1式', note: '', checkOut: false, checkBack: false }
+      ]
+    },
     { id: mkId('ck'), category: 'staff', name: 'プログラム（お客様用・部員用）', qty: '1箱', owner: '', place: '受付・ホワイエ', note: '', checkOut: false, checkBack: false },
     { id: mkId('ck'), category: 'staff', name: 'ポスター・掲示案内', qty: '1式', owner: '', place: '受付・ホワイエ', note: '', checkOut: false, checkBack: false },
     { id: mkId('ck'), category: 'staff', name: 'ビデオカメラ・三脚・録音機材', qty: '1式', owner: '', place: '客席後方', note: 'バッテリー充電確認', checkOut: false, checkBack: false },
@@ -2461,73 +2479,44 @@ function renderConcertRolesTabHTML(draft) {
       </div>
 
       ${roles.length ? `
-        <!-- 集合時刻・場所一覧サマリー -->
-        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
-          <p class="text-[11px] font-extrabold text-slate-800">⏰ 当日の係別集合時刻・場所一覧（自動集計）</p>
-          <div class="overflow-x-auto">
-            <table class="w-full text-[11px]" style="border-collapse:collapse;">
-              <thead>
-                <tr class="bg-navy-900 text-white text-left">
-                  <th class="px-2 py-1 font-extrabold">係</th>
-                  <th class="px-2 py-1 font-extrabold">集合時刻</th>
-                  <th class="px-2 py-1 font-extrabold">集合場所</th>
-                  <th class="px-2 py-1 font-extrabold">備考</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${roles.map(r => `
-                  <tr class="border-b border-slate-200 bg-white">
-                    <td class="px-2 py-1 font-extrabold text-slate-900">${esc(r.name || '（未設定）')}</td>
-                    <td class="px-2 py-1 font-bold text-indigo-800">${esc(r.gatherTime || '全体集合')}</td>
-                    <td class="px-2 py-1 text-slate-700">${esc(r.gatherPlace || '—')}</td>
-                    <td class="px-2 py-1 text-slate-500">${esc(r.gatherNote || '')}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         <!-- 係カード -->
         <div class="space-y-2.5">
           ${roles.map((r, rIdx) => {
             const linkedChecks = r.name ? collectConcertRoleLinkedChecks(draft.timeline, roles, r.name) : [];
+            const linkedGroups = groupConcertRoleLinkedChecksBySlot(linkedChecks);
+            const firstDirectEntry = r.name
+              ? buildConcertRoleTimetableEntries(draft, r.name).find(en => en.category === 'direct' && en.time)
+              : null;
+            const firstTimeBadge = firstDirectEntry?.time || linkedGroups[0]?.time || '';
             const shiftsList = r.shifts.length ? r.shifts : [{ id: `cs_tmp_${rIdx}`, label: '担当者', memberIds: [], guestMembers: [], members: [] }];
+            const hasMemoNotes = Boolean(r.prepTasks || r.showTasks || r.cleanupTasks);
             return `
-            <div data-cr-id="${esc(r.id)}" class="cs-role-card p-3 rounded-2xl bg-white border border-slate-200 space-y-2.5">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-1.5 flex-1 min-w-[180px]">
+            <div data-cr-id="${esc(r.id)}" class="cs-role-card p-2.5 sm:p-3 rounded-2xl bg-white border border-slate-200 space-y-2.5">
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-1 min-w-[180px] flex-wrap sm:flex-nowrap">
                   <input type="text" value="${esc(r.name)}" placeholder="係名（例: 受付 / 舞台転換）"
                     class="cs-cr-name flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs font-extrabold text-slate-900">
-                  <input type="text" value="${esc(r.teacher)}" placeholder="担当教員（任意）" style="width:8.5rem;"
+                  <input type="text" value="${esc(r.teacher)}" placeholder="担当教員（任意）" style="width:7.5rem;"
                     class="cs-cr-teacher px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
                 </div>
-                <div class="flex items-center gap-1">
+                <div class="flex items-center gap-1 shrink-0">
+                  ${firstTimeBadge ? `<span class="px-1.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-700" title="進行表から自動参照した最初の時刻">⏰ ${esc(firstTimeBadge)}〜</span>` : ''}
                   <button type="button" data-cr-mv="${rIdx}" data-cr-dir="-1" ${rIdx === 0 ? 'disabled' : ''}
-                    class="cs-cr-mv w-6 h-6 rounded-lg border text-[10px] font-extrabold ${rIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
+                    class="cs-cr-mv w-7 h-7 rounded-lg border text-[10px] font-extrabold ${rIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
                   <button type="button" data-cr-mv="${rIdx}" data-cr-dir="1" ${rIdx === roles.length - 1 ? 'disabled' : ''}
-                    class="cs-cr-mv w-6 h-6 rounded-lg border text-[10px] font-extrabold ${rIdx === roles.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
+                    class="cs-cr-mv w-7 h-7 rounded-lg border text-[10px] font-extrabold ${rIdx === roles.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
                   <button type="button" data-cr-rm="${rIdx}"
-                    class="cs-cr-rm px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+                    class="cs-cr-rm px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
                 </div>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                <input type="text" value="${esc(r.gatherTime)}" placeholder="⏰ 集合時刻（例: 12:50 / 各部5分前）"
-                  class="cs-cr-gtime w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
-                <input type="text" value="${esc(r.gatherPlace)}" placeholder="📍 集合場所（例: ホワイエ）"
-                  class="cs-cr-gplace w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
-                <input type="text" value="${esc(r.gatherNote)}" placeholder="集合備考（任意）"
-                  class="cs-cr-gnote w-full min-w-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
               </div>
 
               <!-- シフト・担当者割当（事務タスクと同様の生徒チップ選択UI） -->
-              <div class="p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-2">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[10px] font-extrabold text-indigo-950">👤 担当者・シフト割当（生徒を選択 → 個人予定表に自動反映）</span>
+              <div class="p-2 sm:p-2.5 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-[10px] font-extrabold text-indigo-950">👤 担当者・シフト割当（個人予定表へ自動反映）</span>
                   <button type="button" data-cr-add-shift="${rIdx}"
-                    class="cs-cr-add-shift px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
-                    ＋ シフト行を追加
+                    class="cs-cr-add-shift px-2 py-1 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
+                    ＋ シフト行
                   </button>
                 </div>
                 ${shiftsList.map((sh, sIdx) => {
@@ -2537,15 +2526,15 @@ function renderConcertRolesTabHTML(draft) {
                   return `
                   <div data-cs-id="${esc(sh.id)}" class="cs-shift-row p-2 rounded-xl bg-white border border-indigo-100 space-y-1.5">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <input type="text" value="${esc(sh.label)}" placeholder="時間帯/担当（例: 第1部）" style="width:8.5rem;"
+                      <input type="text" value="${esc(sh.label)}" placeholder="時間帯/担当（例: 第1部）" style="width:7.5rem;"
                         class="cs-sh-label px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold">
                       <button type="button" class="cs-sh-picker-toggle px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0">
-                        👥 生徒を選択 (<span class="cs-sh-count">${totalCount}</span>名)
+                        👥 生徒 (<span class="cs-sh-count">${totalCount}</span>名)
                       </button>
                       <button type="button" class="cs-sh-guest-toggle px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold shrink-0">
-                        ＋ 卒業生・外部
+                        ＋外部
                       </button>
-                      <div class="cs-sh-badges flex items-center gap-1 flex-wrap flex-1 min-w-0" style="min-width:120px;">
+                      <div class="cs-sh-badges flex items-center gap-1 flex-wrap flex-1 min-w-0" style="min-width:110px;">
                         ${resolved.memberIds.map(id => {
                           const mem = memberById.get(id);
                           const disp = mem?.name || (typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(id, '部員') : '部員');
@@ -2559,11 +2548,11 @@ function renderConcertRolesTabHTML(draft) {
                           class="cs-cr-rm-shift px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
                       ` : ''}
                     </div>
-                    <div class="cs-sh-guest-bar ${resolved.guestMembers.length ? '' : 'hidden'} flex items-center gap-1.5 pt-1 border-t border-amber-100">
-                      <span class="text-[9px] font-extrabold text-amber-900 shrink-0">卒業生・外部（サイト未使用者）:</span>
+                    <div class="cs-sh-guest-bar ${resolved.guestMembers.length ? '' : 'hidden'} flex items-center gap-1.5 pt-1 border-t border-amber-100 flex-wrap sm:flex-nowrap">
+                      <span class="text-[9px] font-extrabold text-amber-900 shrink-0">卒業生・外部:</span>
                       <input type="text" value="${esc(resolved.guestMembers.join('、'))}"
-                        placeholder="氏名を読点「、」区切りで入力（例：〇〇先輩、△△先生）"
-                        class="cs-sh-guests flex-1 min-w-0 px-2 py-0.5 rounded-lg bg-amber-50/60 border border-amber-200 text-[10px] font-bold text-slate-800">
+                        placeholder="氏名を読点「、」区切り（例：〇〇先輩、△△先生）"
+                        class="cs-sh-guests flex-1 min-w-0 px-2 py-1 rounded-lg bg-amber-50/60 border border-amber-200 text-[10px] font-bold text-slate-800">
                     </div>
                     <div class="cs-sh-picker hidden pt-1.5 border-t border-slate-100 space-y-1.5">
                       ${generations.length ? `
@@ -2571,18 +2560,18 @@ function renderConcertRolesTabHTML(draft) {
                           <span class="text-[9px] font-extrabold text-slate-500 shrink-0">🎓 学年一括:</span>
                           ${generations.map(gn => `
                             <button type="button" data-sh-gen-toggle="${esc(gn)}"
-                              class="cs-sh-gen-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
+                              class="cs-sh-gen-btn px-2 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">
                               ${esc(gn)} 全員
                             </button>
                           `).join('')}
                         </div>
                       ` : ''}
                       ${members.length ? `
-                        <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                        <div class="flex flex-wrap gap-1 max-h-36 overflow-y-auto">
                           ${members.map(m => {
                             const on = selectedSet.has(m.id);
                             return `
-                              <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
+                              <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
                                 <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(m.id)}" data-member-name="${esc(m.name)}" data-member-gen="${esc(m.gen)}" ${on ? 'checked' : ''}>
                                 <span>${esc(m.name)}</span>
                                 ${m.gen ? `<span class="text-[9px] opacity-75">${esc(m.gen)}</span>` : ''}
@@ -2598,66 +2587,83 @@ function renderConcertRolesTabHTML(draft) {
                 }).join('')}
               </div>
 
-              <!-- 進行表とリンク中の当日タスク（双方向連動） -->
-              <div class="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
+              <!-- 進行表とリンク中の当日タスク（時間帯ごとブロック分け・双方向連動） -->
+              <div class="p-2 sm:p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <span class="text-[10px] font-extrabold text-emerald-950">🔗 進行表とリンク中の当日タスク（${linkedChecks.length}件）</span>
+                  <span class="text-[10px] font-extrabold text-emerald-950">🔗 進行表の当日タスク（${linkedChecks.length}件${linkedGroups.length ? `・${linkedGroups.length}時間帯` : ''}）</span>
                   ${tlTargets.length === 0 ? `
-                    <button type="button" class="cs-jump-tl-btn px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold">
+                    <button type="button" class="cs-jump-tl-btn px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold">
                       📅 進行表タブで行を作成 →
                     </button>
                   ` : ''}
                 </div>
-                ${linkedChecks.length ? `
-                  <div class="space-y-1">
-                    ${linkedChecks.map(lc => `
-                      <div class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-white border border-emerald-200/80 text-[11px]">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
-                          <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold shrink-0">${esc(lc.time || '時刻未定')}${lc.endTime ? `〜${esc(lc.endTime)}` : ''}</span>
-                          <span class="text-[10px] font-bold text-slate-500 truncate max-w-[140px]">${lc.groupLabel ? `【${esc(lc.groupLabel)}】` : ''}${esc(lc.rowTitle || '進行行')}</span>
-                          <span class="font-extrabold ${lc.done ? 'line-through text-slate-400' : 'text-slate-900'}">${lc.done ? '☑ ' : '□ '}${esc(lc.text)}</span>
+                ${linkedGroups.length ? `
+                  <div class="space-y-2">
+                    ${linkedGroups.map(grp => `
+                      <div class="rounded-xl bg-white border border-emerald-200/90 overflow-hidden">
+                        <div class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 bg-emerald-100/70 border-b border-emerald-200/80">
+                          <div class="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
+                            <span class="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[9px] font-extrabold shrink-0">⏰ ${esc(grp.timeLabel)}</span>
+                            <span class="text-[11px] font-extrabold text-emerald-950 break-words">${esc(grp.slotTitle)}</span>
+                          </div>
+                          ${(tlTargets.length > 0 && r.name) ? `
+                            <button type="button" data-cr-slot-target="${esc(grp.key)}"
+                              class="cs-cr-slot-quick-add px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-900 text-[9px] font-extrabold shrink-0">
+                              ＋追加
+                            </button>
+                          ` : ''}
                         </div>
-                        <button type="button"
-                          data-cr-unlink-row="${esc(lc.rowId)}" data-cr-unlink-br="${esc(lc.branchId)}" data-cr-unlink-chk="${esc(lc.checkId)}"
-                          title="進行表からこのタスクを削除"
-                          class="cs-cr-unlink-chk px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
+                        <div>
+                          ${grp.checks.map((lc, lcIdx) => `
+                            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] ${lcIdx > 0 ? 'border-t border-slate-100' : ''}">
+                              <span class="min-w-0 flex-1 break-words font-extrabold ${lc.done ? 'line-through text-slate-400' : 'text-slate-900'}">${lc.done ? '☑ ' : '□ '}${esc(lc.text)}</span>
+                              <button type="button"
+                                data-cr-unlink-row="${esc(lc.rowId)}" data-cr-unlink-br="${esc(lc.branchId)}" data-cr-unlink-chk="${esc(lc.checkId)}"
+                                title="進行表からこのタスクを削除"
+                                class="cs-cr-unlink-chk w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>
+                            </div>
+                          `).join('')}
+                        </div>
                       </div>
                     `).join('')}
                   </div>
                 ` : `
                   <p class="text-[10px] text-emerald-900/75">
-                    ${r.name ? 'まだ進行表にこの係の当日タスクがありません。下から進行表の行へ直接追加できます。' : '先に係名を入力すると進行表の当日タスクとリンクできます。'}
+                    ${r.name ? 'まだ進行表にこの係の当日タスクがありません。下から進行表の時間帯を選んで直接追加できます。' : '先に係名を入力すると進行表の当日タスクとリンクできます。'}
                   </p>
                 `}
                 ${(tlTargets.length > 0 && r.name) ? `
-                  <div class="flex items-center gap-1.5 flex-wrap pt-1 border-t border-emerald-200/70">
-                    <select class="cs-cr-link-target px-2 py-1 rounded-lg bg-white border border-emerald-300 text-[10px] font-bold text-slate-800 max-w-full" style="max-width:230px;">
+                  <div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-emerald-200/70">
+                    <select class="cs-cr-link-target w-full min-w-0 px-2 py-1.5 rounded-lg bg-white border border-emerald-300 text-[11px] font-bold text-slate-800" style="flex:1 1 180px;max-width:100%;">
                       ${tlTargets.map(t => `<option value="${esc(t.value)}">${esc(t.label)}</option>`).join('')}
                     </select>
-                    <input type="text" placeholder="進行表へ追加する当日タスク（例：受付設営・釣銭確認）"
-                      class="cs-cr-link-text flex-1 min-w-0 px-2 py-1 rounded-lg bg-white border border-emerald-300 text-[11px] font-bold text-slate-900" style="min-width:150px;">
+                    <input type="text" placeholder="この時間帯に追加する当日タスク"
+                      class="cs-cr-link-text flex-1 w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-[11px] font-bold text-slate-900" style="flex:2 1 180px;">
                     <button type="button" data-cr-link-add="${rIdx}"
-                      class="cs-cr-link-add px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold shrink-0">
+                      class="cs-cr-link-add px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shrink-0">
                       ＋進行表へ追加
                     </button>
                   </div>
                 ` : ''}
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                <div>
-                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">事前・当日準備メモ（補足）</label>
-                  <textarea rows="2" class="cs-cr-prep w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="□準備事項...">${esc(r.prepTasks)}</textarea>
+              <details class="rounded-xl bg-slate-50/80 border border-slate-200 px-2.5 py-1.5" ${hasMemoNotes ? 'open' : ''}>
+                <summary class="cursor-pointer select-none text-[10px] font-extrabold text-slate-600">📝 準備・本番中・片付けの補足メモ${hasMemoNotes ? '（記入あり）' : '（任意・タップで開く）'}</summary>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mt-2">
+                  <div>
+                    <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">事前・当日準備メモ</label>
+                    <textarea rows="2" class="cs-cr-prep w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" placeholder="□準備事項...">${esc(r.prepTasks)}</textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">本番中・持ち物・備考</label>
+                    <textarea rows="2" class="cs-cr-show w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" placeholder="・当日の動き・持ち物...">${esc(r.showTasks)}</textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">片付けメモ</label>
+                    <textarea rows="2" class="cs-cr-clean w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" placeholder="□終演後の片付け...">${esc(r.cleanupTasks)}</textarea>
+                  </div>
                 </div>
-                <div>
-                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">本番中・持ち物・備考（補足）</label>
-                  <textarea rows="2" class="cs-cr-show w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="・当日の動き・持ち物...">${esc(r.showTasks)}</textarea>
-                </div>
-                <div>
-                  <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">片付けメモ（補足）</label>
-                  <textarea rows="2" class="cs-cr-clean w-full px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]" placeholder="□終演後の片付け...">${esc(r.cleanupTasks)}</textarea>
-                </div>
-              </div>
+              </details>
             </div>
           `;
           }).join('')}
@@ -2710,10 +2716,14 @@ function renderConcertPackingTabHTML(draft) {
             </div>
             ${catItems.length ? `
               <div class="space-y-1.5">
-                ${catItems.map(({ it, idx }) => `
-                  <div data-ck-id="${esc(it.id)}" class="cs-pack-row p-2 rounded-xl bg-white border border-slate-200 space-y-1.5">
+                ${catItems.map(({ it, idx }) => {
+                  const subItems = Array.isArray(it.subItems) ? it.subItems : [];
+                  const subOutDone = subItems.filter(s => s.checkOut).length;
+                  const subBackDone = subItems.filter(s => s.checkBack).length;
+                  return `
+                  <div data-ck-id="${esc(it.id)}" class="cs-pack-row p-2.5 rounded-xl bg-white border ${subItems.length ? 'border-indigo-200' : 'border-slate-200'} space-y-2">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <input type="text" value="${esc(it.name)}" placeholder="項目名（例: 譜面台）"
+                      <input type="text" value="${esc(it.name)}" placeholder="項目名（例: 受付セット / 譜面台）"
                         class="cs-ck-name flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold">
                       <input type="text" value="${esc(it.qty)}" placeholder="個数" style="width:3.75rem;"
                         class="cs-ck-qty px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-center">
@@ -2732,10 +2742,48 @@ function renderConcertPackingTabHTML(draft) {
                           class="cs-ck-rm px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
                       </div>
                     </div>
-                    <input type="text" value="${esc(it.note)}" placeholder="備考（積み込み順・注意点など・任意）"
-                      class="cs-ck-note w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <input type="text" value="${esc(it.note)}" placeholder="備考（積み込み順・注意点など・任意）"
+                        class="cs-ck-note flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                      <button type="button" data-ck-add-sub="${idx}"
+                        class="cs-ck-add-sub px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0">
+                        📦 ＋中身を追加${subItems.length ? ` (${subItems.length})` : ''}
+                      </button>
+                    </div>
+                    ${subItems.length ? `
+                      <div class="ml-2 pl-2.5 border-l-2 border-indigo-200 space-y-1.5 pt-0.5">
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                          <span class="text-[10px] font-extrabold text-indigo-900">└ セットの中身（${subItems.length}点・行 ${subOutDone}/${subItems.length}・帰 ${subBackDone}/${subItems.length}）</span>
+                        </div>
+                        ${subItems.map((sub, sIdx) => `
+                          <div data-cks-id="${esc(sub.id)}" class="cs-pack-sub-row p-1.5 rounded-lg bg-indigo-50/40 border border-indigo-100 space-y-1">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="text-[10px] font-extrabold text-indigo-400 shrink-0">└</span>
+                              <input type="text" value="${esc(sub.name)}" placeholder="中身の品名（例: 筆記用具・付箋・釣銭）"
+                                data-ck-sub-enter="${idx}"
+                                class="cs-cks-name flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-900">
+                              <input type="text" value="${esc(sub.qty)}" placeholder="個数" style="width:3.5rem;"
+                                class="cs-cks-qty px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-center">
+                              <div class="flex items-center gap-2 shrink-0">
+                                <label class="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-emerald-800 cursor-pointer">
+                                  <input type="checkbox" class="cs-cks-out accent-indigo-600" ${sub.checkOut ? 'checked' : ''}>行
+                                </label>
+                                <label class="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-sky-800 cursor-pointer">
+                                  <input type="checkbox" class="cs-cks-back accent-indigo-600" ${sub.checkBack ? 'checked' : ''}>帰
+                                </label>
+                                <button type="button" data-ck-rm-sub-p="${idx}" data-ck-rm-sub-s="${sIdx}"
+                                  class="cs-ck-rm-sub px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
+                              </div>
+                            </div>
+                            <input type="text" value="${esc(sub.note)}" placeholder="中身の備考（任意）"
+                              class="cs-cks-note w-full px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-[10px] text-slate-700">
+                          </div>
+                        `).join('')}
+                      </div>
+                    ` : ''}
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             ` : '<p class="text-[10px] text-slate-400">項目なし</p>'}
           </section>
@@ -2868,6 +2916,19 @@ function syncConcertTabsToDraft(root, draft) {
       if (q('.cs-ck-note')) it.note = q('.cs-ck-note').value.trim();
       if (q('.cs-ck-out')) it.checkOut = Boolean(q('.cs-ck-out').checked);
       if (q('.cs-ck-back')) it.checkBack = Boolean(q('.cs-ck-back').checked);
+      const subRows = rowEl.querySelectorAll('.cs-pack-sub-row');
+      if (subRows.length) {
+        it.subItems = Array.from(subRows).map((subEl, sIdx) => ({
+          id: subEl.dataset.cksId || `cks_${sIdx + 1}`,
+          name: (subEl.querySelector('.cs-cks-name')?.value || '').trim(),
+          qty: (subEl.querySelector('.cs-cks-qty')?.value || '').trim(),
+          note: (subEl.querySelector('.cs-cks-note')?.value || '').trim(),
+          checkOut: Boolean(subEl.querySelector('.cs-cks-out')?.checked),
+          checkBack: Boolean(subEl.querySelector('.cs-cks-back')?.checked)
+        }));
+      } else if (!Array.isArray(it.subItems)) {
+        it.subItems = [];
+      }
     });
   }
 }
@@ -3440,6 +3501,20 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     }));
   });
 
+  root.querySelectorAll('.cs-cr-slot-quick-add').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const cardEl = btn.closest('.cs-role-card');
+      const sel = cardEl?.querySelector('.cs-cr-link-target');
+      const inp = cardEl?.querySelector('.cs-cr-link-text');
+      const targetKey = btn.dataset.crSlotTarget || '';
+      if (sel && targetKey) sel.value = targetKey;
+      if (inp) {
+        inp.focus();
+        try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      }
+    });
+  });
+
   root.querySelectorAll('.cs-cr-link-add').forEach(btn => {
     btn.addEventListener('click', withSync(() => {
       const rIdx = Number(btn.dataset.crLinkAdd);
@@ -3517,15 +3592,58 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   }));
 
   root.querySelector('#cs-pack-add-btn')?.addEventListener('click', withSync(() => {
-    draft.packing.push({ id: mkId('ck'), category: 'instruments', name: '', qty: '1', owner: '', place: '', note: '', checkOut: false, checkBack: false });
+    draft.packing.push({ id: mkId('ck'), category: 'instruments', name: '', qty: '1', owner: '', place: '', note: '', checkOut: false, checkBack: false, subItems: [] });
     onRerender();
   }));
 
   root.querySelectorAll('.cs-ck-add-cat').forEach(btn => {
     btn.addEventListener('click', withSync(() => {
       const cat = btn.dataset.ckAddCat || 'instruments';
-      draft.packing.push({ id: mkId('ck'), category: cat, name: '', qty: '1', owner: '', place: '', note: '', checkOut: false, checkBack: false });
+      draft.packing.push({ id: mkId('ck'), category: cat, name: '', qty: '1', owner: '', place: '', note: '', checkOut: false, checkBack: false, subItems: [] });
       onRerender();
+    }));
+  });
+
+  const appendSubItemToPacking = pIdx => {
+    const parent = draft.packing[pIdx];
+    if (!parent) return null;
+    if (!Array.isArray(parent.subItems)) parent.subItems = [];
+    const sub = { id: mkId('cks'), name: '', qty: '1', note: '', checkOut: false, checkBack: false };
+    parent.subItems.push(sub);
+    return sub;
+  };
+  root.querySelectorAll('.cs-ck-add-sub').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const pIdx = Number(btn.dataset.ckAddSub);
+      const created = appendSubItemToPacking(pIdx);
+      onRerender();
+      if (created) {
+        root.querySelector(`[data-cks-id="${String(created.id).replace(/"/g, '')}"] .cs-cks-name`)?.focus();
+      }
+    }));
+  });
+  root.querySelectorAll('.cs-cks-name').forEach(inp => {
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        const pIdx = Number(inp.dataset.ckSubEnter);
+        syncConcertTabsToDraft(root, draft);
+        const created = appendSubItemToPacking(pIdx);
+        onRerender();
+        if (created) {
+          root.querySelector(`[data-cks-id="${String(created.id).replace(/"/g, '')}"] .cs-cks-name`)?.focus();
+        }
+      }
+    });
+  });
+  root.querySelectorAll('.cs-ck-rm-sub').forEach(btn => {
+    btn.addEventListener('click', withSync(() => {
+      const parent = draft.packing[Number(btn.dataset.ckRmSubP)];
+      const sIdx = Number(btn.dataset.ckRmSubS);
+      if (parent && Array.isArray(parent.subItems) && sIdx >= 0 && sIdx < parent.subItems.length) {
+        parent.subItems.splice(sIdx, 1);
+        onRerender();
+      }
     }));
   });
 
@@ -4428,40 +4546,17 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
   // 3. 係分担表（係カード単位でページ分割、縮小圧縮なし）
   const roles = normalizeConcertRoles(ds?.roles);
   if (incRoles && roles.length) {
-    const roleBlocks = [
-      {
-        type: 'table',
-        tableClass: 'cs-tbl',
-        colCount: 4,
-        subHeaderHtml: '<div class="cs-sub-h">■ 当日の係別 集合時刻・場所一覧</div>',
-        theadHtml: `
-          <thead>
-            <tr>
-              <th style="width:22%;">係</th>
-              <th style="width:16%;" class="cs-center">集合時刻</th>
-              <th style="width:22%;">集合場所</th>
-              <th style="width:40%;">備考</th>
-            </tr>
-          </thead>
-        `,
-        rows: roles.map(r => ({
-          estHeight: 28,
-          html: `
-            <tr>
-              <td class="cs-bold">${esc(r.name)}</td>
-              <td class="cs-bold cs-center cs-num">${esc(r.gatherTime || '全体集合')}</td>
-              <td>${esc(r.gatherPlace || '—')}</td>
-              <td>${esc(r.gatherNote || '')}</td>
-            </tr>
-          `
-        }))
-      }
-    ];
+    const roleBlocks = [];
 
     roles.forEach(r => {
+      const linkedChecks = r.name ? collectConcertRoleLinkedChecks(ds?.timeline, roles, r.name) : [];
+      const linkedGroups = groupConcertRoleLinkedChecksBySlot(linkedChecks);
+      const firstDirect = r.name
+        ? buildConcertRoleTimetableEntries(ds, r.name).find(en => en.category === 'direct' && en.time)
+        : null;
+      const firstTime = firstDirect?.time || linkedGroups[0]?.time || '';
       const metaBits = [
-        r.gatherTime ? `⏰ 集合 ${esc(r.gatherTime)}` : '',
-        r.gatherPlace ? `＠${esc(r.gatherPlace)}` : '',
+        firstTime ? `⏰ 進行表 ${esc(firstTime)}〜` : '',
         r.teacher ? `担当教員：${esc(r.teacher)}` : ''
       ].filter(Boolean).join('　');
 
@@ -4480,17 +4575,21 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
         </div>
       ` : '';
 
-      const linkedChecks = r.name ? collectConcertRoleLinkedChecks(ds?.timeline, roles, r.name) : [];
-      const linkedChecksBarHtml = linkedChecks.length ? `
-        <div style="padding:5px 8px;border-bottom:1px solid #cbd5e1;background:#ecfdf5;font-size:9.2px;color:#064e3b;">
-          <strong>🔗 進行表連動タスク（${linkedChecks.length}件）：</strong>
-          ${linkedChecks.map(lc => `<span style="display:inline-block;margin-right:8px;">${lc.done ? '☑' : '□'} [${esc(lc.time || '—')}] ${esc(lc.text)}</span>`).join('')}
+      const linkedChecksBarHtml = linkedGroups.length ? `
+        <div style="padding:6px 8px;border-bottom:1px solid #cbd5e1;background:#ecfdf5;font-size:9.2px;color:#064e3b;">
+          <div style="font-weight:800;margin-bottom:4px;">🔗 進行表連動タスク（時間帯別・計${linkedChecks.length}件）</div>
+          ${linkedGroups.map(grp => `
+            <div style="margin-bottom:4px;padding:3px 6px;border:1px solid #a7f3d0;border-radius:4px;background:#ffffff;">
+              <div style="font-weight:800;color:#065f46;margin-bottom:2px;">⏰ ${esc(grp.timeLabel)} ｜ ${esc(grp.slotTitle)}</div>
+              ${grp.checks.map(lc => `<div style="padding-left:6px;color:#0f172a;">${lc.done ? '☑' : '□'} ${esc(lc.text)}</div>`).join('')}
+            </div>
+          `).join('')}
         </div>
       ` : '';
 
       roleBlocks.push({
         type: 'html',
-        estHeight: 195 + (linkedChecks.length ? 30 : 0),
+        estHeight: 195 + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 14) : 0),
         html: `
           <div class="cs-role-box">
             <div class="cs-role-hd">
@@ -4553,8 +4652,6 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
               <div class="cs-role-hd">
                 <span class="cs-role-name">🏷️ ${esc(r.name)}　専用時間割</span>
                 <span class="cs-role-meta">${[
-                  r.gatherTime ? `⏰ 集合 ${esc(r.gatherTime)}` : '',
-                  r.gatherPlace ? `＠${esc(r.gatherPlace)}` : '',
                   r.teacher ? `担当教員：${esc(r.teacher)}` : ''
                 ].filter(Boolean).join('　')}</span>
               </div>
@@ -4792,14 +4889,16 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
             </tr>
           </thead>
         `,
-        rows: list.map(p => {
+        rows: list.flatMap(p => {
           rowNo += 1;
-          return {
+          const parentNo = rowNo;
+          const subs = Array.isArray(p.subItems) ? p.subItems.filter(s => s && (s.name || s.note)) : [];
+          const outRows = [{
             estHeight: 30,
             html: `
-              <tr>
-                <td class="cs-center cs-num">${rowNo}</td>
-                <td class="cs-bold">${esc(p.name)}</td>
+              <tr${subs.length ? ' style="background:#f8fafc;"' : ''}>
+                <td class="cs-center cs-num cs-bold">${parentNo}</td>
+                <td class="cs-bold">${esc(p.name)}${subs.length ? ` <span style="font-size:8.5px;color:#475569;font-weight:700;">（中身${subs.length}点）</span>` : ''}</td>
                 <td class="cs-center cs-num">${esc(p.qty)}</td>
                 <td>${esc(p.owner)}</td>
                 <td>${esc(p.place)}</td>
@@ -4808,7 +4907,25 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
                 <td class="cs-center" style="font-size:13px;">${p.checkBack ? '☑' : '□'}</td>
               </tr>
             `
-          };
+          }];
+          subs.forEach((s, sIdx) => {
+            outRows.push({
+              estHeight: 24,
+              html: `
+                <tr style="background:#ffffff;">
+                  <td class="cs-center cs-num" style="font-size:8.5px;color:#64748b;">${parentNo}-${sIdx + 1}</td>
+                  <td style="padding-left:14px;color:#1e293b;">└ ${esc(s.name)}</td>
+                  <td class="cs-center cs-num">${esc(s.qty)}</td>
+                  <td style="color:#94a3b8;">〃</td>
+                  <td style="color:#94a3b8;">〃</td>
+                  <td style="font-size:9px;color:#475569;">${esc(s.note)}</td>
+                  <td class="cs-center" style="font-size:12px;">${s.checkOut ? '☑' : '□'}</td>
+                  <td class="cs-center" style="font-size:12px;">${s.checkBack ? '☑' : '□'}</td>
+                </tr>
+              `
+            });
+          });
+          return outRows;
         })
       });
     });
@@ -5050,6 +5167,7 @@ if (typeof window !== 'undefined') {
   window.buildConcertRoleTimetableEntries = buildConcertRoleTimetableEntries;
   window.resolveConcertShiftMembers = resolveConcertShiftMembers;
   window.collectConcertRoleLinkedChecks = collectConcertRoleLinkedChecks;
+  window.groupConcertRoleLinkedChecksBySlot = groupConcertRoleLinkedChecksBySlot;
   window.listConcertTimelineTaskTargets = listConcertTimelineTaskTargets;
   window.getConcertAssignedMembers = getConcertAssignedMembers;
   window.getConcertSelectableGenerations = getConcertSelectableGenerations;
@@ -5096,6 +5214,7 @@ if (typeof globalThis !== 'undefined') {
     buildConcertRoleTimetableEntries,
     resolveConcertShiftMembers,
     collectConcertRoleLinkedChecks,
+    groupConcertRoleLinkedChecksBySlot,
     listConcertTimelineTaskTargets,
     getConcertAssignedMembers,
     getConcertSelectableGenerations,

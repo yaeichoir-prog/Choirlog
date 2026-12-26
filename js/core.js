@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.85';
+const CHOIR_APP_VERSION = '20.86';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4331,9 +4331,11 @@ function openModal(html, onReady, options = {}) {
     const wideCls = options.wide
       ? 'w-full max-w-md md:max-w-2xl lg:max-w-4xl'
       : 'w-full max-w-md md:max-w-xl lg:max-w-2xl';
-    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos focus:outline-none`;
+    const mobFullCls = options.mobileFull ? ' modal-box-mobile-full' : '';
+    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos focus:outline-none${mobFullCls}`;
     box.scrollTop = 0;
   }
+  overlay.classList.toggle('modal-mobile-full', Boolean(options.mobileFull));
   body.innerHTML = html;
   const heading = body.querySelector('h1, h2, h3');
   if (box) {
@@ -4374,7 +4376,9 @@ function closeModal(force = false) {
   ui.beforeModalClose = null;
   ui.modalLockClose = false;
   overlay.classList.add('hidden');
-  overlay.classList.remove('flex');
+  overlay.classList.remove('flex', 'modal-mobile-full');
+  const box = document.getElementById('modal-box');
+  if (box) box.classList.remove('modal-box-mobile-full');
   document.body.style.overflow = '';
   const prev = ui.modalLastFocusedEl;
   ui.modalLastFocusedEl = null;

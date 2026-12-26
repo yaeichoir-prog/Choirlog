@@ -1812,6 +1812,8 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
   let addPos = 'end'; // ワンタップ追加の挿入位置：'top'（前に＝逆算で組む） | 'end'（後ろに）
   let genStageHm = draft.stageTime || (isPlanMode ? '09:30' : '11:30');
   let activeTab = (!isPlanMode && ['timeline', 'program', 'roles', 'packing'].includes(options.initialTab)) ? options.initialTab : 'timeline';
+  let compactMode = (typeof window !== 'undefined' && window.innerWidth < 640 && draft.timeline.length >= 4);
+  const expandedRowIds = new Set();
   const stageWord = isPlanMode ? (isProjectMode ? '企画開始' : '練習・企画開始') : '本番出演';
   const kindLabel = k => {
     if (k === 'stage') return isPlanMode ? (isProjectMode ? '🎉 企画本編' : '🏛️ 練習/企画') : '🎤 本番';
@@ -1915,6 +1917,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     const row = makeDayRow(preset, startMin);
     if (pos === 'top') rows.unshift(row);
     else rows.push(row);
+    expandedRowIds.add(String(row.id));
     return row;
   };
 
@@ -1927,6 +1930,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     const row = makeDayRow(preset, startMin);
     const insAt = (afterIdx >= 0 && afterIdx < rows.length) ? afterIdx + 1 : rows.length;
     rows.splice(insAt, 0, row);
+    expandedRowIds.add(String(row.id));
     return row;
   };
 
@@ -2016,28 +2020,73 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     const gap = (ns !== null && effEnd !== null && ns > effEnd) ? ns - effEnd : 0;
     const warn = endInvalid ? '⚠️ 終了が開始より前です' : (outOfOrder ? '⚠️ 次の行より開始が遅い（時刻順に整列推奨）' : (overlap ? `⚠️ 次の行と${overlap}分重なっています` : ''));
     const borderCls = endInvalid ? 'border-rose-300' : (warn ? 'border-amber-300' : (hasBrs ? 'border-violet-300' : 'border-indigo-200/90'));
+    const isCollapsed = compactMode && !expandedRowIds.has(String(row.id));
+    if (isCollapsed) {
+      const timeStr = `${row.time || '--:--'}${row.endTime ? `〜${row.endTime}` : ''}`;
+      const chkCount = hasBrs
+        ? brs.reduce((sum, b) => sum + (Array.isArray(b.checks) ? b.checks.filter(c => String(c?.text || '').trim()).length : 0), 0)
+        : (Array.isArray(row.checks) ? row.checks.filter(c => String(c?.text || '').trim()).length : 0);
+      const summaryTitle = hasBrs
+        ? brs.map(b => `【${b.groupLabel || '分岐'}】${b.title || '別行動'}`).join(' ／ ')
+        : (row.title || '（行動未入力）');
+      return `
+        <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-2.5 rounded-2xl ${hasBrs ? 'bg-violet-50/70' : (row.kind === 'stage' ? 'bg-amber-50/90' : 'bg-white')} border ${borderCls} shadow-sm">
+          <div class="flex items-start justify-between gap-2">
+            <button type="button" data-dsb-expand-row="${esc(row.id)}" class="dsb-expand-row-btn text-left min-w-0 flex-1 space-y-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-1.5 py-0.5 rounded-md bg-navy-900 text-white text-[11px] font-extrabold shrink-0">${esc(timeStr)}</span>
+                <span class="text-[10px] font-extrabold text-slate-500">${esc(kindLabel(row.kind))}${durMin !== null ? `・${durMin}分` : ''}</span>
+                ${hasBrs ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9px] font-extrabold">🔀 分岐</span>' : ''}
+              </div>
+              <p class="text-xs font-extrabold text-slate-900 break-words leading-snug">${esc(summaryTitle)}</p>
+              <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-bold text-slate-600">
+                ${(!hasBrs && row.place) ? `<span>📍${esc(row.place)}</span>` : ''}
+                ${(!hasBrs && row.staff) ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800">👤${esc(row.staff)}</span>` : ''}
+                ${chkCount > 0 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800">✅タスク${chkCount}件</span>` : ''}
+                ${warn ? `<span class="${endInvalid ? 'text-rose-700' : 'text-amber-800'}">${esc(warn)}</span>` : ''}
+              </div>
+            </button>
+            <div class="flex flex-col gap-1 shrink-0">
+              <button type="button" data-dsb-expand-row="${esc(row.id)}"
+                class="dsb-expand-row-btn px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">
+                ✏️ 編集
+              </button>
+              <button type="button" data-dsb-ins-below="${idx}"
+                class="dsb-ins-below-btn px-2 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-slate-700 text-[10px] font-extrabold">
+                ＋下
+              </button>
+            </div>
+          </div>
+        </div>
+        ${gap > 0 ? `<p class="text-center text-[10px] font-extrabold text-emerald-700">⏳ 空き ${gap}分</p>` : ''}
+      `;
+    }
     return `
-      <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-3 rounded-2xl ${hasBrs ? 'bg-violet-50/60' : (row.kind === 'stage' ? 'bg-amber-50/80' : 'bg-indigo-50/50')} border ${borderCls} space-y-2">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
+      <div data-tl-id="${esc(row.id)}" class="dsb-tl-row p-2.5 sm:p-3 rounded-2xl ${hasBrs ? 'bg-violet-50/60' : (row.kind === 'stage' ? 'bg-amber-50/80' : 'bg-indigo-50/50')} border ${borderCls} space-y-2">
+        <div class="flex items-center justify-between gap-1.5 flex-wrap">
           <span class="text-[10px] font-extrabold ${warn ? (endInvalid ? 'text-rose-700' : 'text-amber-800') : 'text-indigo-950'}">
             #${idx + 1}${durMin !== null ? `（${durMin}分）` : ''}${warn ? ` ${warn}` : ''}
           </span>
           <div class="flex items-center gap-1 flex-wrap">
+            ${compactMode ? `
+              <button type="button" data-dsb-collapse-row="${esc(row.id)}"
+                class="dsb-collapse-row-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">▲ たたむ</button>
+            ` : ''}
             <button type="button" data-dsb-ins-below="${idx}" title="この行のすぐ下に新しい行程を作成"
-              class="dsb-ins-below-btn px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
+              class="dsb-ins-below-btn px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
               ＋下に作成
             </button>
             ${hasBrs ? `
-              <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn px-2 py-0.5 rounded-lg bg-violet-600 text-white text-[10px] font-extrabold">＋分岐</button>
-              <button type="button" data-dsb-br-disable="${idx}" class="dsb-br-disable-btn px-2 py-0.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一に戻す</button>
+              <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn px-2 py-1 rounded-lg bg-violet-600 text-white text-[10px] font-extrabold">＋分岐</button>
+              <button type="button" data-dsb-br-disable="${idx}" class="dsb-br-disable-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一</button>
             ` : `
-              <button type="button" data-dsb-br-enable="${idx}" class="dsb-br-enable-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 分岐</button>
+              <button type="button" data-dsb-br-enable="${idx}" class="dsb-br-enable-btn px-2 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 分岐</button>
             `}
             <button type="button" data-dsb-mv="${idx}" data-dsb-dir="-1" ${idx === 0 ? 'disabled' : ''}
-              class="dsb-mv-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
+              class="dsb-mv-btn w-7 h-7 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
             <button type="button" data-dsb-mv="${idx}" data-dsb-dir="1" ${idx === rows.length - 1 ? 'disabled' : ''}
-              class="dsb-mv-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
-            <button type="button" data-dsb-rm-idx="${idx}" class="dsb-rm-tl-btn px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+              class="dsb-mv-btn w-7 h-7 rounded-lg border text-[10px] font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
+            <button type="button" data-dsb-rm-idx="${idx}" class="dsb-rm-tl-btn px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
           </div>
         </div>
         <div class="grid grid-cols-3 gap-1.5">
@@ -2138,17 +2187,45 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     `;
 
     root.innerHTML = `
-      <div class="space-y-4">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
-              ${isPlanMode ? `<span class="px-2 py-0.5 rounded-lg ${isProjectMode ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-100 text-amber-950'} text-[10px] font-extrabold">${isProjectMode ? '🎉 企画・行事日' : '🗓️ 外部練習・企画日'}</span>` : ''}
-              ${venueName ? `<span class="text-[11px] font-bold text-slate-600">📍 ${esc(venueName)}</span>` : ''}
+      <div class="space-y-3 sm:space-y-4">
+        <!-- 固定ヘッダー＆4タブバー（スマホでも常時切替・印刷・閉じるにアクセス可能） -->
+        <div class="dsb-sticky-top space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(formatJPDate(cleanDate))}</span>
+                ${isPlanMode ? `<span class="px-2 py-0.5 rounded-lg ${isProjectMode ? 'bg-pink-50 border border-pink-200 text-pink-900' : 'bg-amber-100 text-amber-950'} text-[10px] font-extrabold">${isProjectMode ? '🎉 企画・行事日' : '🗓️ 外部練習・企画日'}</span>` : ''}
+                ${venueName ? `<span class="text-[10px] sm:text-[11px] font-bold text-slate-600 truncate">📍 ${esc(venueName)}</span>` : ''}
+              </div>
+              <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 truncate">🗓️ ${esc(targetTitle)}</h2>
             </div>
-            <h2 class="text-sm sm:text-base font-extrabold text-slate-900 mt-0.5 break-words">🗓️ 「${esc(targetTitle)}」当日進行・予定ビルダー</h2>
+            <div class="flex items-center gap-1.5 shrink-0">
+              ${!isPlanMode ? `
+                <button type="button" id="dsb-open-concert-print"
+                  class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0">
+                  🖨️ <span class="hidden sm:inline">シート</span>印刷/PDF
+                </button>
+              ` : ''}
+              <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+            </div>
           </div>
-          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+
+          ${!isPlanMode ? `
+            <!-- 本番進行表 4タブバー（スマホは2×2グリッド・PCは4列で見切れゼロ） -->
+            <div class="dsb-tab-grid grid grid-cols-2 bg-slate-100 p-1 rounded-2xl gap-1 w-full">
+              ${[
+                ['timeline', `📅 進行表${rows.length ? `(${rows.length})` : ''}`],
+                ['program', `🎼 プログラム${draft.program?.items?.length ? `(${draft.program.items.filter(x => x.rowType === 'item').length})` : ''}`],
+                ['roles', `👥 係分担${draft.roles?.length ? `(${draft.roles.length})` : ''}`],
+                ['packing', `📦 積込${draft.packing?.length ? `(${draft.packing.length})` : ''}`]
+              ].map(([k, lbl]) => `
+                <button type="button" data-dsb-tab="${k}"
+                  class="dsb-tab-btn px-2 py-2 sm:py-1.5 rounded-xl text-[11px] font-extrabold transition text-center ${activeTab === k ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-700 hover:bg-white'}">
+                  ${esc(lbl)}
+                </button>
+              `).join('')}
+            </div>
+          ` : ''}
         </div>
 
         ${linkedTask ? `
@@ -2160,29 +2237,6 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
           </div>
         ` : ''}
 
-        ${!isPlanMode ? `
-          <!-- 本番進行表 4タブバー（進行表・プログラム・係分担・積込リスト） -->
-          <div class="flex items-center justify-between gap-2 flex-wrap border-b border-slate-200 pb-2">
-            <div class="inline-flex flex-wrap bg-slate-100 p-1 rounded-2xl gap-1">
-              ${[
-                ['timeline', `📅 進行表・経路${rows.length ? `(${rows.length})` : ''}`],
-                ['program', `🎼 プログラム${draft.program?.items?.length ? `(${draft.program.items.filter(x => x.rowType === 'item').length})` : ''}`],
-                ['roles', `👥 係分担${draft.roles?.length ? `(${draft.roles.length})` : ''}`],
-                ['packing', `📦 積込リスト${draft.packing?.length ? `(${draft.packing.length})` : ''}`]
-              ].map(([k, lbl]) => `
-                <button type="button" data-dsb-tab="${k}"
-                  class="dsb-tab-btn px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold transition ${activeTab === k ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-white'}">
-                  ${esc(lbl)}
-                </button>
-              `).join('')}
-            </div>
-            <button type="button" id="dsb-open-concert-print"
-              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0">
-              🖨️ シート印刷/PDF
-            </button>
-          </div>
-        ` : ''}
-
         ${(!isPlanMode && activeTab === 'program' && typeof renderConcertProgramTabHTML === 'function')
           ? renderConcertProgramTabHTML(draft, curEv)
           : (!isPlanMode && activeTab === 'roles' && typeof renderConcertRolesTabHTML === 'function')
@@ -2191,14 +2245,18 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
               ? renderConcertPackingTabHTML(draft)
               : `
         <!-- Step 1: 当日タイムテーブル（練習予定と同じく各行の時刻を手で決める） -->
-        <section class="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-3">
+        <section class="p-2.5 sm:p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2.5 sm:space-y-3">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <p class="text-xs font-extrabold text-slate-900">① ⏱️ 当日タイムテーブル（${rows.length}行）</p>
             ${rows.length ? `
               <div class="flex items-center gap-1 flex-wrap">
-                <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">全体 −5分</button>
-                <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">全体 ＋5分</button>
-                <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-700">時刻順に整列</button>
+                <button type="button" id="dsb-toggle-compact-btn"
+                  class="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold ${compactMode ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-indigo-50 text-indigo-900 border-indigo-200'}">
+                  ${compactMode ? '✏️ 全部開く' : '📋 コンパクト一覧'}
+                </button>
+                <button type="button" data-dsb-shift="-5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">−5分</button>
+                <button type="button" data-dsb-shift="5" class="dsb-shift-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-extrabold text-slate-700">＋5分</button>
+                <button type="button" id="dsb-sort-tl-btn" class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-extrabold text-indigo-700">時刻順</button>
               </div>
             ` : ''}
           </div>
@@ -2272,26 +2330,26 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             </div>
           `}
 
-          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[10px] font-extrabold text-slate-700">＋ よく使う行程をワンタップ追加</span>
+          <details class="p-2.5 rounded-xl bg-slate-50 border border-slate-200" ${rows.length ? '' : 'open'}>
+            <summary class="cursor-pointer select-none text-[10px] font-extrabold text-slate-700">＋ よく使う行程をワンタップ追加${rows.length ? '（タップで開く）' : ''}</summary>
+            <div class="mt-2 space-y-2">
               <div class="inline-flex bg-white p-0.5 rounded-xl border border-slate-200 gap-0.5">
                 <button type="button" data-dsb-addpos="top"
                   class="dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${addPos === 'top' ? 'bg-navy-900 text-white' : 'text-slate-600'}">⬆ 先頭に（逆算で組む）</button>
                 <button type="button" data-dsb-addpos="end"
                   class="dsb-addpos-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${addPos === 'end' ? 'bg-navy-900 text-white' : 'text-slate-600'}">⬇ 末尾に</button>
               </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${presets.map(p => `
+                  <button type="button" data-dsb-preset="${esc(p.key)}"
+                    class="dsb-preset-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-slate-800">
+                    ${esc(p.label)}${p.dur ? `<span class="text-slate-400 font-bold"> ${p.dur}分</span>` : ''}
+                  </button>
+                `).join('')}
+              </div>
+              <p class="text-[10px] font-bold text-slate-500">「⬆ 先頭に」を選ぶと、いちばん上の行の開始時刻に終わるように前へ追加します（${stageWord}から前へ順に積み上げる逆算）。</p>
             </div>
-            <div class="flex flex-wrap gap-1.5">
-              ${presets.map(p => `
-                <button type="button" data-dsb-preset="${esc(p.key)}"
-                  class="dsb-preset-btn px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-slate-800">
-                  ${esc(p.label)}${p.dur ? `<span class="text-slate-400 font-bold"> ${p.dur}分</span>` : ''}
-                </button>
-              `).join('')}
-            </div>
-            <p class="text-[10px] font-bold text-slate-500">「⬆ 先頭に」を選ぶと、いちばん上の行の開始時刻に終わるように前へ追加します（${stageWord}から前へ順に積み上げる逆算）。</p>
-          </div>
+          </details>
 
           ${rows.length ? `
             <button type="button" id="dsb-add-top-btn"
@@ -2304,158 +2362,171 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             class="w-full py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">＋ 次の行程を追加</button>
         </section>
 
-        <!-- Step 2: ルート・乗換案内 -->
-        <section class="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2.5">
-          <div class="flex items-center justify-between gap-2 flex-wrap">
-            <p class="text-xs font-extrabold text-slate-900">② 🗺️ 電車を調べる（${esc(searchArriveHm)} 着で検索）</p>
-            ${vObj?.access_info ? `<span class="text-[10px] font-bold text-sky-900">会場DB: ${esc(vObj.access_info)}</span>` : ''}
-          </div>
+        <!-- Step 2: ルート・乗換案内（折りたたみ式でタイムテーブル作業を邪魔しない） -->
+        <details class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200">
+          <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
+            <span>② 🗺️ 電車・ルート検索（${esc(searchArriveHm)} 着）</span>
+            <span class="text-[10px] font-bold text-sky-900 truncate max-w-[220px]">${draft.routeMemo.summary ? `✅ ${esc(draft.routeMemo.summary)}` : 'タップで開く'}</span>
+          </summary>
+          <div class="mt-2.5 space-y-2.5">
+            ${vObj?.access_info ? `<p class="text-[10px] font-bold text-sky-900">会場DB: ${esc(vObj.access_info)}</p>` : ''}
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">出発駅・学校（次回も記憶）</label>
-              <input id="dsb-origin" type="text" value="${esc(draft.originPlace)}" placeholder="例: 海老名駅"
-                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-            </div>
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">到着駅（乗換案内用・会場DB補完）</label>
-              <input id="dsb-station" type="text" value="${esc(draft.transitToStation)}" placeholder="例: 日本大通り駅"
-                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-            </div>
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">目的地・会場（Googleマップ用）</label>
-              <input id="dsb-dest" type="text" value="${esc(draft.destinationPlace)}" placeholder="例: 神奈川県民ホール"
-                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-            </div>
-          </div>
-
-          <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-            <a id="dsb-link-yahoo" href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
-              class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
-              🚃 Yahoo!乗換案内（${esc(searchArriveHm)}駅着）↗
-            </a>
-            <a id="dsb-link-jorudan" href="${esc(links.jorudanUrl)}" target="_blank" rel="noopener noreferrer"
-              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-sky-300 text-sky-900 text-[11px] font-extrabold">
-              🚆 ジョルダン（${esc(searchArriveHm)}着）↗
-            </a>
-            <a id="dsb-link-gmap" href="${esc(links.googleUrl || 'https://www.google.com/maps')}" target="_blank" rel="noopener noreferrer"
-              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
-              🗺️ Googleマップ ↗
-            </a>
-          </div>
-          <p class="text-[10px] font-bold text-sky-900">💡 検索の到着時刻は①の「🚃 移動」行の終了時刻（なければ受付時刻）です。調べた列車に合わせて①の時刻を直してください。</p>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-            <div class="sm:col-span-2">
-              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">調べた利用列車・ルートメモ（しおりに表示）</label>
-              <input id="dsb-route-summary" type="text" value="${esc(draft.routeMemo.summary)}"
-                placeholder="例: 08:38 海老名発 小田急急行 → 横浜乗換 → 09:26 日本大通り着"
-                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-            </div>
-            <div>
-              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">交通費メモ（任意）</label>
-              <input id="dsb-route-fare" type="text" value="${esc(draft.routeMemo.fare)}"
-                placeholder="例: 片道680円(IC)"
-                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-            </div>
-          </div>
-          <div>
-            <input id="dsb-route-url" type="url" value="${esc(draft.routeMemo.routeUrl)}"
-              placeholder="乗換案内・Googleマップの検索結果共有URLを貼り付けると部員が1タップで開けます（任意）"
-              class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-          </div>
-        </section>
-
-        <!-- Step 3: 持ち物・服装・注意事項 & 配布資料（PDF/画像）添付 -->
-        <section class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-          <p class="text-xs font-extrabold text-slate-900">③ 🎒 持ち物・服装・注意事項 ＆ 📎 資料添付</p>
-
-          <div class="flex items-center gap-1 flex-wrap">
-            <span class="text-[10px] font-bold text-slate-500">持ち物ワンタップ追加：</span>
-            ${BELONGINGS_QUICK_PRESETS.map(item => `
-              <button type="button" data-dsb-add-bel="${esc(item)}"
-                class="dsb-add-bel-btn px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-bold text-slate-700">
-                ＋${esc(item)}
-              </button>
-            `).join('')}
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">🎒 持ち物リスト</label>
-              <textarea id="dsb-belongings" rows="3" placeholder="・楽譜（黒ファイル）&#10;・交通系ICカード..."
-                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.belongings)}</textarea>
-            </div>
-            <div class="space-y-1.5">
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
-                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">👔 服装・身だしなみ</label>
-                <input id="dsb-attire" type="text" value="${esc(draft.attire)}" placeholder="例: 正装（ブレザー・ネクタイ/リボン・黒靴）"
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">出発駅・学校（次回も記憶）</label>
+                <input id="dsb-origin" type="text" value="${esc(draft.originPlace)}" placeholder="例: 海老名駅"
+                  class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+              </div>
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">到着駅（乗換案内用・会場DB補完）</label>
+                <input id="dsb-station" type="text" value="${esc(draft.transitToStation)}" placeholder="例: 日本大通り駅"
+                  class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+              </div>
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">目的地・会場（Googleマップ用）</label>
+                <input id="dsb-dest" type="text" value="${esc(draft.destinationPlace)}" placeholder="例: 神奈川県民ホール"
+                  class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <a id="dsb-link-yahoo" href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
+                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+                🚃 Yahoo!乗換案内（${esc(searchArriveHm)}駅着）↗
+              </a>
+              <a id="dsb-link-jorudan" href="${esc(links.jorudanUrl)}" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-sky-300 text-sky-900 text-[11px] font-extrabold">
+                🚆 ジョルダン（${esc(searchArriveHm)}着）↗
+              </a>
+              <a id="dsb-link-gmap" href="${esc(links.googleUrl || 'https://www.google.com/maps')}" target="_blank" rel="noopener noreferrer"
+                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
+                🗺️ Googleマップ ↗
+              </a>
+            </div>
+            <p class="text-[10px] font-bold text-sky-900">💡 検索の到着時刻は①の「🚃 移動」行の終了時刻（なければ受付時刻）です。調べた列車に合わせて①の時刻を直してください。</p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+              <div class="sm:col-span-2">
+                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">調べた利用列車・ルートメモ（しおりに表示）</label>
+                <input id="dsb-route-summary" type="text" value="${esc(draft.routeMemo.summary)}"
+                  placeholder="例: 08:38 海老名発 小田急急行 → 横浜乗換 → 09:26 日本大通り着"
                   class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
               </div>
               <div>
-                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">⚠️ 注意事項・緊急連絡</label>
-                <textarea id="dsb-precautions" rows="2" placeholder="例: 電車遅延時は無理せずアプリ欠席連絡＆顧問へ連絡"
-                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.precautions)}</textarea>
+                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">交通費メモ（任意）</label>
+                <input id="dsb-route-fare" type="text" value="${esc(draft.routeMemo.fare)}"
+                  placeholder="例: 片道680円(IC)"
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
               </div>
+            </div>
+            <div>
+              <input id="dsb-route-url" type="url" value="${esc(draft.routeMemo.routeUrl)}"
+                placeholder="乗換案内・Googleマップの検索結果共有URLを貼り付けると部員が1タップで開けます（任意）"
+                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
             </div>
           </div>
+        </details>
 
-          ${!isPlanMode ? `
-            <!-- 画像・PDF資料の直接添付（本番イベント用） -->
-            <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
-                <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
-                  <span>📤 画像・PDFを添付する</span>
-                  <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
-                </label>
-              </div>
-              ${files.length ? `
-                <div class="flex flex-wrap gap-1.5">
-                  ${files.map(f => `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
-                      <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
-                      ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
-                        <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
-                      ` : ''}
-                    </span>
-                  `).join('')}
-                </div>
-              ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
+        <!-- Step 3: 持ち物・服装・注意事項 & 配布資料（PDF/画像）添付 -->
+        <details class="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+          <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
+            <span>③ 🎒 持ち物・服装・注意事項 ＆ 📎 資料添付</span>
+            <span class="text-[10px] font-bold text-slate-500">${[
+              draft.belongings ? '持ち物あり' : '',
+              draft.attire ? '服装あり' : '',
+              (!isPlanMode && files.length) ? `資料${files.length}件` : ''
+            ].filter(Boolean).join('・') || 'タップで開く'}</span>
+          </summary>
+          <div class="mt-2.5 space-y-2.5">
+            <div class="flex items-center gap-1 flex-wrap">
+              <span class="text-[10px] font-bold text-slate-500">持ち物ワンタップ追加：</span>
+              ${BELONGINGS_QUICK_PRESETS.map(item => `
+                <button type="button" data-dsb-add-bel="${esc(item)}"
+                  class="dsb-add-bel-btn px-2 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-bold text-slate-700">
+                  ＋${esc(item)}
+                </button>
+              `).join('')}
             </div>
-          ` : ''}
-        </section>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">🎒 持ち物リスト</label>
+                <textarea id="dsb-belongings" rows="3" placeholder="・楽譜（黒ファイル）&#10;・交通系ICカード..."
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.belongings)}</textarea>
+              </div>
+              <div class="space-y-1.5">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">👔 服装・身だしなみ</label>
+                  <input id="dsb-attire" type="text" value="${esc(draft.attire)}" placeholder="例: 正装（ブレザー・ネクタイ/リボン・黒靴）"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">⚠️ 注意事項・緊急連絡</label>
+                  <textarea id="dsb-precautions" rows="2" placeholder="例: 電車遅延時は無理せずアプリ欠席連絡＆顧問へ連絡"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">${esc(draft.precautions)}</textarea>
+                </div>
+              </div>
+            </div>
+
+            ${!isPlanMode ? `
+              <!-- 画像・PDF資料の直接添付（本番イベント用） -->
+              <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
+                  <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+                    <span>📤 画像・PDFを添付する</span>
+                    <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
+                  </label>
+                </div>
+                ${files.length ? `
+                  <div class="flex flex-wrap gap-1.5">
+                    ${files.map(f => `
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
+                        <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
+                        ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
+                          <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
+                        ` : ''}
+                      </span>
+                    `).join('')}
+                  </div>
+                ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
+              </div>
+            ` : ''}
+          </div>
+        </details>
         `}
 
-        <!-- 保存ボタン群（一般公開は役職者・顧問のみ。一般部員は下書き保存＆タスク提出まで可能） -->
-        ${(() => {
-          const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
-          return `
-            ${!canPublish ? `
-              <p class="text-[10px] font-bold text-indigo-800 bg-indigo-50/80 border border-indigo-200 px-3 py-1.5 rounded-xl">
-                💡 下書き保存・タスク提出後、幹部・パートリーダーまたは顧問が確認して全体へ公開します
-              </p>
-            ` : ''}
-            <div class="flex items-center gap-2 pt-1 flex-wrap">
-              <button type="button" data-dsb-save="draft"
-                class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}min-w-0 py-2.5 px-3.5 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
-                💾 下書き保存
-              </button>
-              ${canPublish ? `
-                <button type="button" data-dsb-save="published"
-                  class="dsb-save-btn flex-1 min-w-[160px] py-2.5 px-3.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
-                  ✅ 当日予定を保存・公開する
-                </button>
+        <!-- 保存ボタン群（下部固定バー：スマホでもスクロールなしでいつでも保存可能） -->
+        <div class="dsb-sticky-bottom space-y-1.5">
+          ${(() => {
+            const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
+            return `
+              ${!canPublish ? `
+                <p class="text-[10px] font-bold text-indigo-800 bg-indigo-50/80 border border-indigo-200 px-2.5 py-1 rounded-xl">
+                  💡 下書き保存・タスク提出後、幹部・パーリーまたは顧問が確認して公開します
+                </p>
               ` : ''}
-              ${linkedTask ? `
-                <button type="button" data-dsb-save="submit_task"
-                  class="dsb-save-btn w-full py-2.5 px-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-                  📨 ${canPublish ? '公開してタスク提出・完了報告へ進む ›' : '下書き保存してタスク提出・完了報告へ進む ›'}
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" data-dsb-save="draft"
+                  class="dsb-save-btn ${canPublish ? '' : 'flex-1 '}min-w-0 py-2.5 px-3 rounded-2xl ${canPublish ? 'bg-slate-100 hover:bg-slate-200 text-slate-800' : 'bg-navy-900 hover:bg-navy-800 text-white shadow-sm'} text-xs font-extrabold transition">
+                  💾 下書き保存
                 </button>
-              ` : ''}
-            </div>
-          `;
-        })()}
+                ${canPublish ? `
+                  <button type="button" data-dsb-save="published"
+                    class="dsb-save-btn flex-1 min-w-[160px] py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm transition">
+                    ✅ 保存・公開する
+                  </button>
+                ` : ''}
+                ${linkedTask ? `
+                  <button type="button" data-dsb-save="submit_task"
+                    class="dsb-save-btn w-full py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                    📨 ${canPublish ? '公開してタスク提出へ進む ›' : '下書き保存してタスク提出へ進む ›'}
+                  </button>
+                ` : ''}
+              </div>
+            `;
+          })()}
+        </div>
       </div>
     `;
 
@@ -2475,6 +2546,27 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     root.querySelectorAll('.dsb-tab-btn').forEach(btn => {
       btn.addEventListener('click', withSync(() => {
         activeTab = btn.dataset.dsbTab || 'timeline';
+        rerender();
+        const mb = document.getElementById('modal-box');
+        if (mb) mb.scrollTop = 0;
+      }));
+    });
+    root.querySelector('#dsb-toggle-compact-btn')?.addEventListener('click', withSync(() => {
+      compactMode = !compactMode;
+      if (!compactMode) expandedRowIds.clear();
+      rerender();
+    }));
+    root.querySelectorAll('.dsb-expand-row-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        const rid = String(btn.dataset.dsbExpandRow || '');
+        if (rid) expandedRowIds.add(rid);
+        rerender();
+      }));
+    });
+    root.querySelectorAll('.dsb-collapse-row-btn').forEach(btn => {
+      btn.addEventListener('click', withSync(() => {
+        const rid = String(btn.dataset.dsbCollapseRow || '');
+        if (rid) expandedRowIds.delete(rid);
         rerender();
       }));
     });
@@ -2971,6 +3063,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
       renderBuilder(modalRootEl);
     }, {
       wide: true,
+      mobileFull: true,
       lockClose: true,
       beforeClose: () => {
         if (modalRootEl) syncDomToDraft(modalRootEl);

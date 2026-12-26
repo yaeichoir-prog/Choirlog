@@ -949,7 +949,7 @@ test('v20.82: 定期演奏会の係分担連動（係マッチ・重複/兼任�
     }
   };
   const recEntries = P.buildConcertRoleTimetableEntries(ds, '受付');
-  assert.equal(recEntries[0].badge, '係集合');
+  assert.ok(!recEntries.some(e => e.badge === '係集合'), '係分担の手入力集合時刻は差し込まず進行表ベースで生成する');
   assert.ok(recEntries.some(e => e.title === '開場・受付対応' && e.category === 'direct'));
   assert.ok(recEntries.some(e => e.title.includes('当日券精算') && e.category === 'direct'));
   assert.ok(!recEntries.some(e => e.title.includes('マイクテスト')), '他係の分岐は含めない');
@@ -1036,8 +1036,7 @@ test('v20.84: 係分担の生徒選択(memberIds)互換・進行表当日タス�
 
   const mt = P.buildConcertMemberTimetableEntries(ds, 'id:u1', catalog);
   assert.equal(mt.memberName, '山田花子');
-  assert.ok(mt.entries.some(e => e.title.includes('【受付】集合')), '受付の係集合が含まれる');
-  assert.ok(mt.entries.some(e => e.title.includes('【ドアマン】集合')), 'ドアマンの係集合が含まれる');
+  assert.ok(!mt.entries.some(e => e.badge === '係集合'), '係分担の手入力集合時刻は差し込まず進行表ベースで生成する');
   assert.ok(mt.entries.some(e => e.checks.some(c => c.text === 'プログラム手渡し')), '受付の当日タスクが含まれる');
   assert.ok(mt.entries.some(e => e.checks.some(c => c.text === '扉ストッパー確認')), 'ドアマンの当日タスクが含まれる');
   assert.ok(!mt.entries.some(e => e.title.includes('ピアノ確認')), '無関係な他係の分岐は含めない');
@@ -1177,6 +1176,91 @@ test('v20.85: 係選択「その他」分岐連動・m.cohort学年解決・学�
   assert.ok(!recTt.some(e => e.title.includes('楽屋待機・発声')));
   const stgTt = P.buildConcertRoleTimetableEntries(ds, '舞台');
   assert.ok(stgTt.some(e => e.title.includes('楽屋待機・発声') && e.badge === 'その他'));
+});
+
+test('groupConcertRoleLinkedChecksBySlot: 係分担タスクを進行表の時間帯・行ごとにブロック分けし印刷にも反映する (v20.86)', () => {
+  const P = loadChoirPureContext();
+  const roles = P.normalizeConcertRoles([
+    { id: 'r1', name: '受付', shifts: [{ id: 's1', label: '通し', members: ['山田花子'] }] }
+  ]);
+  const timeline = [
+    {
+      id: 't1',
+      time: '12:30',
+      endTime: '13:00',
+      title: '会場準備',
+      branches: [
+        {
+          id: 'b1',
+          groupLabel: '受付',
+          title: 'ロビー受付設営',
+          checks: [
+            { id: 'c1', text: '長机・椅子設置', assignee: '受付', done: false },
+            { id: 'c2', text: '釣銭・名簿確認', assignee: '受付', done: true }
+          ]
+        },
+        { id: 'b2', groupLabel: 'その他', title: '楽屋待機', checks: [] }
+      ]
+    },
+    {
+      id: 't2',
+      time: '13:00',
+      endTime: '13:30',
+      title: '開場・案内',
+      staff: '受付',
+      checks: [
+        { id: 'c3', text: 'プログラム手渡し', assignee: '受付', done: false }
+      ],
+      branches: []
+    }
+  ];
+  const linked = P.collectConcertRoleLinkedChecks(timeline, roles, '受付');
+  const groups = P.groupConcertRoleLinkedChecksBySlot(linked);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].key, 't1::b1');
+  assert.equal(groups[0].timeLabel, '12:30〜13:00');
+  assert.equal(groups[0].slotTitle, '【受付】ロビー受付設営');
+  assert.equal(groups[0].checks.length, 2);
+  assert.equal(groups[1].key, 't2::');
+  assert.equal(groups[1].timeLabel, '13:00〜13:30');
+  assert.equal(groups[1].slotTitle, '開場・案内');
+  assert.equal(groups[1].checks.length, 1);
+
+  const pages = P.buildConcertSheetPagesHTML(
+    { id: 'ev_grp', name: '第38回定期演奏会', date: '2027-03-26', venue: 'ホール' },
+    { timeline, roles, program: { startTime: '13:30', items: [] } },
+    { timeline: false, program: false, stageMaps: false, roles: true, packing: false }
+  );
+  const joined = pages.join('\n');
+  assert.ok(joined.includes('12:30〜13:00 ｜ 【受付】ロビー受付設営'), '係分担印刷に時間帯ブロック見出しが含まれる');
+  assert.ok(joined.includes('13:00〜13:30 ｜ 開場・案内'), '2つ目の時間帯ブロック見出しが含まれる');
+  assert.ok(!joined.includes('当日の係別 集合時刻・場所一覧'), '重複する係別集合時刻サマリー表は出力しない');
+
+  // 積込リストの階層（セット中身 subItems）の正規化＆A4印刷出力
+  const packed = P.normalizeConcertPacking([
+    {
+      id: 'pk1',
+      category: 'staff',
+      name: '受付セット',
+      qty: '1式',
+      place: '受付',
+      subItems: [
+        { id: 'pks1', name: '釣銭箱', qty: '1', note: '千円札10枚', checkOut: true, checkBack: false },
+        { id: 'pks2', name: '付箋・マジック', qty: '1式', note: '', checkOut: false, checkBack: false }
+      ]
+    }
+  ]);
+  assert.equal(packed[0].subItems.length, 2);
+  assert.equal(packed[0].subItems[0].name, '釣銭箱');
+  const packPages = P.buildConcertSheetPagesHTML(
+    { id: 'ev_pk', name: '第38回定期演奏会', date: '2027-03-26', venue: 'ホール' },
+    { timeline: [], roles: [], packing: packed, program: { startTime: '13:30', items: [] } },
+    { timeline: false, program: false, stageMaps: false, roles: false, packing: true }
+  );
+  const packJoined = packPages.join('\n');
+  assert.ok(packJoined.includes('受付セット'), '親項目が印刷される');
+  assert.ok(packJoined.includes('1-1') && packJoined.includes('└ 釣銭箱'), '子項目が階層番号とインデント付きで印刷される');
+  assert.ok(packJoined.includes('1-2') && packJoined.includes('└ 付箋・マジック'), '2つ目の子項目も印刷される');
 });
 
 

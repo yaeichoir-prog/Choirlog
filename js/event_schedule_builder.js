@@ -768,10 +768,10 @@ function printEventDayScheduleSheet(ev) {
             <td class="ap-td ap-font-bold" style="width:36%;">${esc(ds.gatherTime || '未定')}　${esc(ds.gatherPlace || '')}</td>
           </tr>
           <tr>
-            <th class="ap-th">必着・受付</th>
-            <td class="ap-td">${esc(ds.mustArriveTime || '—')}　${esc(ds.mustArrivePlace || '')}</td>
-            <th class="ap-th">本番 / 解散</th>
-            <td class="ap-td">本番 ${esc(ds.stageTime || '—')} ／ 解散予定 ${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
+            <th class="ap-th">本番出演</th>
+            <td class="ap-td ap-font-bold">${esc(ds.stageTime || '—')}</td>
+            <th class="ap-th">解散予定</th>
+            <td class="ap-td">${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
           </tr>
           ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
             <tr>
@@ -956,17 +956,12 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
 
       ${hasDs && (!isDraftOnly || canViewDraft) ? `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
-          <!-- ひと目サマリー（集合・必着・本番・解散） -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          <!-- ひと目サマリー（集合・本番・解散） -->
+          <div class="grid grid-cols-3 gap-1.5">
             <div class="p-2 rounded-xl bg-white border border-indigo-200">
               <p class="text-[9px] font-extrabold text-indigo-700">⏰ 集合</p>
               <p class="text-xs font-extrabold text-slate-900">${esc(ds.gatherTime || '未定')}</p>
               ${ds.gatherPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.gatherPlace)}</p>` : ''}
-            </div>
-            <div class="p-2 rounded-xl bg-white border border-rose-200">
-              <p class="text-[9px] font-extrabold text-rose-700">📍 会場必着・受付</p>
-              <p class="text-xs font-extrabold text-slate-900">${esc(ds.mustArriveTime || '—')}</p>
-              ${ds.mustArrivePlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.mustArrivePlace)}</p>` : ''}
             </div>
             <div class="p-2 rounded-xl bg-white border border-amber-300">
               <p class="text-[9px] font-extrabold text-amber-900">🎤 本番出演</p>
@@ -1222,10 +1217,10 @@ function printPlanDayScheduleSheet(dateIso) {
             <td class="ap-td ap-font-bold" style="width:36%;">${esc(ds.gatherTime || '未定')}　${esc(ds.gatherPlace || '')}</td>
           </tr>
           <tr>
-            <th class="ap-th">会場必着・入館</th>
-            <td class="ap-td">${esc(ds.mustArriveTime || '—')}　${esc(ds.mustArrivePlace || '')}</td>
-            <th class="ap-th">${startWord} / 解散</th>
-            <td class="ap-td">${startWord} ${esc(ds.stageTime || '—')} ／ 解散予定 ${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
+            <th class="ap-th">${startWord}</th>
+            <td class="ap-td ap-font-bold">${esc(ds.stageTime || '—')}</td>
+            <th class="ap-th">解散予定</th>
+            <td class="ap-td">${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
           </tr>
           ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
             <tr>
@@ -1433,16 +1428,11 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
         </div>
       </div>
 
-      <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+      <div class="grid grid-cols-3 gap-1.5">
         <div class="p-2 rounded-xl bg-white border border-indigo-200">
           <p class="text-[9px] font-extrabold text-indigo-700">⏰ 集合</p>
           <p class="text-xs font-extrabold text-slate-900">${esc(ds.gatherTime || '未定')}</p>
           ${ds.gatherPlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.gatherPlace)}</p>` : ''}
-        </div>
-        <div class="p-2 rounded-xl bg-white border border-rose-200">
-          <p class="text-[9px] font-extrabold text-rose-700">📍 会場必着・受付</p>
-          <p class="text-xs font-extrabold text-slate-900">${esc(ds.mustArriveTime || '—')}</p>
-          ${ds.mustArrivePlace ? `<p class="text-[10px] text-slate-600 truncate">${esc(ds.mustArrivePlace)}</p>` : ''}
         </div>
         <div class="p-2 rounded-xl bg-white border border-amber-300">
           <p class="text-[9px] font-extrabold text-amber-900">${isProj ? '🎉 企画開始' : '🏛️ 開始'}</p>
@@ -2172,7 +2162,6 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
     const summaryItems = [
       ['⏰ 集合', keyTimes.gatherTime],
       ['🚃 出発', keyTimes.departTime],
-      ['📍 必着', keyTimes.mustArriveTime],
       [isPlanMode ? (isProjectMode ? '🎉 開始' : '🏛️ 開始') : '🎤 本番', keyTimes.stageTime],
       ['🏠 解散', keyTimes.dismissTime]
     ].filter(([, t]) => t);
@@ -2951,7 +2940,7 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             (Array.isArray(draft.packing) && draft.packing.length > 0)
           );
           if (!hasAnyExplicitTime) {
-            showToast('公開する前に集合・必着・本番時刻、行程、またはプログラム等を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
+            showToast('公開する前に集合・本番時刻、行程、またはプログラム等を入力してください（未定の場合は「下書き保存」をご利用ください）', 'warn');
             return;
           }
         }
@@ -3039,7 +3028,6 @@ function openUnifiedDayScheduleBuilderModal({ targetType = 'event', eventId = ''
             const summaryLine = [
               `【${formatShortDate(cleanDate)} ${targetTitle} 当日予定・経路作成済】`,
               draft.gatherTime ? `・集合：${draft.gatherTime}${draft.gatherPlace ? `（${draft.gatherPlace}）` : ''}` : '',
-              draft.mustArriveTime ? `・会場必着：${draft.mustArriveTime}${draft.mustArrivePlace ? `（${draft.mustArrivePlace}）` : ''}` : '',
               draft.stageTime ? `・${isPlanMode ? '練習開始' : '本番出演'}：${draft.stageTime}` : '',
               draft.dismissTime ? `・解散予定：${draft.dismissTime}` : '',
               draft.routeMemo?.summary ? `・移動経路：${draft.routeMemo.summary}${draft.routeMemo.fare ? `（${draft.routeMemo.fare}）` : ''}` : ''

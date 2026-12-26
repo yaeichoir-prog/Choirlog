@@ -3725,7 +3725,7 @@ function buildConcertPrintStyles(posterMode = false) {
       }
       .cs-keybar {
         display: grid;
-        grid-template-columns: repeat(4, 1fr);
+        grid-template-columns: repeat(3, 1fr);
         gap: 6px;
         margin-bottom: 10px;
       }
@@ -4206,7 +4206,7 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
     };
 
     const blocks = [];
-    const hasKeySummary = Boolean(ds?.gatherTime || ds?.mustArriveTime || ds?.stageTime || ds?.dismissTime);
+    const hasKeySummary = Boolean(ds?.gatherTime || ds?.stageTime || ds?.program?.startTime || ds?.dismissTime);
     if (hasKeySummary) {
       blocks.push({
         type: 'html',
@@ -4217,11 +4217,6 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
               <div class="cs-keycell-lbl">集合時刻</div>
               <div class="cs-keycell-val">${esc(ds?.gatherTime || '—')}</div>
               ${ds?.gatherPlace ? `<div class="cs-keycell-sub">${esc(ds.gatherPlace)}</div>` : ''}
-            </div>
-            <div class="cs-keycell">
-              <div class="cs-keycell-lbl">会場必着・受付</div>
-              <div class="cs-keycell-val">${esc(ds?.mustArriveTime || '—')}</div>
-              ${ds?.mustArrivePlace ? `<div class="cs-keycell-sub">${esc(ds.mustArrivePlace)}</div>` : ''}
             </div>
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">開演・本番</div>

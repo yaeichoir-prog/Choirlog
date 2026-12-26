@@ -1723,7 +1723,7 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
               ${formatAssigneeSummaryHTML(asgIds, myUid)}
             </div>
 
-            <div class="flex items-center gap-1 shrink-0 ml-auto flex-wrap justify-end">
+            <div class="flex items-center gap-1 ml-auto flex-wrap justify-end max-w-full min-w-0">
               ${!isPastMode ? (() => {
                 const dsMeta = getDayScheduleButtonMetaForTaskItem(t, isSub ? st : null);
                 if (!dsMeta.show) return '';
@@ -4368,7 +4368,7 @@ function renderAdminTasksView() {
             <p class="text-[11px] text-indigo-200 mt-0.5">期限が近い順に確認・完了報告・過去タスクの再利用ができます</p>
           </div>
           ${canManage ? `
-            <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+            <div class="flex items-center gap-1.5 flex-wrap max-w-full min-w-0">
               <button type="button" id="atask-tpl-open"
                 class="px-2.5 py-1.5 rounded-xl bg-emerald-400/20 hover:bg-emerald-400/30 border border-emerald-300/40 text-emerald-100 text-[11px] font-extrabold whitespace-nowrap transition">
                 🧩 テンプレから
@@ -4389,25 +4389,25 @@ function renderAdminTasksView() {
         <div class="grid grid-cols-3 gap-1 bg-white/10 p-1 rounded-2xl">
           ${!canManage ? `
             <button type="button" data-atab="mine"
-              class="atab-btn py-1.5 rounded-xl text-[11px] font-extrabold transition ${tab === 'mine' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
+              class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'mine' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
               🙋 自分担当 (${myOpenUnitCount})
             </button>
             <button type="button" data-atab="all"
-              class="atab-btn py-1.5 rounded-xl text-[11px] font-extrabold transition ${tab === 'all' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
+              class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'all' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
               📋 全体 (${openUnitCount})
             </button>
           ` : `
             <button type="button" data-atab="all"
-              class="atab-btn py-1.5 rounded-xl text-[11px] font-extrabold transition ${tab === 'all' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
+              class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'all' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
               📋 全体 (${openUnitCount})
             </button>
             <button type="button" data-atab="mine"
-              class="atab-btn py-1.5 rounded-xl text-[11px] font-extrabold transition ${tab === 'mine' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
+              class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'mine' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
               🙋 自分担当 (${myOpenUnitCount})
             </button>
           `}
           <button type="button" data-atab="past"
-            class="atab-btn py-1.5 rounded-xl text-[11px] font-extrabold transition ${tab === 'past' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
+            class="atab-btn px-1 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold whitespace-nowrap transition ${tab === 'past' ? 'bg-white text-navy-900 shadow-sm' : 'text-indigo-100 hover:bg-white/10'}">
             🗂️ 過去・完了 (${pastUnitCount})
           </button>
         </div>

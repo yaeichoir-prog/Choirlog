@@ -1445,6 +1445,72 @@ test('v20.93: ChoirViews.dayScheduleBuilder の render（HTML文字列返却）�
   assert.ok(html.includes('編集中の当日予定・進行表がありません'));
 });
 
+test('v20.94: その他の係設定後に別係を追加しても重複判定されず、個人予定表でも重複出力しない', () => {
+  const P = loadChoirPureContext();
+  assert.equal(P.isConcertOtherAssignee('その他'), true);
+  assert.equal(P.isConcertOtherAssignee('その他の係'), true);
+  assert.equal(P.isConcertOtherAssignee('そのほかの係'), true);
+  assert.equal(P.isConcertOtherAssignee('その他（他の係以外）'), true);
+  assert.equal(P.isConcertOtherAssignee('受付'), false);
+
+  P.__setTestDb({
+    members: [
+      { id: 'u1', nickname: '山田花子', part: 'S', cohort: 8, is_approved: true, member_status: 'active' },
+      { id: 'u2', nickname: '鈴木一郎', part: 'T', cohort: 8, is_approved: true, member_status: 'active' },
+      { id: 'u3', nickname: '佐藤美咲', part: 'A', cohort: 9, is_approved: true, member_status: 'active' }
+    ]
+  });
+  const catalog = P.getConcertSelectableMembers();
+  const roles = P.normalizeConcertRoles([
+    { id: 'r_other', name: 'その他の係', shifts: [{ id: 's0', label: '全体', memberIds: ['u1', 'u2', 'u3'] }] },
+    { id: 'r_rec', name: '受付', shifts: [{ id: 's1', label: '全体', memberIds: ['u1'] }] },
+    { id: 'r_stg', name: '舞台', shifts: [{ id: 's2', label: '全体', memberIds: ['u2'] }] }
+  ]);
+  const timeline = [
+    {
+      id: 'tl1',
+      time: '12:30',
+      endTime: '13:00',
+      title: '開場準備',
+      branches: [
+        { id: 'b1', groupLabel: 'その他の係', title: '楽屋待機', checks: [{ id: 'c1', text: '衣装確認', assignee: 'その他の係', done: false }] },
+        { id: 'b2', groupLabel: '受付', title: '受付設営', checks: [] },
+        { id: 'b3', groupLabel: '舞台', title: 'ひな壇準備', checks: [] }
+      ]
+    },
+    { id: 'tl2', time: '13:00', endTime: '13:15', title: 'その他移動', staff: 'その他', checks: [] },
+    { id: 'tl3', time: '13:00', endTime: '13:15', title: '受付待機', staff: '受付', checks: [] }
+  ];
+
+  // 「その他の係」に全員が入っていても、別係（受付・舞台）との重複判定は起きない
+  const conflicts = P.detectConcertRoleConflicts(timeline, roles);
+  assert.equal(conflicts.length, 0);
+
+  // 通常の別係どうしの兼任重複は引き続き検出される
+  const rolesWithRealDup = P.normalizeConcertRoles([
+    ...roles,
+    { id: 'r_door', name: 'ドアマン', shifts: [{ id: 's3', label: '全体', memberIds: ['u1'] }] }
+  ]);
+  const tlWithRealDup = [
+    ...timeline,
+    { id: 'tl4', time: '13:00', endTime: '13:15', title: '扉スタンバイ', staff: 'ドアマン', checks: [] }
+  ];
+  const realConflicts = P.detectConcertRoleConflicts(tlWithRealDup, rolesWithRealDup);
+  assert.equal(realConflicts.length, 1);
+  assert.equal(realConflicts[0].type, 'member');
+  assert.ok(realConflicts[0].label.includes('山田花子'));
+
+  // 個人予定表: 受付担当(u1)は「受付設営」のみ出て「楽屋待機(その他の係)」は重複しない
+  const ds = { timeline, roles, program: { startTime: '13:30', items: [] } };
+  const mt1 = P.buildConcertMemberTimetableEntries(ds, 'id:u1', catalog);
+  assert.ok(mt1.entries.some(e => e.title.includes('受付設営')));
+  assert.ok(!mt1.entries.some(e => e.title.includes('楽屋待機')));
+
+  // 個人予定表: 受付も舞台も担当していないu3には「楽屋待機(その他の係)」が出る
+  const mt3 = P.buildConcertMemberTimetableEntries(ds, 'id:u3', catalog);
+  assert.ok(mt3.entries.some(e => e.title.includes('楽屋待機') && e.badge === 'その他'));
+});
+
 
 
 

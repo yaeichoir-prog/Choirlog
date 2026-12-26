@@ -649,8 +649,9 @@ function normalizeRoleTokenForMatch(raw) {
 function isConcertOtherAssignee(raw) {
   const text = String(raw || '').trim();
   if (!text) return false;
-  const tokens = text.split(/[・、,\/＆&\s　＋+]+/).map(s => s.trim()).filter(Boolean);
-  return tokens.some(tk => /^(その他|その他全員|残り|それ以外|他メンバー|他の係)$/i.test(tk));
+  const normalized = text.replace(/[（(][^）)]*[）)]/g, '').trim();
+  const tokens = normalized.split(/[・、,\/＆&\s　＋+]+/).map(s => s.trim()).filter(Boolean);
+  return tokens.some(tk => /^(?:その他|そのほか)(?:の?係|全員|メンバー)?$|^(?:残り|それ以外|他メンバー|他の係)$/i.test(tk));
 }
 
 function matchAssigneeToConcertRoles(assigneeText, roles) {
@@ -712,7 +713,10 @@ function detectConcertRoleConflicts(timeline, roles) {
     const set = new Set();
     texts.forEach(t => {
       const m = matchAssigneeToConcertRoles(t, normRoles);
-      m.matchedRoleNames.forEach(rn => set.add(rn));
+      m.matchedRoleNames.forEach(rn => {
+        if (isConcertOtherAssignee(rn)) return;
+        set.add(rn);
+      });
     });
     return Array.from(set);
   };
@@ -1260,26 +1264,28 @@ function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMember
       brs.forEach((br, bIdx) => {
         const brIsOther = isConcertOtherAssignee(br.groupLabel);
         const brMatch = matchMyRoles(br.groupLabel);
+        const brDirect = !brIsOther && brMatch.isDirect;
         const brOtherHit = brIsOther && !hasDirectNonOther;
         const matchedChecks = (Array.isArray(br.checks) ? br.checks : []).filter(c => {
           const cm = matchMyRoles(c.assignee);
-          return cm.isDirect
+          const cIsOther = isConcertOtherAssignee(c.assignee);
+          return (!cIsOther && cm.isDirect)
             || cm.isAll
-            || (brMatch.isDirect && !String(c.assignee || '').trim())
-            || (brOtherHit && (!String(c.assignee || '').trim() || isConcertOtherAssignee(c.assignee)));
+            || (brDirect && !String(c.assignee || '').trim())
+            || (brOtherHit && (!String(c.assignee || '').trim() || cIsOther));
         });
-        const hasDirectChk = matchedChecks.some(c => matchMyRoles(c.assignee).isDirect);
-        if (!brMatch.isDirect && !brMatch.isAll && !brOtherHit && !matchedChecks.length) return;
+        const hasDirectChk = matchedChecks.some(c => !isConcertOtherAssignee(c.assignee) && matchMyRoles(c.assignee).isDirect);
+        if (!brDirect && !brMatch.isAll && !brOtherHit && !matchedChecks.length) return;
         const roleTags = [...new Set([
-          ...brMatch.myRoles,
-          ...matchedChecks.flatMap(c => matchMyRoles(c.assignee).myRoles)
+          ...(brDirect ? brMatch.myRoles : []),
+          ...matchedChecks.flatMap(c => (isConcertOtherAssignee(c.assignee) ? [] : matchMyRoles(c.assignee).myRoles))
         ])];
         entries.push({
           sortSec: sSec + bIdx * 0.01,
           time: row.time || '',
           endTime: row.endTime || '',
-          category: (brMatch.isDirect || hasDirectChk) ? 'direct' : 'all',
-          badge: (brMatch.isDirect || hasDirectChk) ? (roleTags[0] || '担当') : (brOtherHit ? 'その他' : '全体'),
+          category: (brDirect || hasDirectChk) ? 'direct' : 'all',
+          badge: (brDirect || hasDirectChk) ? (roleTags[0] || '担当') : (brOtherHit ? 'その他' : '全体'),
           roleTags,
           title: `【${br.groupLabel}】${br.title || ''}`,
           place: br.place || '',

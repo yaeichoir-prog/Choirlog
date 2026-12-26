@@ -206,17 +206,14 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
   }
   const isNotToday = targetDate !== today;
   return `
-    <section class="bg-white rounded-2xl border border-slate-200 p-2.5 shadow-sm space-y-2">
-      <div class="flex items-center justify-between gap-2 flex-wrap">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <span class="text-[11px] font-extrabold text-slate-700">📅 ${esc(labelPrefix)}：${esc(formatJPDate(targetDate))}${targetDate === today ? '（今日）' : ''}</span>
-          ${isNotToday ? `<button type="button" data-plan-date="${esc(today)}" class="plan-date-chip px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">今日へ戻す</button>` : ''}
+    <section class="bg-white rounded-2xl border border-slate-200 p-2 sm:p-2.5 shadow-sm space-y-1.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span class="text-xs font-extrabold text-slate-800 truncate">📅 ${esc(labelPrefix)}：${esc(formatJPDate(targetDate))}${targetDate === today ? '（今日）' : ''}</span>
+          ${isNotToday ? `<button type="button" data-plan-date="${esc(today)}" class="plan-date-chip shrink-0 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">今日</button>` : ''}
         </div>
-        <label class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
-          <span>別の日付:</span>
-          <input type="date" id="plan-date-picker" value="${esc(targetDate)}"
-            class="px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
-        </label>
+        <input type="date" id="plan-date-picker" value="${esc(targetDate)}" aria-label="別の日付を選択"
+          class="shrink-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
       </div>
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         ${days.map(d => {
@@ -226,7 +223,7 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
             : (d.isEffOff ? 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200');
           return `
             <button type="button" data-plan-date="${esc(d.iso)}"
-              class="plan-date-chip shrink-0 px-2.5 py-1.5 rounded-xl border text-left transition flex flex-col items-start gap-0.5 ${baseCls}">
+              class="plan-date-chip shrink-0 px-2.5 py-1 rounded-xl border text-left transition flex flex-col items-start gap-0.5 ${baseCls}">
               <span class="text-[11px] font-extrabold flex items-center gap-1">
                 <span>${d.rel ? `${d.rel} ` : ''}${esc(d.md)}(${esc(d.wd)})</span>
                 ${d.hasDot ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-emerald-500'}" title="予定あり"></span>` : ''}
@@ -427,6 +424,145 @@ function renderTodaySpotlightSlotHTML({ dp, today, isActualToday, isOffToday, my
   `;
 }
 
+function openTodaySlotDetailModal(slotIndex) {
+  const today = getSelectedPlanDate();
+  const dp = getPlanByDate(today);
+  const tt = Array.isArray(dp?.timetable) ? dp.timetable : [];
+  const s = tt[slotIndex];
+  if (!s || typeof openModal !== 'function') return;
+
+  const slotRange = s.time || (s.startTime && s.endTime ? `${s.startTime}-${s.endTime}` : '時間未設定');
+  const slotDur = (s.startTime && s.endTime) ? formatDur(s.startTime, s.endTime) : '';
+  const branches = normalizeSlotBranches(s.branches);
+  const hasBranches = branches.length > 0;
+  const partInfo = resolveMyBasicFourPart();
+  const myPart = partInfo.part;
+
+  const isEx = !hasBranches && (s.typeId === 'exercise' || /体操|発声/.test(s.title || ''));
+  const isPart = hasBranches
+    ? branches.some(b => b.typeId === 'part')
+    : (s.typeId === 'part' || /パート/.test(s.title || ''));
+  const slotSongObj = (!hasBranches && s.songId) ? (db.songs || []).find(sg => sg.id === s.songId) : null;
+  const recTarget = slotSongObj ? slotSongObj.id : (isEx ? '__exercise__' : '');
+
+  const bodyHtml = hasBranches
+    ? `
+      <div class="space-y-2.5">
+        <p class="text-[11px] font-bold text-slate-500">🔀 ${branches.length}グループ同時並行</p>
+        <div class="space-y-2">
+          ${branches.map(br => {
+            const brSong = br.songId ? (db.songs || []).find(sg => sg.id === br.songId) : null;
+            const brIsEx = br.typeId === 'exercise';
+            const brIsPart = br.typeId === 'part';
+            const brTitle = br.title || buildSlotDisplayTitle(br.typeId, br.songId);
+            const brRecTarget = brSong ? brSong.id : (brIsEx ? '__exercise__' : '');
+            const isMine = !isNonSingingStaffProfile() && isBranchMatchingMyPart(br.groupLabel, myPart);
+            return `
+              <div class="p-3 rounded-2xl ${isMine ? 'bg-violet-50/70 border-violet-300' : 'bg-slate-50 border-slate-200'} border space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-2 py-0.5 rounded-lg ${isMine ? 'bg-violet-600 text-white' : 'bg-indigo-100 text-indigo-900'} text-[11px] font-extrabold">${esc(br.groupLabel)}</span>
+                    ${isMine ? '<span class="text-[10px] font-extrabold text-violet-700">★ 自分のパート</span>' : ''}
+                    ${br.place ? `<span class="text-[11px] font-bold text-slate-600">📍 ${esc(br.place)}</span>` : ''}
+                  </div>
+                </div>
+                <p class="text-sm font-extrabold text-slate-900 break-words">${esc(brTitle)}</p>
+                ${br.detail ? `<p class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(br.detail)}</p>` : ''}
+                <div class="flex items-center gap-1.5 flex-wrap pt-1">
+                  <button type="button"
+                    data-modal-rec-target="${esc(brRecTarget)}"
+                    data-modal-rec-venue="${esc(dp.venue_id || '')}"
+                    data-modal-rec-part="${brIsPart ? '1' : ''}"
+                    class="today-modal-rec-btn px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
+                    🎙️ 録音・メモ
+                  </button>
+                  ${brSong ? `<button type="button" data-modal-song="${esc(brSong.id)}" class="today-modal-song-btn px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-extrabold">🎧 曲・音源 ›</button>` : ''}
+                  ${brIsEx ? `<button type="button" data-modal-sub="exercise" class="today-modal-sub-btn px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold">🤸 発声メニュー ›</button>` : ''}
+                  ${brIsPart ? `<button type="button" data-modal-sub="part" class="today-modal-sub-btn px-3 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-extrabold">🎵 パート練 ›</button>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `
+    : `
+      <div class="space-y-3">
+        <div class="space-y-1.5">
+          <h3 class="text-base font-extrabold text-slate-900 leading-snug break-words">${esc(s.title || '練習コマ')}</h3>
+          ${s.detail
+            ? `<div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(s.detail)}</div>`
+            : `<p class="text-xs text-slate-400">詳細メモは未登録です</p>`}
+        </div>
+        <div class="flex items-center gap-2 flex-wrap pt-1">
+          <button type="button"
+            data-modal-rec-target="${esc(recTarget)}"
+            data-modal-rec-venue="${esc(dp.venue_id || '')}"
+            data-modal-rec-part="${isPart ? '1' : ''}"
+            class="today-modal-rec-btn flex-1 min-w-[140px] py-2.5 px-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
+            🎙️ 録音・✏️ メモする
+          </button>
+          ${slotSongObj ? `<button type="button" data-modal-song="${esc(slotSongObj.id)}" class="today-modal-song-btn py-2.5 px-3.5 rounded-2xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-xs font-extrabold">🎧 曲・音源 ›</button>` : ''}
+          ${isEx ? `<button type="button" data-modal-sub="exercise" class="today-modal-sub-btn py-2.5 px-3.5 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold">🤸 発声メニュー ›</button>` : ''}
+          ${isPart ? `<button type="button" data-modal-sub="part" class="today-modal-sub-btn py-2.5 px-3.5 rounded-2xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-xs font-extrabold">🎵 パート練 ›</button>` : ''}
+        </div>
+      </div>
+    `;
+
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="px-2.5 py-0.5 rounded-lg bg-navy-900 text-white text-xs font-extrabold">🕒 ${esc(slotRange)}</span>
+          ${slotDur ? `<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-extrabold">${esc(slotDur)}</span>` : ''}
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold text-slate-600 shrink-0">×</button>
+      </div>
+      ${bodyHtml}
+    </div>
+  `, root => {
+    root.querySelectorAll('.today-modal-rec-btn').forEach(b => b.addEventListener('click', () => {
+      const target = String(b.dataset.modalRecTarget || '').trim();
+      const venueId = String(b.dataset.modalRecVenue || '').trim();
+      const isPartSlot = b.dataset.modalRecPart === '1';
+      closeModal();
+      ui.recPracticeDate = today;
+      ui.recAutoSlotResolvedDate = today;
+      ui.recAutoSlotTarget = '';
+      ui.recordTargets = target ? [target] : [];
+      if (venueId) ui.recVenueId = venueId;
+      ui.recIsDedicatedEventMemo = false;
+      if (isPartSlot && (!ui.recDraftScope || ui.recDraftScope === 'auto')) {
+        ui.recDraftScope = 'part';
+      }
+      ui.tab = 'record';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+
+    root.querySelectorAll('.today-modal-song-btn').forEach(b => b.addEventListener('click', () => {
+      const sid = b.dataset.modalSong;
+      closeModal();
+      if (!sid) return;
+      if (typeof openSongDetailTab === 'function') {
+        openSongDetailTab(sid);
+        return;
+      }
+      ui.selectedSongId = sid;
+      ui.tab = 'songs';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+
+    root.querySelectorAll('.today-modal-sub-btn').forEach(b => b.addEventListener('click', () => {
+      const nextSub = b.dataset.modalSub || 'plan';
+      closeModal();
+      ui.todaySubTab = nextSub;
+      renderView();
+    }));
+  });
+}
+
 function renderTodayView() {
   const today = getSelectedPlanDate();
   const isActualToday = today === getTodayISO();
@@ -589,26 +725,26 @@ function renderTodayView() {
           ` : ''}
 
           <!-- 今日の発声・体操（モバイルは exercise タブ選択時、PC/横画面は常時表示） -->
-          <section class="${sub === 'exercise' ? '' : 'hidden '}lg:block bg-white rounded-3xl border ${isOffToday && !exItems.length ? 'border-emerald-200/80' : 'border-slate-200'} p-4 md:p-5 space-y-3 shadow-sm">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
+          <section class="${sub === 'exercise' ? '' : 'hidden '}lg:block bg-white rounded-3xl border ${isOffToday && !exItems.length ? 'border-emerald-200/80' : 'border-slate-200'} p-3.5 md:p-4 space-y-2.5 shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                 <h3 class="hidden lg:inline text-xs font-extrabold text-slate-900 mr-0.5">🤸 発声・体操</h3>
                 ${(isOffToday && !exItems.length) ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-extrabold">🌿 練習お休み</span>
+                  <span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">🌿 お休み</span>
                 ` : `
-                  <span class="px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
-                    🕒 ${esc(dp.exercise_time_range || '時間枠未設定')}
+                  <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold">
+                    🕒 ${esc(dp.exercise_time_range || '時間未設定')}
                   </span>
                   ${statusBadge(ex.status)}
                 `}
               </div>
-              <div class="flex items-center gap-1.5">
-                <button type="button" data-jump-tab="library" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
-                  📚 参考資料
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" data-jump-tab="library" class="jump-tab-btn px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">
+                  📚 資料
                 </button>
                 ${canEditExercise() ? `
                   <button type="button" data-jump-tab="createExercise" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
-                    ${isOffToday && !exItems.length ? '📝 例外練習の発声' : '✏️ 発声を作る'}
+                    ✏️ 編集
                   </button>
                 ` : ''}
               </div>
@@ -621,81 +757,80 @@ function renderTodayView() {
             ` : ''}
 
             ${exItems.length ? `
-              <div class="space-y-2">
+              <div class="space-y-1.5">
                 ${exItems.map((it, idx) => `
-                  <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/80 space-y-1">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-xs font-extrabold text-slate-900 break-words">${idx + 1}. ${esc(it.name)}</span>
-                    </div>
-                    ${it.point ? `<p class="text-[11px] text-emerald-950 leading-relaxed whitespace-pre-wrap break-words">💡 ${esc(it.point)}</p>` : ''}
+                  <div class="px-3 py-2.5 rounded-2xl bg-emerald-50/40 border border-emerald-200/80 space-y-0.5">
+                    <p class="text-sm font-extrabold text-slate-900 leading-snug break-words">${idx + 1}. ${esc(it.name)}</p>
+                    ${it.point ? `<p class="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(it.point)}</p>` : ''}
                   </div>
                 `).join('')}
               </div>
             ` : (isOffToday ? `
-              <div class="p-3.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 text-center">
-                <p class="text-xs font-bold text-emerald-900">🌿 本日は練習お休みのため発声・体操メニューはありません</p>
+              <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 text-center">
+                <p class="text-xs font-bold text-emerald-900">🌿 練習お休みのため発声メニューはありません</p>
               </div>
             ` : `
-              <div class="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
-                <p class="text-xs font-bold text-slate-500">今日の発声・体操メニューはまだ登録されていません</p>
-                ${canEditExercise() ? `<button type="button" data-jump-tab="createExercise" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">🤸 今日の発声を作成する</button>` : ''}
+              <div class="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
+                <p class="text-xs font-bold text-slate-500">発声・体操メニューはまだ未登録です</p>
+                ${canEditExercise() ? `<button type="button" data-jump-tab="createExercise" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">🤸 発声を作成する</button>` : ''}
               </div>
             `)}
 
             ${(!isOffToday || exItems.length) ? `
-              <button type="button" id="today-ex-feedback-btn" class="w-full py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
-                ✏️ 今日の体操・発声の感想をつぶやく
+              <button type="button" id="today-ex-feedback-btn" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+                ✏️ 発声の感想をつぶやく
               </button>
             ` : ''}
           </section>
 
           <!-- パート練習（モバイルは part タブ選択時、PC/横画面は常時表示） -->
-          <section class="${sub === 'part' ? '' : 'hidden '}lg:block bg-white rounded-3xl border ${isOffToday && !filledPartCount ? 'border-emerald-200/80' : 'border-slate-200'} p-4 md:p-5 space-y-3 shadow-sm">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
+          <section class="${sub === 'part' ? '' : 'hidden '}lg:block bg-white rounded-3xl border ${isOffToday && !filledPartCount ? 'border-emerald-200/80' : 'border-slate-200'} p-3.5 md:p-4 space-y-2.5 shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                 <h3 class="hidden lg:inline text-xs font-extrabold text-slate-900 mr-0.5">🎵 パート練習</h3>
                 ${(isOffToday && !filledPartCount) ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-emerald-100 text-emerald-900 text-xs font-extrabold">🌿 練習お休み</span>
+                  <span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">🌿 お休み</span>
                 ` : `
-                  <span class="px-2.5 py-1 rounded-xl bg-violet-600 text-white text-xs font-extrabold">
-                    🕒 ${esc(dp.part_practice_time_range || 'パート練 時間枠未設定')}
+                  <span class="px-2 py-0.5 rounded-lg bg-violet-600 text-white text-[11px] font-extrabold">
+                    🕒 ${esc(dp.part_practice_time_range || '時間未設定')}
                   </span>
                 `}
               </div>
               ${canEditPartPlan() ? `
-                <button type="button" data-jump-tab="createPart" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">
-                  ${isOffToday && !filledPartCount ? '📝 例外練習のパート練' : '✏️ パート練を作る'}
+                <button type="button" data-jump-tab="createPart" class="jump-tab-btn shrink-0 px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">
+                  ✏️ 編集
                 </button>
               ` : ''}
             </div>
 
             ${(isOffToday && !filledPartCount) ? `
-              <div class="p-3.5 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 text-center">
-                <p class="text-xs font-bold text-emerald-900">🌿 本日は練習お休みのためパート練習メニューはありません</p>
+              <div class="p-3 rounded-2xl bg-emerald-50/50 border border-emerald-200/70 text-center">
+                <p class="text-xs font-bold text-emerald-900">🌿 練習お休みのためパート練習はありません</p>
               </div>
             ` : `
               ${dp.part_practice_note ? `
-                <p class="p-2.5 rounded-2xl bg-violet-50/60 border border-violet-200 text-[11px] font-bold text-violet-950 break-words">📌 ${esc(dp.part_practice_note)}</p>
+                <p class="p-2.5 rounded-2xl bg-violet-50/60 border border-violet-200 text-xs font-bold text-violet-950 break-words">📌 ${esc(dp.part_practice_note)}</p>
               ` : ''}
 
               ${(!isNonSingingStaffProfile() && myPart) ? `
-                <div class="p-3.5 rounded-2xl bg-violet-50/80 border-2 border-violet-300 space-y-1">
+                <div class="p-3 rounded-2xl bg-violet-50/70 border-2 border-violet-300 space-y-1">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <span class="text-xs font-extrabold text-violet-950">
-                      🎵 ${esc(myPart)}${partInfo.source === 'basic' ? '（あなたの基本パート）' : '（担当曲パートから自動表示）'}
+                    <span class="text-sm font-extrabold text-violet-950">
+                      🎵 ${esc(myPart)}
                     </span>
+                    <span class="text-[10px] font-bold text-violet-700">${partInfo.source === 'basic' ? '自分のパート' : '自動判定'}</span>
                   </div>
-                  <p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(partPlans[myPart] || 'まだ今日のメニューが入力されていません')}</p>
+                  <p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(partPlans[myPart] || 'まだメニューが入力されていません')}</p>
                 </div>
 
                 <button type="button" id="toggle-other-parts-btn" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold">
-                  ${ui.otherPartsOpen ? '▲ 他のパートを閉じる' : '▼ 他のパートのメニューも見る'}
+                  ${ui.otherPartsOpen ? '▲ 他のパートを閉じる' : '▼ 他のパートも見る'}
                 </button>
 
                 ${ui.otherPartsOpen ? `
-                  <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-2">
+                  <div class="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-1.5">
                     ${otherParts.map(pt => `
-                      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                      <div class="px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-0.5">
                         <span class="text-xs font-extrabold text-slate-800">🎵 ${esc(pt)}</span>
                         <p class="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(partPlans[pt] || '未入力')}</p>
                       </div>
@@ -703,10 +838,10 @@ function renderTodayView() {
                   </div>
                 ` : ''}
               ` : `
-                ${!isNonSingingStaffProfile() ? `<p class="text-[10px] font-bold text-slate-500">※右上プロフィールで基本パートを設定すると、自分のパートが一番上に大きく表示されます</p>` : ''}
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
+                ${!isNonSingingStaffProfile() ? `<p class="text-[10px] font-bold text-slate-500">※右上プロフィールで基本パートを設定すると、自分のパートが先頭に表示されます</p>` : ''}
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-1.5">
                   ${PARTS.map(pt => `
-                    <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div class="px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-0.5">
                       <span class="text-xs font-extrabold text-violet-950">🎵 ${esc(pt)}</span>
                       <p class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(partPlans[pt] || '未入力')}</p>
                     </div>
@@ -719,27 +854,26 @@ function renderTodayView() {
 
         <!-- 左メインカラム：全体予定タイムテーブル（モバイルでも先頭 order-1） -->
         <div class="order-1 lg:order-1 lg:col-span-7 w-full space-y-3 ${sub === 'plan' ? '' : 'hidden '}lg:block">
-          <section class="bg-white rounded-3xl border ${isOffToday ? 'border-emerald-200' : 'border-slate-200'} p-4 md:p-5 space-y-3.5 shadow-sm">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
+          <section class="bg-white rounded-3xl border ${isOffToday ? 'border-emerald-200' : 'border-slate-200'} p-3.5 md:p-4 space-y-3 shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                 <h3 class="hidden lg:inline text-xs font-extrabold text-slate-900 mr-0.5">📋 全体予定</h3>
                 ${isOffToday ? `
-                  <span class="px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
-                    🌿 ${isExplicitOff ? '練習お休み（OFF）' : (isCalEmptyOff ? '練習お休み（カレンダー予定なし）' : `定休日（${esc(dayJP)}曜・OFF）`)}
+                  <span class="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold">
+                    🌿 ${isExplicitOff ? '練習お休み（OFF）' : (isCalEmptyOff ? 'お休み（予定なし）' : `定休日（${esc(dayJP)}）`)}
                   </span>
                   ${isExplicitOff ? statusBadge(dp.status) : ''}
                 ` : `
-                  <span class="px-2.5 py-1 rounded-xl bg-navy-900 text-white text-xs font-extrabold">
-                    🕒 ${esc(pStart)}〜${esc(pEnd)}${durText ? `（${esc(durText)}）` : ''}
+                  <span class="px-2.5 py-0.5 rounded-lg bg-navy-900 text-white text-xs font-extrabold">
+                    ${isGcalSyncedPlan ? '📅 ' : '🕒 '}${esc(pStart)}〜${esc(pEnd)}${durText ? `（${esc(durText)}）` : ''}
                   </span>
-                  ${isGcalSyncedPlan ? '<span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">📅 カレンダー時間反映</span>' : ''}
-                  ${isExceptionPracticeOnOffDay ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">📌 例外・臨時練習（${esc(dayJP)}）</span>` : ''}
+                  ${isExceptionPracticeOnOffDay ? `<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">📌 例外練習</span>` : ''}
                   ${statusBadge(dp.status)}
                 `}
               </div>
               ${canEditPlan() ? `
-                <button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
-                  ${isOffToday ? '📝 例外練習・予定を設定' : '✏️ 予定を作る・編集'}
+                <button type="button" data-jump-tab="createPlan" class="jump-tab-btn shrink-0 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
+                  ${isOffToday ? '📝 設定' : '✏️ 編集'}
                 </button>
               ` : ''}
             </div>
@@ -750,16 +884,13 @@ function renderTodayView() {
                 : [];
               if (!gcalPracticeItems.length) return '';
               return `
-                <div class="px-3 py-2 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-1.5">
+                <div class="px-3 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-1">
                   ${gcalPracticeItems.map(it => `
                     <div class="flex items-center justify-between gap-2 text-[11px]">
-                      <div class="min-w-0 flex-1">
-                        <p class="font-extrabold text-sky-950 truncate">📅 ${esc(it.summary || '練習予定')}</p>
-                        <p class="text-[10px] font-bold text-sky-700/90">カレンダー連携中（練習カウント対象）</p>
-                      </div>
+                      <span class="font-extrabold text-sky-950 truncate min-w-0 flex-1">📅 ${esc(it.summary || '練習予定')}</span>
                       <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
-                        style="max-width:148px"
-                        class="quick-cal-kind-sel shrink-0 px-2 py-1 rounded-xl bg-white border border-sky-200 text-[10px] font-extrabold text-slate-700">
+                        style="max-width:140px"
+                        class="quick-cal-kind-sel shrink-0 px-2 py-0.5 rounded-lg bg-white border border-sky-200 text-[10px] font-extrabold text-slate-700">
                         <option value="practice" selected>🎵 練習</option>
                         <option value="project">🎉 企画へ変更</option>
                         <option value="partial">👥 一部部員・宣伝へ</option>
@@ -774,14 +905,14 @@ function renderTodayView() {
             })()}
 
             ${linkedEvItems.length ? `
-              <div class="${linkedEvItems.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'space-y-2'}">
+              <div class="${linkedEvItems.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-1.5' : 'space-y-1.5'}">
                 ${linkedEvItems.map((item, idx) => `
                   <button type="button" data-today-jump-event="${esc(item.event.id)}"
-                    class="today-jump-event-btn w-full px-3 py-2 rounded-2xl ${item.isSameDay ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950' : 'bg-indigo-50/60 hover:bg-indigo-100/70 border-indigo-200 text-indigo-950'} border flex items-center justify-between gap-2 text-left transition">
-                    <span class="text-[11px] font-extrabold truncate">
+                    class="today-jump-event-btn w-full px-3 py-2 rounded-xl ${item.isSameDay ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-950' : 'bg-indigo-50/60 hover:bg-indigo-100/70 border-indigo-200 text-indigo-950'} border flex items-center justify-between gap-2 text-left transition">
+                    <span class="text-xs font-extrabold truncate">
                       ${item.isSameDay ? (linkedEvItems.filter(x => x.isSameDay).length > 1 ? `🎉 本番当日(${idx + 1})：` : '🎉 本番当日：') : '🎤 対象本番：'}${esc(item.event.name)}（${esc(formatShortDate(item.event.date))}）
                     </span>
-                    <span class="text-[10px] font-extrabold shrink-0">本番詳細 ›</span>
+                    <span class="text-[11px] font-extrabold shrink-0">›</span>
                   </button>
                 `).join('')}
               </div>
@@ -792,12 +923,9 @@ function renderTodayView() {
               if (!planVenue) return '';
               return `
                 <button type="button" data-jump-venue="${esc(planVenue.id)}"
-                  class="w-full text-left p-2.5 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 flex items-center justify-between gap-2 transition">
-                  <div class="min-w-0">
-                    <p class="text-[11px] font-extrabold text-emerald-950 truncate">📍 練習会場：${esc(planVenue.name)}</p>
-                    ${planVenue.access_info || planVenue.address ? `<p class="text-[10px] text-emerald-800 truncate">${esc(planVenue.access_info || planVenue.address)}</p>` : ''}
-                  </div>
-                  <span class="text-[10px] font-extrabold text-emerald-800 shrink-0">設備・地図 ›</span>
+                  class="w-full text-left px-3 py-2 rounded-xl bg-emerald-50/70 hover:bg-emerald-100/70 border border-emerald-200 flex items-center justify-between gap-2 transition">
+                  <span class="text-xs font-extrabold text-emerald-950 truncate">📍 ${esc(planVenue.name)}${planVenue.access_info ? `（${esc(planVenue.access_info)}）` : ''}</span>
+                  <span class="text-[10px] font-extrabold text-emerald-800 shrink-0">地図 ›</span>
                 </button>
               `;
             })()}
@@ -847,7 +975,7 @@ function renderTodayView() {
                             ? `🌿 ${dateWord}（${dayJP}曜）はGoogleカレンダーに全体練習の予定がありません（お休み）`
                             : `🌿 本日（${dayJP}曜日）は通常の定休日です`)));
               return `
-              <div class="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/90 space-y-1.5">
+              <div class="p-3.5 rounded-2xl bg-emerald-50/60 border border-emerald-200/90 space-y-1.5">
                 <p class="text-xs md:text-sm font-extrabold text-emerald-950">
                   ${esc(offTitleText)}
                 </p>
@@ -860,8 +988,8 @@ function renderTodayView() {
                 `}
                 ${canEditPlan() ? `
                   <div class="pt-1">
-                    <button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-                      📝 本日の例外・臨時練習を作成する
+                    <button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
+                      📝 例外・臨時練習を作成する
                     </button>
                   </div>
                 ` : ''}
@@ -872,10 +1000,10 @@ function renderTodayView() {
                 ? getEffectivePracticeGoal(today, dp)
                 : (dp.goal || '');
               return `
-              <div class="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-1">
+              <div class="px-3.5 py-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-0.5">
                 <p class="text-[10px] font-extrabold text-indigo-700">🎯 今日の練習ゴール</p>
-                <p class="text-xs md:text-sm font-extrabold text-slate-900 leading-relaxed whitespace-pre-wrap break-words">${esc(effectiveGoal || 'まだ今日の練習ゴールが登録されていません')}</p>
-                ${dp.source_note ? `<p class="text-[10px] font-bold text-indigo-600 break-words">📌 ${esc(dp.source_note)}</p>` : ''}
+                <p class="text-sm font-extrabold text-slate-900 leading-snug whitespace-pre-wrap break-words">${esc(effectiveGoal || 'まだ今日の練習ゴールが登録されていません')}</p>
+                ${dp.source_note ? `<p class="text-[11px] font-bold text-indigo-700/90 break-words">📌 ${esc(dp.source_note)}</p>` : ''}
               </div>
               `;
             })()}
@@ -886,7 +1014,7 @@ function renderTodayView() {
               </div>
             ` : ''}
 
-            <!-- タイムテーブル（縦タイムライン：OFF日は非表示） -->
+            <!-- タイムテーブル（2階層UI：一覧は圧縮表示、タップで詳細・録音/曲導線モーダル） -->
             ${!isOffToday ? (
               (Array.isArray(dp.timetable) && dp.timetable.length) ? (() => {
                 const nowMin = getNowJstMinutes();
@@ -897,8 +1025,8 @@ function renderTodayView() {
                     .join(',');
                 }
                 return `
-                <div class="relative pl-4 space-y-2.5 before:content-[''] before:absolute before:left-1.5 before:top-2.5 before:bottom-2.5 before:w-0.5 before:bg-indigo-200">
-                  ${dp.timetable.map(s => {
+                <div class="relative pl-4 space-y-2 before:content-[''] before:absolute before:left-1.5 before:top-2.5 before:bottom-2.5 before:w-0.5 before:bg-indigo-200">
+                  ${dp.timetable.map((s, idx) => {
                     const slotRange = s.time || (s.startTime && s.endTime ? `${s.startTime}-${s.endTime}` : '');
                     const slotDur = (s.startTime && s.endTime) ? formatDur(s.startTime, s.endTime) : '';
                     const branches = normalizeSlotBranches(s.branches);
@@ -913,93 +1041,69 @@ function renderTodayView() {
                       ? 'bg-rose-600 ring-4 ring-rose-200 animate-pulse'
                       : `${hasBranches ? 'bg-violet-600' : (isEx ? 'bg-emerald-600' : (isPart ? 'bg-violet-600' : 'bg-indigo-600'))} ring-2 ring-white`;
                     const cardCls = isNowSlot
-                      ? 'bg-indigo-50/90 border-2 border-indigo-500 ring-2 ring-indigo-100 shadow-sm'
-                      : 'bg-slate-50 border border-slate-200/90';
-                    const recTarget = slotSongObj ? slotSongObj.id : (isEx ? '__exercise__' : '');
+                      ? 'bg-indigo-50/90 border-2 border-indigo-500 shadow-sm'
+                      : 'bg-white hover:bg-slate-50 border border-slate-200';
                     if (hasBranches) {
                       return `
                         <div class="relative">
-                          <span class="absolute -left-[13px] top-3 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
-                          <div class="p-3 md:p-3.5 rounded-2xl ${cardCls} space-y-2 transition">
-                            <div class="flex items-center justify-between gap-2 flex-wrap">
-                              <div class="flex items-center gap-1.5 flex-wrap">
-                                ${isNowSlot ? '<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-sm">▶ NOW</span>' : ''}
-                                <span class="text-[11px] font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
-                                ${slotDur ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-extrabold text-slate-500">${esc(slotDur)}</span>` : ''}
-                                <span class="px-2 py-0.5 rounded-lg bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 ${branches.length}分岐（同時並行）</span>
+                          <span class="absolute -left-[13px] top-3.5 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
+                          <button type="button" data-today-slot-idx="${idx}"
+                            class="today-slot-detail-btn w-full text-left px-3 py-2.5 rounded-2xl ${cardCls} space-y-1.5 transition">
+                            <div class="flex items-center justify-between gap-2">
+                              <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                                ${isNowSlot ? '<span class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold">▶ NOW</span>' : ''}
+                                <span class="text-xs font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
+                                ${slotDur ? `<span class="text-[10px] font-bold text-slate-500">${esc(slotDur)}</span>` : ''}
+                                <span class="px-1.5 py-0.5 rounded-md bg-violet-100 text-violet-900 text-[10px] font-extrabold">🔀 ${branches.length}分岐</span>
                               </div>
-                              ${isPart ? `<button type="button" data-today-sub="part" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[9px] font-extrabold">パート練 ›</button>` : ''}
+                              <span class="text-sm font-bold text-slate-400 shrink-0">›</span>
                             </div>
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div class="space-y-1">
                               ${branches.map(br => {
-                                const brSong = br.songId ? (db.songs || []).find(sg => sg.id === br.songId) : null;
-                                const brIsEx = br.typeId === 'exercise';
-                                const brIsPart = br.typeId === 'part';
                                 const brTitle = br.title || buildSlotDisplayTitle(br.typeId, br.songId);
-                                const brRecTarget = brSong ? brSong.id : (brIsEx ? '__exercise__' : '');
                                 const isMine = !isNonSingingStaffProfile() && isBranchMatchingMyPart(br.groupLabel, myPart);
                                 return `
-                                  <div class="p-2.5 rounded-xl bg-white border ${isMine ? 'border-violet-400 ring-1 ring-violet-200' : 'border-slate-200'} space-y-1.5">
-                                    <div class="flex items-center justify-between gap-1.5 flex-wrap">
-                                      <div class="flex items-center gap-1 flex-wrap min-w-0">
-                                        <span class="px-2 py-0.5 rounded-lg ${isMine ? 'bg-violet-600 text-white' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold">${esc(br.groupLabel)}</span>
-                                        ${isMine ? '<span class="text-[9px] font-extrabold text-violet-700">★自分のパート</span>' : ''}
-                                        ${br.place ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-extrabold">📍${esc(br.place)}</span>` : ''}
-                                      </div>
-                                      <div class="flex items-center gap-1 shrink-0">
-                                        <button type="button"
-                                          data-slot-rec-target="${esc(brRecTarget)}"
-                                          data-slot-rec-venue="${esc(dp.venue_id || '')}"
-                                          data-slot-rec-part="${brIsPart ? '1' : ''}"
-                                          class="today-slot-rec-btn px-1.5 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[9px] font-extrabold transition">
-                                          🎙️ メモ
-                                        </button>
-                                        ${brSong ? `<button type="button" data-today-song="${esc(brSong.id)}" class="today-song-btn px-1.5 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[9px] font-extrabold">🎧 曲 ›</button>` : ''}
-                                      </div>
-                                    </div>
-                                    <p class="text-xs font-extrabold text-slate-900 break-words">${esc(brTitle)}</p>
-                                    ${br.detail ? `<p class="text-[11px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(br.detail)}</p>` : ''}
+                                  <div class="flex items-center gap-1.5 px-2 py-1 rounded-xl ${isMine ? 'bg-violet-50 border border-violet-300' : 'bg-slate-50 border border-slate-100'} min-w-0">
+                                    <span class="px-1.5 py-0.5 rounded-md ${isMine ? 'bg-violet-600 text-white' : 'bg-indigo-100 text-indigo-900'} text-[10px] font-extrabold shrink-0">${esc(br.groupLabel)}</span>
+                                    <span class="text-xs font-extrabold text-slate-900 truncate flex-1">${esc(brTitle)}</span>
+                                    ${br.place ? `<span class="text-[10px] font-bold text-slate-500 shrink-0">📍${esc(br.place)}</span>` : ''}
                                   </div>
                                 `;
                               }).join('')}
                             </div>
-                          </div>
+                          </button>
                         </div>
                       `;
                     }
+                    const metaHints = [];
+                    if (slotSongObj) metaHints.push('🎧 曲');
+                    if (isEx) metaHints.push('🤸 発声');
+                    if (isPart) metaHints.push('🎵 パート練');
+                    const detailPreview = String(s.detail || '').replace(/\s+/g, ' ').trim();
                     return `
                       <div class="relative">
-                        <span class="absolute -left-[13px] top-3 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
-                        <div class="p-3 md:p-3.5 rounded-2xl ${cardCls} space-y-1.5 transition">
-                          <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span class="absolute -left-[13px] top-3.5 w-2.5 h-2.5 rounded-full ${dotCls}"></span>
+                        <button type="button" data-today-slot-idx="${idx}"
+                          class="today-slot-detail-btn w-full text-left px-3 py-2.5 rounded-2xl ${cardCls} transition flex items-center justify-between gap-2">
+                          <div class="min-w-0 flex-1 space-y-0.5">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                              ${isNowSlot ? '<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold tracking-wide shadow-sm">▶ NOW</span>' : ''}
-                              <span class="text-[11px] font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
-                              ${slotDur ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[9px] font-extrabold text-slate-500">${esc(slotDur)}</span>` : ''}
+                              ${isNowSlot ? '<span class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px] font-extrabold">▶ NOW</span>' : ''}
+                              <span class="text-xs font-extrabold text-navy-900">${esc(slotRange || '時間未設定')}</span>
+                              ${slotDur ? `<span class="text-[10px] font-bold text-slate-500">${esc(slotDur)}</span>` : ''}
+                              ${metaHints.length ? `<span class="text-[10px] font-bold text-indigo-600">${esc(metaHints.join('・'))}</span>` : ''}
                             </div>
-                            <div class="flex items-center gap-1 flex-wrap">
-                              <button type="button"
-                                data-slot-rec-target="${esc(recTarget)}"
-                                data-slot-rec-venue="${esc(dp.venue_id || '')}"
-                                data-slot-rec-part="${isPart ? '1' : ''}"
-                                class="today-slot-rec-btn px-2 py-0.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[9px] font-extrabold transition">
-                                🎙️ 録音・✏️ メモ
-                              </button>
-                              ${slotSongObj ? `<button type="button" data-today-song="${esc(slotSongObj.id)}" class="today-song-btn px-2 py-0.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-[9px] font-extrabold">🎧 曲・音源 ›</button>` : ''}
-                              ${isEx ? `<button type="button" data-today-sub="exercise" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">メニュー ›</button>` : ''}
-                              ${isPart ? `<button type="button" data-today-sub="part" class="lg:hidden today-sub-btn px-2 py-0.5 rounded-lg bg-violet-100 text-violet-900 text-[9px] font-extrabold">パート練 ›</button>` : ''}
-                            </div>
+                            <p class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(s.title)}</p>
+                            ${detailPreview ? `<p class="text-xs text-slate-500 truncate">${esc(detailPreview)}</p>` : ''}
                           </div>
-                          <p class="text-xs font-extrabold text-slate-900 break-words">${esc(s.title)}</p>
-                          ${s.detail ? `<p class="text-[11px] text-slate-600 leading-relaxed whitespace-pre-wrap break-words">${esc(s.detail)}</p>` : ''}
-                        </div>
+                          <span class="text-sm font-bold text-slate-400 shrink-0">›</span>
+                        </button>
                       </div>
                     `;
                   }).join('')}
                 </div>
                 `;
               })() : `
-                <div class="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
+                <div class="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
                   <p class="text-xs font-bold text-slate-500">今日のタイムテーブルはまだ作成されていません</p>
                   ${canEditPlan() ? `<button type="button" data-jump-tab="createPlan" class="jump-tab-btn px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">📝 今日の練習予定を作る</button>` : ''}
                 </div>
@@ -1168,6 +1272,11 @@ function bindTodayEvents() {
   document.querySelectorAll('.open-today-diary-btn').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.openTodayDiary || getSelectedPlanDate();
     if (typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
+  }));
+
+  document.querySelectorAll('.today-slot-detail-btn').forEach(b => b.addEventListener('click', () => {
+    const idx = Number(b.dataset.todaySlotIdx);
+    if (Number.isInteger(idx) && idx >= 0) openTodaySlotDetailModal(idx);
   }));
 
   document.querySelectorAll('.today-slot-rec-btn').forEach(b => b.addEventListener('click', () => {

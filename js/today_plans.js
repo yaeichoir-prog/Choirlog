@@ -152,15 +152,22 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     const dpItem = (rawDpItem && typeof isOrphanGcalAutoDailyPlan === 'function' && isOrphanGcalAutoDailyPlan(iso, rawDpItem))
       ? null
       : rawDpItem;
-    const isGcalPlan = Boolean(dpItem && (
+    const calPractices = typeof getCalendarSyncActivitiesOnDate === 'function'
+      ? getCalendarSyncActivitiesOnDate(iso, ['practice'])
+      : [];
+    const hasCalPractice = calPractices.length > 0;
+    const isGcalPlan = Boolean(hasCalPractice || (dpItem && (
       dpItem.updated_by === 'Googleカレンダー連携' ||
       String(dpItem.source_note || '').includes('[Googleカレンダー連携]')
-    ));
-    const hasPlan = Boolean(dpItem && (
+    )));
+    const effectiveGoal = dpItem && typeof getEffectivePracticeGoal === 'function'
+      ? getEffectivePracticeGoal(iso, dpItem)
+      : String(dpItem?.goal || '');
+    const hasPlan = Boolean(hasCalPractice || (dpItem && (
       (Array.isArray(dpItem.timetable) && dpItem.timetable.length > 0) ||
-      (dpItem.goal && dpItem.goal.trim()) ||
+      effectiveGoal.trim() ||
       isGcalPlan
-    ));
+    )));
     const hasPart = Boolean(dpItem && dpItem.part_plans && PARTS.some(pt => String(dpItem.part_plans[pt] || '').trim()));
     const hasEx = Boolean(db.exercises && db.exercises[iso] && Array.isArray(db.exercises[iso].items) && db.exercises[iso].items.length > 0);
     const dayEvents = typeof getEventsOnDate === 'function' ? getEventsOnDate(iso) : [];
@@ -175,6 +182,11 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     const defW = typeof getDefaultPracticeWindow === 'function'
       ? getDefaultPracticeWindow(iso)
       : { start: '15:35', end: '17:00' };
+    const calTimed = calPractices.filter(it => !it.is_all_day && it.start_time && it.end_time);
+    const calStart = calTimed.length ? calTimed.map(it => String(it.start_time)).sort()[0] : '';
+    const calEnd = calTimed.length ? calTimed.map(it => String(it.end_time)).sort().slice(-1)[0] : '';
+    const pStartLabel = dpItem?.practice_start || calStart || defW.start;
+    const pEndLabel = dpItem?.practice_end || calEnd || defW.end;
     const extraSuffix = hasCalProject ? ' +🎉' : (hasCalPartial ? ' +👥' : '');
     const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
       ? getExternalOrHallPracticeInfo(iso, dpItem)
@@ -183,7 +195,7 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     const subLabel = dayEvents.length > 0
       ? `🎤 本番${extraSuffix}`
       : (!isEffOff
-          ? `${hallPrefix}${dpItem?.practice_start || defW.start}-${dpItem?.practice_end || defW.end}${extraSuffix}`
+          ? `${hallPrefix}${pStartLabel}-${pEndLabel}${extraSuffix}`
           : (hasCalProject
               ? (hasCalPartial ? '🎉企画+👥' : '🎉 企画')
               : (hasCalPartial ? '👥 一部予定' : '🌿 休み')));

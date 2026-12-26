@@ -1327,6 +1327,80 @@ test('v20.89: カレンダー連携タイトルの練習ゴール自動混入除
   assert.equal(P.getEffectivePracticeGoal('2027-01-07'), '冬の底で p.12〜18 の音取りを完了する', '手動入力した練習ゴールはそのまま残る');
 });
 
+test('v20.90: daily_plans 未生成でも practice カレンダー予定がある日は練習日扱い・時間帯補完（手動OFFは優先）', () => {
+  const P = loadChoirPureContext();
+  P.__setTestDb({
+    googleSyncConfig: {
+      bridgeConfigured: true,
+      lastSyncedAt: '2026-12-26T00:00:00Z',
+      treatEmptyCalendarDaysAsOff: true,
+      syncedRangeMin: '2026-12-01',
+      syncedRangeMax: '2027-03-31'
+    },
+    calendarSyncItems: [
+      {
+        id: 'cal_0105_proj',
+        target_date: '2027-01-05',
+        item_kind: 'project',
+        sync_state: 'synced',
+        summary: '初詣企画',
+        start_time: '09:30',
+        end_time: '13:00',
+        is_all_day: false
+      },
+      {
+        id: 'cal_0105_prac',
+        target_date: '2027-01-05',
+        item_kind: 'practice',
+        sync_state: 'synced',
+        summary: '部活',
+        start_time: '14:00',
+        end_time: '17:00',
+        location: '合唱室',
+        is_all_day: false
+      },
+      {
+        id: 'cal_0108_prac',
+        target_date: '2027-01-08',
+        item_kind: 'practice',
+        sync_state: 'synced',
+        summary: '放課後練習',
+        start_time: '15:35',
+        end_time: '17:00',
+        is_all_day: false
+      }
+    ],
+    dailyPlans: {
+      '2027-01-08': {
+        date: '2027-01-08',
+        status: 'approved',
+        updated_by: '顧問',
+        goal: '🌿 臨時休養日（OFF）',
+        timetable: []
+      }
+    },
+    exercises: {},
+    events: []
+  });
+
+  // daily_plans 未生成でも practice 予定がある 2027-01-05 は練習日扱い＆「カレンダー予定なし」にならない
+  assert.equal(P.hasActivePracticePlan('2027-01-05'), true);
+  assert.equal(P.isCalendarManagedEmptyOffDay('2027-01-05'), false);
+  const plan0105 = P.getPlanByDate('2027-01-05');
+  assert.equal(plan0105.practice_start, '14:00');
+  assert.equal(plan0105.practice_end, '17:00');
+  assert.equal(plan0105.goal, '');
+  assert.ok(plan0105.source_note.includes('[Googleカレンダー連携]') && plan0105.source_note.includes('部活'));
+
+  // 手動で OFF 設定されている 2027-01-08 は practice 予定があっても手動OFFを優先
+  assert.equal(P.hasActivePracticePlan('2027-01-08'), false);
+  assert.equal(P.isEffectiveOffDay('2027-01-08'), true);
+
+  // カレンダー予定が無い 2027-01-09 は従来どおり「カレンダー予定なしのお休み」
+  assert.equal(P.hasActivePracticePlan('2027-01-09'), false);
+  assert.equal(P.isCalendarManagedEmptyOffDay('2027-01-09'), true);
+});
+
 
 
 

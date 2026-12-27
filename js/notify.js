@@ -76,6 +76,7 @@ function navigateFromNotification(n, { skipRender = false } = {}) {
     ui.tab = 'muse';
   } else if (page === 'advisorBox') {
     if (ui.advisorFilter === 'replied') ui.advisorFilter = 'all';
+    if (tid) ui.advExpandedId = tid;
     ui.tab = 'advisorBox';
   } else if (page === 'adminTasks') {
     ui.adminTaskTab = 'all';

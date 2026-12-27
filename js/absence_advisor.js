@@ -775,44 +775,66 @@ function renderAdvisorBoxView() {
     const f = ui.advisorFilter || 'all';
     const unrepliedCount = allMsgs.filter(m => !m.reply).length;
     const shown = allMsgs.filter(m => f === 'unreplied' ? !m.reply : (f === 'replied' ? Boolean(m.reply) : true));
+    const expandedId = ui.advExpandedId || '';
     return `
-      <div class="space-y-3.5 animate-fade">
-        <section class="p-4 rounded-3xl bg-gradient-to-br from-amber-500 to-orange-500 text-navy-950 shadow-md">
+      <div class="space-y-3 animate-fade">
+        <section class="p-3.5 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-500 text-navy-950 shadow-sm flex items-center justify-between gap-2 flex-wrap">
           <p class="text-xs font-extrabold">🏫 顧問BOX（個別相談一覧）</p>
-          <p class="text-[10px] font-bold opacity-90 mt-0.5">未返信 ${unrepliedCount}件 ／ 全 ${allMsgs.length}件</p>
+          <p class="text-[11px] font-extrabold opacity-90">未返信 ${unrepliedCount}件 ／ 全 ${allMsgs.length}件</p>
         </section>
-        <div class="grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200">
-          <button type="button" data-adv-f="all" class="adv-f-btn py-1.5 rounded-xl text-xs font-extrabold ${f === 'all' ? 'bg-navy-900 text-white' : 'text-slate-600'}">すべて(${allMsgs.length})</button>
-          <button type="button" data-adv-f="unreplied" class="adv-f-btn py-1.5 rounded-xl text-xs font-extrabold ${f === 'unreplied' ? 'bg-amber-500 text-navy-950' : 'text-slate-600'}">未返信(${unrepliedCount})</button>
-          <button type="button" data-adv-f="replied" class="adv-f-btn py-1.5 rounded-xl text-xs font-extrabold ${f === 'replied' ? 'bg-emerald-600 text-white' : 'text-slate-600'}">返信済(${allMsgs.length - unrepliedCount})</button>
+        <div class="grid grid-cols-3 gap-1 bg-white p-1 rounded-2xl border border-slate-200">
+          <button type="button" data-adv-f="all" class="adv-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'all' ? 'bg-navy-900 text-white' : 'text-slate-600'}">すべて(${allMsgs.length})</button>
+          <button type="button" data-adv-f="unreplied" class="adv-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'unreplied' ? 'bg-amber-500 text-navy-950' : 'text-slate-600'}">未返信(${unrepliedCount})</button>
+          <button type="button" data-adv-f="replied" class="adv-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'replied' ? 'bg-emerald-600 text-white' : 'text-slate-600'}">返信済(${allMsgs.length - unrepliedCount})</button>
         </div>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
-          ${shown.length ? shown.map(m => `
-            <article data-adv-card="${esc(m.id)}" class="p-4 rounded-3xl bg-white border ${m.reply ? 'border-slate-200' : 'border-amber-300 shadow-sm'} space-y-2.5">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="text-xs font-extrabold text-slate-900">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name)}</span>
-                  ${getMemberMetaBadgeHTML(m.author_id)}
-                  <span class="text-xs font-extrabold text-indigo-700">・${esc(m.category)}</span>
-                </div>
-                <span class="text-[10px] text-slate-400">${esc(formatAdvisorMsgTime(m.time_label, m.created_at))}</span>
-              </div>
-              <p class="text-xs text-slate-800 bg-slate-50 p-3 rounded-2xl leading-relaxed whitespace-pre-wrap break-words">${esc(m.body)}</p>
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between">
-                  <span class="text-[10px] font-extrabold ${m.reply ? 'text-emerald-700' : 'text-amber-700'}">
-                    ${m.reply ? `✅ 返信済${m.reply_time ? `（${esc(m.reply_time)}）` : ''}` : '⏳ 未返信'}
-                  </span>
-                </div>
-                <textarea data-adv-reply-in="${esc(m.id)}" rows="2" placeholder="生徒への返信を入力..." class="w-full p-2.5 rounded-xl bg-indigo-50/40 border border-indigo-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.advReplyDrafts || {}, m.id) ? ui.advReplyDrafts[m.id] : (m.reply || ''))}</textarea>
-                <button type="button" data-adv-reply="${esc(m.id)}" class="adv-reply-btn w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition">📨 返信を保存</button>
-              </div>
-              <div class="flex gap-1.5 pt-1 border-t border-slate-100">
-                <input type="text" data-adv-int-in="${esc(m.id)}" value="${esc(Object.prototype.hasOwnProperty.call(ui.advIntDrafts || {}, m.id) ? ui.advIntDrafts[m.id] : (db.internalMemos?.[m.id] || ''))}" placeholder="🔒 顧問専用メモ（生徒非表示）" class="flex-1 px-2.5 py-1.5 rounded-xl bg-amber-50/60 border border-amber-200 text-xs">
-                <button type="button" data-adv-int="${esc(m.id)}" class="adv-int-btn px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[10px] font-extrabold shrink-0">保存</button>
-              </div>
-            </article>
-          `).join('') : '<p class="lg:col-span-2 text-center text-xs text-slate-400 py-8 bg-white rounded-3xl border border-slate-200">該当する相談はありません</p>'}
+        <div class="space-y-2">
+          ${shown.length ? shown.map(m => {
+            const isOpen = expandedId === m.id;
+            const authorName = typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name;
+            const hasInternal = Boolean((db.internalMemos?.[m.id] || '').trim());
+            const hasDraft = Boolean((ui.advReplyDrafts?.[m.id] || '').trim() && ui.advReplyDrafts[m.id] !== (m.reply || ''));
+            const snippet = String(m.body || '').replace(/\s+/g, ' ').trim();
+            return `
+              <article data-adv-card="${esc(m.id)}" class="rounded-2xl bg-white border ${m.reply ? 'border-slate-200' : 'border-amber-300 shadow-sm'} overflow-hidden">
+                <button type="button" data-adv-toggle="${esc(m.id)}" aria-expanded="${isOpen ? 'true' : 'false'}"
+                  class="adv-toggle-btn w-full p-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50/80 transition">
+                  <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${m.reply ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-100 text-amber-900 border border-amber-300'}">${m.reply ? '✅ 返信済' : '⏳ 未返信'}</span>
+                      <span class="text-xs font-extrabold text-slate-900 truncate">${esc(authorName)}</span>
+                      ${getMemberMetaBadgeHTML(m.author_id)}
+                      <span class="text-[10px] font-extrabold text-indigo-700">・${esc(m.category)}</span>
+                      ${hasInternal ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-extrabold">🔒メモ</span>' : ''}
+                      ${hasDraft ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold">✏️下書</span>' : ''}
+                    </div>
+                    <p class="text-[11px] text-slate-600 truncate">${esc(snippet)}</p>
+                  </div>
+                  <div class="shrink-0 flex flex-col items-end gap-0.5">
+                    <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(formatAdvisorMsgTime(m.time_label, m.created_at))}</span>
+                    <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
+                  </div>
+                </button>
+                ${isOpen ? `
+                  <div class="px-3.5 pb-3.5 pt-2.5 border-t border-slate-100 space-y-2.5 bg-slate-50">
+                    <p class="text-xs text-slate-800 bg-white border border-slate-200 p-3 rounded-2xl leading-relaxed whitespace-pre-wrap break-words">${esc(m.body)}</p>
+                    <div class="space-y-1.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-extrabold ${m.reply ? 'text-emerald-700' : 'text-amber-700'}">
+                          ${m.reply ? `✅ 返信済${m.reply_time ? `（${esc(m.reply_time)}）` : ''}` : '⏳ 未返信'}
+                        </span>
+                      </div>
+                      <textarea data-adv-reply-in="${esc(m.id)}" rows="2" placeholder="生徒への返信を入力..." class="w-full p-2.5 rounded-xl bg-white border border-indigo-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.advReplyDrafts || {}, m.id) ? ui.advReplyDrafts[m.id] : (m.reply || ''))}</textarea>
+                      <button type="button" data-adv-reply="${esc(m.id)}" class="adv-reply-btn w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition">📨 返信を保存</button>
+                    </div>
+                    <div class="flex gap-1.5 pt-1 border-t border-slate-200/70">
+                      <input type="text" data-adv-int-in="${esc(m.id)}" value="${esc(Object.prototype.hasOwnProperty.call(ui.advIntDrafts || {}, m.id) ? ui.advIntDrafts[m.id] : (db.internalMemos?.[m.id] || ''))}" placeholder="🔒 顧問専用メモ（生徒非表示）" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-amber-50/60 border border-amber-200 text-xs">
+                      <button type="button" data-adv-int="${esc(m.id)}" class="adv-int-btn px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[10px] font-extrabold shrink-0 whitespace-nowrap">保存</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </article>
+            `;
+          }).join('') : '<p class="text-center text-xs text-slate-400 py-8 bg-white rounded-3xl border border-slate-200">該当する相談はありません</p>'}
         </div>
       </div>
     `;
@@ -822,6 +844,7 @@ function renderAdvisorBoxView() {
   const stuDraft = ui.advStudentDraft || null;
   const curAdvCat = stuDraft?.category || '発声・体調の相談';
   const curAdvBody = stuDraft?.body || '';
+  const stuExpandedId = ui.advStuExpandedId || '';
   const advCategories = [
     { val: '発声・体調の相談', label: '🎤 発声・体調の相談' },
     { val: '練習進行・運営', label: '🎼 練習進行・運営の相談' },
@@ -845,31 +868,63 @@ function renderAdvisorBoxView() {
       </section>
 
       <section class="lg:col-span-7 space-y-2">
-        <h3 class="px-1 text-xs font-extrabold text-slate-700">📩 あなたの送信履歴（${myMsgs.length}件）</h3>
-        ${myMsgs.length ? myMsgs.map(m => `
-          <article class="p-3.5 rounded-3xl bg-white border border-slate-200 space-y-2">
-            <div class="flex justify-between gap-2 text-[10px]">
-              <span class="font-extrabold text-slate-700">${esc(m.category)}</span>
-              <span class="text-slate-400 shrink-0">${esc(formatAdvisorMsgTime(m.time_label, m.created_at))}</span>
-            </div>
-            <p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(m.body)}</p>
-            ${m.reply ? `
-              <div class="p-2.5 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-0.5">
-                <div class="flex items-center justify-between text-[10px] font-extrabold text-indigo-800">
-                  <span>🏫 顧問より</span>
-                  ${m.reply_time ? `<span class="text-indigo-500 font-bold">${esc(m.reply_time)}</span>` : ''}
+        <div class="flex items-center justify-between px-1">
+          <h3 class="text-xs font-extrabold text-slate-700">📩 あなたの送信履歴（${myMsgs.length}件）</h3>
+          ${myMsgs.length ? '<span class="text-[10px] text-slate-400">タップで詳細・返信を表示</span>' : ''}
+        </div>
+        ${myMsgs.length ? myMsgs.map(m => {
+          const isOpen = stuExpandedId === m.id;
+          const snippet = String(m.body || '').replace(/\s+/g, ' ').trim();
+          return `
+            <article class="rounded-2xl bg-white border ${m.reply ? 'border-indigo-200' : 'border-slate-200'} overflow-hidden">
+              <button type="button" data-adv-stu-toggle="${esc(m.id)}" aria-expanded="${isOpen ? 'true' : 'false'}"
+                class="adv-stu-toggle-btn w-full p-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50/80 transition">
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${m.reply ? 'bg-indigo-50 text-indigo-700 border border-indigo-200' : 'bg-slate-100 text-slate-500'}">${m.reply ? '🏫 返信あり' : '⏳ 返信待ち'}</span>
+                    <span class="text-xs font-extrabold text-slate-800 truncate">${esc(m.category)}</span>
+                  </div>
+                  <p class="text-[11px] text-slate-600 line-clamp-1 break-words">${esc(snippet)}</p>
                 </div>
-                <p class="text-xs font-bold text-indigo-950 leading-relaxed whitespace-pre-wrap break-words">${esc(m.reply)}</p>
-              </div>
-            ` : '<p class="text-[10px] text-slate-400">⏳ 返信待ち</p>'}
-          </article>
-        `).join('') : '<p class="text-center text-xs text-slate-400 py-5 bg-white rounded-3xl border border-slate-200">送信履歴はありません</p>'}
+                <div class="shrink-0 flex flex-col items-end gap-0.5">
+                  <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(formatAdvisorMsgTime(m.time_label, m.created_at))}</span>
+                  <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
+                </div>
+              </button>
+              ${isOpen ? `
+                <div class="px-3.5 pb-3.5 pt-2.5 border-t border-slate-100 space-y-2 bg-slate-50">
+                  <p class="text-xs text-slate-800 bg-white border border-slate-200 p-3 rounded-2xl leading-relaxed whitespace-pre-wrap break-words">${esc(m.body)}</p>
+                  ${m.reply ? `
+                    <div class="p-2.5 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-0.5">
+                      <div class="flex items-center justify-between text-[10px] font-extrabold text-indigo-800">
+                        <span>🏫 顧問より</span>
+                        ${m.reply_time ? `<span class="text-indigo-500 font-bold">${esc(m.reply_time)}</span>` : ''}
+                      </div>
+                      <p class="text-xs font-bold text-indigo-950 leading-relaxed whitespace-pre-wrap break-words">${esc(m.reply)}</p>
+                    </div>
+                  ` : '<p class="text-[10px] text-slate-400">⏳ 返信待ちです</p>'}
+                </div>
+              ` : ''}
+            </article>
+          `;
+        }).join('') : '<p class="text-center text-xs text-slate-400 py-5 bg-white rounded-3xl border border-slate-200">送信履歴はありません</p>'}
       </section>
     </div>
   `;
 }
 
 function bindAdvisorBoxEvents() {
+  document.querySelectorAll('.adv-toggle-btn').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.advToggle || '';
+    ui.advExpandedId = (ui.advExpandedId === id) ? '' : id;
+    renderView();
+  }));
+
+  document.querySelectorAll('.adv-stu-toggle-btn').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.advStuToggle || '';
+    ui.advStuExpandedId = (ui.advStuExpandedId === id) ? '' : id;
+    renderView();
+  }));
   // フィルター切替やサイドバー移動でも入力途中の返信・専用メモが消えないようリアルタイム保護
   document.querySelectorAll('[data-adv-reply-in]').forEach(el => {
     el.addEventListener('input', () => {

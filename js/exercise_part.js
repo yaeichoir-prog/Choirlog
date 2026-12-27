@@ -66,15 +66,12 @@ function renderCreateExerciseView() {
     <div class="space-y-3.5 animate-fade">
       ${typeof renderPracticeDateSelectorHTML === 'function' ? renderPracticeDateSelectorHTML(today, { accent: 'emerald', showExerciseDot: true, modeLabel: '発声作成の対象日' }) : ''}
       <!-- 時間枠＆種目数サマリー -->
-      <section class="p-4 rounded-3xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
-        <div>
+      <section class="p-3 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm flex items-center justify-between gap-2 flex-wrap">
+        <div class="min-w-0">
           <p class="text-[10px] font-bold text-emerald-100">${esc(dateWord)}の体操・発声時間枠</p>
-          <p class="text-lg font-extrabold mt-0.5">${isOffToday && !dp.exercise_time_range ? '🌿 定休日／練習お休み中' : `🕒 ${esc(dp.exercise_time_range || '時間枠未指定')}`}</p>
+          <p class="text-sm font-extrabold mt-0.5 truncate">${isOffToday && !dp.exercise_time_range ? '🌿 定休日／練習お休み中' : `🕒 ${esc(dp.exercise_time_range || '時間枠未指定')}`}</p>
         </div>
-        <div class="px-3 py-1.5 rounded-2xl bg-white/15 text-right">
-          <p class="text-[10px] font-bold text-emerald-100">作成中メニュー</p>
-          <p class="text-sm font-extrabold">${items.length}種目</p>
-        </div>
+        <span class="px-2.5 py-1 rounded-xl bg-white/15 text-[11px] font-extrabold shrink-0 whitespace-nowrap">${items.length}種目</span>
       </section>
 
       ${isOffToday ? `
@@ -101,15 +98,15 @@ function renderCreateExerciseView() {
       <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start">
         <section class="${subTab === 'library' ? 'hidden ' : ''}lg:block lg:col-span-6 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <div class="flex items-center gap-1.5">
-              <h2 class="text-sm font-extrabold text-slate-900">🤸 ${esc(dateWord)}の発声メニュー</h2>
+            <div class="flex items-center gap-1.5 min-w-0">
+              <h2 class="text-sm font-extrabold text-slate-900 truncate">🤸 ${esc(dateWord)}の発声メニュー</h2>
               ${statusBadge(ex.status)}
             </div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button type="button" id="cex-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📋 前回コピー</button>
-              <button type="button" id="ai-ex-btn" class="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">✨ AI提案</button>
-              <button type="button" id="open-cat-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-[10px] font-extrabold">⚙️ 種目編集</button>
-              <button type="button" id="cex-reset-btn" class="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">保存済に戻す</button>
+            <div class="flex items-center gap-1 flex-wrap">
+              <button type="button" id="cex-copy-prev-btn" class="px-2 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold whitespace-nowrap">📋 前回</button>
+              <button type="button" id="ai-ex-btn" class="px-2 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold whitespace-nowrap">✨ 提案</button>
+              <button type="button" id="open-cat-btn" class="px-2 py-1 rounded-xl bg-slate-100 text-slate-700 text-[10px] font-extrabold whitespace-nowrap">⚙️ 種目</button>
+              <button type="button" id="cex-reset-btn" class="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold whitespace-nowrap">↺ 戻す</button>
             </div>
           </div>
 
@@ -530,26 +527,56 @@ function renderCreatePartView() {
     const gs = new Set((db.memos || []).filter(m => isMemoQuotableToSharedPlan(m) && m.song_id === s.id && m.milestone_group && m.status !== 'cleared').map(m => m.milestone_group));
     gs.forEach(g => msCands.push({ song: s.title, label: g }));
   });
-  const msPicker = `<div class="p-2.5 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
-    <div class="flex items-center gap-2 flex-wrap"><p class="text-[10px] font-extrabold text-emerald-950">🚩 マイルストーンから選んで追加</p>
-      <span class="text-[10px] text-slate-500">時間:</span>${[5, 10, 15, 20, 30].map(n => `<button type="button" data-cpart-min="${n}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${n === msMin ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200'}">${n}分</button>`).join('')}</div>
-    ${msCands.length ? `<div class="flex flex-wrap gap-1">${msCands.map(c => `<button type="button" data-cpart-ms="${esc('・' + c.song + '「' + c.label + '」')}" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold text-slate-700 max-w-full truncate">＋ ${esc(c.song)}：${esc(c.label)}</button>`).join('')}</div>` : '<p class="text-[10px] text-slate-400">候補なし（曲画面でマイルストーンを追加してください）</p>'}
-  </div>`;
+  const quoteTotalCount = partIssues.length + msCands.length;
+  const isQuoteOpen = Boolean(ui.partQuoteOpen);
+  const quoteDrawerHTML = `
+    <div class="rounded-2xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+      <button type="button" id="cpart-toggle-quote-btn" aria-expanded="${isQuoteOpen ? 'true' : 'false'}"
+        class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-100/70 transition">
+        <span class="text-[11px] font-extrabold text-slate-700 truncate">💡 つぶやき・🚩 マイルストーンから引用${quoteTotalCount ? `（${quoteTotalCount}件）` : ''}</span>
+        <span class="text-[10px] font-extrabold text-slate-500 shrink-0 whitespace-nowrap">${isQuoteOpen ? '▲ 閉じる' : '▼ 開く'}</span>
+      </button>
+      ${isQuoteOpen ? `
+        <div class="p-2.5 pt-2 border-t border-slate-200/80 space-y-2 bg-white">
+          ${partIssues.length ? `
+            <div class="p-2 rounded-xl bg-violet-50/60 border border-violet-200 space-y-1.5">
+              <p class="text-[10px] font-extrabold text-violet-950">💡 ${esc(targetPt)}の未解決つぶやき（タップで引用）</p>
+              <div class="flex flex-wrap gap-1">
+                ${partIssues.map(m => {
+                  const st = (db.songs || []).find(s => s.id === m.song_id)?.title || '';
+                  const line = `・${st ? `[${st} ${parseMeasureInfo(m.section).badge}] ` : ''}${m.summary || m.raw_text}`;
+                  return `<button type="button" data-cpart-quote="${esc(line)}" class="cpart-quote-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-[10px] font-bold text-slate-700 truncate max-w-full">＋ ${esc(line.slice(1, 28))}</button>`;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+          <div class="p-2 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <p class="text-[10px] font-extrabold text-emerald-950">🚩 マイルストーンから追加</p>
+              <span class="text-[10px] text-slate-500">時間:</span>
+              ${[5, 10, 15, 20, 30].map(n => `<button type="button" data-cpart-min="${n}" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold border ${n === msMin ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200'}">${n}分</button>`).join('')}
+            </div>
+            ${msCands.length ? `<div class="flex flex-wrap gap-1">${msCands.map(c => `<button type="button" data-cpart-ms="${esc('・' + c.song + '「' + c.label + '」')}" class="px-2 py-1 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-200 text-[10px] font-bold text-slate-700 max-w-full truncate">＋ ${esc(c.song)}：${esc(c.label)}</button>`).join('')}</div>` : '<p class="text-[10px] text-slate-400">候補なし（曲画面でマイルストーンを追加してください）</p>'}
+          </div>
+        </div>
+      ` : ''}
+    </div>
+  `;
   const isOffToday = typeof isEffectiveOffDay === 'function' && isEffectiveOffDay(today);
   const isExplicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
   const todayWd = typeof getWeekdayJP === 'function' ? getWeekdayJP(today) : '';
 
   return `
-    <div class="space-y-3.5 animate-fade">
+    <div class="space-y-3 animate-fade">
       ${typeof renderPracticeDateSelectorHTML === 'function' ? renderPracticeDateSelectorHTML(today, { accent: 'violet', showPartDot: true, modeLabel: 'パート練の対象日' }) : ''}
-      <section class="p-4 rounded-3xl bg-gradient-to-br from-violet-600 to-indigo-700 text-white shadow-md flex items-center justify-between gap-2 flex-wrap">
-        <div>
+      <section class="p-3 rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-700 text-white shadow-sm flex items-center justify-between gap-2 flex-wrap">
+        <div class="min-w-0">
           <p class="text-[10px] font-bold text-violet-100">${esc(dateWord)}のパート練習時間枠</p>
-          <p class="text-xl font-extrabold mt-0.5">${isOffToday && !dp.part_practice_time_range ? '🌿 定休日／練習お休み中' : `🕒 ${esc(dp.part_practice_time_range || '時間枠未指定')}`}</p>
-          ${dp.part_practice_note ? `<p class="text-[11px] text-violet-100 mt-1">${esc(dp.part_practice_note)}</p>` : ''}
+          <p class="text-sm font-extrabold mt-0.5 truncate">${isOffToday && !dp.part_practice_time_range ? '🌿 定休日／練習お休み中' : `🕒 ${esc(dp.part_practice_time_range || '時間枠未指定')}`}</p>
+          ${dp.part_practice_note ? `<p class="text-[10px] text-violet-100 mt-0.5 truncate">${esc(dp.part_practice_note)}</p>` : ''}
         </div>
-        <span class="px-3 py-1.5 rounded-2xl bg-white/15 text-xs font-extrabold">
-          入力済 ${PARTS.filter(pt => Boolean((dp.part_plans && dp.part_plans[pt] || '').trim())).length} / ${PARTS.length} パート
+        <span class="px-2.5 py-1 rounded-xl bg-white/15 text-[11px] font-extrabold shrink-0 whitespace-nowrap">
+          入力済 ${PARTS.filter(pt => Boolean((dp.part_plans && dp.part_plans[pt] || '').trim())).length}/${PARTS.length}
         </span>
       </section>
 
@@ -565,7 +592,7 @@ function renderCreatePartView() {
         <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <h2 class="text-sm font-extrabold text-slate-900">🎵 パート練習メニューを作る</h2>
-            <button type="button" id="cpart-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold">📋 前回の${esc(targetPt)}をコピー</button>
+            <button type="button" id="cpart-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold whitespace-nowrap">📋 前回の${esc(targetPt)}をコピー</button>
           </div>
           <div class="grid grid-cols-4 gap-1.5">
             ${PARTS.map(pt => {
@@ -579,29 +606,16 @@ function renderCreatePartView() {
             }).join('')}
           </div>
 
-          ${partIssues.length ? `
-            <div class="p-2.5 rounded-2xl bg-violet-50/60 border border-violet-200 space-y-1.5">
-              <p class="text-[10px] font-extrabold text-violet-950">💡 ${esc(targetPt)}の未解決つぶやき（タップで引用）</p>
-              <div class="flex flex-wrap gap-1">
-                ${partIssues.map(m => {
-                  const st = (db.songs || []).find(s => s.id === m.song_id)?.title || '';
-                  const line = `・${st ? `[${st} ${parseMeasureInfo(m.section).badge}] ` : ''}${m.summary || m.raw_text}`;
-                  return `<button type="button" data-cpart-quote="${esc(line)}" class="cpart-quote-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-[10px] font-bold text-slate-700 truncate max-w-full">＋ ${esc(line.slice(1, 28))}</button>`;
-                }).join('')}
-              </div>
-            </div>
-          ` : ''}
-
-          ${msPicker}
-          <form id="cpart-form" class="space-y-3">
-            <textarea id="cpart-text" rows="6" placeholder="${esc(targetPt)}の${esc(isActualToday ? '今日' : dateWord)}のパート練習メニューを入力..."
-              class="w-full p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curText)}</textarea>
+          <form id="cpart-form" class="space-y-2.5">
+            <textarea id="cpart-text" rows="5" placeholder="${esc(targetPt)}の${esc(isActualToday ? '今日' : dateWord)}のパート練習メニューを入力..."
+              class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curText)}</textarea>
+            ${quoteDrawerHTML}
             <button type="submit" class="w-full py-3 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold shadow-md transition">✅ ${esc(targetPt)}のパート練習を保存する</button>
           </form>
         </section>
 
         <!-- 全4パートのメニュー一覧プレビュー（タップで編集対象パートを即切替） -->
-        <section class="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
+        <section class="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2 shadow-sm">
           <div class="flex items-center justify-between">
             <h3 class="text-xs font-extrabold text-slate-900">📋 全4パートの登録状況</h3>
             <span class="text-[10px] text-slate-400">タップで切替</span>
@@ -619,12 +633,12 @@ function renderCreatePartView() {
               const badgeLabel = hasUnsaved ? '未保存あり' : (savedTxt ? '登録済' : '未入力');
               return `
                 <button type="button" data-cpart-pt="${pt}"
-                  class="cpart-pt-btn w-full p-3 rounded-2xl border text-left space-y-1 transition ${isCur ? 'bg-violet-50/80 border-violet-400 ring-1 ring-violet-200' : 'bg-slate-50 hover:bg-slate-100 border-slate-200'}">
+                  class="cpart-pt-btn w-full p-2.5 rounded-2xl border text-left space-y-1 transition ${isCur ? 'bg-violet-50/80 border-violet-400 ring-1 ring-violet-200' : 'bg-slate-50 hover:bg-slate-100 border-slate-200'}">
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-xs font-extrabold ${isCur ? 'text-violet-950' : 'text-slate-800'}">🎵 ${esc(pt)}${isCur ? '（選択中）' : ''}</span>
                     <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${badgeCls}">${badgeLabel}</span>
                   </div>
-                  <p class="text-[11px] ${previewTxt ? 'text-slate-700' : 'text-slate-400'} leading-relaxed whitespace-pre-wrap break-words line-clamp-3">${esc(previewTxt || 'まだ入力されていません')}</p>
+                  <p class="text-[11px] ${previewTxt ? 'text-slate-700' : 'text-slate-400'} leading-relaxed whitespace-pre-wrap break-words line-clamp-2">${esc(previewTxt || 'まだ入力されていません')}</p>
                 </button>
               `;
             }).join('')}
@@ -646,6 +660,12 @@ function bindCreatePartEvents() {
     ui.partPlanDrafts = ui.partPlanDrafts || {};
     ui.partPlanDrafts[getPartDraftKey(today, targetPt)] = area.value;
   };
+
+  document.getElementById('cpart-toggle-quote-btn')?.addEventListener('click', () => {
+    syncPartTextDraft();
+    ui.partQuoteOpen = !Boolean(ui.partQuoteOpen);
+    renderView();
+  });
 
   document.getElementById('cpart-text')?.addEventListener('input', syncPartTextDraft);
 

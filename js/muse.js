@@ -43,6 +43,8 @@ const MUSE = {
   profileMap: new Map(),
   reviewingIds: new Set(),
   newTokenPlain: null,    // 発行直後のみ一時保持（画面切替でクリア）
+  expandedSuggId: '',
+  expandedTplId: '',
   loadedOnce: false,
   loadError: ''
 };
@@ -59,6 +61,8 @@ function resetMuseSessionState() {
   MUSE.profileMap = new Map();
   MUSE.reviewingIds = new Set();
   MUSE.newTokenPlain = null;
+  MUSE.expandedSuggId = '';
+  MUSE.expandedTplId = '';
   MUSE.loadedOnce = false;
   MUSE.loadError = '';
 }
@@ -770,65 +774,75 @@ function museRenderTemplateReviewCardsHTML(tplReviews) {
     member: '担当者'
   };
   return `
-    <div class="space-y-2.5">
+    <div class="space-y-2">
       <p class="text-xs font-extrabold text-indigo-950 px-1">🧩 事務タスクテンプレート更新案（${tplReviews.length}件）</p>
       ${tplReviews.map(r => {
         const p = museParseTemplateProposal(r);
+        const isOpen = MUSE.expandedTplId === r.id;
         return `
-          <article class="p-4 rounded-3xl bg-white border-2 border-indigo-200 shadow-sm space-y-2.5">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-900">🧩 テンプレ更新案</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">📂 ${esc(p.templateLabel)}</span>
-                ${p.nextItems.length ? `<span class="text-[10px] font-bold text-slate-500">${esc(p.modeLabel)}</span>` : ''}
+          <article class="rounded-2xl bg-white border-2 border-indigo-200 shadow-sm overflow-hidden">
+            <button type="button" data-muse-toggle-tpl="${esc(r.id)}" aria-expanded="${isOpen ? 'true' : 'false'}"
+              class="w-full p-3 text-left flex items-center justify-between gap-2 hover:bg-indigo-50/40 transition">
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-100 text-indigo-900">🧩 テンプレ更新</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">📂 ${esc(p.templateLabel)}</span>
+                  ${p.nextItems.length ? `<span class="text-[10px] font-bold text-slate-500">${esc(p.modeLabel)}</span>` : ''}
+                </div>
+                <p class="text-xs font-extrabold text-slate-900 truncate">完了タスク実績：${esc(p.taskTitle)}</p>
               </div>
-              <span class="text-[10px] text-slate-400">${esc(museFormatDT(r.processed_at || r.updated_at || r.created_at))}</span>
-            </div>
-
-            <p class="text-xs font-extrabold text-slate-900">完了タスク実績：${esc(p.taskTitle)}</p>
-            ${p.summary ? `<div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs font-bold text-indigo-950 leading-relaxed">${esc(p.summary)}</div>` : ''}
-            ${p.rationale ? `<p class="text-[11px] text-slate-600 leading-relaxed"><span class="font-extrabold text-slate-700">提案理由:</span> ${esc(p.rationale)}</p>` : ''}
-
-            ${p.nextItems.length ? `
-              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 max-h-52 overflow-y-auto">
-                <p class="text-[10px] font-extrabold text-slate-600">📋 提案されたテンプレート固有項目（${p.nextItems.length}件）</p>
-                ${p.nextItems.map(it => {
-                  const offText = typeof formatTemplateOffsetLabel === 'function'
-                    ? formatTemplateOffsetLabel(it.offset_days)
-                    : (it.offset_days == null ? '期限なし' : `${it.offset_days}日`);
-                  return `
-                    <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-0.5">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offText)}</span>
-                        <span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[9px] font-extrabold">👤 ${esc(roleLabels[it.owner_role] || '担当者')}</span>
-                        ${it.require_submission ? '<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[9px] font-extrabold">📝 提出</span>' : ''}
-                      </div>
-                      <p class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title)}</p>
-                      ${it.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(it.note)}</p>` : ''}
-                    </div>
-                  `;
-                }).join('')}
+              <div class="shrink-0 flex flex-col items-end gap-0.5">
+                <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(museFormatDT(r.processed_at || r.updated_at || r.created_at))}</span>
+                <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
               </div>
-            ` : `
-              <pre class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[10px] text-slate-700 overflow-x-auto whitespace-pre-wrap">${esc(JSON.stringify(r.result, null, 2))}</pre>
-            `}
+            </button>
+            ${isOpen ? `
+              <div class="px-3.5 pb-3.5 pt-2.5 border-t border-indigo-100 space-y-2.5 bg-slate-50">
+                ${p.summary ? `<div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs font-bold text-indigo-950 leading-relaxed">${esc(p.summary)}</div>` : ''}
+                ${p.rationale ? `<p class="text-[11px] text-slate-600 leading-relaxed"><span class="font-extrabold text-slate-700">提案理由:</span> ${esc(p.rationale)}</p>` : ''}
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
-              ${p.canApplyDirectly ? `
-                <button type="button" data-muse-tpl-act="apply" data-rid="${esc(r.id)}"
-                  class="py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
-                  ✅ 承認してテンプレ更新
-                </button>
-              ` : ''}
-              <button type="button" data-muse-tpl-act="editor" data-tpl-key="${esc(p.templateKey)}"
-                class="py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
-                ✏️ テンプレ編集画面を開く
-              </button>
-              <button type="button" data-muse-tpl-act="reject" data-rid="${esc(r.id)}"
-                class="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
-                ✕ 見送る
-              </button>
-            </div>
+                ${p.nextItems.length ? `
+                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 max-h-52 overflow-y-auto">
+                    <p class="text-[10px] font-extrabold text-slate-600">📋 提案されたテンプレート固有項目（${p.nextItems.length}件）</p>
+                    ${p.nextItems.map(it => {
+                      const offText = typeof formatTemplateOffsetLabel === 'function'
+                        ? formatTemplateOffsetLabel(it.offset_days)
+                        : (it.offset_days == null ? '期限なし' : `${it.offset_days}日`);
+                      return `
+                        <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-0.5">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offText)}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[9px] font-extrabold">👤 ${esc(roleLabels[it.owner_role] || '担当者')}</span>
+                            ${it.require_submission ? '<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[9px] font-extrabold">📝 提出</span>' : ''}
+                          </div>
+                          <p class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title)}</p>
+                          ${it.note ? `<p class="text-[10px] text-slate-500 break-words">${esc(it.note)}</p>` : ''}
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : `
+                  <pre class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[10px] text-slate-700 overflow-x-auto whitespace-pre-wrap">${esc(JSON.stringify(r.result, null, 2))}</pre>
+                `}
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1">
+                  ${p.canApplyDirectly ? `
+                    <button type="button" data-muse-tpl-act="apply" data-rid="${esc(r.id)}"
+                      class="py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+                      ✅ 承認してテンプレ更新
+                    </button>
+                  ` : ''}
+                  <button type="button" data-muse-tpl-act="editor" data-tpl-key="${esc(p.templateKey)}"
+                    class="py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+                    ✏️ テンプレ編集画面を開く
+                  </button>
+                  <button type="button" data-muse-tpl-act="reject" data-rid="${esc(r.id)}"
+                    class="py-2 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">
+                    ✕ 見送る
+                  </button>
+                </div>
+              </div>
+            ` : ''}
           </article>
         `;
       }).join('')}
@@ -848,61 +862,73 @@ function museRenderReviewTab() {
     `;
   }
 
-  return `<div class="space-y-3">${museRenderTemplateReviewCardsHTML(tplReviews)}${list.map(s => {
+  return `<div class="space-y-2">${museRenderTemplateReviewCardsHTML(tplReviews)}${list.map(s => {
     const memo = s.post_id ? MUSE.memoMap.get(s.post_id) : null;
     const prof = memo?.author_id ? MUSE.profileMap.get(memo.author_id) : null;
     const authorPart = prof?.part || memo?.target_part || '';
     const confPct = Math.round(Number(s.confidence || 0) * 100);
     const isLowConf = Number(s.confidence || 0) < MUSE_CONFIDENCE_THRESHOLD;
     const songTitle = museSongTitle(s.song_id || memo?.song_id || '');
+    const isOpen = MUSE.expandedSuggId === s.id;
+    const headline = String(s.task_title || memo?.raw_text || '(内容なし)').replace(/\s+/g, ' ').trim();
 
     return `
-      <article class="p-4 rounded-3xl bg-white border ${isLowConf ? 'border-amber-400 ring-2 ring-amber-200/70' : 'border-slate-200'} shadow-sm space-y-2.5">
-        <div class="flex flex-wrap items-center gap-1.5 justify-between">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">${esc(museCatLabel(s.category))}</span>
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${isLowConf ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">
-              ${isLowConf ? '⚠️ ' : ''}自信度 ${confPct}%
-            </span>
-            ${s.is_task_candidate ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-violet-100 text-violet-900 border border-violet-200">📌 課題候補</span>' : '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-600">分類のみ推奨</span>'}
+      <article class="rounded-2xl bg-white border ${isLowConf ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} shadow-sm overflow-hidden">
+        <button type="button" data-muse-toggle-sugg="${esc(s.id)}" aria-expanded="${isOpen ? 'true' : 'false'}"
+          class="w-full p-3 text-left flex items-center justify-between gap-2 hover:bg-slate-50/80 transition">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-1">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-indigo-50 text-indigo-800 border border-indigo-200">${esc(museCatLabel(s.category))}</span>
+              <span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold border ${isLowConf ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">${isLowConf ? '⚠️ ' : ''}${confPct}%</span>
+              ${s.is_task_candidate ? '<span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-violet-100 text-violet-900">📌 課題候補</span>' : '<span class="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-600">分類のみ</span>'}
+              ${songTitle ? `<span class="text-[10px] font-bold text-indigo-700 truncate">🎼 ${esc(songTitle)}</span>` : ''}
+            </div>
+            <p class="text-xs font-extrabold text-slate-900 truncate">${esc(headline)}</p>
           </div>
-          <span class="text-[10px] text-slate-400">${esc(museFormatDT(s.created_at))}</span>
-        </div>
-
-        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
-          <div class="flex flex-wrap items-center gap-2 text-[10px] font-bold text-slate-500">
-            <span>💬 元のつぶやき</span>
-            ${authorPart ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">${esc(authorPart)}</span>` : ''}
-            ${songTitle ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-indigo-700">🎼 ${esc(songTitle)}</span>` : ''}
-            ${memo?.practice_date ? `<span>${esc(memo.practice_date)}</span>` : ''}
+          <div class="shrink-0 flex flex-col items-end gap-0.5">
+            <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(museFormatDT(s.created_at))}</span>
+            <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
           </div>
-          <p class="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">${esc(memo ? memo.raw_text : '(元つぶやきなし)')}</p>
-        </div>
+        </button>
 
-        ${s.is_task_candidate || s.task_title ? `
-          <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1">
-            <p class="text-[10px] font-extrabold text-indigo-800">📌 課題候補${s.part ? `（対象: ${esc(s.part)}）` : ''}</p>
-            <p class="text-xs font-extrabold text-slate-900">${esc(s.task_title || '（タイトル未設定）')}</p>
-            ${s.task_detail ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap leading-relaxed">${esc(s.task_detail)}</p>` : ''}
+        ${isOpen ? `
+          <div class="px-3.5 pb-3.5 pt-2.5 border-t border-slate-100 space-y-2.5 bg-slate-50">
+            <div class="p-3 rounded-2xl bg-white border border-slate-200 space-y-1">
+              <div class="flex flex-wrap items-center gap-2 text-[10px] font-bold text-slate-500">
+                <span>💬 元のつぶやき</span>
+                ${authorPart ? `<span class="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-slate-700">${esc(authorPart)}</span>` : ''}
+                ${songTitle ? `<span class="px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-indigo-700">🎼 ${esc(songTitle)}</span>` : ''}
+                ${memo?.practice_date ? `<span>${esc(memo.practice_date)}</span>` : ''}
+              </div>
+              <p class="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">${esc(memo ? memo.raw_text : '(元つぶやきなし)')}</p>
+            </div>
+
+            ${s.is_task_candidate || s.task_title ? `
+              <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1">
+                <p class="text-[10px] font-extrabold text-indigo-800">📌 課題候補${s.part ? `（対象: ${esc(s.part)}）` : ''}</p>
+                <p class="text-xs font-extrabold text-slate-900">${esc(s.task_title || '（タイトル未設定）')}</p>
+                ${s.task_detail ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap leading-relaxed">${esc(s.task_detail)}</p>` : ''}
+              </div>
+            ` : ''}
+
+            ${s.rationale ? `
+              <div class="text-[11px] text-slate-600 leading-relaxed">
+                <span class="font-extrabold text-slate-700">判断理由:</span> ${esc(s.rationale)}
+              </div>
+            ` : ''}
+
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
+              <button type="button" data-muse-act="approve-task" data-sid="${esc(s.id)}"
+                class="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">✅ 承認して課題化</button>
+              <button type="button" data-muse-act="edit" data-sid="${esc(s.id)}"
+                class="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">✏️ 編集して承認</button>
+              <button type="button" data-muse-act="approve-cat" data-sid="${esc(s.id)}"
+                class="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold">🏷️ 分類のみ承認</button>
+              <button type="button" data-muse-act="reject" data-sid="${esc(s.id)}"
+                class="py-2 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
+            </div>
           </div>
         ` : ''}
-
-        ${s.rationale ? `
-          <div class="text-[11px] text-slate-600 leading-relaxed">
-            <span class="font-extrabold text-slate-700">判断理由:</span> ${esc(s.rationale)}
-          </div>
-        ` : ''}
-
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
-          <button type="button" data-muse-act="approve-task" data-sid="${esc(s.id)}"
-            class="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">✅ 承認して課題化</button>
-          <button type="button" data-muse-act="edit" data-sid="${esc(s.id)}"
-            class="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">✏️ 編集して承認</button>
-          <button type="button" data-muse-act="approve-cat" data-sid="${esc(s.id)}"
-            class="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold">🏷️ 分類のみ承認</button>
-          <button type="button" data-muse-act="reject" data-sid="${esc(s.id)}"
-            class="py-2 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
-        </div>
       </article>
     `;
   }).join('')}</div>`;
@@ -1095,6 +1121,22 @@ window.ChoirViews.muse = {
         const next = btn.dataset.museTab;
         if (next !== 'tokens') MUSE.newTokenPlain = null;
         MUSE.subTab = next;
+        museRerender();
+      });
+    });
+
+    document.querySelectorAll('[data-muse-toggle-sugg]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.museToggleSugg || '';
+        MUSE.expandedSuggId = (MUSE.expandedSuggId === id) ? '' : id;
+        museRerender();
+      });
+    });
+
+    document.querySelectorAll('[data-muse-toggle-tpl]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.museToggleTpl || '';
+        MUSE.expandedTplId = (MUSE.expandedTplId === id) ? '' : id;
         museRerender();
       });
     });

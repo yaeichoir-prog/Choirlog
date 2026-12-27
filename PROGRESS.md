@@ -348,4 +348,6 @@
 
 - 完了・反映済(2026-12-27 v20.102 / `5cf242d`): 練習日誌（`js/record_diary.js`）・曲詳細（`js/songs_events.js`）・年間指導計画（`js/annual_plan.js`）の2階層UI整理を `origin/main` へ push し、公開URL（PC 1280x800 / モバイル 390x844）で `?v=20.102` 配信・3画面の全折りたたみ/詳細モーダル動作・横はみ出し0件・コンソール/HTTPエラー0件を確認済。
 - 完了・反映済(2026-12-27 v20.103): 残る3画面（顧問BOX `js/absence_advisor.js`・`js/notify.js`、発声/パート練習作成 `js/exercise_part.js`、Muse連携 `js/muse.js`）の2階層UI整理と `v20.103` 更新を完了し `npm test` 全32件PASS・`origin/main` へ push 済（全主要画面の2階層UI整理完了）。
-- 次: 公開URL実機で `v20.103`（顧問BOX・発声/パート作成・Museレビュー）の表示を確認し、実機運用で出た新規要望・フィードバックへ対応する（未対応バックログ0件）。
+- 確認済(2026-12-27 v20.103 / `0022e05`): 公開URL（PC 1280x799 / モバイル 390x844）で `?v=20.103` 全24件配信・顧問BOX・発声/パート練習作成・Muse連携の全折りたたみ/モーダル/タブ動作・横はみ出し0件・HTTP/コンソールエラー0件を確認（DB無変更）。
+- 完了(2026-12-27 v20.104): 既存 `other` 種別を「📢 お知らせ・外部演奏会（練習カウント外）」へ整理し、練習休み・7日バー維持のままホームへコンパクト枠表示を追加、`やえいずむ`・外部演奏会案内を `other` 自動分類へ変更（`js/core.js`, `js/today_plans.js`, `js/annual_plan.js`, `supabase/functions/google-sync/index.ts`, `tests/pure.test.mjs`, `index.html`, `sw.js`, `js/app.js`、テスト全33件PASS・未push/未deploy）。
+- 次: ユーザー確認後に `google-sync` デプロイ＆`origin/main` へ `git commit & push` し、公開URLホームで本日の「やえいずむ」を `📢 お知らせ・外部演奏会` へ切替確認。

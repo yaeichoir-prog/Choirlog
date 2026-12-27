@@ -1497,7 +1497,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       if (kind === 'project') return '<span class="px-1.5 py-0.5 rounded bg-pink-50 border border-pink-200 text-pink-900 text-[10px] font-extrabold">🎉 企画予定</span>';
       if (kind === 'partial') return '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[10px] font-extrabold">👥 一部部員の予定</span>';
       if (kind === 'off') return '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-extrabold">🌿 休み(OFF)</span>';
-      if (kind === 'other') return '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-extrabold">📌 その他</span>';
+      if (kind === 'other') return '<span class="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">📢 お知らせ・外部演奏会</span>';
       return '<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">🎵 部活の練習予定</span>';
     };
 
@@ -1571,7 +1571,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
               { id: 'project', label: `🎉 企画 (${allItems.filter(x => x.item_kind === 'project').length})` },
               { id: 'partial', label: `👥 一部部員 (${allItems.filter(x => x.item_kind === 'partial').length})` },
               { id: 'off', label: `🌿 休み (${allItems.filter(x => x.item_kind === 'off').length})` },
-              { id: 'other', label: `📌 その他 (${allItems.filter(x => x.item_kind === 'other').length})` }
+              { id: 'other', label: `📢 お知らせ・外部演奏会 (${allItems.filter(x => x.item_kind === 'other').length})` }
             ].map(ch => `
               <button type="button" data-rev-kind="${ch.id}"
                 class="rev-kind-chip shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition ${kindFilter === ch.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200'}">
@@ -1602,7 +1602,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
                       <option value="project" ${it.item_kind === 'project' ? 'selected' : ''}>🎉 企画予定</option>
                       <option value="partial" ${it.item_kind === 'partial' ? 'selected' : ''}>👥 一部部員の予定</option>
                       <option value="off" ${it.item_kind === 'off' ? 'selected' : ''}>🌿 練習休み(OFF)</option>
-                      <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📌 その他連絡</option>
+                      <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📢 お知らせ・外部演奏会</option>
                     </select>
                   </label>
                 ` : ''}

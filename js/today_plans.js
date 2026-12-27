@@ -658,6 +658,9 @@ function renderTodayView() {
       <!-- Googleカレンダー連携：企画予定・一部部員の予定 -->
       ${typeof renderDateCalendarExtraActivitiesHTML === 'function' ? renderDateCalendarExtraActivitiesHTML(today) : ''}
 
+      <!-- Googleカレンダー連携：お知らせ・外部演奏会（練習カウント外） -->
+      ${typeof renderDateCalendarNoticesHTML === 'function' ? renderDateCalendarNoticesHTML(today) : ''}
+
       <!-- 顧問・指導者用：申請中メニューのワンタップ承認＆コメント送信ボックス -->
       ${(canPublishDirectly() && (dp.status === 'pending' || ex.status === 'pending')) ? `
         <section class="p-3.5 md:p-4 rounded-3xl bg-amber-50 border border-amber-300 space-y-2.5 shadow-sm">
@@ -896,7 +899,7 @@ function renderTodayView() {
                         <option value="partial">👥 一部部員・宣伝へ</option>
                         <option value="event">🎤 本番へ変更</option>
                         <option value="off">🌿 休みへ変更</option>
-                        <option value="other">📌 その他へ変更</option>
+                        <option value="other">📢 お知らせ・外部演奏会へ</option>
                       </select>
                     </div>
                   `).join('')}

@@ -105,6 +105,7 @@ function loadChoirPureContext() {
     return vm.runInContext('((db.songs || []).find(s => s.id === globalThis.__qSongId) || {}).milestones || []', ctx);
   };
   sandbox.ChoirPure.__views = sandbox.ChoirViews;
+  sandbox.ChoirPure.__window = sandbox;
   return sandbox.ChoirPure;
 }
 
@@ -1562,6 +1563,46 @@ test('PDF/print check list renders each task on its own aligned row without slas
   assert.ok(joined.includes('class="cs-chk-row"'));
   assert.ok(!joined.includes('プログラム手渡し(受付) ／ アンケート手渡し(受付)'));
 });
+
+test('v20.104: お知らせ・外部演奏会(other)のホームコンパクト枠表示とやえいずむ自動分類', () => {
+  const P = loadChoirPureContext();
+  const W = P.__window;
+  assert.equal(W.CALENDAR_ITEM_KIND_META.other.icon, '📢');
+  assert.equal(W.CALENDAR_ITEM_KIND_META.other.label, 'お知らせ・外部演奏会');
+
+  P.__setTestDb({
+    calendarSyncItems: [
+      {
+        id: 'sync_yaeism',
+        target_date: '2026-12-27',
+        summary: 'やえいずむ',
+        item_kind: 'other',
+        sync_state: 'synced',
+        is_all_day: false,
+        start_time: '14:00',
+        end_time: '16:00',
+        location: '市民ホール',
+        description: '外部演奏会のご案内'
+      }
+    ]
+  });
+  const noticeHtml = W.renderDateCalendarNoticesHTML('2026-12-27');
+  assert.ok(noticeHtml.includes('お知らせ・外部演奏会（1件・練習カウント外）'));
+  assert.ok(noticeHtml.includes('やえいずむ'));
+  assert.ok(noticeHtml.includes('14:00〜16:00'));
+  assert.ok(noticeHtml.includes('市民ホール'));
+
+  // extra（企画・一部部員枠）には other を含めない
+  const extraHtml = W.renderDateCalendarExtraActivitiesHTML('2026-12-27');
+  assert.equal(extraHtml, '');
+
+  // google-sync/index.ts で やえいずむ / 外部演奏会 が other になることをソース検証
+  const gsSrc = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
+  const m = gsSrc.match(/function classifyCalendarItem[\s\S]*?\n\}/);
+  assert.ok(m, 'classifyCalendarItem exists');
+  assert.ok(/やえいずむ.*[\s\S]*?return "other";/.test(m[0]), 'やえいずむ returns other');
+});
+
 
 
 

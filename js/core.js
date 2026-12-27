@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.103';
+const CHOIR_APP_VERSION = '20.104';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -3761,7 +3761,7 @@ const CALENDAR_ITEM_KIND_META = {
   project: { label: '企画予定', short: '企画', icon: '🎉', badgeCls: 'bg-pink-50 text-pink-900 border-pink-200', cardCls: 'bg-pink-50/80 border-pink-200' },
   partial: { label: '一部部員の予定', short: '一部予定', icon: '👥', badgeCls: 'bg-violet-100 text-violet-900 border-violet-200', cardCls: 'bg-violet-50/70 border-violet-200' },
   off: { label: '練習休み(OFF)', short: '休み', icon: '🌿', badgeCls: 'bg-emerald-100 text-emerald-900 border-emerald-200', cardCls: 'bg-emerald-50/60 border-emerald-200' },
-  other: { label: 'その他連絡', short: 'その他', icon: '📌', badgeCls: 'bg-slate-100 text-slate-700 border-slate-200', cardCls: 'bg-slate-50 border-slate-200' }
+  other: { label: 'お知らせ・外部演奏会', short: 'お知らせ', icon: '📢', badgeCls: 'bg-sky-50 text-sky-900 border-sky-200', cardCls: 'bg-sky-50/50 border-sky-200' }
 };
 window.CALENDAR_ITEM_KIND_META = CALENDAR_ITEM_KIND_META;
 
@@ -3900,7 +3900,7 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
                       <option value="partial" ${it.item_kind === 'partial' ? 'selected' : ''}>👥 一部部員(宣伝・係)</option>
                       <option value="event" ${it.item_kind === 'event' ? 'selected' : ''}>🎤 本番</option>
                       <option value="off" ${it.item_kind === 'off' ? 'selected' : ''}>🌿 休み</option>
-                      <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📌 その他</option>
+                      <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📢 お知らせ・外部演奏会</option>
                     </select>
                   ` : ''}
                 </div>
@@ -3924,6 +3924,61 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
   `;
 }
 window.renderDateCalendarExtraActivitiesHTML = renderDateCalendarExtraActivitiesHTML;
+
+/**
+ * ホーム画面で表示する「お知らせ・外部演奏会（item_kind === 'other'・練習カウント外）」のコンパクト枠HTML
+ */
+function renderDateCalendarNoticesHTML(dateISO) {
+  const d = String(dateISO || '').slice(0, 10);
+  if (!d) return '';
+  const items = getCalendarSyncActivitiesOnDate(d, ['other']);
+  if (!items.length) return '';
+
+  const canChangeKind = typeof canManageEvents === 'function' && canManageEvents();
+  const meta = CALENDAR_ITEM_KIND_META.other;
+  return `
+    <section class="p-3 rounded-2xl bg-sky-50/50 border border-sky-200 shadow-sm space-y-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <h3 class="text-[11px] font-extrabold text-sky-950">📢 ${esc(formatShortDate(d))} のお知らせ・外部演奏会（${items.length}件・練習カウント外）</h3>
+        <span class="px-2 py-0.5 rounded-lg bg-white border border-sky-200 text-sky-900 text-[10px] font-extrabold">📅 Googleカレンダー連携</span>
+      </div>
+      <div class="space-y-1.5">
+        ${items.map(it => {
+          const timeText = (!it.is_all_day && it.start_time)
+            ? `${it.start_time}${it.end_time ? `〜${it.end_time}` : ''}`
+            : '終日・時間未定';
+          return `
+            <div class="px-3 py-2 rounded-xl bg-white border border-sky-200/80 space-y-1">
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                  <span class="px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold shrink-0 ${meta.badgeCls}">${meta.icon} ${esc(meta.short)}</span>
+                  <span class="text-xs font-extrabold text-slate-900 break-words">${esc(it.summary || 'お知らせ')}</span>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                  <span class="text-[10px] font-bold text-slate-600">🕒 ${esc(timeText)}</span>
+                  ${canChangeKind ? `
+                    <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
+                      class="quick-cal-kind-sel px-1.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                      <option value="other" selected>📢 お知らせ・外部演奏会</option>
+                      <option value="partial">👥 一部部員(宣伝・係)</option>
+                      <option value="project">🎉 企画</option>
+                      <option value="practice">🎵 練習</option>
+                      <option value="event">🎤 本番</option>
+                      <option value="off">🌿 休み</option>
+                    </select>
+                  ` : ''}
+                </div>
+              </div>
+              ${it.location ? `<p class="text-[11px] font-bold text-slate-600 break-words">📍 ${esc(it.location)}</p>` : ''}
+              ${it.description ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words leading-relaxed">${esc(it.description)}</p>` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
+}
+window.renderDateCalendarNoticesHTML = renderDateCalendarNoticesHTML;
 
 /**
  * 日別計画・練習日誌に紐づく本番イベントを複数解決する

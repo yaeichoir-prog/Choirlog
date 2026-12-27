@@ -342,3 +342,6 @@
 - 完了・反映済(2026-12-26 v20.99): 当日予定ビルダーの2階層UI整理（全幅初期コンパクト一覧・タップ単一行展開・シフト折りたたみ・閲覧カード整理）および事務タスク編集モーダルの横はみ出し/サブタスク詳細折りたたみ修正（`js/event_schedule_builder.js`, `js/admin_tasks.js`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`、`npm test` 全32件PASS、`origin/main` push済）。
 - 完了・反映済(2026-12-26 v20.100): 公開URL（PC/スマホ390x844）で v20.98/v20.99 をエラー0件で確認し、検出した軽微UI崩れ2点（当日予定ビルダー上部サマリーバー `bg-slate-900`→`bg-navy-900`、ホーム詳細モーダル「🎙️ 録音・✏️ メモする」の `whitespace-nowrap`）を修正（`js/event_schedule_builder.js`, `js/today_plans.js`, `index.html`, `sw.js`, `js/core.js`, `js/app.js`、`npm test` 全32件PASS、`origin/main` push済）。
 - 次: 公開URL実機で `v20.100` のサマリーバー配色・ボタン折り返し解消を確認し、残りの画面整理や運用フィードバックへ対応する。
+
+- 完了(2026-12-27 v20.101): 本番・ステージ予定（`js/events.js`：コンパクト一覧＋タップ詳細展開・目次タップ自動展開）と欠席・遅刻連絡（`js/absence_advisor.js`：スマホ一覧ファースト＋連絡フォーム開閉・一覧整理）を2階層UIへ整理（`index.html`, `sw.js`, `js/core.js`, `js/app.js` `v20.101` 統一、`npm test` 全32件PASS、未commit/未push）。
+- 次: ユーザー確認後に `v20.101` を `origin/main` へ commit & push → 公開URL実機で `v20.100`/`v20.101` の表示確認と、必要に応じて残り画面の整理・運用フィードバック対応。

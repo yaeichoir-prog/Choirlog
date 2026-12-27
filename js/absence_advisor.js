@@ -205,12 +205,26 @@ function renderAbsenceView() {
         ? `📅 ${formatShortDateWithDay(curAbsDates[0])}${singleSelectedOff ? '（定休予定）' : ''}`
         : `📅 ${curAbsDates.length}日選択中`);
 
+  const isAbsFormOpen = Boolean(ui.absFormOpen || absDraft);
+
   return `
-    <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start animate-fade">
-      <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-rose-200 p-4 md:p-5 space-y-3 shadow-sm">
-        <div>
-          <h2 class="text-sm font-extrabold text-slate-900">🗓️ 欠席・遅刻・早退を連絡する</h2>
-          <p class="text-[10px] text-slate-500 mt-0.5">1日だけの連絡は日付タップで即切替。複数日まとめ登録にも対応（備考理由は本人・顧問・役職者のみに表示されます）</p>
+    <div class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start animate-fade">
+      <!-- スマホ専用：連絡フォーム開閉ボタン（一覧ファーストの2階層UI） -->
+      <div class="lg:hidden">
+        <button type="button" id="abs-toggle-form-btn" aria-expanded="${isAbsFormOpen ? 'true' : 'false'}"
+          class="w-full py-2.5 px-4 rounded-2xl ${isAbsFormOpen ? 'bg-slate-200 text-slate-800' : 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'} text-xs font-extrabold flex items-center justify-between gap-2 transition">
+          <span>${isAbsFormOpen ? '🗓️ 欠席・遅刻の連絡フォームを閉じる' : '＋ 欠席・遅刻・早退を連絡する'}</span>
+          <span class="text-[11px] shrink-0">${isAbsFormOpen ? '▲' : '▼'}</span>
+        </button>
+      </div>
+
+      <section class="${isAbsFormOpen ? 'block' : 'hidden'} lg:block lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-rose-200 p-4 md:p-5 space-y-3 shadow-sm">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-extrabold text-slate-900">🗓️ 欠席・遅刻・早退を連絡する</h2>
+            <p class="text-[10px] text-slate-500 mt-0.5">単日／複数日まとめ登録対応（備考は本人・顧問・役職のみ表示）</p>
+          </div>
+          <button type="button" id="abs-close-form-btn" class="lg:hidden px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold shrink-0">閉じる</button>
         </div>
         <form id="absence-form" class="space-y-2.5">
           <!-- 対象部員（本人 / 役職者・顧問のみ代理入力の部員サジェスト選択） -->
@@ -347,18 +361,18 @@ function renderAbsenceView() {
         </form>
       </section>
 
-      <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
+      <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-3.5 md:p-5 space-y-2.5 shadow-sm">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <h3 class="text-xs font-extrabold text-slate-900">📋 欠席予定一覧</h3>
-            <p class="text-[10px] text-slate-400">※備考（理由・詳細）は本人・顧問・幹部/パーリーにのみ表示されます</p>
+          <div class="min-w-0">
+            <h3 class="text-sm font-extrabold text-slate-900">📋 欠席予定一覧</h3>
+            <p class="text-[10px] text-slate-400">備考理由は本人・顧問・役職のみ表示</p>
           </div>
-          ${canExportCsv ? `<button type="button" id="abs-csv-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">📥 CSV出力（役職専用）</button>` : ''}
+          ${canExportCsv ? `<button type="button" id="abs-csv-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold shrink-0 whitespace-nowrap">📥 CSV出力</button>` : ''}
         </div>
         <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl">
-          <button type="button" data-abs-f="upcoming" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold ${f === 'upcoming' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">今日以降 (${upcomingCount})</button>
-          <button type="button" data-abs-f="today" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold ${f === 'today' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600'}">今日 (${todayCount})</button>
-          <button type="button" data-abs-f="all" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold ${f === 'all' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600'}">すべて (${all.length})</button>
+          <button type="button" data-abs-f="upcoming" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'upcoming' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">今日以降 (${upcomingCount})</button>
+          <button type="button" data-abs-f="today" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'today' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600'}">今日 (${todayCount})</button>
+          <button type="button" data-abs-f="all" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'all' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600'}">すべて (${all.length})</button>
         </div>
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
           ${shown.length ? shown.map(a => {
@@ -369,18 +383,18 @@ function renderAbsenceView() {
               ? resolveMemberDisplayName(a.reported_by, '')
               : '';
             return `
-              <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-                <div class="min-w-0 space-y-0.5">
+              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+                <div class="min-w-0 flex-1 space-y-0.5">
                   <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold">${esc(formatShortDateWithDay(a.target_date))}</span>
+                    <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold shrink-0">${esc(formatShortDateWithDay(a.target_date))}</span>
                     ${absenceTypeBadgeHTML(a.absence_type)}
-                    <span class="text-xs font-extrabold text-slate-900">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name)}</span>
+                    <span class="text-xs font-extrabold text-slate-900 break-words">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name)}</span>
                     ${getMemberMetaBadgeHTML(a.member_id)}
-                    ${isProxyRow ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold">代理${proxyReporterName ? `:${esc(proxyReporterName)}` : ''}</span>` : ''}
+                    ${isProxyRow ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold shrink-0">代理${proxyReporterName ? `:${esc(proxyReporterName)}` : ''}</span>` : ''}
                   </div>
                   ${(showNote && a.note) ? `<p class="text-[11px] text-slate-600 break-words">${esc(a.note)}</p>` : ''}
                 </div>
-                ${canDel ? `<button type="button" data-del-abs="${esc(a.id)}" class="del-abs-btn px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">削除</button>` : ''}
+                ${canDel ? `<button type="button" data-del-abs="${esc(a.id)}" class="del-abs-btn px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0 whitespace-nowrap">削除</button>` : ''}
               </div>
             `;
           }).join('') : '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-5">該当する欠席・遅刻予定はありません</p>'}
@@ -433,6 +447,19 @@ function bindAbsenceEvents() {
       note: noteEl ? noteEl.value : ''
     };
   };
+
+  document.getElementById('abs-toggle-form-btn')?.addEventListener('click', () => {
+    const nextOpen = !Boolean(ui.absFormOpen || (ui.absDraft && ui.absDraft.baseToday === today));
+    ui.absFormOpen = nextOpen;
+    if (!nextOpen) ui.absDraft = null;
+    renderView();
+  });
+
+  document.getElementById('abs-close-form-btn')?.addEventListener('click', () => {
+    ui.absFormOpen = false;
+    ui.absDraft = null;
+    renderView();
+  });
 
   document.getElementById('abs-toggle-proxy-btn')?.addEventListener('click', () => {
     const prev = (ui.absDraft && ui.absDraft.baseToday === today) ? ui.absDraft : {};
@@ -660,6 +687,7 @@ function bindAbsenceEvents() {
       }
       db.absences.unshift(...insertRows);
       ui.absDraft = null;
+      ui.absFormOpen = false;
       renderView();
       const msg = targetDates.length === 1
         ? `🗓️ ${formatShortDateWithDay(targetDates[0])} の${absence_type}予定を登録しました`

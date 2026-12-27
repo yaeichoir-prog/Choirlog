@@ -3243,6 +3243,122 @@ function copyPreviousYearAnnualPlan(targetFy) {
 // ----------------------------------------------------------------------------
 // 9. メイン画面レンダリング（window.ChoirViews.annualPlan）
 // ----------------------------------------------------------------------------
+function openAnnualPlanMonthEditModal(fy, month) {
+  const m = Number(month);
+  if (!FISCAL_MONTHS.includes(m) || typeof openModal !== 'function') return;
+  const k = String(m);
+  const canEdit = canEditAnnualPlan();
+  const draft = getAnnualPlanDraft(fy);
+  const stats = computeFiscalYearStats(fy);
+  const mStat = stats.monthlyStats[k] || { year: getCalendarYearForFiscalMonth(fy, m), activeDays: 0, totalMinutes: 0, offDays: 0 };
+  const mEvents = stats.eventsByMonth[k] || [];
+  if (!draft.monthly_plans[k]) {
+    draft.monthly_plans[k] = { goal: '', events_text: '', focus: '', note: '' };
+  }
+  const cell = draft.monthly_plans[k];
+  const mIdx = FISCAL_MONTHS.indexOf(m);
+  const prevM = mIdx > 0 ? FISCAL_MONTHS[mIdx - 1] : null;
+  const nextM = mIdx >= 0 && mIdx < FISCAL_MONTHS.length - 1 ? FISCAL_MONTHS[mIdx + 1] : null;
+
+  openModal(`
+    <div class="space-y-3.5">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0 space-y-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="px-2.5 py-0.5 rounded-xl bg-navy-900 text-white text-xs font-extrabold">${m}月</span>
+            <span class="text-xs font-extrabold text-slate-700">${mStat.year}年</span>
+            <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold">活動 ${mStat.activeDays}日 (${esc(formatHoursFromMinutes(mStat.totalMinutes))})</span>
+            <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">休 ${mStat.offDays}日</span>
+          </div>
+          <p class="text-[11px] font-bold text-slate-400">月別指導計画の編集（入力内容は下書きに即時反映されます）</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+
+      ${mEvents.length ? `
+        <div class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-1">
+          <p class="text-[10px] font-extrabold text-amber-900">🎤 自動連動される本番（PDFにも自動記載）</p>
+          ${mEvents.map(ev => `
+            <p class="text-[11px] font-bold text-slate-800">
+              ・${m}/${Number(ev.date.slice(8, 10))}(${esc(getWeekdayJP(ev.date))}) ${esc(ev.name)}${ev.venueName ? ` <span class="text-slate-600">＠${esc(ev.venueName)}</span>` : ''}${ev.awardText ? ` <span class="text-amber-800">［${esc(ev.awardText)}］</span>` : ''}
+            </p>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      <div class="space-y-2.5">
+        <div>
+          <label for="apm-goal" class="block text-[10px] font-extrabold text-slate-700 mb-1">月目標</label>
+          <input id="apm-goal" type="text" value="${esc(cell.goal)}" ${canEdit ? '' : 'disabled'}
+            placeholder="例: 基礎発声の定着・パート間の響きの統一"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900">
+        </div>
+        <div>
+          <label for="apm-events" class="block text-[10px] font-extrabold text-slate-700 mb-1">主な行事・部内予定（自動連動の本番以外に追記する行事）</label>
+          <textarea id="apm-events" rows="2" ${canEdit ? '' : 'disabled'}
+            placeholder="例: 部登録・新入生見学、定期考査前休止、パート発表会など"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-snug text-slate-900">${esc(cell.events_text)}</textarea>
+        </div>
+        <div>
+          <label for="apm-focus" class="block text-[10px] font-extrabold text-slate-700 mb-1">練習の重点・指導内容</label>
+          <textarea id="apm-focus" rows="2" ${canEdit ? '' : 'disabled'}
+            placeholder="例: 姿勢・ブレス練習、課題曲の譜読み・ハーモニー練習"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-snug text-slate-900">${esc(cell.focus)}</textarea>
+        </div>
+        <div>
+          <label for="apm-note" class="block text-[10px] font-extrabold text-slate-500 mb-1">備考・配慮事項（任意）</label>
+          <input id="apm-note" type="text" value="${esc(cell.note)}" ${canEdit ? '' : 'disabled'}
+            placeholder="例: 定期考査1週間前より活動休止"
+            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 flex-wrap">
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="apm-prev-btn" ${prevM ? '' : 'disabled'} class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ${prevM ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-slate-50 text-slate-300 cursor-not-allowed'}">◀ ${prevM ? `${prevM}月` : ''}</button>
+          <button type="button" id="apm-next-btn" ${nextM ? '' : 'disabled'} class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ${nextM ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-slate-50 text-slate-300 cursor-not-allowed'}">${nextM ? `${nextM}月` : ''} ▶</button>
+          <button type="button" id="apm-monthly-sheet-btn" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">📄 ${m}月予定表</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          ${canEdit ? `<button type="button" id="apm-save-btn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">💾 計画を保存</button>` : ''}
+          <button type="button" id="apm-done-btn" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+        </div>
+      </div>
+    </div>
+  `, root => {
+    const syncField = (id, key) => {
+      const el = root.querySelector(`#${id}`);
+      if (!el) return;
+      el.addEventListener('input', () => {
+        draft.monthly_plans[k][key] = el.value;
+        markAnnualPlanDirty(fy, true);
+      });
+    };
+    syncField('apm-goal', 'goal');
+    syncField('apm-events', 'events_text');
+    syncField('apm-focus', 'focus');
+    syncField('apm-note', 'note');
+
+    root.querySelector('#apm-prev-btn')?.addEventListener('click', () => {
+      if (prevM) openAnnualPlanMonthEditModal(fy, prevM);
+    });
+    root.querySelector('#apm-next-btn')?.addEventListener('click', () => {
+      if (nextM) openAnnualPlanMonthEditModal(fy, nextM);
+    });
+    root.querySelector('#apm-monthly-sheet-btn')?.addEventListener('click', () => {
+      openMonthlyScheduleModal(fy, m, 'preview');
+    });
+    root.querySelector('#apm-save-btn')?.addEventListener('click', async e => {
+      await saveAnnualPlanToSupabase(fy, e.currentTarget);
+      closeModal();
+    });
+    root.querySelector('#apm-done-btn')?.addEventListener('click', () => {
+      closeModal();
+      renderView();
+    });
+  });
+}
+
 function renderAnnualPlanView() {
   const fy = getSelectedAnnualFiscalYear();
   const wareki = formatWarekiFiscalYear(fy);
@@ -3311,56 +3427,54 @@ function renderAnnualPlanView() {
           </div>
         </div>
 
-        <!-- 年間集計サマリー4枠 -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10">
-            <p class="text-[10px] font-bold text-indigo-200">年間総活動日数</p>
-            <p class="text-sm sm:text-base font-extrabold">${stats.totalActiveDays}<span class="text-[11px] ml-0.5">日</span></p>
-            <p class="text-[10px] text-slate-300">練習${stats.totalPracticeDays}日・本番${stats.totalEventDays}日</p>
+        <!-- 年間集計サマリー4枠（スリム表示） -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          <div class="px-2.5 py-2 rounded-2xl bg-white/10 border border-white/10">
+            <p class="text-[10px] font-bold text-indigo-200">活動日数</p>
+            <p class="text-sm font-extrabold">${stats.totalActiveDays}<span class="text-[10px] ml-0.5">日</span> <span class="text-[9px] font-normal text-slate-300">(練${stats.totalPracticeDays}/本${stats.totalEventDays})</span></p>
           </div>
-          <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10">
-            <p class="text-[10px] font-bold text-indigo-200">年間総活動時間</p>
-            <p class="text-sm sm:text-base font-extrabold">${esc(formatHoursFromMinutes(stats.totalMinutes))}</p>
-            <p class="text-[10px] text-slate-300">計画・カレンダー時間合算</p>
+          <div class="px-2.5 py-2 rounded-2xl bg-white/10 border border-white/10">
+            <p class="text-[10px] font-bold text-indigo-200">年間活動時間</p>
+            <p class="text-sm font-extrabold">${esc(formatHoursFromMinutes(stats.totalMinutes))}</p>
           </div>
-          <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10">
-            <p class="text-[10px] font-bold text-indigo-200">本番・ステージ数</p>
-            <p class="text-sm sm:text-base font-extrabold">${stats.events.length}<span class="text-[11px] ml-0.5">件</span></p>
-            <p class="text-[10px] text-slate-300">本番予定・会場DB連動</p>
+          <div class="px-2.5 py-2 rounded-2xl bg-white/10 border border-white/10">
+            <p class="text-[10px] font-bold text-indigo-200">本番・ステージ</p>
+            <p class="text-sm font-extrabold">${stats.events.length}<span class="text-[10px] ml-0.5">件</span></p>
           </div>
-          <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10">
-            <p class="text-[10px] font-bold text-indigo-200">休養日 / 取込予定</p>
-            <p class="text-sm sm:text-base font-extrabold">${stats.totalOffDays}<span class="text-[11px] ml-0.5">日休</span></p>
-            <p class="text-[10px] text-emerald-300">カレンダー連携 ${stats.totalCalendarSyncedDays}日</p>
+          <div class="px-2.5 py-2 rounded-2xl bg-white/10 border border-white/10">
+            <p class="text-[10px] font-bold text-indigo-200">休養日 / 連携</p>
+            <p class="text-sm font-extrabold">${stats.totalOffDays}<span class="text-[10px] ml-0.5">日休</span> <span class="text-[9px] text-emerald-300">(${stats.totalCalendarSyncedDays}日同期)</span></p>
           </div>
         </div>
 
         <!-- ワンボタン提出用PDF出力・印刷バー（年間指導計画） -->
-        <div class="flex items-center gap-2 flex-wrap pt-0.5">
+        <div class="flex items-center gap-1.5 flex-wrap">
           <button type="button" id="ap-download-pdf-btn"
-            class="flex-1 min-w-[160px] py-2.5 px-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold shadow-md transition">
-            📄 年間指導計画 PDF出力
+            class="flex-1 min-w-[160px] py-2 px-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold shadow-md transition">
+            📄 年間指導計画 PDF
           </button>
           <button type="button" id="ap-print-btn"
-            class="py-2.5 px-3.5 rounded-2xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-xs font-extrabold transition">
-            🖨️ A4印刷
+            class="py-2 px-3 rounded-2xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-xs font-extrabold transition">
+            🖨️ 印刷
           </button>
           <button type="button" id="ap-preview-btn"
-            class="py-2.5 px-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-indigo-100 text-xs font-extrabold transition">
-            👁️ 紙面プレビュー
+            class="py-2 px-3 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-indigo-100 text-xs font-extrabold transition">
+            👁️ プレビュー
           </button>
         </div>
 
-        <!-- 管理職提出用 月別練習計画予定表バー（A4 1枚） -->
+        <!-- 管理職提出用 月別練習計画予定表バー（折りたたみ対応） -->
         ${(() => {
           const selM = getSelectedMonthlySheetMonth(fy);
+          const monthlyBarOpen = Boolean(ui.apMonthlyBarOpen);
           return `
-            <div class="p-3 rounded-2xl bg-white/10 border border-white/10 space-y-2">
-              <div class="flex items-center justify-between gap-2 flex-wrap">
-                <p class="text-[11px] font-extrabold text-indigo-100">📅 月ごとの練習計画予定表（管理職提出用・A4縦1枚）</p>
-                <span class="text-[10px] text-indigo-200">カレンダー・練習計画から1日〜末日を自動作成</span>
-              </div>
-              <div class="flex items-center gap-2 flex-wrap">
+            <div class="p-2.5 rounded-2xl bg-white/10 border border-white/10 space-y-2">
+              <button type="button" id="ap-toggle-monthly-bar-btn" aria-expanded="${monthlyBarOpen ? 'true' : 'false'}"
+                class="w-full flex items-center justify-between gap-2 text-left">
+                <span class="text-[11px] font-extrabold text-indigo-100">📅 月別練習計画予定表（管理職提出用・A4縦1枚）</span>
+                <span class="px-2 py-0.5 rounded-lg bg-white/15 text-[10px] font-extrabold text-white shrink-0">${monthlyBarOpen ? '▲ 閉じる' : `▼ ${selM}月を出力`}</span>
+              </button>
+              <div class="${monthlyBarOpen ? 'flex items-center gap-2 flex-wrap pt-1' : 'hidden'}">
                 <select id="ap-monthly-select" aria-label="出力する月"
                   class="px-2.5 py-2 rounded-xl bg-white text-slate-900 text-xs font-extrabold shadow-sm">
                   ${FISCAL_MONTHS.map(m => {
@@ -3369,12 +3483,12 @@ function renderAnnualPlanView() {
                   }).join('')}
                 </select>
                 <button type="button" id="ap-monthly-open-btn"
-                  class="flex-1 min-w-[140px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">
-                  📝 編集・A4プレビュー
+                  class="flex-1 min-w-[130px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition">
+                  📝 編集・プレビュー
                 </button>
                 <button type="button" id="ap-monthly-pdf-btn"
                   class="py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-navy-950 text-xs font-extrabold shadow-sm transition">
-                  📄 月別PDF
+                  📄 PDF
                 </button>
                 <button type="button" id="ap-monthly-print-btn"
                   class="py-2 px-3 rounded-xl bg-white/15 hover:bg-white/10 border border-white/10 text-white text-xs font-extrabold transition">
@@ -3386,27 +3500,39 @@ function renderAnnualPlanView() {
         })()}
       </section>
 
-      <!-- Google Classroom & カレンダー連携ステータスカード -->
-      <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+      <!-- Google Classroom & カレンダー連携ステータスカード（コンパクト1行＋詳細折りたたみ） -->
+      ${(() => {
+        const syncToolsOpen = Boolean(ui.apSyncToolsOpen);
+        return `
+      <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-xs font-extrabold text-slate-900">📅 Google Classroom・カレンダー連携</span>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${cfg.bridgeConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">
-                ${cfg.bridgeConfigured ? (cfg.syncMode === 'push' ? '連携ON（学校GAS自動送信）' : '連携ON（読み取り専用）') : '接続未登録'}
-              </span>
-            </div>
-            <p class="text-[11px] text-slate-600 mt-0.5 break-words">
-              Classroom: <b>${esc(cfg.classroomName || '未設定')}</b> ／ カレンダー: <b>${esc(cfg.calendarName || '未設定')}</b>${cfg.lastSyncedAt ? ` <span class="text-[10px] text-slate-400">（最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}）</span>` : ''}
-            </p>
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span class="text-xs font-extrabold text-slate-900">📅 カレンダー連携</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${cfg.bridgeConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">
+              ${cfg.bridgeConfigured ? (cfg.syncMode === 'push' ? 'ON (GAS自動)' : 'ON') : '未登録'}
+            </span>
           </div>
 
           <div class="flex items-center gap-1.5 flex-wrap">
             ${canEdit ? `
               <button type="button" id="ap-sync-now-btn"
-                class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
-                ${cfg.syncMode === 'push' ? '🔄 最新受信を更新' : '🔄 カレンダー予定を取込'}
+                class="px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
+                🔄 ${cfg.syncMode === 'push' ? '最新更新' : '予定取込'}
               </button>
+            ` : ''}
+            <button type="button" id="ap-toggle-sync-tools-btn" aria-expanded="${syncToolsOpen ? 'true' : 'false'}"
+              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
+              ⚙️ 設定・履歴 ${syncToolsOpen ? '▲' : '▼'}
+            </button>
+          </div>
+        </div>
+
+        <div class="${syncToolsOpen ? 'pt-2 border-t border-slate-100 space-y-2' : 'hidden'}">
+          <p class="text-[11px] text-slate-600 break-words">
+            Classroom: <b>${esc(cfg.classroomName || '未設定')}</b> ／ カレンダー: <b>${esc(cfg.calendarName || '未設定')}</b>${cfg.lastSyncedAt ? ` <span class="text-[10px] text-slate-400">（最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}）</span>` : ''}
+          </p>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${canEdit ? `
               <button type="button" id="ap-open-sync-cfg-btn"
                 class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">
                 ⚙️ 連携設定
@@ -3419,7 +3545,7 @@ function renderAnnualPlanView() {
             ${canEdit ? `
               <button type="button" id="rev-reclassify-promo-btn"
                 class="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">
-                🧹 宣伝・挟み込み等の誤練習判定を再整理
+                🧹 誤練習判定を再整理
               </button>
             ` : ''}
             ${canEdit && (db.events || []).some(isGcalImportedEvent) ? `
@@ -3434,115 +3560,135 @@ function renderAnnualPlanView() {
         ${attentionList.length ? (() => {
           const delCnt = attentionList.filter(x => x.sync_state === 'calendar_deleted').length;
           return `
-            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
-              <div class="space-y-0.5">
-                <p class="text-xs font-extrabold text-amber-950">
-                  🔔 Googleカレンダー側で変更または削除された予定が ${attentionList.length} 件あります
-                </p>
-                <p class="text-[11px] text-amber-900">
-                  削除された予定は勝手に消さず保持しています（現在同期済みの必要な予定や年間指導計画には影響しません）。
-                </p>
-              </div>
+            <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-xs font-extrabold text-amber-950">
+                🔔 カレンダー側の変更・削除 ${attentionList.length}件
+              </p>
               <div class="flex items-center gap-1.5 flex-wrap shrink-0">
                 ${canEdit && delCnt > 0 ? `
                   <button type="button" id="ap-quick-purge-deleted-btn"
-                    class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
-                    🗑️ 不要な削除済(${delCnt}件)を一括整理
+                    class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold shadow-sm">
+                    🗑️ 削除済(${delCnt})整理
                   </button>
                 ` : ''}
                 <button type="button" id="ap-review-attention-btn"
-                  class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm">
-                  確認する ›
+                  class="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shadow-sm">
+                  確認 ›
                 </button>
               </div>
             </div>
           `;
         })() : ''}
       </section>
+      `;
+      })()}
 
-      <!-- 基本情報・年間方針編集カード -->
-      <section class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
+      <!-- 1. 基本情報・年間方針（折りたたみサマリー＋編集展開） -->
+      ${(() => {
+        const hasBasicContent = Boolean(String(draft.annual_goal || '').trim() || String(draft.activity_policy || '').trim());
+        const basicOpen = typeof ui.apBasicEditOpen === 'boolean' ? ui.apBasicEditOpen : !hasBasicContent;
+        return `
+      <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h3 class="text-sm font-extrabold text-slate-900">🏫 1. 基本情報・年間目標・活動方針</h3>
-          ${canEdit ? `
-            <div class="flex items-center gap-1.5 flex-wrap">
+          <h3 class="text-xs sm:text-sm font-extrabold text-slate-900">🏫 1. 基本情報・年間目標・方針</h3>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${canEdit && basicOpen ? `
               <button type="button" id="ap-copy-prev-btn"
-                class="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold transition">
-                📋 前年度の計画を複製
+                class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold transition">
+                📋 前年度複製
               </button>
               <button type="button" id="ap-save-top-btn"
-                class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
-                💾 計画を保存
+                class="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
+                💾 保存
               </button>
-            </div>
-          ` : ''}
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div>
-            <label for="ap-club-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">部活動名（PDF表題・ファイル名に使用）</label>
-            <input id="ap-club-name" type="text" value="${esc(draft.club_name)}" ${canEdit ? '' : 'disabled'}
-              placeholder="合唱部"
-              class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900">
-          </div>
-          <div>
-            <label for="ap-advisor-names" class="block text-[10px] font-extrabold text-slate-700 mb-1">顧問氏名（複数名は「・」区切り）</label>
-            <input id="ap-advisor-names" type="text" value="${esc(draft.advisor_names)}" ${canEdit ? '' : 'disabled'}
-              placeholder="例: 山田 太郎・佐藤 花子"
-              class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900">
-          </div>
-          <div>
-            <label for="ap-school-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">学校名（任意：PDF左上に記載）</label>
-            <input id="ap-school-name" type="text" value="${esc(draft.school_name)}" ${canEdit ? '' : 'disabled'}
-              placeholder="例: 神奈川県立〇〇高等学校"
-              class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900">
+            ` : ''}
+            <button type="button" id="ap-toggle-basic-btn" aria-expanded="${basicOpen ? 'true' : 'false'}"
+              class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
+              ${basicOpen ? '▲ 閉じる' : (canEdit ? '✏️ 編集・表示 ▼' : '▼ 全文を見る')}
+            </button>
           </div>
         </div>
 
-        <div>
-          <label for="ap-annual-goal" class="block text-[10px] font-extrabold text-slate-700 mb-1">年間目標・指導方針</label>
-          <textarea id="ap-annual-goal" rows="3" ${canEdit ? '' : 'disabled'}
-            placeholder="例: 合唱を通じた豊かな表現力と協調性の育成。生徒主体の練習運営による課題解決力の向上。"
-            class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed text-slate-900">${esc(draft.annual_goal)}</textarea>
-        </div>
+        ${!basicOpen ? `
+          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
+            <p class="font-extrabold text-slate-800 truncate">${esc(draft.club_name || '合唱部')}${draft.advisor_names ? ` ／ 顧問: ${esc(draft.advisor_names)}` : ''}</p>
+            ${draft.annual_goal ? `<p class="text-[11px] text-slate-600 line-clamp-2">${esc(draft.annual_goal)}</p>` : '<p class="text-[11px] text-slate-400">年間目標は未入力です</p>'}
+          </div>
+        ` : `
+        <div class="space-y-2.5 pt-1">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label for="ap-club-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">部活動名（PDF表題・ファイル名に使用）</label>
+              <input id="ap-club-name" type="text" value="${esc(draft.club_name)}" ${canEdit ? '' : 'disabled'}
+                placeholder="合唱部"
+                class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900">
+            </div>
+            <div>
+              <label for="ap-advisor-names" class="block text-[10px] font-extrabold text-slate-700 mb-1">顧問氏名（複数名は「・」区切り）</label>
+              <input id="ap-advisor-names" type="text" value="${esc(draft.advisor_names)}" ${canEdit ? '' : 'disabled'}
+                placeholder="例: 山田 太郎・佐藤 花子"
+                class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900">
+            </div>
+            <div>
+              <label for="ap-school-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">学校名（任意：PDF左上に記載）</label>
+              <input id="ap-school-name" type="text" value="${esc(draft.school_name)}" ${canEdit ? '' : 'disabled'}
+                placeholder="例: 神奈川県立〇〇高等学校"
+                class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-900">
+            </div>
+          </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           <div>
-            <div class="flex items-center justify-between gap-1 mb-1">
-              <label for="ap-activity-policy" class="text-[10px] font-extrabold text-slate-700">活動日・時間・休養日の方針</label>
-              ${canEdit ? `<button type="button" id="ap-fill-policy-btn" class="text-[10px] font-extrabold text-indigo-600 hover:underline">＋定型文を挿入</button>` : ''}
-            </div>
-            <textarea id="ap-activity-policy" rows="3" ${canEdit ? '' : 'disabled'}
-              placeholder="平日・休日の活動時間、週あたりの休養日設定など"
-              class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed text-slate-900">${esc(draft.activity_policy)}</textarea>
+            <label for="ap-annual-goal" class="block text-[10px] font-extrabold text-slate-700 mb-1">年間目標・指導方針</label>
+            <textarea id="ap-annual-goal" rows="3" ${canEdit ? '' : 'disabled'}
+              placeholder="例: 合唱を通じた豊かな表現力と協調性の育成。生徒主体の練習運営による課題解決力の向上。"
+              class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed text-slate-900">${esc(draft.annual_goal)}</textarea>
           </div>
-          <div>
-            <div class="flex items-center justify-between gap-1 mb-1">
-              <label for="ap-safety-note" class="text-[10px] font-extrabold text-slate-700">安全管理・運営上の配慮事項（任意）</label>
-              ${canEdit ? `<button type="button" id="ap-fill-safety-btn" class="text-[10px] font-extrabold text-indigo-600 hover:underline">＋定型文を挿入</button>` : ''}
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <div>
+              <div class="flex items-center justify-between gap-1 mb-1">
+                <label for="ap-activity-policy" class="text-[10px] font-extrabold text-slate-700">活動日・時間・休養日の方針</label>
+                ${canEdit ? `<button type="button" id="ap-fill-policy-btn" class="text-[10px] font-extrabold text-indigo-600 hover:underline">＋定型文を挿入</button>` : ''}
+              </div>
+              <textarea id="ap-activity-policy" rows="3" ${canEdit ? '' : 'disabled'}
+                placeholder="平日・休日の活動時間、週あたりの休養日設定など"
+                class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed text-slate-900">${esc(draft.activity_policy)}</textarea>
             </div>
-            <textarea id="ap-safety-note" rows="3" ${canEdit ? '' : 'disabled'}
-              placeholder="熱中症・感染症対策、外部会場移動時の安全指導、考査前の学習時間確保など"
-              class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed text-slate-900">${esc(draft.safety_guidance_note)}</textarea>
+            <div>
+              <div class="flex items-center justify-between gap-1 mb-1">
+                <label for="ap-safety-note" class="text-[10px] font-extrabold text-slate-700">安全管理・運営上の配慮事項（任意）</label>
+                ${canEdit ? `<button type="button" id="ap-fill-safety-btn" class="text-[10px] font-extrabold text-indigo-600 hover:underline">＋定型文を挿入</button>` : ''}
+              </div>
+              <textarea id="ap-safety-note" rows="3" ${canEdit ? '' : 'disabled'}
+                placeholder="熱中症・感染症対策、外部会場移動時の安全指導、考査前の学習時間確保など"
+                class="ap-field w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed text-slate-900">${esc(draft.safety_guidance_note)}</textarea>
+            </div>
           </div>
         </div>
+        `}
       </section>
+      `;
+      })()}
 
-      <!-- 年間本番・大会・会場 自動連動一覧 -->
-      <section class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+      <!-- 2. 年間本番・大会・会場 自動連動一覧（初期折りたたみ） -->
+      ${(() => {
+        const eventsOpen = Boolean(ui.apEventsOpen);
+        return `
+      <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">🎤 2. 本年度の主な本番・大会予定（自動連動 ${stats.events.length}件）</h3>
-            <p class="text-[11px] text-slate-500">本番予定・大会記録・会場DBのデータが年間指導計画と提出用PDFに自動反映されます。</p>
-          </div>
+          <button type="button" id="ap-toggle-events-btn" aria-expanded="${eventsOpen ? 'true' : 'false'}"
+            class="flex items-center gap-1.5 text-left min-w-0 flex-1">
+            <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 truncate">🎤 2. 本年度の本番・大会（${stats.events.length}件）</h3>
+            <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold shrink-0">${eventsOpen ? '▲ 閉じる' : '▼ 一覧'}</span>
+          </button>
           <button type="button" id="ap-goto-events-btn"
-            class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold">
-            🎤 本番予定を開く ›
+            class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[10px] font-extrabold shrink-0">
+            🎤 本番予定 ›
           </button>
         </div>
 
-        ${stats.events.length ? `
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+        ${eventsOpen ? (stats.events.length ? `
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
             ${stats.events.map(ev => `
               <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2">
                 <div class="min-w-0 space-y-0.5">
@@ -3565,14 +3711,19 @@ function renderAnnualPlanView() {
             `).join('')}
           </div>
         ` : `
-          <p class="text-xs text-slate-500 py-2">この年度（${esc(stats.startIso)} 〜 ${esc(stats.endIso)}）に登録されている本番予定はまだありません。</p>
-        `}
+          <p class="text-xs text-slate-500 py-1">この年度（${esc(stats.startIso)} 〜 ${esc(stats.endIso)}）に登録されている本番予定はまだありません。</p>
+        `) : ''}
       </section>
+      `;
+      })()}
 
-      <!-- 月別指導計画（4月〜翌3月） -->
+      <!-- 3. 月別指導計画（4月〜翌3月：コンパクト一覧＋タップで編集モーダル） -->
       <section class="space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap px-1">
-          <h3 class="text-sm font-extrabold text-slate-900">🗓️ 3. 月別の目標・主な行事・練習の重点（4月〜翌3月）</h3>
+          <div>
+            <h3 class="text-xs sm:text-sm font-extrabold text-slate-900">🗓️ 3. 月別指導計画（4月〜翌3月）</h3>
+            <p class="text-[10px] font-bold text-slate-400">各月をタップして月目標・行事・指導重点を編集できます</p>
+          </div>
           ${canEdit ? `
             <button type="button" id="ap-save-mid-btn"
               class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
@@ -3581,67 +3732,41 @@ function renderAnnualPlanView() {
           ` : ''}
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
           ${FISCAL_MONTHS.map(m => {
             const k = String(m);
             const cell = (draft.monthly_plans && draft.monthly_plans[k]) || { goal: '', events_text: '', focus: '', note: '' };
             const mStat = stats.monthlyStats[k] || { year: fy, activeDays: 0, totalMinutes: 0, offDays: 0 };
             const mEvents = stats.eventsByMonth[k] || [];
+            const hasText = Boolean(String(cell.goal || '').trim() || String(cell.events_text || '').trim() || String(cell.focus || '').trim());
 
             return `
-              <div class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
-                <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                  <div class="flex items-center gap-2">
-                    <span class="px-2.5 py-1 rounded-xl bg-navy-900 text-white text-xs font-extrabold">${m}月</span>
-                    <span class="text-[11px] font-bold text-slate-500">${mStat.year}年</span>
+              <div data-edit-ap-month="${m}" role="button" tabindex="0"
+                class="ap-month-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 cursor-pointer shadow-sm transition space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-xs font-extrabold shrink-0">${m}月</span>
+                    <span class="text-[10px] font-extrabold text-indigo-800 bg-indigo-50 px-1.5 py-0.5 rounded shrink-0">活動${mStat.activeDays}日</span>
+                    <span class="text-[10px] font-bold text-slate-500 truncate">${esc(formatHoursFromMinutes(mStat.totalMinutes))}・休${mStat.offDays}日</span>
                   </div>
-                  <div class="flex items-center gap-1.5 flex-wrap text-[10px] font-extrabold">
-                    <span class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200">活動 ${mStat.activeDays}日 (${esc(formatHoursFromMinutes(mStat.totalMinutes))})</span>
-                    <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600">休 ${mStat.offDays}日</span>
+                  <div class="flex items-center gap-1 shrink-0">
                     <button type="button" data-open-monthly="${m}"
-                      class="ap-open-monthly-card-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition">
-                      📄 ${m}月予定表
+                      class="ap-open-monthly-card-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold transition">
+                      📄 予定表
                     </button>
+                    <span class="text-slate-400 text-sm font-extrabold">›</span>
                   </div>
                 </div>
 
                 ${mEvents.length ? `
-                  <div class="p-2 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1">
-                    <p class="text-[10px] font-extrabold text-amber-900">🎤 自動連動される本番（PDFにも自動記載）</p>
-                    ${mEvents.map(ev => `
-                      <p class="text-[11px] font-bold text-slate-800">
-                        ・${m}/${Number(ev.date.slice(8, 10))}(${esc(getWeekdayJP(ev.date))}) ${esc(ev.name)}${ev.venueName ? ` <span class="text-slate-600">＠${esc(ev.venueName)}</span>` : ''}${ev.awardText ? ` <span class="text-amber-800">［${esc(ev.awardText)}］</span>` : ''}
-                      </p>
-                    `).join('')}
-                  </div>
+                  <p class="text-[11px] font-extrabold text-amber-900 bg-amber-50/80 px-2 py-1 rounded-lg truncate">
+                    🎤 ${mEvents.map(ev => `${m}/${Number(ev.date.slice(8, 10))} ${ev.name}`).join(' ／ ')}
+                  </p>
                 ` : ''}
 
-                <div class="space-y-2">
-                  <div>
-                    <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">月目標</label>
-                    <input type="text" data-ap-month="${m}" data-ap-key="goal" value="${esc(cell.goal)}" ${canEdit ? '' : 'disabled'}
-                      placeholder="例: 基礎発声の定着・パート間の響きの統一"
-                      class="ap-month-field w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-900">
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">主な行事・部内予定（自動連動の本番以外に追記する行事）</label>
-                    <textarea rows="2" data-ap-month="${m}" data-ap-key="events_text" ${canEdit ? '' : 'disabled'}
-                      placeholder="例: 部登録・新入生見学、定期考査前休止、パート発表会など"
-                      class="ap-month-field w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-snug text-slate-900">${esc(cell.events_text)}</textarea>
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">練習の重点・指導内容</label>
-                    <textarea rows="2" data-ap-month="${m}" data-ap-key="focus" ${canEdit ? '' : 'disabled'}
-                      placeholder="例: 姿勢・ブレス練習、課題曲の譜読み・ハーモニー練習"
-                      class="ap-month-field w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-snug text-slate-900">${esc(cell.focus)}</textarea>
-                  </div>
-                  <div>
-                    <label class="block text-[10px] font-extrabold text-slate-500 mb-0.5">備考・配慮事項（任意）</label>
-                    <input type="text" data-ap-month="${m}" data-ap-key="note" value="${esc(cell.note)}" ${canEdit ? '' : 'disabled'}
-                      placeholder="例: 定期考査1週間前より活動休止"
-                      class="ap-month-field w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                  </div>
-                </div>
+                <p class="text-xs ${hasText ? 'font-bold text-slate-800' : 'text-slate-400'} truncate">
+                  ${cell.goal ? `🎯 ${esc(cell.goal)}` : (cell.focus ? `📌 ${esc(cell.focus)}` : (cell.events_text ? `📅 ${esc(cell.events_text)}` : '未入力（タップして編集）'))}
+                </p>
               </div>
             `;
           }).join('')}
@@ -3775,7 +3900,41 @@ function bindAnnualPlanViewEvents() {
   document.getElementById('ap-monthly-print-btn')?.addEventListener('click', () => {
     printMonthlyPlanSheet(fy, getPickedMonth());
   });
-  document.querySelectorAll('.ap-open-monthly-card-btn').forEach(b => b.addEventListener('click', () => {
+  document.getElementById('ap-toggle-monthly-bar-btn')?.addEventListener('click', () => {
+    ui.apMonthlyBarOpen = !ui.apMonthlyBarOpen;
+    renderView();
+  });
+  document.getElementById('ap-toggle-sync-tools-btn')?.addEventListener('click', () => {
+    ui.apSyncToolsOpen = !ui.apSyncToolsOpen;
+    renderView();
+  });
+  document.getElementById('ap-toggle-basic-btn')?.addEventListener('click', () => {
+    const hasBasicContent = Boolean(String(draft.annual_goal || '').trim() || String(draft.activity_policy || '').trim());
+    const curOpen = typeof ui.apBasicEditOpen === 'boolean' ? ui.apBasicEditOpen : !hasBasicContent;
+    ui.apBasicEditOpen = !curOpen;
+    renderView();
+  });
+  document.getElementById('ap-toggle-events-btn')?.addEventListener('click', () => {
+    ui.apEventsOpen = !ui.apEventsOpen;
+    renderView();
+  });
+
+  document.querySelectorAll('.ap-month-card').forEach(card => {
+    const open = () => {
+      const m = Number(card.dataset.editApMonth);
+      if (FISCAL_MONTHS.includes(m)) openAnnualPlanMonthEditModal(fy, m);
+    };
+    card.addEventListener('click', e => {
+      if (e.target.closest('.ap-open-monthly-card-btn')) return;
+      open();
+    });
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    });
+  });
+
+  document.querySelectorAll('.ap-open-monthly-card-btn').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
     const m = Number(b.dataset.openMonthly);
     if (FISCAL_MONTHS.includes(m)) openMonthlyScheduleModal(fy, m, 'preview');
   }));

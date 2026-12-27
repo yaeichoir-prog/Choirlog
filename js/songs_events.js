@@ -569,27 +569,32 @@ function renderSongsView() {
 
         ${!nonSingingStaff && typeof ui._renderMobileSongPartHTML === 'function' ? ui._renderMobileSongPartHTML() : ''}
 
-        <!-- 🎧 お手本・上手な参考音源プレイヤー（0件時は1行コンパクトバーに圧縮） -->
-        ${combinedRefs.length ? `
-          <section id="song-model-refs-card" class="bg-white rounded-3xl border border-rose-200/90 p-3.5 md:p-5 space-y-2 shadow-sm">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <h3 class="text-xs font-extrabold text-slate-900">🎧 お手本・参考音源</h3>
-                <span class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-extrabold">${combinedRefs.length}件</span>
-              </div>
+        <!-- 🎧 お手本・上手な参考音源プレイヤー（初期1行バーに圧縮・再生中または展開時のみ詳細表示） -->
+        ${combinedRefs.length ? (() => {
+          const refsExpanded = Boolean(ui.songRefsExpanded || ui.playingSongRefKey);
+          return `
+          <section id="song-model-refs-card" class="bg-white rounded-2xl border border-rose-200/90 ${refsExpanded ? 'p-3.5 md:p-4 space-y-2' : 'px-3.5 py-2'} shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <button type="button" id="toggle-song-refs-btn" aria-expanded="${refsExpanded ? 'true' : 'false'}"
+                class="flex items-center gap-1.5 min-w-0 flex-1 text-left">
+                <span class="text-xs font-extrabold text-slate-900 truncate">🎧 お手本・参考音源</span>
+                <span class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-extrabold shrink-0">${combinedRefs.length}件</span>
+                <span class="text-[10px] font-extrabold text-rose-700 shrink-0">${refsExpanded ? '▲ 閉じる' : '▼ 聴く'}</span>
+              </button>
               ${canEditPartPlan() ? `
                 <button type="button" id="open-song-refs-btn" class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-[10px] font-extrabold shrink-0 transition">
-                  ＋ 追加・管理
+                  ＋ 管理
                 </button>
               ` : ''}
             </div>
-            <div class="space-y-2">
+            ${refsExpanded ? `
+            <div class="space-y-2 pt-1">
               ${combinedRefs.map(ref => {
                 const media = ref.media;
                 const isPlaying = ui.playingSongRefKey === ref.key;
                 const canInline = media.kind === 'iframe' || media.kind === 'audio' || media.kind === 'video';
                 return `
-                  <div class="p-2.5 md:p-3 rounded-2xl bg-rose-50/40 border border-rose-200/80 space-y-2">
+                  <div class="p-2.5 rounded-2xl bg-rose-50/40 border border-rose-200/80 space-y-2">
                     <div class="flex items-start justify-between gap-2 flex-wrap">
                       <div class="min-w-0 space-y-0.5">
                         <div class="flex items-center gap-1.5 flex-wrap">
@@ -628,8 +633,10 @@ function renderSongsView() {
                 `;
               }).join('')}
             </div>
+            ` : ''}
           </section>
-        ` : `
+          `;
+        })() : `
           <section id="song-model-refs-card" class="bg-white rounded-2xl border border-slate-200 px-3.5 py-2 flex items-center justify-between gap-2 shadow-sm">
             <span class="text-[11px] font-bold text-slate-500 truncate">🎧 参考音源：未登録</span>
             ${canEditPartPlan() ? `
@@ -772,8 +779,9 @@ function renderSongsView() {
                       ` : ''}
                     </div>
                     ${subs.length ? `
-                      <div class="pl-4 pt-1.5 border-t border-emerald-200/70 space-y-1.5">
-                        <p class="text-[10px] font-extrabold text-indigo-900">↳ 小マイルストーン（${subDoneCnt}/${subs.length} 達成）</p>
+                      <details class="pl-4 pt-1.5 border-t border-emerald-200/70">
+                        <summary class="text-[10px] font-extrabold text-indigo-900 cursor-pointer select-none py-0.5">↳ 小マイルストーン（${subDoneCnt}/${subs.length} 達成）</summary>
+                        <div class="mt-1.5 space-y-1.5">
                         ${subs.map(sub => {
                           const subLinked = Array.isArray(sub.linkedIssues) ? sub.linkedIssues : [];
                           const subTasks = songTasks
@@ -805,7 +813,7 @@ function renderSongsView() {
                                 ` : ''}
                               </div>
                               ${(subTasks.length || subLinked.length) ? `
-                                <details class="pl-6" ${(!sub.done && subTasks.length + subLinked.length <= 3) ? 'open' : ''}>
+                                <details class="pl-6">
                                   <summary class="text-[10px] font-extrabold text-emerald-800 cursor-pointer select-none py-0.5">
                                     課題（${subTasks.length ? `${subTaskDone}/${subTasks.length} 完了` : `${subLinked.length}件`}）
                                   </summary>
@@ -817,10 +825,11 @@ function renderSongsView() {
                             </div>
                           `;
                         }).join('')}
-                      </div>
+                        </div>
+                      </details>
                     ` : ''}
                     ${(directTasks.length || linked.length) ? `
-                      <details class="pl-7" ${(!ms.done && !subs.length && directTasks.length + linked.length <= 4) ? 'open' : ''}>
+                      <details class="pl-7">
                         <summary class="text-[10px] font-extrabold text-emerald-900 cursor-pointer select-none py-0.5">
                           ${subs.length ? '親目標に直接紐づく課題' : '紐づく課題'}（${directTasks.length ? `${directTaskDone}/${directTasks.length} 完了` : `${linked.length}件`}）
                         </summary>
@@ -908,33 +917,42 @@ function renderSongsView() {
         </section>
         ` : ''}
 
-        ${songSubTab === 'memos' ? `
-        <!-- この曲のつぶやき・録音履歴（小節順／時系列の切替、解決済履歴フィルター、練習日誌ジャンプ対応） -->
-        <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
+        ${songSubTab === 'memos' ? (() => {
+          const memoFilterOpen = Boolean(ui.songMemoFilterOpen);
+          const memoFilterActiveCnt = (ui.songIssueFilter !== 'all_view' ? 1 : 0) + (issueStatusMode !== 'all' ? 1 : 0) + (issueSortMode !== 'measure' ? 1 : 0);
+          return `
+        <!-- この曲のつぶやき・録音履歴（2階層UI：絞込折りたたみ＋タップ詳細モーダル） -->
+        <section class="bg-white rounded-3xl border border-slate-200 p-3.5 md:p-4 space-y-2.5 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
-            <h3 class="text-xs font-extrabold text-slate-900">💭 ${isArchivedSong ? 'この曲のつぶやき履歴' : 'この曲のつぶやき'}（表示 ${shownIssues.length}件 / 全${allIssues.length}件）</h3>
+            <h3 class="text-xs font-extrabold text-slate-900">💭 ${isArchivedSong ? 'この曲のつぶやき履歴' : 'この曲のつぶやき'}（${shownIssues.length}/${allIssues.length}件）</h3>
             <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" id="toggle-song-memo-filter-btn" aria-expanded="${memoFilterOpen ? 'true' : 'false'}"
+                class="px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold transition ${memoFilterOpen || memoFilterActiveCnt ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'}">
+                ⚙️ 絞込・並替${memoFilterActiveCnt ? ` (${memoFilterActiveCnt})` : ''} ${memoFilterOpen ? '▲' : '▼'}
+              </button>
+              ${!isArchivedSong ? `<button type="button" id="song-quick-record-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">✏️ つぶやく</button>` : ''}
+            </div>
+          </div>
+
+          <div class="${memoFilterOpen ? 'pt-2 border-t border-slate-100 space-y-2' : 'hidden'}">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
                 <button type="button" data-sissue-sort="measure" class="sissue-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueSortMode === 'measure' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">📐 小節順</button>
                 <button type="button" data-sissue-sort="timeline" class="sissue-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueSortMode === 'timeline' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">🕒 新しい順</button>
                 <button type="button" data-sissue-sort="chronological" class="sissue-sort-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueSortMode === 'chronological' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}">📅 古い順</button>
               </div>
-              ${!isArchivedSong ? `<button type="button" id="song-quick-record-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">✏️ この曲をつぶやく</button>` : ''}
+              <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
+                <button type="button" data-sissue-status="all" class="sissue-status-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueStatusMode === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">すべて(${partFilteredIssues.length})</button>
+                <button type="button" data-sissue-status="open" class="sissue-status-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueStatusMode === 'open' ? 'bg-white text-amber-800 shadow-sm' : 'text-slate-500'}">未解決(${openIssuesCount})</button>
+                <button type="button" data-sissue-status="cleared" class="sissue-status-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueStatusMode === 'cleared' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500'}">✓解決済(${clearedIssuesCount})</button>
+              </div>
             </div>
-          </div>
-
-          <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex flex-wrap gap-1.5">
               <button type="button" data-sfilter="all_view" class="sfilter-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${ui.songIssueFilter === 'all_view' ? 'bg-navy-900 text-white' : 'bg-slate-100 text-slate-600'}">全パート(${allIssues.length})</button>
               <button type="button" data-sfilter="__all__" class="sfilter-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${ui.songIssueFilter === '__all__' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}">🏫 全体</button>
               ${existingGroups.map(grp => `
                 <button type="button" data-sfilter="${esc(grp)}" class="sfilter-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${ui.songIssueFilter === grp ? 'bg-violet-600 text-white' : 'bg-slate-100 text-slate-600'}">🎵 ${esc(grp)}</button>
               `).join('')}
-            </div>
-            <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">
-              <button type="button" data-sissue-status="all" class="sissue-status-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueStatusMode === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}">すべて(${partFilteredIssues.length})</button>
-              <button type="button" data-sissue-status="open" class="sissue-status-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueStatusMode === 'open' ? 'bg-white text-amber-800 shadow-sm' : 'text-slate-500'}">未解決(${openIssuesCount})</button>
-              <button type="button" data-sissue-status="cleared" class="sissue-status-btn px-2 py-1 rounded-lg text-[10px] font-extrabold ${issueStatusMode === 'cleared' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-500'}">✓解決済(${clearedIssuesCount})</button>
             </div>
           </div>
 
@@ -947,47 +965,39 @@ function renderSongsView() {
             <p class="text-xs font-bold text-indigo-700 px-1 animate-pulse">⏳ 過去のつぶやき履歴を読み込んでいます…</p>
           ` : '')}
 
-          <div class="grid grid-cols-1 xl:grid-cols-2 gap-2.5 items-start">
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-2 items-start">
             ${shownIssues.length ? shownIssues.map(m => {
               const isCleared = m.status === 'cleared';
-              const canToggle = typeof canManageMemo === 'function' ? canManageMemo(m) : canEditPartPlan();
               const isPersonalMemo = m.scope === 'personal';
               const scopeBadgeCls = isPersonalMemo
                 ? 'bg-slate-200 text-slate-700'
                 : (m.scope === 'all' ? 'bg-indigo-50 text-indigo-800' : 'bg-violet-50 text-violet-800');
-              const scopeBadgeText = isPersonalMemo ? '👤 個人メモ' : (m.target_part || '全体');
-              const isPlayingThis = ui.playingMemoId === m.id;
-              // 過去のアーカイブ曲や「解決済履歴」を見ているときは取り消し線を外して読みやすく表示
+              const scopeBadgeText = isPersonalMemo ? '👤 個人' : (m.target_part || '全体');
               const keepReadable = isArchivedSong || issueStatusMode === 'cleared';
               const pracIso = String(m.practice_date || '').slice(0, 10);
+              const hasAudio = Boolean(m.audio_url);
+              const hasAtts = typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0;
+              const authorStr = typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name;
               return `
-                <div class="${isPlayingThis ? 'xl:col-span-2 ' : ''}p-3.5 rounded-2xl border ${(isCleared && !keepReadable) ? 'bg-slate-50 border-slate-200 opacity-65' : 'bg-slate-50/70 border-slate-200'} space-y-1.5">
-                  <div class="flex items-center justify-between gap-2 flex-wrap">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-amber-300 text-[10px] font-extrabold">${esc(parseMeasureInfo(m.section).badge)}</span>
-                      <span class="px-2 py-0.5 rounded-lg ${scopeBadgeCls} text-[10px] font-extrabold">${esc(scopeBadgeText)}</span>
-                      ${m.pinned ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">⭐ 重要</span>' : ''}
-                      ${(isCleared && keepReadable) ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✓ 解決済</span>' : ''}
+                <article data-open-song-memo="${esc(m.id)}" role="button" tabindex="0"
+                  class="song-memo-card p-3 rounded-2xl border cursor-pointer transition ${(isCleared && !keepReadable) ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-slate-50/70 hover:bg-white border-slate-200'} space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-amber-300 text-[10px] font-extrabold shrink-0">${esc(parseMeasureInfo(m.section).badge)}</span>
+                      <span class="px-2 py-0.5 rounded-lg ${scopeBadgeCls} text-[10px] font-extrabold truncate max-w-[110px]">${esc(scopeBadgeText)}</span>
+                      ${m.pinned ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">⭐</span>' : ''}
+                      ${isCleared ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✓</span>' : ''}
                     </div>
-                    <div class="flex items-center gap-1.5">
-                      <span class="text-[10px] text-slate-400">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name)}</span>
-                      ${typeof memoEditBtnHTML === 'function' ? memoEditBtnHTML(m) : ''}
-                      ${/^\d{4}-\d{2}-\d{2}$/.test(pracIso) ? `
-                        <button type="button" data-jump-diary-date="${esc(pracIso)}"
-                          class="jump-memo-diary-btn px-1.5 py-0.5 rounded bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-indigo-700"
-                          title="この日の練習日誌を開く">
-                          📅 ${formatShortDate(pracIso)} ›
-                        </button>
-                      ` : `<span class="text-[10px] text-slate-400">${formatShortDate(m.practice_date)}</span>`}
-                      ${(!isArchivedSong && canToggle)
-                        ? `<button type="button" data-song-clear-memo="${esc(m.id)}" class="song-clear-memo-btn px-2 py-0.5 rounded-lg text-[9px] font-extrabold ${isCleared ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'}">${isCleared ? '戻す' : '✓解決'}</button>`
-                        : ((!keepReadable && isCleared) ? '<span class="px-2 py-0.5 rounded-lg bg-slate-200 text-slate-600 text-[9px] font-extrabold">解決済</span>' : '')}
+                    <div class="flex items-center gap-1 shrink-0 text-[10px]">
+                      ${hasAudio ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-extrabold">🎙️</span>' : ''}
+                      ${hasAtts ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-extrabold">📎</span>' : ''}
+                      <span class="text-slate-400 font-bold">${formatShortDate(pracIso || m.practice_date)}</span>
+                      <span class="text-slate-400 text-xs font-extrabold">›</span>
                     </div>
                   </div>
-                  <p class="text-xs font-bold text-slate-800 leading-relaxed whitespace-pre-wrap break-words ${(isCleared && !keepReadable) ? 'line-through' : ''}">${esc(m.summary || m.raw_text)}</p>
-                  ${typeof memoTagBadgesHTML === 'function' ? memoTagBadgesHTML(m) : ''}
-                  ${typeof renderMediaPlayerHTML === 'function' ? renderMediaPlayerHTML(m) : ''}
-                </div>
+                  <p class="text-xs font-bold text-slate-800 leading-snug line-clamp-2 break-words ${(isCleared && !keepReadable) ? 'line-through text-slate-500' : ''}">${esc(m.summary || m.raw_text)}</p>
+                  <p class="text-[10px] font-bold text-slate-400 truncate">${esc(authorStr)}</p>
+                </article>
               `;
             }).join('') : (db.songMemoLoadState?.[song.id] === 'loading'
               ? '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-4 animate-pulse">過去のつぶやきを確認中…</p>'
@@ -997,7 +1007,8 @@ function renderSongsView() {
           </div>
         </section>
         ${typeof memoGoalGroupsHTML === 'function' ? memoGoalGroupsHTML(song.id) : ''}
-        ` : ''}
+        `;
+        })() : ''}
         </div>
       </div>
     </div>
@@ -1029,21 +1040,44 @@ function renderSongTaskItemHTML(t, isArchivedSong) {
   const done = t.status === 'done';
   const edit = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : canEditPartPlan());
   const ms = t.milestone_id ? (db.milestones || []).find(m => m.id === t.milestone_id) : null;
+  const metaParts = [
+    t.measure ? `${t.measure}小節` : '',
+    ...(Array.isArray(t.tags) ? t.tags.slice(0, 2) : []),
+    ms ? `🚩 ${typeof tkFormatMsBadgeLabel === 'function' ? tkFormatMsBadgeLabel(ms) : ms.title}` : ''
+  ].filter(Boolean);
   return `
-    <div class="p-3 rounded-2xl border ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-slate-50/70 border-slate-200'} flex items-start gap-2">
+    <div data-open-song-task="${esc(t.id)}" role="button" tabindex="0"
+      class="song-task-card p-2.5 rounded-2xl border cursor-pointer transition ${done ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-slate-50/70 hover:bg-white border-slate-200'} flex items-center gap-2">
       <button type="button" data-song-toggle-task="${esc(t.id)}" ${edit ? '' : 'disabled'}
-        class="song-toggle-task-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (edit ? 'bg-white border-emerald-300 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
+        class="song-toggle-task-btn w-5 h-5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (edit ? 'bg-white border-emerald-300 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
       <div class="min-w-0 flex-1 space-y-0.5">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          ${t.measure ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
-          ${(t.tags || []).map(tag => `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">${esc(tag)}</span>`).join('')}
-          ${ms ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[9px] font-extrabold">🚩 ${esc(typeof tkFormatMsBadgeLabel === 'function' ? tkFormatMsBadgeLabel(ms) : ms.title)}</span>` : ''}
-        </div>
-        <p class="text-xs font-extrabold text-slate-900 break-words ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
-        ${t.detail ? `<p class="text-[11px] text-slate-600 whitespace-pre-wrap break-words">${esc(t.detail)}</p>` : ''}
+        <p class="text-xs font-extrabold text-slate-900 truncate ${done ? 'line-through text-slate-500' : ''}">${esc(t.title)}</p>
+        ${metaParts.length ? `<p class="text-[10px] font-bold text-slate-500 truncate">${esc(metaParts.join(' ・ '))}</p>` : ''}
       </div>
+      <span class="text-slate-400 text-sm font-extrabold shrink-0">›</span>
     </div>
   `;
+}
+
+async function openSongTaskDetailFallbackModal(taskId) {
+  if (typeof tkOpenTaskDetailModal !== 'function' && typeof ensureTabScriptsLoaded === 'function') {
+    await ensureTabScriptsLoaded('tasks');
+  }
+  if (typeof tkOpenTaskDetailModal === 'function') {
+    tkOpenTaskDetailModal(taskId);
+    return;
+  }
+  const t = (db.tasks || []).find(x => x.id === taskId);
+  if (!t || typeof openModal !== 'function') return;
+  openModal(`
+    <div class="space-y-3">
+      <div class="flex items-start justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-slate-900 break-words">${esc(t.title)}</h3>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+      ${t.detail ? `<p class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words p-3 rounded-2xl bg-slate-50 border border-slate-200">${esc(t.detail)}</p>` : '<p class="text-xs text-slate-400">詳細はありません</p>'}
+    </div>
+  `);
 }
 
 function bindSongsEvents(opts = {}) {
@@ -1169,6 +1203,12 @@ function bindSongsEvents(opts = {}) {
     if (song) openSongFormModal(song);
   });
 
+  document.getElementById('toggle-song-refs-btn')?.addEventListener('click', () => {
+    const cur = Boolean(ui.songRefsExpanded || ui.playingSongRefKey);
+    ui.songRefsExpanded = !cur;
+    if (!ui.songRefsExpanded) ui.playingSongRefKey = '';
+    renderView();
+  });
   document.getElementById('open-song-refs-btn')?.addEventListener('click', () => {
     if (song) openSongReferencesModal(song);
   });
@@ -1382,6 +1422,42 @@ function bindSongsEvents(opts = {}) {
     if (ui.tab === 'songs' && ui.selectedSongId === song.id) {
       rerenderSongSubtabOrFull();
     }
+  });
+
+  subRoot.querySelector('#toggle-song-memo-filter-btn')?.addEventListener('click', () => {
+    ui.songMemoFilterOpen = !ui.songMemoFilterOpen;
+    rerenderSongSubtabOrFull();
+  });
+
+  subRoot.querySelectorAll('.song-task-card').forEach(card => {
+    const open = () => {
+      const tid = card.dataset.openSongTask || '';
+      if (tid) openSongTaskDetailFallbackModal(tid);
+    };
+    card.addEventListener('click', e => {
+      if (e.target.closest('.song-toggle-task-btn')) return;
+      open();
+    });
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    });
+  });
+
+  subRoot.querySelectorAll('.song-memo-card').forEach(card => {
+    const open = async () => {
+      const mid = card.dataset.openSongMemo || '';
+      if (!mid) return;
+      if (typeof openVoiceMemoDetailModal !== 'function' && typeof ensureTabScriptsLoaded === 'function') {
+        await ensureTabScriptsLoaded('voices');
+      }
+      if (typeof openVoiceMemoDetailModal === 'function') {
+        openVoiceMemoDetailModal(mid);
+      }
+    };
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    });
   });
 
   subRoot.querySelectorAll('.sfilter-btn').forEach(b => b.addEventListener('click', () => {

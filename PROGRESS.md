@@ -358,4 +358,5 @@
 - 完了・反映済(2026-12-29 v20.110 / `e449871`): 印刷時 `--font-sans` 強制・`font-synthesis:none`/700正規化・`crispEdges` SVG を `origin/main` へ push。
 - 完了・反映済(2026-12-29 v20.111 / `31866a9`): 進行表PDF仕上げ修正5項目を `origin/main` へ push（係分担空3カラム非表示・ドアマン/楽屋へ見切れ解消確認済）。
 - 完了(2026-12-29 v20.112): 進行表PDF最終調整5項目（`Meiryo`最優先＆`Yu Gothic`除外＋`tabular-nums`、全体進行表2ページ完結余白調整＆担当バッジ`flex:0 0 auto`潰れ解消、積込リスト8列`7/35/7/13/13/13/6/6%`＋縦罫線＋全行`&#9744;`統一＋子項目`└`6px余白、プログラム4列目`19%`＆`[指][伴]`5px gap＆6列目見切れ防止、係分担2ページ圧縮＆大見出し1行統一：`index.html`, `js/concert_sheet.js`, `sw.js`, `js/core.js`, `js/app.js`, `tests/pure.test.mjs`、`npm test` 全36件PASS）。
-- 次: ユーザー確認後に `v20.112` を `git commit & push` し、公開URLで最終PDF確認。
+- 完了(2026-12-29 v20.113): 進行表一括PDF（全7ページ版）の最終仕上げ5点を修正（印刷直前のシステムフォント `<style id="print-system-font-override">` 動的注入＋SW/アセット `20.113` 更新、プログラム部見出し `colspan=6` 固定・`[指][伴]` flex2段＆バッジ保護・`ステージ・部` 30%幅1行化・動線/きっかけ矢印の濃色 `#0f172a` 統一、積込リスト四辺HTMLボックス化＋`line-height:normal`、p.1大見出し横並び固定・`同時並行` 収まり・係分担ラベル余白＆メタ右揃え：`js/concert_sheet.js`, `js/core.js`, `sw.js`, `index.html`, `tests/pure.test.mjs`、`npm test` 全36件PASS）。
+- 次: `v20.113` を `git commit & push` 後、実ブラウザでハードリロード（SW更新）して全7ページPDFの最終目視確認を実施。

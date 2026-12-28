@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.112';
+const CHOIR_APP_VERSION = '20.113';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4957,6 +4957,18 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
   };
   window.addEventListener('afterprint', cleanup);
   const triggerPrint = () => {
+    try {
+      // 万一 Google Fonts 等の外部フォントCSSが残存しても印刷時は screen 専用に限定
+      document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]').forEach(lk => {
+        if (lk.getAttribute('media') !== 'screen') lk.setAttribute('media', 'screen');
+      });
+      const existingOverride = document.getElementById('print-system-font-override');
+      if (existingOverride) existingOverride.remove();
+      const overrideStyle = document.createElement('style');
+      overrideStyle.id = 'print-system-font-override';
+      overrideStyle.textContent = '@media print { *, *::before, *::after { font-family: "Meiryo", "メイリオ", "MS PGothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important; } }';
+      document.head.appendChild(overrideStyle);
+    } catch (_) {}
     window.print();
     setTimeout(cleanup, 1500);
   };

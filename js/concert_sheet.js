@@ -3772,6 +3772,7 @@ function buildConcertPrintStyles(posterMode = false) {
         flex-shrink: 0;
       }
       .cs-head-title {
+        display: inline-block;
         font-size: ${posterMode ? '18.5px' : '15px'};
         font-weight: 800;
         color: #0f172a;
@@ -3896,14 +3897,16 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-parallel-badge {
         display: inline-block;
         margin-top: 3px;
-        padding: 0.5px 4px;
-        font-size: 7.8px;
+        padding: 0.5px 3px;
+        font-size: 7.5px;
         font-weight: 800;
         color: #0f172a;
         background: #ffffff;
         border: 1px solid #0f172a;
         border-radius: 2px;
         white-space: nowrap;
+        max-width: 100%;
+        box-sizing: border-box;
       }
 
       /* 同時並行グループ行：上罫線を破線で繋ぎつつ、どの行で改ページされても独立成立 */
@@ -3986,11 +3989,11 @@ function buildConcertPrintStyles(posterMode = false) {
         display: inline-block;
         font-size: ${posterMode ? '9.2px' : '8px'};
         font-weight: 800;
-        color: #0f172a;
+        color: #0f172a !important;
         background: #f1f5f9;
         border: 1px solid #64748b;
         border-radius: 2px;
-        padding: 0 3.5px;
+        padding: 0 3px;
         margin-right: 0;
         white-space: nowrap;
         flex-shrink: 0;
@@ -3998,7 +4001,7 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-person-line {
         display: flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         white-space: nowrap;
         margin-bottom: 1.5px;
       }
@@ -4023,7 +4026,7 @@ function buildConcertPrintStyles(posterMode = false) {
         padding: 4px 2px !important;
         border: 1px solid #cbd5e1 !important;
         height: auto !important;
-        line-height: 1.2 !important;
+        line-height: normal !important;
         overflow: visible !important;
       }
       .cs-pack-chk {
@@ -4298,14 +4301,14 @@ function buildConcertPrintStyles(posterMode = false) {
         padding: 3.5px 8px;
         display: flex;
         justify-content: space-between;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 4px 10px;
+        align-items: baseline;
+        flex-wrap: nowrap;
+        gap: 8px;
         position: static !important;
         float: none !important;
       }
-      .cs-role-name { font-size: ${posterMode ? '14.5px' : '11.2px'}; font-weight: 800; color: #0f172a; }
-      .cs-role-meta { font-size: ${posterMode ? '11px' : '9px'}; font-weight: 700; color: #1e293b; position: static !important; float: none !important; }
+      .cs-role-name { font-size: ${posterMode ? '14.5px' : '11.2px'}; font-weight: 800; color: #0f172a; flex: 1 1 auto; min-width: 0; }
+      .cs-role-meta { font-size: ${posterMode ? '11px' : '9px'}; font-weight: 700; color: #1e293b; flex-shrink: 0; text-align: right; white-space: nowrap; position: static !important; float: none !important; }
       .cs-role-shifts {
         display: flex;
         flex-wrap: wrap;
@@ -4423,7 +4426,10 @@ function buildConcertPrintStyles(posterMode = false) {
         .cs-tbl tbody { display: table-row-group !important; }
         .cs-tbl tr { display: table-row !important; break-inside: avoid !important; page-break-inside: avoid !important; }
         .cs-tbl th, .cs-tbl td { display: table-cell !important; }
+        .cs-head { display: flex !important; justify-content: space-between !important; align-items: baseline !important; flex-wrap: nowrap !important; }
+        .cs-head-left { display: flex !important; align-items: baseline !important; gap: 10px !important; white-space: nowrap !important; }
         .cs-part-banner-tr { break-after: avoid !important; page-break-after: avoid !important; }
+        .cs-part-banner-tr td { text-align: left !important; white-space: nowrap !important; }
       }
       .cs-center { text-align: center; }
       .cs-bold { font-weight: 800; }
@@ -4434,9 +4440,9 @@ function buildConcertPrintStyles(posterMode = false) {
 function buildConcertDocHeadHTML(tag, title, metaHtml, isCont = false) {
   return `
     <div class="cs-head">
-      <div class="cs-head-left">
+      <div class="cs-head-left" style="display:flex;align-items:baseline;gap:10px;white-space:nowrap;">
         <span class="cs-doc-tag">${esc(tag)}</span>
-        <h1 class="cs-head-title">${esc(title)}${isCont ? '<span class="cs-head-cont">（続き）</span>' : ''}</h1>
+        <h1 class="cs-head-title" style="display:inline-block;margin:0;white-space:nowrap;">${esc(title)}${isCont ? '<span class="cs-head-cont">（続き）</span>' : ''}</h1>
       </div>
       <div class="cs-head-meta">${metaHtml}</div>
     </div>
@@ -4783,7 +4789,13 @@ function detectConcertTimelineGaps(timeline, minGapMin = 5) {
 }
 
 const CONCERT_PRINT_CHK_SVG = '<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0;overflow:visible;"><rect x="1" y="1" width="10" height="10" fill="none" stroke="#1e293b" stroke-width="1.5" shape-rendering="crispEdges"/></svg>';
-const CONCERT_PRINT_PACK_CHK_HTML = '<span style="font-size:12pt;line-height:1;color:#0f172a;display:inline-block;">&#9744;</span>';
+const CONCERT_PRINT_PACK_CHK_HTML = '<span style="display:inline-block;width:11px;height:11px;border:1.4px solid #0f172a;box-sizing:border-box;background:#ffffff;vertical-align:middle;margin:1px auto;"></span>';
+
+function formatConcertPrintArrows(raw) {
+  return esc(String(raw || ''))
+    .replace(/(?:⇒|=&gt;|⟹)/g, '<span style="color:#0f172a !important;font-weight:700;">⇒</span>')
+    .replace(/(?:→|➡\uFE0F?|➔|➜|➝|➞|⟶|-&gt;)/g, '<span style="color:#0f172a !important;font-weight:700;">→</span>');
+}
 
 function normalizeConcertPrintHm(raw) {
   const s = String(raw || '').trim();
@@ -5103,16 +5115,16 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         html: `
           <table class="cs-tbl" style="margin-bottom:10px;">
             <colgroup>
-              <col style="width:26%;">
               <col style="width:30%;">
-              <col style="width:18%;">
+              <col style="width:28%;">
+              <col style="width:16%;">
               <col style="width:26%;">
             </colgroup>
             <thead>
               <tr>
-                <th style="width:26%;white-space:nowrap;min-width:6.5em;">ステージ・部</th>
-                <th style="width:30%;white-space:nowrap;">開始 〜 終了予定</th>
-                <th style="width:18%;white-space:nowrap;" class="cs-center">曲数</th>
+                <th style="width:30%;white-space:nowrap;min-width:7.5em;">ステージ・部</th>
+                <th style="width:28%;white-space:nowrap;">開始 〜 終了予定</th>
+                <th style="width:16%;white-space:nowrap;" class="cs-center">曲数</th>
                 <th style="width:26%;white-space:nowrap;" class="cs-center">演奏時間合計</th>
               </tr>
             </thead>
@@ -5197,14 +5209,14 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         const mt = String(r.moveTo || '').trim();
         let routeTxt = '';
         if (mf && mt && mf !== mt) {
-          routeTxt = `<div><strong style="color:#0f172a;">動線：</strong>${esc(mf)} → <strong>${esc(mt)}</strong></div>`;
+          routeTxt = `<div style="color:#0f172a;"><strong style="color:#0f172a;">動線：</strong>${formatConcertPrintArrows(mf)} <span style="color:#0f172a !important;font-weight:700;">→</span> <strong>${formatConcertPrintArrows(mt)}</strong></div>`;
         } else if (mf) {
-          routeTxt = `<div><strong style="color:#0f172a;">配置：</strong>${esc(mf)}</div>`;
+          routeTxt = `<div style="color:#0f172a;"><strong style="color:#0f172a;">配置：</strong>${formatConcertPrintArrows(mf)}</div>`;
         } else if (mt) {
-          routeTxt = `<div><strong style="color:#0f172a;">移動先：</strong><strong>${esc(mt)}</strong></div>`;
+          routeTxt = `<div style="color:#0f172a;"><strong style="color:#0f172a;">移動先：</strong><strong>${formatConcertPrintArrows(mt)}</strong></div>`;
         }
         const cueTxt = r.cue
-          ? `<div style="color:#334155;">💡 ${esc(r.cue)}</div>`
+          ? `<div style="color:#0f172a;">💡 ${formatConcertPrintArrows(r.cue)}</div>`
           : '';
         progTableRows.push({
           isBanner: false,
@@ -5241,8 +5253,8 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         ? `<div class="cs-chg-callout">🔄 転換：${esc(r.changeoverMemo)}</div>`
         : '';
       const condLines = [
-        r.conductor ? `<div class="cs-person-line"><span class="cs-role-chip">指</span><span class="cs-person-name cs-bold">${esc(r.conductor)}</span></div>` : '',
-        r.accompanist ? `<div class="cs-person-line"><span class="cs-role-chip">伴</span><span class="cs-person-name">${esc(r.accompanist)}</span></div>` : ''
+        r.conductor ? `<div class="cs-person-line" style="display:flex;align-items:center;gap:4px;white-space:nowrap;"><span class="cs-role-chip" style="flex-shrink:0;display:inline-block;padding:0 3px;border:1px solid #64748b;color:#0f172a !important;">指</span><span class="cs-person-name cs-bold">${esc(r.conductor)}</span></div>` : '',
+        r.accompanist ? `<div class="cs-person-line" style="display:flex;align-items:center;gap:4px;white-space:nowrap;"><span class="cs-role-chip" style="flex-shrink:0;display:inline-block;padding:0 3px;border:1px solid #64748b;color:#0f172a !important;">伴</span><span class="cs-person-name">${esc(r.accompanist)}</span></div>` : ''
       ].filter(Boolean).join('');
 
       progTableRows.push({
@@ -5352,8 +5364,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
           <div class="cs-role-shifts">
             ${assignedShifts.map(sh => `
               <span class="cs-shift-item">
-                <span class="cs-shift-lbl">${esc(sh.label)}</span>
-                <span class="cs-bold">${esc(sh.memTxt)}</span>
+                <span class="cs-shift-lbl" style="margin-right:6px;">${esc(sh.label)}</span> <span class="cs-bold">${esc(sh.memTxt)}</span>
               </span>
             `).join('')}
           </div>

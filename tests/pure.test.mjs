@@ -1800,20 +1800,21 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:8%;"><col style="width:24%;"><col style="width:19%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
   assert.ok(fullHtml.includes('cs-order-num">1</span>') && fullHtml.includes('cs-order-num">2</span>'));
   assert.ok(fullHtml.includes('配置：</strong>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
-  assert.ok(fullHtml.includes('cs-role-chip">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
-  assert.ok(fullHtml.includes('cs-role-chip">伴</span><span class="cs-person-name">纐纈健太</span>'));
+  assert.ok(fullHtml.includes('class="cs-role-chip" style="flex-shrink:0;display:inline-block;padding:0 3px;border:1px solid #64748b;color:#0f172a !important;">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
+  assert.ok(fullHtml.includes('class="cs-role-chip" style="flex-shrink:0;display:inline-block;padding:0 3px;border:1px solid #64748b;color:#0f172a !important;">伴</span><span class="cs-person-name">纐纈健太</span>'));
   assert.ok(fullHtml.includes('<td colspan="6" style="text-align:left;white-space:nowrap;">■ ロビー演奏'), '部見出しは単一tbody内のcolspan=6 text-align:left nowrapで出力');
 
-  // 係分担表：別行動/他係混入なし・空3カラム非表示・未割当シフト非表示・空係コンパクト化・見出し絵文字なし
+  // 係分担表：別行動/他係混入なし・空3カラム非表示・未割当シフト非表示・空係コンパクト化・見出し絵文字なし・ラベル余白
   assert.ok(!fullHtml.includes('別行動'), '別行動が出力されない');
   assert.ok(!fullHtml.includes('事前・当日準備業務'), '空の3カラム表はデフォルト非表示');
   assert.ok(!fullHtml.includes('（未割当）'), '未割当シフトは非表示');
   assert.ok(fullHtml.includes('cs-role-box-compact'), '空係カードはコンパクト表示');
+  assert.ok(fullHtml.includes('class="cs-shift-lbl" style="margin-right:6px;">'), '係分担ラベルと氏名の間に余白が入る');
 
-  // 積込リスト：8列colgroup固定(行6%/帰6%)・空ダミー行除外・全行統一&#9744;・空欄下に〃を出さない
+  // 積込リスト：8列colgroup固定(行6%/帰6%)・空ダミー行除外・四辺描画HTMLボックス・空欄下に〃を出さない
   assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:35%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:6%;"><col style="width:6%;"></colgroup>'));
   assert.ok(!fullHtml.includes('楽器・舞台備品'), '有効行0件のカテゴリは非表示');
-  assert.ok(fullHtml.includes('&#9744;</span>'), '積込リストは全行統一の☐(&#9744;)を使用');
+  assert.ok(fullHtml.includes('width:11px;height:11px;border:1.4px solid #0f172a;box-sizing:border-box;background:#ffffff;vertical-align:middle;margin:1px auto;'), '積込リストは四辺描画のHTMLチェックボックスを使用');
   assert.ok(!fullHtml.includes('>〃<'), '親の責任者・置き場が空欄なら子行に〃を出さない');
 });
 
@@ -1877,10 +1878,12 @@ test('v20.107: Private Storage 公開URL後方互換抽出・SW supabase.co 除�
   const pdfHtml = P.buildConcertVectorPrintHTML(pdfEv, pdfDs, { timeline: true, program: false, roles: true, packing: true });
   assert.ok(!pdfHtml.includes('<td><div class="cs-bold">受付</div>'), '同時並行子行で係名と完全一致する中央見出しを省略');
   assert.ok(!pdfHtml.includes('事前・当日準備業務'), '— や空白のみの3カラム業務メモは完全に非表示');
-  assert.ok((pdfHtml.match(/<td class="cs-pack-chk-td"><span style="font-size:12pt;/g) || []).length === 4, '親行・子行(2-1)とも行/帰の両セルに統一☐チェックを描画');
+  assert.ok((pdfHtml.match(/<td class="cs-pack-chk-td"><span style="display:inline-block;width:11px;height:11px;border:1\.4px solid #0f172a;/g) || []).length === 4, '親行・子行(2-1)とも行/帰の両セルに四辺HTMLチェック枠を描画');
+  assert.ok(pdfHtml.includes('class="cs-head-left" style="display:flex;align-items:baseline;gap:10px;white-space:nowrap;"'), '大見出しが1行横並びで出力される');
 
   const coreCode = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
   assert.ok(coreCode.includes('document.fonts.ready'), '印刷実行前に document.fonts.ready を待機する');
+  assert.ok(coreCode.includes('print-system-font-override'), '印刷直前にシステムフォント強制styleタグをheadへ注入する');
 });
 
 

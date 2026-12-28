@@ -1522,7 +1522,7 @@ test('PDF/print check list renders each task on its own aligned row without slas
   ]);
   assert.ok(html.includes('class="cs-chk-list"'));
   assert.equal((html.match(/class="cs-chk-row"/g) || []).length, 2);
-  assert.ok(html.includes('□') && html.includes('☑'));
+  assert.ok(html.includes('class="cs-chk-box"') && html.includes('class="cs-chk-box cs-chk-box-done"'));
   assert.ok(!html.includes(' ／ '));
 
   // buildConcertSheetPagesHTML の進行表・係分担表・係別時間割でも cs-chk-row で1タスク1行出力される
@@ -1601,6 +1601,103 @@ test('v20.104: お知らせ・外部演奏会(other)のホームコンパクト�
   const m = gsSrc.match(/function classifyCalendarItem[\s\S]*?\n\}/);
   assert.ok(m, 'classifyCalendarItem exists');
   assert.ok(/やえいずむ.*[\s\S]*?return "other";/.test(m[0]), 'やえいずむ returns other');
+});
+
+test('v20.105: 進行表ベクターPDF出力（空チェック除去・差分バッジ・重複抑止・rowspan廃止・開場時刻・ギャップ検知・会場名省略）', () => {
+  const P = loadChoirPureContext();
+
+  // 1. 空チェックボックス・記号のみゴミ行の厳密除外
+  const cleaned = P.sanitizeConcertPrintChecks([
+    { id: '1', text: '  ' },
+    { id: '2', text: '□' },
+    { id: '3', text: '☐  \n   ' },
+    { id: '4', text: '□ ポスター掲示\n\n  ' },
+    { id: '5', text: '受付準備', assignee: '受付', done: true }
+  ]);
+  assert.equal(cleaned.length, 2);
+  assert.equal(cleaned[0].text, 'ポスター掲示');
+  assert.equal(cleaned[1].text, '受付準備');
+
+  // 2. タイトル先頭語の重複バッジ抑止
+  assert.equal(P.shouldShowConcertKindBadge('集合', '集合・点呼・確認'), false);
+  assert.equal(P.shouldShowConcertKindBadge('休憩', 'お昼休憩'), false);
+  assert.equal(P.shouldShowConcertKindBadge('受付', '受付設営開始'), false);
+  assert.equal(P.shouldShowConcertKindBadge('本番', '第1部 合唱ステージ'), true);
+
+  // 3. サブタスク担当バッジの差分表示（親と同じ担当は省略・全員ブロック内の裏方係は強調）
+  assert.equal(P.shouldShowConcertCheckAssignee('受付', '受付'), false);
+  assert.equal(P.shouldShowConcertCheckAssignee('受付係', '受付'), false);
+  assert.equal(P.shouldShowConcertCheckAssignee('全員', '全員'), false);
+  assert.equal(P.shouldShowConcertCheckAssignee('ひな壇・バミリ', '全員'), 'accent');
+  assert.equal(P.shouldShowConcertCheckAssignee('アナウンス', '全員'), 'accent');
+
+  // 4. 会場名プレフィックス省略
+  assert.equal(P.shortenConcertPlaceName('さくらぷらざ屋内ホール前', '戸塚区民文化センター さくらぷらざ', true), '屋内ホール前');
+  assert.equal(P.shortenConcertPlaceName('さくらぷらざ', 'さくらぷらざ', true), 'さくらぷらざ');
+  assert.equal(P.shortenConcertPlaceName('さくらぷらざ屋内ホール前', 'さくらぷらざ', false), 'さくらぷらざ屋内ホール前');
+
+  // 5. ベクター印刷HTML：4枠サマリー(開場時刻)・rowspan廃止・ギャップ行・列幅・thead反復・高コントラストCSS
+  const ev = { id: 'ev_v105', name: '第38回定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ', eventType: 'concert' };
+  const ds = {
+    gatherTime: '08:50',
+    gatherPlace: 'さくらぷらざ屋内ホール前',
+    stageTime: '17:30',
+    dismissTime: '20:00',
+    timeline: [
+      { id: 't1', time: '08:50', endTime: '09:30', title: '集合・点呼・確認', place: 'さくらぷらざ屋内ホール前', staff: '全員', kind: 'gather', checks: [{ id: 'c0', text: '   ' }] },
+      { id: 't2', time: '10:00', endTime: '10:45', title: '全体GP', place: 'さくらぷらざホール', staff: '全員', kind: 'rehearsal', checks: [
+        { id: 'c1', text: '発声・立ち位置確認', assignee: '全員', done: false },
+        { id: 'c2', text: '下手マイクセット', assignee: 'アナウンス', done: false }
+      ] },
+      {
+        id: 't3',
+        time: '15:00',
+        endTime: '16:30',
+        title: '開場準備',
+        branches: [
+          { id: 'b1', groupLabel: '受付', title: '受付設営開始', place: 'さくらぷらざホワイエ', checks: [
+            { id: 'bc1', text: '机配置', assignee: '受付', done: false },
+            { id: 'bc2', text: '看板搬入', assignee: '舞台', done: false }
+          ] },
+          { id: 'b2', groupLabel: 'ドアマン', title: '客席扉確認', place: 'さくらぷらざ客席', checks: [] }
+        ]
+      },
+      { id: 't4', time: '17:00', endTime: '17:30', title: '開場・お客様案内', place: 'さくらぷらざホワイエ', staff: '受付', kind: 'normal', checks: [] }
+    ],
+    roles: [],
+    program: { startTime: '17:30', items: [] },
+    packing: []
+  };
+
+  assert.equal(P.resolveConcertOpenTime(ds), '17:00');
+  const gaps = P.detectConcertTimelineGaps(ds.timeline, 5);
+  assert.equal(gaps.get(0)?.gapMin, 30);
+
+  const vecHtml = P.buildConcertVectorPrintHTML(ev, ds, {
+    timeline: true,
+    program: false,
+    stageMaps: false,
+    roles: false,
+    packing: false,
+    showGaps: true,
+    omitVenuePrefix: true
+  });
+  assert.ok(vecHtml.includes('size: A4 portrait;'));
+  assert.ok(vecHtml.includes('margin: 10mm 12mm;'));
+  assert.ok(vecHtml.includes('display: table-header-group;'));
+  assert.ok(vecHtml.includes('width:14%;') && vecHtml.includes('width:54%;') && vecHtml.includes('width:15%;') && vecHtml.includes('width:17%;'));
+  assert.ok(vecHtml.includes('開場時刻') && vecHtml.includes('17:00'));
+  assert.ok(vecHtml.includes('予定未設定 ／ 移動・予備時間（30分）'));
+  assert.ok(!vecHtml.includes('rowspan='));
+  assert.ok(vecHtml.includes('cs-time-cont-lbl">続き</span>'));
+  assert.ok(vecHtml.includes('屋内ホール前') && !vecHtml.includes('<td>さくらぷらざ屋内ホール前</td>'));
+  assert.ok(vecHtml.includes('cs-chk-who cs-chk-who-accent">アナウンス</span>'));
+  assert.ok(!vecHtml.includes('cs-chk-who">受付</span>'));
+  assert.ok(vecHtml.includes('cs-chk-who cs-chk-who-accent">舞台</span>'));
+
+  // showGaps: false でギャップ行が非表示になる
+  const vecNoGap = P.buildConcertVectorPrintHTML(ev, ds, { timeline: true, program: false, roles: false, packing: false, showGaps: false });
+  assert.ok(!vecNoGap.includes('予定未設定 ／ 移動・予備時間'));
 });
 
 

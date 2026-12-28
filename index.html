@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.104">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.105">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
@@ -469,7 +469,7 @@
     }
     @page {
       size: A4 portrait;
-      margin: 10mm;
+      margin: 10mm 12mm;
     }
     @media print {
       html, body {
@@ -484,12 +484,20 @@
       #toast-wrap,
       #boot-error-banner,
       #boot-status,
-      #notif-panel {
+      #notif-panel,
+      .no-print {
         display: none !important;
       }
       #annual-plan-print-root {
         display: block !important;
         width: 100% !important;
+      }
+      #annual-plan-print-root thead {
+        display: table-header-group;
+      }
+      #annual-plan-print-root tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       .ap-a4-page {
         width: 100% !important;
@@ -528,7 +536,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.104', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.105', { updateViaCache: 'none' })
           .then(function (reg) {
             window.__choirSwRegistration = reg;
             var notifyWaiting = function () {
@@ -944,11 +952,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.104"></script>
-  <script src="js/memo_tags.js?v=20.104"></script>
-  <script src="js/today_plans.js?v=20.104"></script>
-  <script src="js/notify.js?v=20.104"></script>
-  <script src="js/tutorial.js?v=20.104"></script>
-  <script src="js/app.js?v=20.104"></script>
+  <script src="js/core.js?v=20.105"></script>
+  <script src="js/memo_tags.js?v=20.105"></script>
+  <script src="js/today_plans.js?v=20.105"></script>
+  <script src="js/notify.js?v=20.105"></script>
+  <script src="js/tutorial.js?v=20.105"></script>
+  <script src="js/app.js?v=20.105"></script>
 </body>
 </html>

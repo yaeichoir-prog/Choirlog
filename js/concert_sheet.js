@@ -3668,13 +3668,19 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
 // 6. A4印刷・PDF出力（自動改ページ分割・高視認性デザイン・紙面プレビュー対応）
 // ----------------------------------------------------------------------------
 function buildConcertPrintStyles(posterMode = false) {
-  const baseFont = posterMode ? '12.8px' : '10.5px';
-  const songFont = posterMode ? '14.5px' : '11.5px';
-  const actFont = posterMode ? '11.2px' : '9.5px';
-  const cellPad = posterMode ? '6px 8px' : '5px 7px';
-  const actPad = posterMode ? '4.5px 8px' : '3.5px 7px';
+  const baseFont = posterMode ? '12.5px' : '10px';
+  const songFont = posterMode ? '14.5px' : '11.2px';
+  const actFont = posterMode ? '11px' : '9.2px';
+  const cellPad = posterMode ? '6px 8px' : '4.5px 6px';
+  const actPad = posterMode ? '4.5px 8px' : '3.5px 6px';
+  const timeStartFont = posterMode ? '15px' : '12px';
+  const timeSubFont = posterMode ? '10px' : '8.5px';
   return `
     <style>
+      @page {
+        size: A4 portrait;
+        margin: 10mm 12mm;
+      }
       .cs-sheet, .cs-sheet * {
         box-sizing: border-box;
         -webkit-print-color-adjust: exact;
@@ -3686,12 +3692,28 @@ function buildConcertPrintStyles(posterMode = false) {
         font-size: ${baseFont};
         line-height: 1.42;
       }
+      .cs-vector-sheet {
+        background: #ffffff;
+        width: 100%;
+        break-after: page;
+        page-break-after: always;
+      }
+      .cs-vector-sheet:last-child {
+        break-after: auto;
+        page-break-after: auto;
+      }
       .cs-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
       .cs-nowrap { white-space: nowrap; }
+      .cs-empty-dash { color: #94a3b8; font-weight: 500; }
+      .cs-place-cell {
+        word-break: auto-phrase;
+        overflow-wrap: anywhere;
+        line-height: 1.38;
+      }
       .cs-head {
         border-bottom: 2px solid #0f172a;
-        padding-bottom: 6px;
-        margin-bottom: 10px;
+        padding-bottom: 5px;
+        margin-bottom: 8px;
         display: flex;
         justify-content: space-between;
         align-items: flex-end;
@@ -3702,7 +3724,7 @@ function buildConcertPrintStyles(posterMode = false) {
         display: inline-block;
         background: #0f172a;
         color: #ffffff;
-        font-size: ${posterMode ? '11px' : '9.5px'};
+        font-size: ${posterMode ? '11px' : '9.2px'};
         font-weight: 800;
         padding: 2px 7px;
         border-radius: 3px;
@@ -3710,100 +3732,190 @@ function buildConcertPrintStyles(posterMode = false) {
         white-space: nowrap;
       }
       .cs-head-title {
-        font-size: ${posterMode ? '19px' : '15.5px'};
+        font-size: ${posterMode ? '18.5px' : '15px'};
         font-weight: 800;
         color: #0f172a;
         margin: 0;
         line-height: 1.25;
       }
       .cs-head-cont {
-        font-size: ${posterMode ? '12px' : '10.5px'};
+        font-size: ${posterMode ? '12px' : '10px'};
         font-weight: 700;
-        color: #475569;
+        color: #334155;
         margin-left: 4px;
       }
       .cs-head-meta {
-        font-size: ${posterMode ? '11.5px' : '10px'};
+        font-size: ${posterMode ? '11.5px' : '9.8px'};
         font-weight: 700;
-        color: #334155;
+        color: #1e293b;
         text-align: right;
         white-space: nowrap;
       }
       .cs-keybar {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
         gap: 6px;
-        margin-bottom: 10px;
+        margin-bottom: 9px;
+      }
+      .cs-keybar-3 {
+        grid-template-columns: repeat(3, 1fr);
       }
       .cs-keycell {
-        border: 1px solid #cbd5e1;
+        border: 1.2px solid #475569;
+        border-left: 3.5px solid #0f172a;
         background: #f8fafc;
-        border-radius: 4px;
+        border-radius: 3px;
         padding: 4px 8px;
       }
-      .cs-keycell-lbl { font-size: 8.5px; font-weight: 800; color: #475569; }
-      .cs-keycell-val { font-size: ${posterMode ? '14px' : '12px'}; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; }
-      .cs-keycell-sub { font-size: 8.5px; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cs-keycell-lbl { font-size: 8.5px; font-weight: 800; color: #334155; }
+      .cs-keycell-val { font-size: ${posterMode ? '14.5px' : '12.5px'}; font-weight: 800; color: #0f172a; font-variant-numeric: tabular-nums; line-height: 1.25; }
+      .cs-keycell-sub { font-size: 8.5px; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
       .cs-tbl { width: 100%; border-collapse: collapse; margin-bottom: 8px; table-layout: fixed; }
+      .cs-tbl thead { display: table-header-group; }
+      .cs-tbl tfoot { display: table-footer-group; }
+      .cs-tbl tr { break-inside: avoid; page-break-inside: avoid; }
       .cs-tbl th {
-        background: #1e293b;
+        background: #0f172a;
         color: #ffffff;
         font-weight: 800;
-        font-size: ${posterMode ? '11.5px' : '9.8px'};
-        padding: 5px 7px;
-        border: 1px solid #334155;
+        font-size: ${posterMode ? '11px' : '9.5px'};
+        padding: 5px 6px;
+        border: 1px solid #0f172a;
         text-align: left;
         letter-spacing: 0.02em;
       }
       .cs-tbl td {
         padding: ${cellPad};
-        border-top: 1px solid #cbd5e1;
-        border-bottom: 1px solid #cbd5e1;
-        border-left: 1px solid #e2e8f0;
-        border-right: 1px solid #e2e8f0;
-        vertical-align: middle;
+        border-top: 1px solid #94a3b8;
+        border-bottom: 1px solid #94a3b8;
+        border-left: 1px solid #cbd5e1;
+        border-right: 1px solid #cbd5e1;
+        vertical-align: top;
         word-break: break-word;
+        color: #0f172a;
       }
-      .cs-tbl tr td:first-child { border-left: 1px solid #cbd5e1; }
-      .cs-tbl tr td:last-child { border-right: 1px solid #cbd5e1; }
+      .cs-tbl tr td:first-child { border-left: 1.2px solid #475569; }
+      .cs-tbl tr td:last-child { border-right: 1.2px solid #475569; }
 
-      /* 進行表：白基調＋左アクセント線＋種別ピル（白黒コピー＆手書きメモ対応） */
-      .cs-tl-stage td { background: #eef2ff !important; color: #1e1b4b !important; }
-      .cs-tl-stage td:first-child { border-left: 4px solid #3730a3 !important; }
-      .cs-tl-bell td { background: #f0f9ff !important; color: #0c4a6e !important; }
-      .cs-tl-bell td:first-child { border-left: 4px solid #0284c7 !important; }
-      .cs-tl-break td { background: #f8fafc !important; color: #334155 !important; }
-      .cs-tl-break td:first-child { border-left: 4px solid #64748b !important; }
-      .cs-tl-deadline td { background: #fff1f2 !important; color: #881337 !important; }
-      .cs-tl-deadline td:first-child { border-left: 4px solid #e11d48 !important; }
-      .cs-tl-gather td { background: #f5f3ff !important; color: #2e1065 !important; }
-      .cs-tl-gather td:first-child { border-left: 4px solid #4f46e5 !important; }
-      .cs-tl-rehearsal td { background: #ecfdf5 !important; color: #064e3b !important; }
-      .cs-tl-rehearsal td:first-child { border-left: 4px solid #059669 !important; }
+      /* 時刻2段表示＆同時並行続き表示 */
+      .cs-time-cell { text-align: center; }
+      .cs-time-start {
+        display: block;
+        font-size: ${timeStartFont};
+        font-weight: 800;
+        color: #0f172a;
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+      }
+      .cs-time-sub {
+        display: block;
+        font-size: ${timeSubFont};
+        font-weight: 700;
+        color: #334155;
+        line-height: 1.25;
+        margin-top: 1px;
+        font-variant-numeric: tabular-nums;
+      }
+      .cs-time-cont {
+        display: block;
+        font-size: ${timeSubFont};
+        font-weight: 700;
+        color: #475569;
+        line-height: 1.25;
+        font-variant-numeric: tabular-nums;
+      }
+      .cs-time-cont-lbl {
+        display: inline-block;
+        font-size: 7.5px;
+        font-weight: 800;
+        color: #334155;
+        border: 1px solid #64748b;
+        border-radius: 2px;
+        padding: 0 3px;
+        margin-top: 2px;
+      }
+      .cs-parallel-badge {
+        display: inline-block;
+        margin-top: 3px;
+        padding: 0.5px 4px;
+        font-size: 7.8px;
+        font-weight: 800;
+        color: #0f172a;
+        background: #ffffff;
+        border: 1px solid #0f172a;
+        border-radius: 2px;
+        white-space: nowrap;
+      }
+
+      /* 同時並行グループ行：上罫線を破線で繋ぎつつ、どの行で改ページされても独立成立 */
+      .cs-tl-parallel-first td:first-child { border-left: 4px solid #334155 !important; }
+      .cs-tl-parallel-cont td { border-top: 1px dashed #94a3b8 !important; }
+      .cs-tl-parallel-cont td:first-child { border-left: 4px solid #64748b !important; }
+
+      /* 空白時間（ギャップ）バッファ行 */
+      .cs-tl-gap td {
+        background: #f8fafc !important;
+        color: #475569 !important;
+        border-top: 1px dashed #cbd5e1 !important;
+        border-bottom: 1px dashed #cbd5e1 !important;
+        padding-top: 3px !important;
+        padding-bottom: 3px !important;
+        font-size: ${posterMode ? '10px' : '8.8px'};
+      }
+      .cs-tl-gap td:first-child { border-left: 2px dotted #64748b !important; }
+
+      /* 進行表：モノクロ高コントラスト対応（枠線・左ボーダー太さ＋高視認性文字） */
+      .cs-tl-stage td { background: #f1f5f9 !important; color: #0f172a !important; }
+      .cs-tl-stage td:first-child { border-left: 5px solid #0f172a !important; }
+      .cs-tl-bell td { background: #ffffff !important; color: #0f172a !important; }
+      .cs-tl-bell td:first-child { border-left: 3.5px dashed #334155 !important; }
+      .cs-tl-break td { background: #f8fafc !important; color: #1e293b !important; }
+      .cs-tl-break td:first-child { border-left: 3.5px solid #64748b !important; }
+      .cs-tl-deadline td { background: #f8fafc !important; color: #0f172a !important; }
+      .cs-tl-deadline td:first-child { border-left: 4.5px solid #0f172a !important; }
+      .cs-tl-gather td { background: #f8fafc !important; color: #0f172a !important; }
+      .cs-tl-gather td:first-child { border-left: 4px solid #334155 !important; }
+      .cs-tl-rehearsal td { background: #ffffff !important; color: #0f172a !important; }
+      .cs-tl-rehearsal td:first-child { border-left: 4px double #334155 !important; }
 
       .cs-kbadge {
         display: inline-block;
-        font-size: 8.5px;
+        font-size: 8px;
         font-weight: 800;
-        padding: 1px 5px;
-        border-radius: 3px;
-        margin-right: 5px;
+        padding: 0.5px 4.5px;
+        border-radius: 2px;
+        margin-right: 4px;
         vertical-align: 1px;
         white-space: nowrap;
+        border: 1px solid #334155;
+        background: #ffffff;
+        color: #0f172a;
       }
-      .cs-kb-stage { background: #3730a3; color: #ffffff; }
-      .cs-kb-bell { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
-      .cs-kb-break { background: #e2e8f0; color: #334155; }
-      .cs-kb-deadline { background: #ffe4e6; color: #be123c; border: 1px solid #fda4af; }
-      .cs-kb-gather { background: #e0e7ff; color: #3730a3; }
-      .cs-kb-rehearsal { background: #d1fae5; color: #047857; }
+      .cs-kb-stage { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+      .cs-kb-bell { background: #ffffff; color: #0f172a; border: 1px dashed #334155; }
+      .cs-kb-break { background: #f1f5f9; color: #1e293b; border-color: #64748b; }
+      .cs-kb-deadline { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+      .cs-kb-gather { background: #ffffff; color: #0f172a; border-color: #334155; }
+      .cs-kb-rehearsal { background: #f8fafc; color: #0f172a; border-color: #334155; }
 
-      /* 進行内タスク：1タスク1行・チェックボックス縦整列（html2canvas/印刷対応） */
+      .cs-staff-label {
+        display: inline-block;
+        font-weight: 800;
+        color: #0f172a;
+        background: #f1f5f9;
+        border: 1px solid #64748b;
+        border-radius: 2px;
+        padding: 0.5px 4px;
+        font-size: ${posterMode ? '10.5px' : '8.8px'};
+        line-height: 1.3;
+      }
+
+      /* 進行内タスク：固定CSSチェックボックス＋flex整列（2行折り返しでも頭揃え） */
       .cs-chk-list {
         margin-top: 4px;
         padding-top: 3px;
-        border-top: 1px dashed #cbd5e1;
+        border-top: 1px dashed #94a3b8;
         font-weight: 500;
       }
       .cs-chk-list-plain {
@@ -3812,37 +3924,63 @@ function buildConcertPrintStyles(posterMode = false) {
         border-top: none;
       }
       .cs-chk-row {
-        display: table;
-        width: 100%;
-        table-layout: fixed;
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
         font-size: ${posterMode ? '10.6px' : '9px'};
-        line-height: 1.45;
-        color: #1e293b;
-        margin-top: 1.5px;
+        line-height: 1.42;
+        color: #0f172a;
+        margin-top: 2.5px;
       }
       .cs-chk-row:first-child { margin-top: 0; }
       .cs-chk-box {
-        display: table-cell;
-        width: ${posterMode ? '15px' : '13px'};
-        vertical-align: top;
-        color: #475569;
-        font-weight: 700;
+        width: ${posterMode ? '13px' : '11px'};
+        height: ${posterMode ? '13px' : '11px'};
+        border: 1.2pt solid #334155;
+        border-radius: 1.5px;
+        flex-shrink: 0;
+        margin-top: 1.5px;
+        display: inline-block;
+        position: relative;
+        background: #ffffff;
+      }
+      .cs-chk-box-done {
+        background: #334155;
+        border-color: #334155;
+      }
+      .cs-chk-box-done::after {
+        content: "";
+        position: absolute;
+        left: 2.5px;
+        top: 0.5px;
+        width: 3.5px;
+        height: 6.5px;
+        border: solid #ffffff;
+        border-width: 0 1.6px 1.6px 0;
+        transform: rotate(45deg);
       }
       .cs-chk-txt {
-        display: table-cell;
-        vertical-align: top;
+        flex: 1 1 auto;
+        min-width: 0;
         word-break: break-word;
       }
       .cs-chk-who {
         display: inline-block;
-        margin-left: 4px;
+        margin-left: 5px;
         padding: 0 4px;
-        border-radius: 3px;
+        border-radius: 2px;
         background: #f1f5f9;
-        color: #475569;
-        font-size: ${posterMode ? '9.2px' : '8px'};
-        font-weight: 700;
+        border: 1px solid #64748b;
+        color: #0f172a;
+        font-size: ${posterMode ? '9.2px' : '7.8px'};
+        font-weight: 800;
         white-space: nowrap;
+        vertical-align: 0.5px;
+      }
+      .cs-chk-who-accent {
+        background: #0f172a;
+        border-color: #0f172a;
+        color: #ffffff;
       }
 
       /* プログラム進行表：部見出し帯・曲行強調・進行行コンパクト */
@@ -3852,13 +3990,13 @@ function buildConcertPrintStyles(posterMode = false) {
         font-weight: 800;
         font-size: ${posterMode ? '13px' : '10.8px'};
         padding: 4.5px 8px !important;
-        border-top: 1.5px solid #64748b !important;
-        border-bottom: 1.5px solid #94a3b8 !important;
-        border-left: 5px solid #1e293b !important;
+        border-top: 1.5px solid #334155 !important;
+        border-bottom: 1.5px solid #64748b !important;
+        border-left: 5px solid #0f172a !important;
       }
       .cs-part-cont-tr td {
         background: #f1f5f9 !important;
-        color: #334155 !important;
+        color: #1e293b !important;
         font-size: ${posterMode ? '11.5px' : '9.8px'};
         padding: 3px 8px !important;
       }
@@ -3867,8 +4005,8 @@ function buildConcertPrintStyles(posterMode = false) {
         display: inline-block;
         min-width: 20px;
         padding: 1px 5px;
-        border-radius: 4px;
-        background: #1e293b;
+        border-radius: 3px;
+        background: #0f172a;
         color: #ffffff;
         font-weight: 800;
         font-size: ${posterMode ? '12px' : '10px'};
@@ -3876,63 +4014,65 @@ function buildConcertPrintStyles(posterMode = false) {
         font-variant-numeric: tabular-nums;
       }
       .cs-song-title { font-size: ${songFont}; font-weight: 800; color: #0f172a; line-height: 1.3; }
-      .cs-song-comp { font-size: ${posterMode ? '10.5px' : '9px'}; color: #475569; margin-top: 1px; }
+      .cs-song-comp { font-size: ${posterMode ? '10.5px' : '9px'}; color: #334155; margin-top: 1px; }
       .cs-prog-action td {
         background: #f8fafc !important;
-        color: #334155;
+        color: #1e293b;
         font-size: ${actFont};
         padding: ${actPad};
-        border-top: 1px dashed #cbd5e1;
-        border-bottom: 1px dashed #cbd5e1;
+        border-top: 1px dashed #94a3b8;
+        border-bottom: 1px dashed #94a3b8;
       }
-      .cs-prog-action td:first-child { border-left: 3.5px solid #0d9488 !important; }
+      .cs-prog-action td:first-child { border-left: 3.5px solid #334155 !important; }
       .cs-act-lbl {
         display: inline-block;
         font-size: 8px;
         font-weight: 800;
-        color: #0f766e;
-        background: #ccfbf1;
+        color: #0f172a;
+        background: #ffffff;
+        border: 1px solid #475569;
         padding: 0.5px 4px;
-        border-radius: 3px;
+        border-radius: 2px;
       }
       .cs-prog-break td {
-        background: #f0f9ff !important;
-        color: #0c4a6e !important;
+        background: #f1f5f9 !important;
+        color: #0f172a !important;
         font-weight: 800;
         padding: 5px 8px !important;
-        border-left: 4px solid #0284c7 !important;
+        border-left: 4px solid #475569 !important;
       }
       .cs-prog-ending td {
-        background: #eef2ff !important;
-        color: #1e1b4b !important;
+        background: #f1f5f9 !important;
+        color: #0f172a !important;
         font-weight: 800;
         padding: 5px 8px !important;
-        border-left: 4px solid #3730a3 !important;
+        border-left: 5px solid #0f172a !important;
       }
       .cs-setup-tag {
         display: inline-block;
         padding: 1px 5px;
         margin: 1px 2px 1px 0;
-        border-radius: 3px;
-        background: #f1f5f9;
-        border: 1px solid #cbd5e1;
-        color: #1e293b;
-        font-size: ${posterMode ? '10.8px' : '9.2px'};
+        border-radius: 2px;
+        background: #ffffff;
+        border: 1px solid #64748b;
+        color: #0f172a;
+        font-size: ${posterMode ? '10.8px' : '9px'};
         font-weight: 700;
         white-space: nowrap;
       }
       .cs-setup-tag-muted {
         background: #f8fafc;
-        border-color: #e2e8f0;
-        color: #64748b;
+        border-color: #94a3b8;
+        color: #475569;
       }
       .cs-chg-pill {
         display: inline-block;
         margin-top: 2px;
         padding: 0.5px 4px;
-        border-radius: 3px;
-        background: #fef3c7;
-        color: #92400e;
+        border-radius: 2px;
+        background: #f8fafc;
+        border: 1px solid #334155;
+        color: #0f172a;
         font-size: 8.5px;
         font-weight: 800;
         white-space: nowrap;
@@ -3940,30 +4080,31 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-chg-callout {
         margin-top: 3px;
         padding: 2px 6px;
-        border-radius: 3px;
-        background: #fffbeb;
-        border-left: 3px solid #d97706;
-        color: #92400e;
+        border-radius: 2px;
+        background: #f8fafc;
+        border: 1px solid #64748b;
+        border-left: 3.5px solid #0f172a;
+        color: #0f172a;
         font-weight: 800;
-        font-size: ${posterMode ? '11px' : '9.3px'};
+        font-size: ${posterMode ? '11px' : '9.2px'};
       }
 
       /* 係分担表・積込リスト・共通パーツ */
       .cs-sub-h {
         background: #f1f5f9;
         color: #0f172a;
-        border-left: 4px solid #1e293b;
-        border-top: 1px solid #cbd5e1;
-        border-right: 1px solid #cbd5e1;
-        border-bottom: 1px solid #cbd5e1;
+        border-left: 4px solid #0f172a;
+        border-top: 1px solid #64748b;
+        border-right: 1px solid #64748b;
+        border-bottom: 1px solid #64748b;
         font-weight: 800;
         padding: 4px 9px;
         margin: 6px 0 4px;
         font-size: ${posterMode ? '13.5px' : '11px'};
       }
       .cs-role-box {
-        border: 1px solid #94a3b8;
-        border-radius: 4px;
+        border: 1.2px solid #475569;
+        border-radius: 3px;
         overflow: hidden;
         margin-bottom: 9px;
         background: #ffffff;
@@ -3971,10 +4112,10 @@ function buildConcertPrintStyles(posterMode = false) {
         break-inside: avoid;
       }
       .cs-role-hd {
-        background: #eef2ff;
+        background: #f1f5f9;
         color: #0f172a;
-        border-left: 5px solid #1e293b;
-        border-bottom: 1px solid #cbd5e1;
+        border-left: 5px solid #0f172a;
+        border-bottom: 1px solid #64748b;
         padding: 5px 9px;
         display: flex;
         justify-content: space-between;
@@ -3982,30 +4123,31 @@ function buildConcertPrintStyles(posterMode = false) {
         gap: 8px;
       }
       .cs-role-name { font-size: ${posterMode ? '14.5px' : '12px'}; font-weight: 800; color: #0f172a; }
-      .cs-role-meta { font-size: ${posterMode ? '11px' : '9.5px'}; font-weight: 700; color: #334155; }
+      .cs-role-meta { font-size: ${posterMode ? '11px' : '9.5px'}; font-weight: 700; color: #1e293b; }
       .cs-role-shifts {
         display: flex;
         flex-wrap: wrap;
         gap: 4px 10px;
         padding: 5px 9px;
-        background: #f8fafc;
-        border-bottom: 1px solid #cbd5e1;
+        background: #ffffff;
+        border-bottom: 1px solid #94a3b8;
         font-size: ${posterMode ? '11.5px' : '9.8px'};
       }
       .cs-shift-item { display: inline-flex; align-items: baseline; gap: 5px; }
       .cs-shift-lbl {
         font-weight: 800;
-        color: #1e293b;
+        color: #0f172a;
         background: #e2e8f0;
+        border: 1px solid #64748b;
         padding: 0.5px 5px;
-        border-radius: 3px;
+        border-radius: 2px;
         white-space: nowrap;
       }
-      .cs-shift-unassigned { color: #94a3b8; font-weight: 600; }
+      .cs-shift-unassigned { color: #64748b; font-weight: 600; }
       .cs-role-grid th {
         background: #f1f5f9 !important;
-        color: #1e293b !important;
-        border: 1px solid #cbd5e1 !important;
+        color: #0f172a !important;
+        border: 1px solid #64748b !important;
         padding: 4px 7px !important;
         font-size: ${posterMode ? '11px' : '9.5px'} !important;
       }
@@ -4017,14 +4159,16 @@ function buildConcertPrintStyles(posterMode = false) {
         padding: 5px 7px !important;
       }
       .cs-note-box {
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-left: 4px solid #334155;
+        background: #ffffff;
+        border: 1px solid #64748b;
+        border-left: 4px solid #0f172a;
         padding: 7px 10px;
-        border-radius: 3px;
+        border-radius: 2px;
         margin-top: 6px;
         white-space: pre-wrap;
         line-height: 1.48;
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       .cs-page-num {
         position: absolute;
@@ -4032,11 +4176,13 @@ function buildConcertPrintStyles(posterMode = false) {
         bottom: 12px;
         font-size: 9.5px;
         font-weight: 700;
-        color: #64748b;
+        color: #475569;
         font-variant-numeric: tabular-nums;
       }
       @media print {
-        .cs-page-num { display: none !important; }
+        .cs-page-num, .no-print { display: none !important; }
+        .cs-tbl thead { display: table-header-group !important; }
+        .cs-tbl tr { break-inside: avoid !important; page-break-inside: avoid !important; }
       }
       .cs-center { text-align: center; }
       .cs-bold { font-weight: 800; }
@@ -4214,20 +4360,186 @@ function wrapNowrapConcertTokens(text) {
   return esc(text || '').replace(/(\d+分\d{2}秒|\d+曲|\d{1,2}:\d{2}(?:〜\d{1,2}:\d{2})?)/g, '<span class="cs-num">$1</span>');
 }
 
+function sanitizeConcertPrintChecks(chks) {
+  if (!Array.isArray(chks)) return [];
+  const out = [];
+  chks.forEach(c => {
+    if (!c || typeof c !== 'object') return;
+    const cleaned = String(c.text ?? c.title ?? '')
+      .split(/\r?\n/)
+      .map(line => line.replace(/^[\s　]*[□☐☑✓✔・•\-]+[\s　]*/g, '').trim())
+      .filter(Boolean)
+      .join(' ');
+    if (!cleaned) return;
+    out.push({
+      ...c,
+      text: cleaned,
+      assignee: String(c.assignee || '').trim(),
+      done: Boolean(c.done)
+    });
+  });
+  return out;
+}
+
+function isConcertAllAssigneeToken(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  return /^(?:全員|部員全員|全体|みんな|全メンバー)$/i.test(s.replace(/[\s　]+/g, ''));
+}
+
+function shouldShowConcertKindBadge(badgeLabel, title) {
+  const b = String(badgeLabel || '').trim();
+  const t = String(title || '').trim().replace(/^[\s　・▸■【「]+/, '');
+  if (!b) return false;
+  if (!t) return true;
+  const bNorm = b.replace(/係$/g, '');
+  if (!bNorm) return false;
+  if (t.startsWith(b) || t.startsWith(bNorm)) return false;
+  if (bNorm === '休憩' && /^(?:お昼|昼|小)?休憩/.test(t)) return false;
+  if (bNorm === 'リハ' && /^(?:全体)?(?:リハーサル|リハ|GP|ゲネ)/.test(t)) return false;
+  if (bNorm === '本番' && /^(?:開演|本番|本ベル)/.test(t)) return false;
+  if (bNorm === 'ベル' && /^(?:[1１]ベル|本ベル|ベル)/.test(t)) return false;
+  if (bNorm === '集合' && /^(?:集合|全体集合)/.test(t)) return false;
+  if (bNorm === '解散' && /^(?:解散|全体解散|現地解散)/.test(t)) return false;
+  if (bNorm === '終演' && /^(?:終演)/.test(t)) return false;
+  return true;
+}
+
+/**
+ * サブタスクの担当バッジを表示すべきか判定（差分表示）
+ * - 親担当（または同時並行の係名）と一致する場合は false（省略）
+ * - 親が「全員」系（または空）で特定の係が動く裏方タスク、または親と別係の場合は 'accent'（強調表示）
+ */
+function shouldShowConcertCheckAssignee(checkAssignee, parentAssignee = '') {
+  const ca = String(checkAssignee || '').trim();
+  if (!ca) return false;
+  const pa = String(parentAssignee || '').trim();
+  const caIsAll = isConcertAllAssigneeToken(ca);
+  const paIsAll = isConcertAllAssigneeToken(pa);
+
+  if (caIsAll) {
+    return (!pa || paIsAll) ? false : 'normal';
+  }
+  if (!pa || paIsAll) {
+    return 'accent';
+  }
+  const caNorm = normalizeRoleTokenForMatch(ca);
+  const paNorm = normalizeRoleTokenForMatch(pa);
+  if (caNorm && paNorm && caNorm === paNorm) return false;
+  const paTokens = pa.split(/[・、,\/＆&\s　＋+]+/).map(normalizeRoleTokenForMatch).filter(Boolean);
+  const caTokens = ca.split(/[・、,\/＆&\s　＋+]+/).map(normalizeRoleTokenForMatch).filter(Boolean);
+  if (caTokens.length && paTokens.length && caTokens.every(tk => paTokens.includes(tk))) {
+    return false;
+  }
+  return 'accent';
+}
+
+function shortenConcertPlaceName(place, venueName = '', enabled = true) {
+  const raw = String(place || '').trim();
+  if (!raw) return '';
+  if (!enabled) return raw;
+  const v = String(venueName || '').trim();
+  if (!v) return raw;
+  // 会場名全体または末尾の愛称（例: "戸塚区民文化センター さくらぷらざ" -> "さくらぷらざ"）を候補にする
+  const candidates = [v];
+  const parts = v.split(/[\s　]+/).map(s => s.trim()).filter(s => s.length >= 3);
+  if (parts.length > 1) candidates.push(parts[parts.length - 1]);
+  for (const cand of candidates) {
+    if (raw === cand) return raw;
+    if (raw.startsWith(cand)) {
+      const rest = raw.slice(cand.length).replace(/^[\s　・／\/\-]+/, '').trim();
+      if (rest) return rest;
+    }
+  }
+  return raw;
+}
+
+function resolveConcertOpenTime(ds) {
+  const explicit = String(ds?.openTime || '').trim();
+  if (explicit) return explicit;
+  const rows = Array.isArray(ds?.timeline) ? ds.timeline : [];
+  for (const r of rows) {
+    if (!r || !r.time) continue;
+    const t = String(r.title || '').trim();
+    if (/開場/.test(t) && !/開場準備/.test(t)) return String(r.time).trim();
+    const brs = Array.isArray(r.branches) ? r.branches : [];
+    if (brs.some(b => /開場/.test(String(b?.title || '')) && !/開場準備/.test(String(b?.title || '')))) {
+      return String(r.time).trim();
+    }
+  }
+  return '';
+}
+
+function formatConcertDurationMinLabel(startHm, endHm) {
+  const s = parseConcertHmToSec(startHm);
+  const e = parseConcertHmToSec(endHm);
+  if (s === null || e === null || e <= s) return '';
+  const mins = Math.round((e - s) / 60);
+  if (mins <= 0) return '';
+  if (mins < 60) return `(${mins}分)`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `(${h}時間${m}分)` : `(${h}時間)`;
+}
+
+function formatConcertTimeCellHTML(startHm, endHm = '', opts = {}) {
+  const s = String(startHm || '').trim();
+  const e = String(endHm || '').trim();
+  const dur = formatConcertDurationMinLabel(s, e);
+  if (opts.isParallelCont) {
+    const range = s ? `${esc(s)}${e ? `〜${esc(e)}` : ''}` : '—';
+    return `<span class="cs-time-cont">${range}</span><span class="cs-time-cont-lbl">続き</span>`;
+  }
+  const startHtml = `<span class="cs-time-start">${esc(s || '—')}</span>`;
+  const subParts = [];
+  if (e) subParts.push(`〜${esc(e)}`);
+  if (dur) subParts.push(esc(dur));
+  const subHtml = subParts.length ? `<span class="cs-time-sub">${subParts.join(' ')}</span>` : '';
+  const parHtml = opts.isParallelFirst ? '<span class="cs-parallel-badge">同時並行</span>' : '';
+  return `${startHtml}${subHtml}${parHtml}`;
+}
+
+function detectConcertTimelineGaps(timeline, minGapMin = 5) {
+  const rows = Array.isArray(timeline) ? timeline : [];
+  const gaps = new Map(); // afterIndex -> { startHm, endHm, gapMin }
+  for (let i = 0; i < rows.length - 1; i++) {
+    const cur = rows[i];
+    const nxt = rows[i + 1];
+    if (!cur || !nxt || !cur.endTime || !nxt.time) continue;
+    const endSec = parseConcertHmToSec(cur.endTime);
+    const nextSec = parseConcertHmToSec(nxt.time);
+    if (endSec === null || nextSec === null) continue;
+    const diffMin = Math.round((nextSec - endSec) / 60);
+    if (diffMin >= minGapMin) {
+      gaps.set(i, { startHm: cur.endTime, endHm: nxt.time, gapMin: diffMin });
+    }
+  }
+  return gaps;
+}
+
 function renderConcertPrintCheckListHTML(chks, opts = {}) {
-  const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+  const list = sanitizeConcertPrintChecks(chks);
   if (!list.length) return '';
   const showAssignee = opts.showAssignee !== false;
+  const parentAssignee = String(opts.parentAssignee || '').trim();
   const cls = opts.noBorderTop ? 'cs-chk-list cs-chk-list-plain' : 'cs-chk-list';
   return `<div class="${cls}">${list.map(c => {
-    const who = (showAssignee && c.assignee)
-      ? `<span class="cs-chk-who">${esc(c.assignee)}</span>`
-      : '';
-    return `<div class="cs-chk-row"><span class="cs-chk-box">${c.done ? '☑' : '□'}</span><span class="cs-chk-txt">${esc(c.text)}${who}</span></div>`;
+    let who = '';
+    if (showAssignee && c.assignee) {
+      const mode = opts.forceAllAssignees
+        ? 'normal'
+        : shouldShowConcertCheckAssignee(c.assignee, parentAssignee);
+      if (mode) {
+        const whoCls = mode === 'accent' ? 'cs-chk-who cs-chk-who-accent' : 'cs-chk-who';
+        who = `<span class="${whoCls}">${esc(c.assignee)}</span>`;
+      }
+    }
+    const boxCls = c.done ? 'cs-chk-box cs-chk-box-done' : 'cs-chk-box';
+    return `<div class="cs-chk-row"><span class="${boxCls}" aria-hidden="true"></span><span class="cs-chk-txt">${esc(c.text)}${who}</span></div>`;
   }).join('')}</div>`;
 }
 
-function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
+function buildConcertLogicalSheets(ev, ds, opts = {}) {
   const incTimeline = opts.timeline !== false;
   const incProgram = opts.program !== false;
   const incActions = opts.includeActions !== false;
@@ -4239,6 +4551,8 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
   const memberTimetableTargets = Array.isArray(opts.memberTimetableTargets) ? opts.memberTimetableTargets.filter(Boolean) : [];
   const incPacking = opts.packing !== false;
   const posterMode = Boolean(opts.posterMode);
+  const showGaps = opts.showGaps !== false;
+  const omitVenuePrefix = opts.omitVenuePrefix !== false;
 
   const vObj = ev?.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
   const venueName = String(vObj?.name || ev?.venue || ds?.destinationPlace || '').trim();
@@ -4256,86 +4570,139 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
       const k = r?.kind || 'normal';
       const t = String(r?.title || '');
       if (k === 'stage') {
-        const isLobby = /ロビー|お見送り/.test(t);
-        return { cls: 'cs-tl-stage', badge: `<span class="cs-kbadge cs-kb-stage">${isLobby ? 'ロビー' : '本番'}</span>` };
+        const lbl = /ロビー|お見送り/.test(t) ? 'ロビー' : '本番';
+        return { cls: 'cs-tl-stage', label: lbl, badgeCls: 'cs-kb-stage' };
       }
-      if (k === 'bell') return { cls: 'cs-tl-bell', badge: '<span class="cs-kbadge cs-kb-bell">ベル</span>' };
-      if (k === 'break') return { cls: 'cs-tl-break', badge: '<span class="cs-kbadge cs-kb-break">休憩</span>' };
-      if (k === 'deadline') return { cls: 'cs-tl-deadline', badge: '<span class="cs-kbadge cs-kb-deadline">必着</span>' };
-      if (k === 'rehearsal') return { cls: 'cs-tl-rehearsal', badge: '<span class="cs-kbadge cs-kb-rehearsal">リハ</span>' };
+      if (k === 'bell') return { cls: 'cs-tl-bell', label: 'ベル', badgeCls: 'cs-kb-bell' };
+      if (k === 'break') return { cls: 'cs-tl-break', label: '休憩', badgeCls: 'cs-kb-break' };
+      if (k === 'deadline') return { cls: 'cs-tl-deadline', label: '必着', badgeCls: 'cs-kb-deadline' };
+      if (k === 'rehearsal') return { cls: 'cs-tl-rehearsal', label: 'リハ', badgeCls: 'cs-kb-rehearsal' };
       if (k === 'gather') {
         const lbl = /終演/.test(t) ? '終演' : (/解散/.test(t) ? '解散' : '集合');
-        return { cls: 'cs-tl-gather', badge: `<span class="cs-kbadge cs-kb-gather">${lbl}</span>` };
+        return { cls: 'cs-tl-gather', label: lbl, badgeCls: 'cs-kb-gather' };
       }
-      return { cls: '', badge: '' };
+      return { cls: '', label: '', badgeCls: '' };
     };
 
     const blocks = [];
-    const hasKeySummary = Boolean(ds?.gatherTime || ds?.stageTime || ds?.program?.startTime || ds?.dismissTime);
+    const openTime = resolveConcertOpenTime(ds);
+    const stageTimeVal = ds?.stageTime || ds?.program?.startTime || '';
+    const hasKeySummary = Boolean(ds?.gatherTime || openTime || stageTimeVal || ds?.dismissTime);
     if (hasKeySummary) {
+      const showOpenCell = Boolean(openTime || ev?.eventType === 'concert' || (ds?.program?.items?.length > 0));
       blocks.push({
         type: 'html',
         estHeight: 54,
         html: `
-          <div class="cs-keybar">
+          <div class="cs-keybar${showOpenCell ? '' : ' cs-keybar-3'}">
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">集合時刻</div>
               <div class="cs-keycell-val">${esc(ds?.gatherTime || '—')}</div>
-              ${ds?.gatherPlace ? `<div class="cs-keycell-sub">${esc(ds.gatherPlace)}</div>` : ''}
+              ${ds?.gatherPlace ? `<div class="cs-keycell-sub">${esc(shortenConcertPlaceName(ds.gatherPlace, venueName, omitVenuePrefix))}</div>` : ''}
             </div>
+            ${showOpenCell ? `
+              <div class="cs-keycell">
+                <div class="cs-keycell-lbl">開場時刻</div>
+                <div class="cs-keycell-val">${esc(openTime || '—')}</div>
+                ${venueName ? `<div class="cs-keycell-sub">${esc(venueName)}</div>` : ''}
+              </div>
+            ` : ''}
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">開演・本番</div>
-              <div class="cs-keycell-val">${esc(ds?.stageTime || ds?.program?.startTime || '—')}</div>
+              <div class="cs-keycell-val">${esc(stageTimeVal || '—')}</div>
               ${venueName ? `<div class="cs-keycell-sub">${esc(venueName)}</div>` : ''}
             </div>
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">解散予定</div>
               <div class="cs-keycell-val">${esc(ds?.dismissTime || '—')}</div>
-              ${ds?.dismissPlace ? `<div class="cs-keycell-sub">${esc(ds.dismissPlace)}</div>` : ''}
+              ${ds?.dismissPlace ? `<div class="cs-keycell-sub">${esc(shortenConcertPlaceName(ds.dismissPlace, venueName, omitVenuePrefix))}</div>` : ''}
             </div>
           </div>
         `
       });
     }
 
-    const fmtConcertTlChecks = chks => renderConcertPrintCheckListHTML(chks, { showAssignee: true });
-    const countValidChecks = chks => (Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()).length : 0);
     const tlTableRows = [];
+    const gapsMap = showGaps ? detectConcertTimelineGaps(tl, 5) : new Map();
+    const emptyDash = '<span class="cs-empty-dash">—</span>';
+
     if (tl.length) {
-      tl.forEach(r => {
+      tl.forEach((r, rIdx) => {
         const brs = Array.isArray(r.branches) ? r.branches : [];
-        const timeRange = `${esc(r.time || '')}${r.endTime ? `〜${esc(r.endTime)}` : ''}`;
         if (brs.length) {
-          const brEstHeight = brs.reduce((sum, br) => sum + 34 + countValidChecks(br.checks) * 16, 0);
-          tlTableRows.push({
-            estHeight: Math.max(38 * brs.length, brEstHeight),
-            html: brs.map((br, bIdx) => `
-              <tr>
-                ${bIdx === 0 ? `<td class="cs-center cs-bold cs-num" rowspan="${brs.length}">${timeRange}<div style="font-size:8.5px;color:#64748b;font-weight:700;">同時並行</div></td>` : ''}
-                <td class="cs-bold"><span class="cs-kbadge cs-kb-gather">${esc(br.groupLabel)}</span>${esc(br.title)}${fmtConcertTlChecks(br.checks)}</td>
-                <td>${esc(br.place || '')}</td>
-                <td>${wrapNowrapConcertTokens(br.note || '')}</td>
-              </tr>
-            `).join('')
+          // 同時並行は rowspan を廃止し、各係ごとに独立した <tr> として出力（改ページ時の時刻欠落・ヘッダーズレ防止）
+          brs.forEach((br, bIdx) => {
+            const brChecks = sanitizeConcertPrintChecks(br.checks);
+            const brTitle = String(br.title || '').trim();
+            const grpLabel = String(br.groupLabel || '').trim();
+            const showGrpInTitle = Boolean(grpLabel && shouldShowConcertKindBadge(grpLabel, brTitle));
+            const titleHead = showGrpInTitle
+              ? `<span class="cs-kbadge cs-kb-gather">${esc(grpLabel)}</span>${esc(brTitle)}`
+              : esc(brTitle || grpLabel || '—');
+            const chkHtml = renderConcertPrintCheckListHTML(brChecks, {
+              showAssignee: true,
+              parentAssignee: grpLabel
+            });
+            const placeTxt = shortenConcertPlaceName(br.place || r.place || '', venueName, omitVenuePrefix);
+            const staffBits = [
+              grpLabel ? `<span class="cs-staff-label">${esc(grpLabel)}</span>` : '',
+              br.note ? `<div style="margin-top:2px;">${wrapNowrapConcertTokens(br.note)}</div>` : ''
+            ].filter(Boolean).join('');
+            const rowCls = bIdx === 0 ? 'cs-tl-parallel-first' : 'cs-tl-parallel-cont';
+            tlTableRows.push({
+              estHeight: 34 + brChecks.length * 16,
+              html: `
+                <tr class="${rowCls}">
+                  <td class="cs-time-cell">${formatConcertTimeCellHTML(r.time, r.endTime, { isParallelFirst: bIdx === 0, isParallelCont: bIdx > 0 })}</td>
+                  <td><div class="cs-bold">${titleHead}</div>${chkHtml}</td>
+                  <td class="cs-place-cell">${placeTxt ? esc(placeTxt) : emptyDash}</td>
+                  <td>${staffBits || emptyDash}</td>
+                </tr>
+              `
+            });
           });
-          return;
+        } else {
+          const info = tlRowInfo(r);
+          const rowTitle = String(r.title || '').trim();
+          const badgeHtml = (info.label && shouldShowConcertKindBadge(info.label, rowTitle))
+            ? `<span class="cs-kbadge ${info.badgeCls}">${esc(info.label)}</span>`
+            : '';
+          const rowChecks = sanitizeConcertPrintChecks(r.checks);
+          const chkHtml = renderConcertPrintCheckListHTML(rowChecks, {
+            showAssignee: true,
+            parentAssignee: r.staff || ''
+          });
+          const placeTxt = shortenConcertPlaceName(r.place || '', venueName, omitVenuePrefix);
+          const staffHtml = r.staff ? `<span class="cs-staff-label">${esc(r.staff)}</span>` : '';
+          const noteHtml = r.note ? `<div${staffHtml ? ' style="margin-top:2px;"' : ''}>${wrapNowrapConcertTokens(r.note)}</div>` : '';
+          const combinedNote = `${staffHtml}${noteHtml}`;
+          tlTableRows.push({
+            estHeight: 34 + rowChecks.length * 16,
+            html: `
+              <tr class="${info.cls}">
+                <td class="cs-time-cell">${formatConcertTimeCellHTML(r.time, r.endTime)}</td>
+                <td><div class="cs-bold">${badgeHtml}${esc(rowTitle)}</div>${chkHtml}</td>
+                <td class="cs-place-cell">${placeTxt ? esc(placeTxt) : emptyDash}</td>
+                <td>${combinedNote || emptyDash}</td>
+              </tr>
+            `
+          });
         }
-        const info = tlRowInfo(r);
-        const staffHtml = r.staff ? `<span class="cs-bold">${esc(r.staff)}</span>` : '';
-        const noteHtml = r.note ? wrapNowrapConcertTokens(r.note) : '';
-        const combinedNote = [staffHtml, noteHtml].filter(Boolean).join('<span style="color:#94a3b8;"> ／ </span>');
-        const chkCount = countValidChecks(r.checks);
-        tlTableRows.push({
-          estHeight: 34 + chkCount * 16,
-          html: `
-            <tr class="${info.cls}">
-              <td class="cs-center cs-bold cs-num">${timeRange}</td>
-              <td class="cs-bold">${info.badge}${esc(r.title || '')}${fmtConcertTlChecks(r.checks)}</td>
-              <td>${esc(r.place || '')}</td>
-              <td>${combinedNote}</td>
-            </tr>
-          `
-        });
+
+        // 予定間の空白時間（ギャップ）バッファ行
+        const gap = gapsMap.get(rIdx);
+        if (gap) {
+          const gapDur = formatConcertDurationMinLabel(gap.startHm, gap.endHm);
+          tlTableRows.push({
+            estHeight: 24,
+            html: `
+              <tr class="cs-tl-gap">
+                <td class="cs-time-cell cs-num">${esc(gap.startHm)}〜${esc(gap.endHm)}<span class="cs-time-sub">${esc(gapDur)}</span></td>
+                <td colspan="3">予定未設定 ／ 移動・予備時間（${gap.gapMin}分）</td>
+              </tr>
+            `
+          });
+        }
       });
     } else {
       tlTableRows.push({
@@ -4351,10 +4718,10 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
       theadHtml: `
         <thead>
           <tr>
-            <th style="width:16%;" class="cs-center">時刻</th>
-            <th style="width:39%;">進行・内容</th>
-            <th style="width:19%;">場所</th>
-            <th style="width:26%;">担当・備考</th>
+            <th style="width:14%;" class="cs-center">時刻</th>
+            <th style="width:54%;">進行・内容</th>
+            <th style="width:15%;">場所</th>
+            <th style="width:17%;">担当・備考</th>
           </tr>
         </thead>
       `,
@@ -4736,15 +5103,16 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
                 const isDirect = en.category === 'direct';
                 const rowCls = isDirect ? 'cs-tl-stage' : (en.category === 'context' ? 'cs-tl-break' : '');
                 const badgeCls = isDirect ? 'cs-kb-stage' : (en.category === 'all' ? 'cs-kb-gather' : 'cs-kb-break');
-                const chkHtml = renderConcertPrintCheckListHTML(en.checks, { showAssignee: true });
+                const chkHtml = renderConcertPrintCheckListHTML(en.checks, { showAssignee: true, parentAssignee: r.name });
+                const placeTxt = shortenConcertPlaceName(en.place || '', venueName, omitVenuePrefix);
                 return {
-                  estHeight: 30 + (en.checks?.length || 0) * 16,
+                  estHeight: 30 + sanitizeConcertPrintChecks(en.checks).length * 16,
                   html: `
                     <tr class="${rowCls}">
-                      <td class="cs-center cs-bold cs-num">${esc(en.time || '—')}${en.endTime ? `〜${esc(en.endTime)}` : ''}</td>
+                      <td class="cs-time-cell">${formatConcertTimeCellHTML(en.time, en.endTime)}</td>
                       <td class="cs-center"><span class="cs-kbadge ${badgeCls}">${esc(en.badge)}</span></td>
                       <td><div class="${isDirect ? 'cs-bold' : ''}">${esc(en.title)}</div>${chkHtml}</td>
-                      <td>${[en.place ? esc(en.place) : '', en.note ? esc(en.note) : ''].filter(Boolean).join('<br>') || '—'}</td>
+                      <td class="cs-place-cell">${[placeTxt ? esc(placeTxt) : '', en.note ? esc(en.note) : ''].filter(Boolean).join('<br>') || '<span class="cs-empty-dash">—</span>'}</td>
                     </tr>
                   `
                 };
@@ -4858,15 +5226,16 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
                 const isDirect = en.category === 'direct';
                 const rowCls = isDirect ? 'cs-tl-stage' : (en.category === 'context' ? 'cs-tl-break' : '');
                 const badgeCls = isDirect ? 'cs-kb-stage' : (en.category === 'all' ? 'cs-kb-gather' : 'cs-kb-break');
-                const chkHtml = renderConcertPrintCheckListHTML(en.checks, { showAssignee: true });
+                const chkHtml = renderConcertPrintCheckListHTML(en.checks, { showAssignee: true, parentAssignee: en.badge || '' });
+                const placeTxt = shortenConcertPlaceName(en.place || '', venueName, omitVenuePrefix);
                 return {
-                  estHeight: 30 + (en.checks?.length || 0) * 16,
+                  estHeight: 30 + sanitizeConcertPrintChecks(en.checks).length * 16,
                   html: `
                     <tr class="${rowCls}">
-                      <td class="cs-center cs-bold cs-num">${esc(en.time || '—')}${en.endTime ? `〜${esc(en.endTime)}` : ''}</td>
+                      <td class="cs-time-cell">${formatConcertTimeCellHTML(en.time, en.endTime)}</td>
                       <td class="cs-center"><span class="cs-kbadge ${badgeCls}">${esc(en.badge)}</span></td>
                       <td><div class="${isDirect ? 'cs-bold' : ''}">${esc(en.title)}</div>${chkHtml}</td>
-                      <td>${[en.place ? esc(en.place) : '', en.note ? esc(en.note) : ''].filter(Boolean).join('<br>') || '—'}</td>
+                      <td class="cs-place-cell">${[placeTxt ? esc(placeTxt) : '', en.note ? esc(en.note) : ''].filter(Boolean).join('<br>') || '<span class="cs-empty-dash">—</span>'}</td>
                     </tr>
                   `
                 };
@@ -4992,8 +5361,40 @@ function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
     });
   }
 
+  return { logicalSheets, styleBlock, posterMode };
+}
+
+function buildConcertSheetPagesHTML(ev, ds, opts = {}) {
+  const { logicalSheets, styleBlock, posterMode } = buildConcertLogicalSheets(ev, ds, opts);
   if (!logicalSheets.length) return [];
   return paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode);
+}
+
+/**
+ * ブラウザ標準の印刷エンジン（@media print / ベクターテキストPDF）用の完全HTMLを生成
+ * - 標準 <table> + <thead style="display:table-header-group"> により全ページでヘッダーを自動反復
+ * - 画像化(html2canvas)を使わずテキスト選択可能・軽量なPDFを出力
+ */
+function buildConcertVectorPrintHTML(ev, ds, opts = {}) {
+  const { logicalSheets, styleBlock } = buildConcertLogicalSheets(ev, ds, opts);
+  if (!logicalSheets.length) return '';
+  const sheetsHtml = logicalSheets.map(sheet => {
+    const head = buildConcertDocHeadHTML(sheet.tag, sheet.title, sheet.metaHtml, false);
+    const body = (sheet.blocks || []).map(blk => {
+      if (!blk) return '';
+      if (blk.type === 'html') return blk.html || '';
+      if (blk.type === 'table') {
+        const rows = Array.isArray(blk.rows) ? blk.rows : [];
+        if (!rows.length) return '';
+        const tblCls = blk.tableClass || 'cs-tbl';
+        const sub = blk.subHeaderHtml || '';
+        return `${sub}<table class="${tblCls}">${blk.theadHtml || ''}<tbody>${rows.map(r => r.html).join('')}</tbody></table>`;
+      }
+      return '';
+    }).join('');
+    return `<section class="cs-sheet cs-vector-sheet">${head}${body}</section>`;
+  }).join('');
+  return `${styleBlock}${sheetsHtml}`;
 }
 
 function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
@@ -5014,20 +5415,37 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
   openModal(`
     <div class="space-y-3.5">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-extrabold text-slate-900">🖨️ 進行表・運営資料 印刷／PDF出力</h2>
+        <h2 class="text-sm font-extrabold text-slate-900">🖨️ 進行表・運営資料 印刷／テキストPDF出力</h2>
         ${onReturn
           ? '<button type="button" id="csp-return-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold">← 編集へ戻る</button>'
           : '<button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>'}
       </div>
-      <p class="text-[11px] font-bold text-slate-600">長いプログラムや係分担表も縮小せず、A4サイズで見やすく複数ページに自動分割して出力します。</p>
+      <p class="text-[11px] font-bold text-slate-600">ベクター印刷（テキストPDF）方式で文字潰れを防ぎ軽量に出力します。資料種別ごとに分けて出力できるため、不要なページ肥大化も起きません。</p>
 
-      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+      <!-- 出力モード分離：全体進行表パック / 係別時間割 / 個人予定表 -->
+      <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200">
+        <label class="csp-mode-tab cursor-pointer">
+          <input type="radio" name="csp-mode" value="master" checked class="sr-only csp-opt-chk">
+          <span class="csp-mode-pill block text-center py-2 px-1 rounded-xl text-[11px] font-extrabold bg-navy-900 text-white">📋 全体進行表</span>
+        </label>
+        <label class="csp-mode-tab ${hasRoles ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
+          <input type="radio" name="csp-mode" value="role" ${hasRoles ? '' : 'disabled'} class="sr-only csp-opt-chk">
+          <span class="csp-mode-pill block text-center py-2 px-1 rounded-xl text-[11px] font-extrabold text-slate-700">🏷️ 係別時間割</span>
+        </label>
+        <label class="csp-mode-tab ${hasMemberTargets ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
+          <input type="radio" name="csp-mode" value="member" ${hasMemberTargets ? '' : 'disabled'} class="sr-only csp-opt-chk">
+          <span class="csp-mode-pill block text-center py-2 px-1 rounded-xl text-[11px] font-extrabold text-slate-700">👤 個人予定表</span>
+        </label>
+      </div>
+
+      <!-- モード1: 全体進行表パック -->
+      <div id="csp-panel-master" class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
         <label class="flex items-center gap-2 text-xs font-extrabold text-slate-800 cursor-pointer">
-          <input type="checkbox" id="csp-inc-tl" checked class="csp-opt-chk accent-indigo-600"> 📅 進行表（時間・進行・場所・担当者・諸注意）
+          <input type="checkbox" id="csp-inc-tl" checked class="csp-opt-chk accent-indigo-600"> 📅 全体進行表（時間・進行・場所・担当・諸注意）
         </label>
         <div class="space-y-1">
           <label class="flex items-center gap-2 text-xs font-extrabold ${hasProg ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-            <input type="checkbox" id="csp-inc-prog" ${hasProg ? 'checked' : ''} ${hasProg ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
+            <input type="checkbox" id="csp-inc-prog" ${hasProg ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
             🎼 プログラム進行表${hasProg ? `（${ds.program.items.length}行）` : '（未入力）'}
           </label>
           ${actionCount > 0 ? `
@@ -5038,57 +5456,62 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
           ` : ''}
         </div>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasStageMaps ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-          <input type="checkbox" id="csp-inc-smaps" ${hasStageMaps ? 'checked' : ''} ${hasStageMaps ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
+          <input type="checkbox" id="csp-inc-smaps" ${hasStageMaps ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           📐 舞台図・立ち位置図${hasStageMaps ? `（${stageMaps.length}枚）` : '（未登録）'}
         </label>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasRoles ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-          <input type="checkbox" id="csp-inc-roles" ${hasRoles ? 'checked' : ''} ${hasRoles ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
+          <input type="checkbox" id="csp-inc-roles" ${hasRoles ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           👥 係分担表${hasRoles ? `（${ds.roles.length}係）` : '（未入力）'}
         </label>
-        <div class="space-y-1">
-          <label class="flex items-center gap-2 text-xs font-extrabold ${hasRoles ? 'text-emerald-900' : 'text-slate-400'} cursor-pointer">
-            <input type="checkbox" id="csp-inc-role-tt" ${hasRoles ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
-            📋 係別の時間割シート（配布用${hasRoles ? `・全${ds.roles.length}係` : '・係未登録'}）
-          </label>
-          ${hasRoles ? `
-            <div style="margin-left:1.25rem;">
-              <select id="csp-role-tt-target" class="csp-opt-chk w-full sm:w-auto px-2.5 py-1 rounded-xl bg-white border border-emerald-200 text-[11px] font-bold text-slate-800">
-                <option value="__all__">全係まとめて出力（1係ごとに別シート）</option>
-                ${getConcertRoleNames(ds.roles).map(rn => `<option value="${esc(rn)}">${esc(rn)} のみ出力</option>`).join('')}
-              </select>
-            </div>
-          ` : ''}
-        </div>
-        <div class="space-y-1">
-          <label class="flex items-center gap-2 text-xs font-extrabold ${hasMemberTargets ? 'text-indigo-900' : 'text-slate-400'} cursor-pointer">
-            <input type="checkbox" id="csp-inc-member-tt" ${hasMemberTargets ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
-            👤 生徒ごとの個人予定表（配布用${assignedMembers.length ? `・係割当 ${assignedMembers.length}名` : (selectableCatalog.length ? `・現役 ${selectableCatalog.length}名` : '・部員未登録')}）
-          </label>
-          ${hasMemberTargets ? `
-            <div style="margin-left:1.25rem;">
-              <select id="csp-member-tt-target" class="csp-opt-chk w-full sm:w-auto px-2.5 py-1 rounded-xl bg-white border border-indigo-200 text-[11px] font-bold text-slate-800">
-                <option value="__all__">${assignedMembers.length ? `係割当済みの全員まとめて出力（${assignedMembers.length}名・1人1シート）` : `現役部員全員まとめて出力（${selectableCatalog.length}名）`}</option>
-                ${(assignedMembers.length > 0 && unassignedMembers.length > 0) ? `<option value="__all_with_unassigned__">現役部員＋外部全員まとめて出力（${assignedMembers.length + unassignedMembers.length}名・係未割当含む）</option>` : ''}
-                ${assignedMembers.length ? `<optgroup label="🏷️ 係割当済み">
-                  ${assignedMembers.map(m => `<option value="${esc(m.key)}">${esc(m.name)}（${esc([...new Set(m.roleAssignments.map(a => a.roleName))].join('・'))}）</option>`).join('')}
-                </optgroup>` : ''}
-                ${unassignedMembers.length ? `<optgroup label="👥 その他の現役部員（全体進行のみ）">
-                  ${unassignedMembers.map(m => `<option value="id:${esc(m.id)}">${esc(m.name)}${m.part ? `（${esc(m.part)}）` : ''}</option>`).join('')}
-                </optgroup>` : ''}
-              </select>
-            </div>
-          ` : ''}
-        </div>
         <label class="flex items-center gap-2 text-xs font-extrabold ${hasPack ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
-          <input type="checkbox" id="csp-inc-pack" ${hasPack ? 'checked' : ''} ${hasPack ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
+          <input type="checkbox" id="csp-inc-pack" ${hasPack ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
           📦 積込・持ち物リスト${hasPack ? `（${ds.packing.length}点）` : '（未入力）'}
         </label>
       </div>
 
-      <label class="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-extrabold text-amber-950 cursor-pointer">
-        <input type="checkbox" id="csp-poster" class="csp-opt-chk accent-indigo-600">
-        🔍 掲示用大きめ文字モード（舞台袖・廊下のA3拡大掲示向け）
-      </label>
+      <!-- モード2: 係別時間割 -->
+      <div id="csp-panel-role" class="hidden p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+        <p class="text-xs font-extrabold text-emerald-950">🏷️ 係別の時間割シートを出力（1係ごとに改ページ）</p>
+        ${hasRoles ? `
+          <select id="csp-role-tt-target" class="csp-opt-chk w-full px-2.5 py-2 rounded-xl bg-white border border-emerald-300 text-xs font-bold text-slate-800">
+            <option value="__all__">全係まとめて出力（${ds.roles.length}係）</option>
+            ${getConcertRoleNames(ds.roles).map(rn => `<option value="${esc(rn)}">${esc(rn)} のみ出力</option>`).join('')}
+          </select>
+        ` : '<p class="text-[11px] text-slate-500">係分担が未登録です</p>'}
+      </div>
+
+      <!-- モード3: 個人予定表 -->
+      <div id="csp-panel-member" class="hidden p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+        <p class="text-xs font-extrabold text-indigo-950">👤 生徒ごとの個人予定表を出力（1名ごとに改ページ）</p>
+        ${hasMemberTargets ? `
+          <select id="csp-member-tt-target" class="csp-opt-chk w-full px-2.5 py-2 rounded-xl bg-white border border-indigo-300 text-xs font-bold text-slate-800">
+            <option value="__all__">${assignedMembers.length ? `係割当済みの全員まとめて出力（${assignedMembers.length}名）` : `現役部員全員まとめて出力（${selectableCatalog.length}名）`}</option>
+            ${(assignedMembers.length > 0 && unassignedMembers.length > 0) ? `<option value="__all_with_unassigned__">現役部員＋外部全員まとめて出力（${assignedMembers.length + unassignedMembers.length}名・係未割当含む）</option>` : ''}
+            ${assignedMembers.length ? `<optgroup label="🏷️ 係割当済み">
+              ${assignedMembers.map(m => `<option value="${esc(m.key)}">${esc(m.name)}（${esc([...new Set(m.roleAssignments.map(a => a.roleName))].join('・'))}）</option>`).join('')}
+            </optgroup>` : ''}
+            ${unassignedMembers.length ? `<optgroup label="👥 その他の現役部員（全体進行のみ）">
+              ${unassignedMembers.map(m => `<option value="id:${esc(m.id)}">${esc(m.name)}${m.part ? `（${esc(m.part)}）` : ''}</option>`).join('')}
+            </optgroup>` : ''}
+          </select>
+        ` : '<p class="text-[11px] text-slate-500">部員が未登録です</p>'}
+      </div>
+
+      <!-- 表示・レイアウト調整オプション -->
+      <div class="p-2.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1.5">
+        <label class="flex items-center gap-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">
+          <input type="checkbox" id="csp-show-gaps" checked class="csp-opt-chk accent-indigo-600">
+          ⏱️ 予定間の空白時間（移動・予備時間）を薄く表示する
+        </label>
+        <label class="flex items-center gap-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">
+          <input type="checkbox" id="csp-omit-venue" checked class="csp-opt-chk accent-indigo-600">
+          📍 場所欄からヘッダーと重複する会場名を省略する
+        </label>
+        <label class="flex items-center gap-2 text-[11px] font-extrabold text-amber-950 cursor-pointer">
+          <input type="checkbox" id="csp-poster" class="csp-opt-chk accent-indigo-600">
+          🔍 掲示用大きめ文字モード（舞台袖・廊下のA3拡大掲示向け）
+        </label>
+      </div>
 
       <div class="flex items-center gap-2 flex-wrap pt-1">
         <button type="button" id="csp-preview-btn"
@@ -5096,14 +5519,11 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
           👁️ 紙面プレビュー
         </button>
         <button type="button" id="csp-print-btn"
-          class="flex-1 py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm">
-          🖨️ A4印刷
-        </button>
-        <button type="button" id="csp-pdf-btn"
           class="flex-1 py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
-          📄 PDFをダウンロード
+          📄 PDF保存 ／ A4印刷（テキストPDF）
         </button>
       </div>
+      <p class="text-[10px] font-bold text-slate-500">※ 印刷ダイアログで送信先を「PDFに保存」にすると、文字が選択でき・拡大しても潰れない軽量PDFとして保存できます。</p>
 
       <div id="csp-preview-wrap" class="hidden space-y-1.5">
         <p id="csp-preview-meta" class="text-[11px] font-extrabold text-indigo-900"></p>
@@ -5113,21 +5533,67 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       </div>
     </div>
   `, root => {
+    const getMode = () => root.querySelector('input[name="csp-mode"]:checked')?.value || 'master';
+
+    const updateModeUI = () => {
+      const mode = getMode();
+      root.querySelector('#csp-panel-master')?.classList.toggle('hidden', mode !== 'master');
+      root.querySelector('#csp-panel-role')?.classList.toggle('hidden', mode !== 'role');
+      root.querySelector('#csp-panel-member')?.classList.toggle('hidden', mode !== 'member');
+      root.querySelectorAll('.csp-mode-tab').forEach(lbl => {
+        const inp = lbl.querySelector('input[name="csp-mode"]');
+        const pill = lbl.querySelector('.csp-mode-pill');
+        if (!pill || !inp) return;
+        const active = inp.checked;
+        pill.className = `csp-mode-pill block text-center py-2 px-1 rounded-xl text-[11px] font-extrabold ${active ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-700 hover:bg-white/70'}`;
+      });
+    };
+
     const getOpts = () => {
+      const mode = getMode();
       const rtTarget = root.querySelector('#csp-role-tt-target')?.value || '__all__';
       const mtTarget = root.querySelector('#csp-member-tt-target')?.value || '__all__';
+      const common = {
+        posterMode: Boolean(root.querySelector('#csp-poster')?.checked),
+        showGaps: Boolean(root.querySelector('#csp-show-gaps')?.checked),
+        omitVenuePrefix: Boolean(root.querySelector('#csp-omit-venue')?.checked)
+      };
+      if (mode === 'role') {
+        return {
+          ...common,
+          timeline: false,
+          program: false,
+          stageMaps: false,
+          roles: false,
+          packing: false,
+          roleTimetables: true,
+          roleTimetableTargets: (rtTarget && rtTarget !== '__all__') ? [rtTarget] : [],
+          memberTimetables: false
+        };
+      }
+      if (mode === 'member') {
+        return {
+          ...common,
+          timeline: false,
+          program: false,
+          stageMaps: false,
+          roles: false,
+          packing: false,
+          roleTimetables: false,
+          memberTimetables: true,
+          memberTimetableTargets: (mtTarget && mtTarget !== '__all__') ? [mtTarget] : []
+        };
+      }
       return {
+        ...common,
         timeline: Boolean(root.querySelector('#csp-inc-tl')?.checked),
         program: Boolean(root.querySelector('#csp-inc-prog')?.checked),
         includeActions: root.querySelector('#csp-inc-actions') ? Boolean(root.querySelector('#csp-inc-actions').checked) : true,
         stageMaps: Boolean(root.querySelector('#csp-inc-smaps')?.checked),
         roles: Boolean(root.querySelector('#csp-inc-roles')?.checked),
-        roleTimetables: Boolean(root.querySelector('#csp-inc-role-tt')?.checked),
-        roleTimetableTargets: (rtTarget && rtTarget !== '__all__') ? [rtTarget] : [],
-        memberTimetables: Boolean(root.querySelector('#csp-inc-member-tt')?.checked),
-        memberTimetableTargets: (mtTarget && mtTarget !== '__all__') ? [mtTarget] : [],
-        packing: Boolean(root.querySelector('#csp-inc-pack')?.checked),
-        posterMode: Boolean(root.querySelector('#csp-poster')?.checked)
+        roleTimetables: false,
+        memberTimetables: false,
+        packing: Boolean(root.querySelector('#csp-inc-pack')?.checked)
       };
     };
 
@@ -5147,7 +5613,7 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       }
       const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
       wrap.classList.remove('hidden');
-      if (meta) meta.textContent = pages.length ? `📄 A4出力プレビュー（全 ${pages.length} ページ）` : '出力するシートが選択されていません';
+      if (meta) meta.textContent = pages.length ? `📄 A4出力プレビュー（目安 ${pages.length} ページ・テキストPDF対応）` : '出力するシートが選択されていません';
       stage.innerHTML = pages
         .map(p => p.replace('class="ap-a4-page cs-sheet"', 'class="ap-a4-page ap-a4-preview-page cs-sheet"'))
         .join('');
@@ -5161,37 +5627,23 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
 
     root.querySelectorAll('.csp-opt-chk').forEach(chk => {
       chk.addEventListener('change', () => {
+        updateModeUI();
         if (previewOpen) refreshPreview();
       });
     });
+    updateModeUI();
 
     root.querySelector('#csp-print-btn')?.addEventListener('click', () => {
-      const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
-      if (!pages.length) { showToast('出力するシートを1つ以上選択してください', 'warn'); return; }
-      const title = `${ev?.date || ''}_${ev?.name || '定期演奏会'}_進行表`;
+      const opts = getOpts();
+      const vectorHtml = buildConcertVectorPrintHTML(ev, ds, opts);
+      if (!vectorHtml) { showToast('出力するシートを1つ以上選択してください', 'warn'); return; }
+      const mode = getMode();
+      const suffix = mode === 'role' ? '係別時間割' : (mode === 'member' ? '個人予定表' : '進行表');
+      const title = `${ev?.date || ''}_${ev?.name || '定期演奏会'}_${suffix}`;
       if (typeof printHtmlViaPrintRoot === 'function') {
-        printHtmlViaPrintRoot(pages.join(''), title);
+        printHtmlViaPrintRoot(vectorHtml, title);
       } else {
         window.print();
-      }
-    });
-
-    root.querySelector('#csp-pdf-btn')?.addEventListener('click', async e => {
-      const btn = e.currentTarget;
-      const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
-      if (!pages.length) { showToast('出力するシートを1つ以上選択してください', 'warn'); return; }
-      const fileName = `${ev?.date || 'concert'}_${String(ev?.name || '定期演奏会').replace(/[\\/:*?"<>|]/g, '_')}_進行表.pdf`;
-      try {
-        if (typeof window.exportA4PagesToPdf !== 'function' && typeof loadScriptOnce === 'function') {
-          await loadScriptOnce('js/annual_plan.js');
-        }
-        if (typeof window.exportA4PagesToPdf === 'function') {
-          await window.exportA4PagesToPdf(pages, fileName, btn);
-        } else {
-          showToast('PDF生成ライブラリを読み込めませんでした。「A4印刷」からPDF保存をご利用ください', 'warn');
-        }
-      } catch (err) {
-        showToast(`PDF出力エラー：${err?.message || err}`, 'error');
       }
     });
   }, { wide: true, ...(onReturn ? { lockClose: true } : {}) });
@@ -5237,6 +5689,13 @@ if (typeof window !== 'undefined') {
   window.syncConcertTabsToDraft = syncConcertTabsToDraft;
   window.bindConcertTabActions = bindConcertTabActions;
   window.buildConcertSheetPagesHTML = buildConcertSheetPagesHTML;
+  window.buildConcertVectorPrintHTML = buildConcertVectorPrintHTML;
+  window.sanitizeConcertPrintChecks = sanitizeConcertPrintChecks;
+  window.shouldShowConcertKindBadge = shouldShowConcertKindBadge;
+  window.shouldShowConcertCheckAssignee = shouldShowConcertCheckAssignee;
+  window.shortenConcertPlaceName = shortenConcertPlaceName;
+  window.resolveConcertOpenTime = resolveConcertOpenTime;
+  window.detectConcertTimelineGaps = detectConcertTimelineGaps;
   window.openConcertPrintModal = openConcertPrintModal;
 }
 
@@ -5280,7 +5739,16 @@ if (typeof globalThis !== 'undefined') {
     CONCERT_PROGRAM_TEMPLATE_CATALOG,
     buildConcertProgramTemplateByKey,
     buildDefaultConcertRolesTemplate,
+    sanitizeConcertPrintChecks,
+    shouldShowConcertKindBadge,
+    shouldShowConcertCheckAssignee,
+    shortenConcertPlaceName,
+    resolveConcertOpenTime,
+    formatConcertDurationMinLabel,
+    formatConcertTimeCellHTML,
+    detectConcertTimelineGaps,
     renderConcertPrintCheckListHTML,
-    buildConcertSheetPagesHTML
+    buildConcertSheetPagesHTML,
+    buildConcertVectorPrintHTML
   });
 }

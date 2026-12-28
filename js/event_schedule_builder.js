@@ -314,6 +314,7 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
     transitToStation: String(raw.transitToStation ?? stationHint).trim(),
     gatherTime: String(raw.gatherTime || '').trim(),
     gatherPlace: String(raw.gatherPlace || '').trim(),
+    openTime: String(raw.openTime || '').trim(),
     mustArriveTime: String(raw.mustArriveTime || '').trim(),
     mustArrivePlace: String(raw.mustArrivePlace || (venueName ? `${venueName} 入館口・受付` : '')).trim(),
     stageTime: String(raw.stageTime || pStart || '').trim(),
@@ -411,6 +412,7 @@ function normalizeEventDaySchedule(ev) {
     transitToStation: String(raw.transitToStation ?? stationHint).trim(),
     gatherTime: String(raw.gatherTime || '').trim(),
     gatherPlace: String(raw.gatherPlace || '').trim(),
+    openTime: String(raw.openTime || '').trim(),
     mustArriveTime: String(raw.mustArriveTime || '').trim(),
     mustArrivePlace: String(raw.mustArrivePlace || (venueName ? `${venueName} 受付` : '')).trim(),
     stageTime: String(raw.stageTime || '').trim(),
@@ -797,27 +799,32 @@ function printEventDayScheduleSheet(ev) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
-                const fmtPrintChks = chks => {
-                  const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+                const fmtPrintChks = (chks, parentWho = '') => {
+                  if (typeof renderConcertPrintCheckListHTML === 'function') {
+                    return renderConcertPrintCheckListHTML(chks, { showAssignee: true, parentAssignee: parentWho });
+                  }
+                  const list = Array.isArray(chks)
+                    ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
+                    : [];
                   if (!list.length) return '';
-                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #cbd5e1;font-weight:500;">${list.map(c => `<div style="display:table;width:100%;table-layout:fixed;font-size:9px;line-height:1.45;color:#1e293b;margin-top:1.5px;"><span style="display:table-cell;width:13px;vertical-align:top;color:#475569;font-weight:700;">${c.done ? '☑' : '□'}</span><span style="display:table-cell;vertical-align:top;word-break:break-word;">${esc(c.text)}${c.assignee ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;background:#f1f5f9;color:#475569;font-size:8px;font-weight:700;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#334155' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#0f172a;color:#ffffff;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
                 };
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
-                      ${bIdx === 0 ? `<td class="ap-td ap-td-center ap-font-bold" rowspan="${brs.length}">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">同時並行</div></td>` : ''}
-                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}${fmtPrintChks(br.checks)}</td>
-                      <td class="ap-td">${esc(br.place)}</td>
-                      <td class="ap-td">${esc(br.note)}</td>
+                      <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">${bIdx === 0 ? '同時並行' : '（続き）'}</div></td>
+                      <td class="ap-td ap-font-bold">${esc(br.title || br.groupLabel)}${fmtPrintChks(br.checks, br.groupLabel)}</td>
+                      <td class="ap-td">${esc(br.place || '—')}</td>
+                      <td class="ap-td"><strong>${esc(br.groupLabel)}</strong>${br.note ? `<br>${esc(br.note)}` : ''}</td>
                     </tr>
                   `).join('');
                 }
                 return `
                   <tr class="ap-avoid-break">
                     <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
-                    <td class="ap-td ap-font-bold">${esc(r.title)}${fmtPrintChks(r.checks)}</td>
-                    <td class="ap-td">${esc(r.place)}</td>
-                    <td class="ap-td">${esc(r.note)}</td>
+                    <td class="ap-td ap-font-bold">${esc(r.title)}${fmtPrintChks(r.checks, r.staff || '')}</td>
+                    <td class="ap-td">${esc(r.place || '—')}</td>
+                    <td class="ap-td">${esc(r.note || r.staff || '—')}</td>
                   </tr>
                 `;
               }).join('')}
@@ -1253,27 +1260,32 @@ function printPlanDayScheduleSheet(dateIso) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
-                const fmtPrintChks = chks => {
-                  const list = Array.isArray(chks) ? chks.filter(c => c && String(c.text || '').trim()) : [];
+                const fmtPrintChks = (chks, parentWho = '') => {
+                  if (typeof renderConcertPrintCheckListHTML === 'function') {
+                    return renderConcertPrintCheckListHTML(chks, { showAssignee: true, parentAssignee: parentWho });
+                  }
+                  const list = Array.isArray(chks)
+                    ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
+                    : [];
                   if (!list.length) return '';
-                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #cbd5e1;font-weight:500;">${list.map(c => `<div style="display:table;width:100%;table-layout:fixed;font-size:9px;line-height:1.45;color:#1e293b;margin-top:1.5px;"><span style="display:table-cell;width:13px;vertical-align:top;color:#475569;font-weight:700;">${c.done ? '☑' : '□'}</span><span style="display:table-cell;vertical-align:top;word-break:break-word;">${esc(c.text)}${c.assignee ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:3px;background:#f1f5f9;color:#475569;font-size:8px;font-weight:700;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#334155' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#0f172a;color:#ffffff;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
                 };
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
-                      ${bIdx === 0 ? `<td class="ap-td ap-td-center ap-font-bold" rowspan="${brs.length}">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">同時並行</div></td>` : ''}
-                      <td class="ap-td ap-font-bold">【${esc(br.groupLabel)}】${esc(br.title)}${fmtPrintChks(br.checks)}</td>
-                      <td class="ap-td">${esc(br.place)}</td>
-                      <td class="ap-td">${esc(br.note)}</td>
+                      <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">${bIdx === 0 ? '同時並行' : '（続き）'}</div></td>
+                      <td class="ap-td ap-font-bold">${esc(br.title || br.groupLabel)}${fmtPrintChks(br.checks, br.groupLabel)}</td>
+                      <td class="ap-td">${esc(br.place || '—')}</td>
+                      <td class="ap-td"><strong>${esc(br.groupLabel)}</strong>${br.note ? `<br>${esc(br.note)}` : ''}</td>
                     </tr>
                   `).join('');
                 }
                 return `
                   <tr class="ap-avoid-break">
                     <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}</td>
-                    <td class="ap-td ap-font-bold">${esc(r.title)}${fmtPrintChks(r.checks)}</td>
-                    <td class="ap-td">${esc(r.place)}</td>
-                    <td class="ap-td">${esc(r.note)}</td>
+                    <td class="ap-td ap-font-bold">${esc(r.title)}${fmtPrintChks(r.checks, r.staff || '')}</td>
+                    <td class="ap-td">${esc(r.place || '—')}</td>
+                    <td class="ap-td">${esc(r.note || r.staff || '—')}</td>
                   </tr>
                 `;
               }).join('')}
@@ -1748,12 +1760,19 @@ function deriveDayKeyTimes(timeline) {
   const gatherRow = rows[0]?.kind === 'gather' ? rows[0] : firstOf('gather');
   const moveRow = firstOf('move');
   const deadlineRow = firstOf('deadline');
+  const openRow = rows.find(r => {
+    if (!r || !r.time) return false;
+    const t = String(r.title || '');
+    if (/開場/.test(t) && !/開場準備/.test(t)) return true;
+    return Array.isArray(r.branches) && r.branches.some(b => /開場/.test(String(b?.title || '')) && !/開場準備/.test(String(b?.title || '')));
+  }) || null;
   const stageRow = firstOf('stage');
   const last = rows.length > 1 ? rows[rows.length - 1] : null;
   const dismissRow = last && last !== gatherRow && (last.kind === 'gather' || /解散/.test(String(last.title || ''))) ? last : null;
   return {
     gatherTime: gatherRow?.time || '',
     gatherPlace: gatherRow?.place || '',
+    openTime: openRow?.time || '',
     departTime: moveRow?.time || '',
     stationArriveTime: moveRow?.endTime || '',
     mustArriveTime: deadlineRow?.time || '',
@@ -2280,6 +2299,7 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     const summaryItems = [
       ['⏰ 集合', keyTimes.gatherTime],
       ['🚃 出発', keyTimes.departTime],
+      ['🚪 開場', keyTimes.openTime],
       [isPlanMode ? (isProjectMode ? '🎉 開始' : '🏛️ 開始') : '🎤 本番', keyTimes.stageTime],
       ['🏠 解散', keyTimes.dismissTime]
     ].filter(([, t]) => t);

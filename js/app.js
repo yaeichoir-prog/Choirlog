@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.106';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.107';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -842,14 +842,14 @@ function openProfileModal() {
               <label for="pe-part" class="block text-[10px] font-extrabold text-slate-600 mb-1">基本パート</label>
               <select id="pe-part" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 <option value="" ${!profile?.part ? 'selected' : ''}>未設定</option>
-                ${PARTS.map(pt => `<option value="${pt}" ${profile?.part === pt ? 'selected' : ''}>${pt}</option>`).join('')}
+                ${PARTS.map(pt => `<option value="${esc(pt)}" ${profile?.part === pt ? 'selected' : ''}>${esc(pt)}</option>`).join('')}
               </select>
             </div>
             <div>
               <label for="pe-cohort" class="block text-[10px] font-extrabold text-slate-600 mb-1">期生</label>
               <select id="pe-cohort" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 ${(isAdvisor() || !profile?.cohort) ? `<option value="" ${!profile?.cohort ? 'selected' : ''}>外部・期生なし</option>` : ''}
-                ${cohortList.map(c => `<option value="${c}" ${Number(profile?.cohort) === Number(c) ? 'selected' : ''}>${c}期生</option>`).join('')}
+                ${cohortList.map(c => `<option value="${esc(String(c))}" ${Number(profile?.cohort) === Number(c) ? 'selected' : ''}>${esc(String(c))}期生</option>`).join('')}
               </select>
             </div>
           </div>
@@ -2263,12 +2263,13 @@ function syncSignupCohortOptions(cohorts) {
     if (!sel) return;
     const currentVal = Number(sel.value);
     const defaultVal = sorted.includes(currentVal) ? currentVal : sorted[Math.max(0, sorted.length - 1)];
-    sel.innerHTML = sorted.map(c => `<option value="${c}" ${c === defaultVal ? 'selected' : ''}>${c}期生</option>`).join('');
+    sel.innerHTML = sorted.map(c => `<option value="${esc(String(c))}" ${c === defaultVal ? 'selected' : ''}>${esc(String(c))}期生</option>`).join('');
   });
 }
 
 async function tryRefreshPublicCohorts() {
-  if (cohortsFetchedOnAuthGate || !sb) return;
+  // anon の業務テーブルアクセス遮断方針に従い、未ログイン時はデフォルト期生リストを使用し認証後のみ取得する
+  if (cohortsFetchedOnAuthGate || !sb || !currentUser) return;
   cohortsFetchedOnAuthGate = true;
   try {
     const { data, error } = await sb.from('app_meta').select('value').eq('key', 'cohorts').maybeSingle();
@@ -2321,6 +2322,32 @@ function clearCachedApprovedProfile(uid) {
   try { localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${uid}`); } catch (_) {}
 }
 
+function clearSensitiveClientStorageOnLogout(uid) {
+  if (uid) clearCachedApprovedProfile(uid);
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (
+        k.startsWith(PROFILE_CACHE_PREFIX)
+        || k.startsWith('choirlog_repertoire_cache')
+        || k.startsWith('choirlog_daily_task_rem_')
+        || k === 'choirlog_default_origin'
+      ) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+  } catch (_) {}
+  try { sessionStorage.clear(); } catch (_) {}
+  try {
+    if (navigator && 'clearAppBadge' in navigator && typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  } catch (_) {}
+}
+
 async function performAppLogout() {
   const prevUid = currentUser?.id || '';
   _manualSignOutInProgress = true;
@@ -2332,7 +2359,7 @@ async function performAppLogout() {
   } finally {
     _manualSignOutInProgress = false;
   }
-  if (prevUid) clearCachedApprovedProfile(prevUid);
+  clearSensitiveClientStorageOnLogout(prevUid);
   currentUser = null;
   profile = null;
   if (typeof resetSessionState === 'function') resetSessionState();
@@ -2372,7 +2399,7 @@ function attachAuthStateListener() {
       if (_manualSignOutInProgress) return;
       const hadActiveUser = Boolean(currentUser || profile);
       const prevUid = currentUser?.id || '';
-      if (prevUid) clearCachedApprovedProfile(prevUid);
+      clearSensitiveClientStorageOnLogout(prevUid);
       currentUser = null;
       profile = null;
       if (typeof resetSessionState === 'function') resetSessionState();

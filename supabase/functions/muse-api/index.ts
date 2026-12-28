@@ -80,13 +80,31 @@ function errorResponse(
   return jsonResponse(req, { error: { code, message } }, status);
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  const bytes = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+async function verifyTokenConstantTime(expected: string, provided: string): Promise<boolean> {
+  const exp = String(expected || "").trim();
+  const prv = String(provided || "").trim();
+  if (exp.length < 32 || prv.length < 32) return false;
+  const enc = new TextEncoder();
+  const [h1, h2] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(exp)),
+    crypto.subtle.digest("SHA-256", enc.encode(prv)),
+  ]);
+  const a = new Uint8Array(h1);
+  const b = new Uint8Array(h2);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ (b[i] ?? 0);
+  }
+  return diff === 0;
 }
+
+const FIXED_MUSE_SCOPES = new Set([
+  "requests:read",
+  "requests:write",
+  "posts:read",
+  "context:read",
+  "suggestions:write",
+]);
 
 function extractSubPath(url: URL): string {
   let path = url.pathname;
@@ -172,71 +190,50 @@ Deno.serve(async (req: Request) => {
   };
 
   try {
-    // 1. Bearer トークン認証
+    // 1. 環境変数トークン検証（Fail-closed: 未設定または32文字未満は即座に500遮断）
+    const primaryToken = (Deno.env.get("MUSE_API_TOKEN") || "").trim();
+    const previousToken = (Deno.env.get("MUSE_API_TOKEN_PREVIOUS") || "").trim();
+    if (!primaryToken || primaryToken.length < 32) {
+      return await respondErr(500, "internal_error", "Server token configuration is incomplete.");
+    }
+
     const authHeader = req.headers.get("authorization") || "";
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     const rawToken = match ? match[1].trim() : "";
-    if (!rawToken || rawToken.length < 16) {
+    if (!rawToken || rawToken.length < 32) {
       return await respondErr(401, "unauthorized", "Missing or invalid bearer token.");
     }
 
-    const tokenHash = await sha256Hex(rawToken);
-    let tokenRow: TokenRecord | null = null;
-    let tokenErr: { message?: string } | null = null;
-    const tokWithExp = await admin
-      .from("muse_tokens")
-      .select("id, scopes, revoked_at, expires_at")
-      .eq("token_hash", tokenHash)
-      .maybeSingle<TokenRecord>();
+    const isPrimaryValid = await verifyTokenConstantTime(primaryToken, rawToken);
+    const isPreviousValid = !isPrimaryValid && previousToken.length >= 32
+      ? await verifyTokenConstantTime(previousToken, rawToken)
+      : false;
 
-    if (tokWithExp.error && String(tokWithExp.error.message || "").includes("expires_at")) {
-      const tokFallback = await admin
-        .from("muse_tokens")
-        .select("id, scopes, revoked_at")
-        .eq("token_hash", tokenHash)
-        .maybeSingle<TokenRecord>();
-      tokenRow = tokFallback.data;
-      tokenErr = tokFallback.error;
-    } else {
-      tokenRow = tokWithExp.data;
-      tokenErr = tokWithExp.error;
-    }
-
-    if (tokenErr) {
-      return await respondErr(500, "internal_error", "Failed to verify token.");
-    }
-    if (!tokenRow || tokenRow.revoked_at) {
+    if (!isPrimaryValid && !isPreviousValid) {
       return await respondErr(401, "unauthorized", "Invalid or revoked token.");
     }
-    if (tokenRow.expires_at && new Date(tokenRow.expires_at).getTime() <= Date.now()) {
-      return await respondErr(401, "token_expired", "Muse API token has expired.");
-    }
 
-    tokenId = tokenRow.id;
-    const scopes = new Set(Array.isArray(tokenRow.scopes) ? tokenRow.scopes : []);
+    const scopes = FIXED_MUSE_SCOPES;
 
     // 低頻度（約2%）で30日超の古い監査・配信ログを非同期クリーンアップ
     if (Math.random() < 0.02) {
       admin.rpc("cleanup_old_operational_logs").then(() => {}).catch(() => {});
     }
 
-    // 2. レート制限（1分あたり60リクエスト）
+    // 2. レート制限（1分あたり60リクエスト / IP単位）
+    const clientIp = getClientIp(req);
     const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
-    const { count: recentCount, error: rlErr } = await admin
-      .from("muse_api_logs")
-      .select("id", { count: "exact", head: true })
-      .eq("token_id", tokenId)
-      .gte("created_at", oneMinuteAgo);
+    if (clientIp) {
+      const { count: recentCount, error: rlErr } = await admin
+        .from("muse_api_logs")
+        .select("id", { count: "exact", head: true })
+        .eq("ip_address", clientIp)
+        .gte("created_at", oneMinuteAgo);
 
-    if (!rlErr && (recentCount ?? 0) >= RATE_LIMIT_PER_MIN) {
-      return await respondErr(429, "rate_limited", "Rate limit exceeded (60 requests/min).");
+      if (!rlErr && (recentCount ?? 0) >= RATE_LIMIT_PER_MIN) {
+        return await respondErr(429, "rate_limited", "Rate limit exceeded (60 requests/min).");
+      }
     }
-
-    // 最終利用日時を更新
-    await admin
-      .from("muse_tokens")
-      .update({ last_used_at: new Date().toISOString() })
-      .eq("id", tokenId);
 
     // 3. Museトークンで禁止された操作を明示的に403拒否
     if (isForbiddenOperation(method, path)) {

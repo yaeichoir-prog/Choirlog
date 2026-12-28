@@ -2339,14 +2339,20 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       </div>
       ${files.length ? `
         <div class="flex flex-wrap gap-1.5">
-          ${files.map(f => `
+          ${files.map(f => {
+            const sbRef = typeof extractSupabaseStorageRef === 'function' ? extractSupabaseStorageRef(f) : null;
+            return `
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-800">
-              <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>
+              ${sbRef
+                ? `<button type="button" data-signed-bucket="${esc(sbRef.bucket)}" data-signed-path="${esc(sbRef.path)}" class="dsb-signed-file-btn hover:underline truncate max-w-[200px] text-left">📄 ${esc(f.name || '資料')}</button>`
+                : `<a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="hover:underline truncate max-w-[200px]">📄 ${esc(f.name || '資料')}</a>`
+              }
               ${(typeof canDeleteEventScheduleFile === 'function' && canDeleteEventScheduleFile(f)) ? `
                 <button type="button" data-dsb-del-fid="${esc(f.id || '')}" data-dsb-del-url="${esc(f.url || '')}" class="dsb-del-file-btn text-rose-600 font-extrabold">×</button>
               ` : ''}
             </span>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       ` : '<p class="text-[10px] text-slate-400">コンクール要項PDFや会場マップ画像などもここから一緒に添付できます</p>'}
     `;
@@ -3183,6 +3189,19 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         const nextVal = curVal.trim() ? `${curVal.trim()}\n・${item}` : `・${item}`;
         draft.belongings = nextVal;
         if (ta) ta.value = nextVal;
+        return;
+      }
+      if (btn.classList.contains('dsb-signed-file-btn')) {
+        const bucket = btn.dataset.signedBucket || 'event-schedules';
+        const path = btn.dataset.signedPath || '';
+        if (path && typeof resolveScheduleFileSignedUrl === 'function') {
+          const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
+          if (!signed) {
+            showToast('資料URLの取得に失敗しました', 'error');
+            return;
+          }
+          window.open(signed, '_blank', 'noopener,noreferrer');
+        }
         return;
       }
       if (btn.classList.contains('dsb-del-file-btn')) {

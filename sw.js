@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.106（ビルド番号一元化・全JSプリキャッシュ・新旧JS混在防止・更新通知連携・Web Push遷移）
-const ASSET_VERSION = '20.106';
+// ChoirLog Service Worker v20.107（ビルド番号一元化・全JSプリキャッシュ・新旧JS混在防止・更新通知連携・Web Push遷移）
+const ASSET_VERSION = '20.107';
 const CACHE_VERSION = `choirlog-cache-v${ASSET_VERSION}`;
 const SUPABASE_CDN_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js';
 
@@ -72,6 +72,8 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || req.headers.has('range')) return;
   const url = new URL(req.url);
+  // Supabase（REST / Auth / Storage署名付きURL / Edge Functions）は一切キャッシュせず常に NetworkOnly
+  if (url.hostname === 'supabase.co' || url.hostname.endsWith('.supabase.co')) return;
   const isSameOrigin = url.origin === self.location.origin;
   const isPinnedCdn = ALLOWED_CDN_HOSTS.has(url.hostname);
   if (!isSameOrigin && !isPinnedCdn) return;

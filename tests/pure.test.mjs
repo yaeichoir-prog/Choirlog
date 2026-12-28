@@ -1522,7 +1522,7 @@ test('PDF/print check list renders each task on its own aligned row without slas
   ]);
   assert.ok(html.includes('class="cs-chk-list"'));
   assert.equal((html.match(/class="cs-chk-row"/g) || []).length, 2);
-  assert.ok(html.includes('class="cs-chk-box"') && html.includes('class="cs-chk-box cs-chk-box-done"'));
+  assert.equal((html.match(/<svg width="11" height="11" viewBox="0 0 12 12"/g) || []).length, 2, '印刷用はアプリ上のdone状態に関わらず未チェックSVG四角ボックスで統一');
   assert.ok(!html.includes(' ／ '));
 
   // buildConcertSheetPagesHTML の進行表・係分担表・係別時間割でも cs-chk-row で1タスク1行出力される
@@ -1685,7 +1685,7 @@ test('v20.105: 進行表ベクターPDF出力（空チェック除去・差分�
   assert.ok(vecHtml.includes('size: A4 portrait;'));
   assert.ok(vecHtml.includes('margin: 10mm 12mm;'));
   assert.ok(vecHtml.includes('display: table-header-group;'));
-  assert.ok(vecHtml.includes('width:14%;') && vecHtml.includes('width:54%;') && vecHtml.includes('width:15%;') && vecHtml.includes('width:17%;'));
+  assert.ok(vecHtml.includes('width:14%;') && vecHtml.includes('width:52%;') && vecHtml.includes('width:17%;'));
   assert.ok(vecHtml.includes('開場時刻') && vecHtml.includes('17:00'));
   assert.ok(vecHtml.includes('予定未設定 ／ 移動・予備時間（30分）'));
   assert.ok(!vecHtml.includes('rowspan='));
@@ -1782,33 +1782,104 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
     includeEmptyRoleNotes: false
   });
 
-  // フォント優先順・印刷時position:static・人名漢字「纐纈健太」保持
-  assert.ok(fullHtml.includes('"Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", sans-serif'));
+  // フォント優先順（Webフォント除外・OS標準システムフォント最優先!important）・印刷時position:static・人名漢字「纐纈健太」保持
+  assert.ok(fullHtml.includes('"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "YuGothic", "Meiryo", sans-serif !important'));
+  assert.ok(!fullHtml.includes('Noto Sans JP'), '印刷CSSからWebフォント Noto Sans JP を除外している');
   assert.ok(fullHtml.includes('position: static !important;'));
   assert.ok(fullHtml.includes('纐纈健太'));
 
-  // 全体進行表：開場未設定なら3枠化・重複会場名サブ省略・(13分)のnowrap
+  // 全体進行表：開場未設定なら3枠化・重複会場名サブ省略・(13分)のnowrap・colgroup固定
   assert.ok(fullHtml.includes('cs-keybar cs-keybar-3'), '開場未設定時は空枠を出さず3枠に詰める');
   assert.ok(fullHtml.includes('<span class="cs-nowrap">(13分)</span>'));
+  assert.ok(fullHtml.includes('<colgroup><col style="width:14%;"><col style="width:52%;"><col style="width:17%;"><col style="width:17%;"></colgroup>'));
 
-  // プログラム進行表：曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離・ロビー演奏のtbody保護
+  // プログラム進行表：colgroup6列固定・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離・ロビー演奏のtbody保護
+  assert.ok(fullHtml.includes('<colgroup><col style="width:6%;"><col style="width:8%;"><col style="width:26%;"><col style="width:18%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
   assert.ok(fullHtml.includes('cs-order-num">1</span>') && fullHtml.includes('cs-order-num">2</span>'));
   assert.ok(fullHtml.includes('配置：</strong>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
   assert.ok(fullHtml.includes('cs-role-chip">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
   assert.ok(fullHtml.includes('cs-role-chip">伴</span><span class="cs-person-name">纐纈健太</span>'));
   assert.ok(fullHtml.includes('class="cs-part-tbody-keep"'), '少行数の部（ロビー演奏）は丸ごと改ページ保護');
 
-  // 係分担表：別行動/他係混入なし・空3カラム非表示・未割当シフト非表示・空係コンパクト化
+  // 係分担表：別行動/他係混入なし・空3カラム非表示・未割当シフト非表示・空係コンパクト化・見出し絵文字なし
   assert.ok(!fullHtml.includes('別行動'), '別行動が出力されない');
   assert.ok(!fullHtml.includes('事前・当日準備業務'), '空の3カラム表はデフォルト非表示');
   assert.ok(!fullHtml.includes('（未割当）'), '未割当シフトは非表示');
   assert.ok(fullHtml.includes('cs-role-box-compact'), '空係カードはコンパクト表示');
 
-  // 積込リスト：空ダミー行除外・固定CSSチェックボックス・空欄下に〃を出さない
+  // 積込リスト：8列colgroup固定・空ダミー行除外・全行インラインSVGチェックボックス・空欄下に〃を出さない
+  assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:37%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:5%;"><col style="width:5%;"></colgroup>'));
   assert.ok(!fullHtml.includes('楽器・舞台備品'), '有効行0件のカテゴリは非表示');
-  assert.ok(fullHtml.includes('class="cs-pack-chk"'), '固定CSS四角チェックボックスを使用');
+  assert.ok(fullHtml.includes('<svg width="11" height="11" viewBox="0 0 12 12"'), 'インラインSVGチェックボックスを使用');
   assert.ok(!fullHtml.includes('>〃<'), '親の責任者・置き場が空欄なら子行に〃を出さない');
 });
+
+test('v20.107: Private Storage 公開URL後方互換抽出・SW supabase.co 除外・Edge認証/CORS設定', () => {
+  const P = loadChoirPureContext();
+  const extract = P.__window.extractSupabaseStorageRef;
+  assert.deepEqual(
+    { ...extract({
+      storage: 'supabase',
+      path: 'ev_1/12345_abc.pdf'
+    }) },
+    { bucket: 'event-schedules', path: 'ev_1/12345_abc.pdf' }
+  );
+  assert.deepEqual(
+    { ...extract({
+      url: 'https://hcqthvfcmbhyrhqacqwx.supabase.co/storage/v1/object/public/event-schedules/ev_1/sample%20file.pdf'
+    }) },
+    { bucket: 'event-schedules', path: 'ev_1/sample file.pdf' }
+  );
+  assert.equal(
+    extract({
+      storage: 'gdrive',
+      url: 'https://drive.google.com/file/d/12345/view'
+    }),
+    null,
+    'Google Drive URLはSupabase Storage対象外としてそのまま扱う'
+  );
+
+  const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  assert.ok(swCode.includes("url.hostname.endsWith('.supabase.co')"), 'sw.js が supabase.co を明示的にキャッシュ除外している');
+
+  const museCode = fs.readFileSync(path.join(ROOT, 'supabase', 'functions', 'muse-api', 'index.ts'), 'utf8');
+  assert.ok(museCode.includes('MUSE_API_TOKEN') && museCode.includes('MUSE_API_TOKEN_PREVIOUS'), 'muse-api が環境変数トークンと移行用トークンに対応');
+  assert.ok(museCode.includes('primaryToken.length < 32'), 'muse-api が32文字未満を Fail-closed で遮断');
+  assert.ok(museCode.includes('verifyTokenConstantTime'), 'muse-api が定数時間比較を使用');
+
+  const gsyncCode = fs.readFileSync(path.join(ROOT, 'supabase', 'functions', 'google-sync', 'index.ts'), 'utf8');
+  const driveCode = fs.readFileSync(path.join(ROOT, 'supabase', 'functions', 'drive-upload', 'index.ts'), 'utf8');
+  assert.ok(!gsyncCode.includes('"Access-Control-Allow-Origin": "*"'), 'google-sync のワイルドカードCORSが廃止されている');
+  assert.ok(!driveCode.includes('"Access-Control-Allow-Origin": "*"'), 'drive-upload のワイルドカードCORSが廃止されている');
+
+  // 進行表PDF仕上げ修正5項目：重複見出し省略・空3カラム完全非表示・document.fonts.ready待機
+  const pdfEv = { name: '定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' };
+  const pdfDs = {
+    timeline: [{
+      id: 't1', time: '17:00', endTime: '17:27', title: '開場',
+      branches: [{
+        id: 'b1', groupLabel: '受付', title: '受付', place: 'ホワイエ・ロビー',
+        checks: [{ id: 'c1', text: 'プログラム手渡し', assignee: '受付', done: true }]
+      }]
+    }],
+    roles: [{
+      id: 'r1', name: '受付', teacher: '山田', prepTasks: '—', showTasks: '   ', cleanupTasks: '-',
+      shifts: [{ id: 's1', label: '全体', memberIds: [], manualMembers: ['佐藤'] }]
+    }],
+    packing: [{
+      id: 'pk1', category: 'staff', name: '受付セット', qty: '1式', owner: '', place: 'ホワイエ', note: '',
+      subItems: [{ id: 'sub1', name: '来場者アンケート', qty: '200部', note: '', checkOut: true, checkBack: false }]
+    }]
+  };
+  const pdfHtml = P.buildConcertVectorPrintHTML(pdfEv, pdfDs, { timeline: true, program: false, roles: true, packing: true });
+  assert.ok(!pdfHtml.includes('<td><div class="cs-bold">受付</div>'), '同時並行子行で係名と完全一致する中央見出しを省略');
+  assert.ok(!pdfHtml.includes('事前・当日準備業務'), '— や空白のみの3カラム業務メモは完全に非表示');
+  assert.ok((pdfHtml.match(/<td class="cs-pack-chk-td"><svg /g) || []).length === 4, '親行・子行(2-1)とも行/帰の両セルにSVGチェックボックスを描画');
+
+  const coreCode = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
+  assert.ok(coreCode.includes('document.fonts.ready'), '印刷実行前に document.fonts.ready を待機する');
+});
+
 
 
 

@@ -171,18 +171,22 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
                 🗑️ 削除
               </button>
             ` : '';
-            const safeFileUrl = safeHttpUrl(f.url);
+            const sbRef = typeof extractSupabaseStorageRef === 'function' ? extractSupabaseStorageRef(f) : null;
+            const safeFileUrl = sbRef ? '' : safeHttpUrl(f.url);
+            const signedAttrs = sbRef
+              ? `data-signed-bucket="${esc(sbRef.bucket)}" data-signed-path="${esc(sbRef.path)}"`
+              : '';
             if (isImg) {
-              const thumbSrc = safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 800) : f.url);
-              const fullSrc = safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 2000) : f.url);
+              const thumbSrc = sbRef ? '' : safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 800) : f.url);
+              const fullSrc = sbRef ? '' : safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 2000) : f.url);
               return `
                 <div class="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-indigo-300 transition flex flex-col">
-                  <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(safeFileUrl)}" data-preview-name="${esc(f.name || '予定表')}"
+                  <button type="button" ${signedAttrs} data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(safeFileUrl)}" data-preview-name="${esc(f.name || '予定表')}"
                     class="ev-img-preview-btn group text-left w-full">
-                    <img src="${esc(thumbSrc)}" alt="${esc(f.name || '予定表')}" loading="lazy" class="w-full h-36 object-cover bg-slate-100 group-hover:opacity-95">
+                    <img ${sbRef ? `data-signed-img-bucket="${esc(sbRef.bucket)}" data-signed-img-path="${esc(sbRef.path)}"` : `src="${esc(thumbSrc)}"`} alt="${esc(f.name || '予定表')}" loading="lazy" class="w-full h-36 object-cover bg-slate-100 group-hover:opacity-95">
                   </button>
                   <div class="px-2.5 py-1.5 flex items-center justify-between gap-1.5">
-                    <button type="button" data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(safeFileUrl)}" data-preview-name="${esc(f.name || '予定表')}"
+                    <button type="button" ${signedAttrs} data-preview-img="${esc(fullSrc)}" data-preview-link="${esc(safeFileUrl)}" data-preview-name="${esc(f.name || '予定表')}"
                       class="ev-img-preview-btn min-w-0 flex-1 text-left flex items-center gap-1.5">
                       <span class="text-[11px] font-extrabold text-slate-800 truncate">🖼️ ${esc(f.name || '予定表画像')}</span>
                       <span class="text-[10px] font-bold text-indigo-600 shrink-0">拡大 ›</span>
@@ -194,13 +198,23 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
             }
             return `
               <div class="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-indigo-50/40 hover:border-indigo-300 flex items-center justify-between gap-2 transition">
-                <a href="${esc(safeFileUrl || '#')}" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 flex items-center justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
-                    ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
-                  </div>
-                  <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ↗</span>
-                </a>
+                ${sbRef ? `
+                  <button type="button" ${signedAttrs} class="ev-signed-file-btn min-w-0 flex-1 flex items-center justify-between gap-2 text-left">
+                    <div class="min-w-0">
+                      <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
+                      ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
+                    </div>
+                    <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ↗</span>
+                  </button>
+                ` : `
+                  <a href="${esc(safeFileUrl || '#')}" target="_blank" rel="noopener noreferrer" class="min-w-0 flex-1 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-xs font-extrabold text-slate-800 truncate">📄 ${esc(f.name || '予定表ファイル')}</p>
+                      ${f.uploadedBy ? `<p class="text-[10px] text-slate-500 truncate">提出: ${esc(f.uploadedBy)}</p>` : ''}
+                    </div>
+                    <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">開く ↗</span>
+                  </a>
+                `}
                 ${delBtnHtml}
               </div>
             `;
@@ -643,9 +657,46 @@ function bindEventsEvents() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
 
-  document.querySelectorAll('.ev-img-preview-btn').forEach(b => b.addEventListener('click', () => {
-    const src = safeHttpUrl(b.dataset.previewImg);
-    const link = safeHttpUrl(b.dataset.previewLink) || src;
+  // Private Storage (event-schedules) サムネイルの署名付きURL遅延取得（既存公開URL互換）
+  if (typeof resolveScheduleFileSignedUrl === 'function') {
+    document.querySelectorAll('img[data-signed-img-path]').forEach(async img => {
+      const bucket = img.dataset.signedImgBucket || 'event-schedules';
+      const path = img.dataset.signedImgPath || '';
+      if (!path) return;
+      const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
+      if (signed) img.src = signed;
+    });
+  }
+
+  document.querySelectorAll('.ev-signed-file-btn').forEach(b => b.addEventListener('click', async () => {
+    const bucket = b.dataset.signedBucket || 'event-schedules';
+    const path = b.dataset.signedPath || '';
+    if (!path || typeof resolveScheduleFileSignedUrl !== 'function') return;
+    const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
+    if (!signed) {
+      showToast('ファイルURLの取得に失敗しました（権限またはファイルを確認してください）', 'error');
+      return;
+    }
+    window.open(signed, '_blank', 'noopener,noreferrer');
+  }));
+
+  document.querySelectorAll('.ev-img-preview-btn').forEach(b => b.addEventListener('click', async () => {
+    let src = safeHttpUrl(b.dataset.previewImg);
+    let link = safeHttpUrl(b.dataset.previewLink) || src;
+    const sbPath = b.dataset.signedPath || '';
+    if (sbPath && typeof resolveScheduleFileSignedUrl === 'function') {
+      const signed = await resolveScheduleFileSignedUrl({
+        storage: 'supabase',
+        bucket: b.dataset.signedBucket || 'event-schedules',
+        path: sbPath
+      }, 120);
+      if (!signed) {
+        showToast('画像URLの取得に失敗しました', 'error');
+        return;
+      }
+      src = signed;
+      link = signed;
+    }
     const name = b.dataset.previewName || '予定表';
     if (!src) return;
     openModal(`

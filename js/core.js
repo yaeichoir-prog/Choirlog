@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.106';
+const CHOIR_APP_VERSION = '20.107';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -330,6 +330,7 @@ function resetSessionState() {
   }
   if (typeof teardownNotificationsState === 'function') teardownNotificationsState();
   if (typeof resetMuseSessionState === 'function') resetMuseSessionState();
+  if (typeof clearSignedScheduleUrlCache === 'function') clearSignedScheduleUrlCache();
   if (typeof resetTasksSessionState === 'function') resetTasksSessionState();
   if (typeof resetAnnualPlanSessionState === 'function') resetAnnualPlanSessionState();
 }
@@ -589,7 +590,7 @@ async function openPrivateAttachmentViewer(att) {
   if (!sb || !att?.storage_path) return;
   try {
     const bucket = att.storage_bucket || COMP_ATTACHMENT_BUCKET;
-    const { data, error } = await sb.storage.from(bucket).createSignedUrl(att.storage_path, 300);
+    const { data, error } = await sb.storage.from(bucket).createSignedUrl(att.storage_path, 120);
     if (error || !data?.signedUrl) {
       showToast(`ファイルを表示できません: ${error?.message || '権限またはURL生成エラー'}`, 'error');
       return;
@@ -768,7 +769,7 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
     };
   }
 
-  // GAS未設定時のフォールバック：Supabase Storage (event-schedules)
+  // GAS未設定時のフォールバック：Supabase Storage (event-schedules・Privateバケット)
   const extMatch = origName.match(/\.([a-zA-Z0-9]{1,8})$/);
   const ext = extMatch ? extMatch[1].toLowerCase() : (mime === 'application/pdf' ? 'pdf' : 'jpg');
   const safeFolder = String(eventId || 'draft').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -778,12 +779,12 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
     upsert: false
   });
   if (error) throw new Error(`アップロード失敗: ${error.message}`);
-  const { data: pub } = sb.storage.from('event-schedules').getPublicUrl(filePath);
   return {
     id: genId('sf'),
     name: origName,
-    url: pub?.publicUrl || '',
+    url: '',
     path: filePath,
+    bucket: 'event-schedules',
     storage: 'supabase',
     mime,
     uploadedBy: profile?.nickname || '部員',
@@ -791,6 +792,82 @@ async function uploadEventScheduleFile(eventId, file, eventName = '') {
     uploadedAt: new Date().toISOString()
   };
 }
+
+// ============================================================================
+// Private Storage 署名付きURL解決ヘルパー（既存DBの公開フルURLに対する後方互換対応）
+// ============================================================================
+const _signedScheduleUrlCache = new Map();
+
+function clearSignedScheduleUrlCache() {
+  _signedScheduleUrlCache.clear();
+}
+
+function extractSupabaseStorageRef(fileOrUrl, fallbackBucket = 'event-schedules') {
+  if (!fileOrUrl) return null;
+  if (typeof fileOrUrl === 'object') {
+    const explicitPath = String(fileOrUrl.path || fileOrUrl.storage_path || '').trim().replace(/^\/+/, '');
+    const explicitBucket = String(fileOrUrl.bucket || fileOrUrl.storage_bucket || fallbackBucket).trim();
+    if (fileOrUrl.storage === 'supabase' && explicitPath) {
+      return { bucket: explicitBucket || fallbackBucket, path: explicitPath };
+    }
+    const rawUrl = String(fileOrUrl.url || '').trim();
+    const fromUrl = extractSupabaseStorageRef(rawUrl, explicitBucket || fallbackBucket);
+    if (fromUrl) return fromUrl;
+    if (explicitPath && !rawUrl) {
+      return { bucket: explicitBucket || fallbackBucket, path: explicitPath };
+    }
+    return null;
+  }
+  const s = String(fileOrUrl).trim();
+  if (!s) return null;
+  const m = s.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/([^/?#]+)\/([^?#]+)/i);
+  if (m) {
+    try {
+      return {
+        bucket: decodeURIComponent(m[1]),
+        path: decodeURIComponent(m[2]).replace(/^\/+/, '')
+      };
+    } catch (_) {
+      return { bucket: m[1], path: m[2].replace(/^\/+/, '') };
+    }
+  }
+  return null;
+}
+
+function isSupabaseStorageScheduleFile(fileObj) {
+  return Boolean(extractSupabaseStorageRef(fileObj));
+}
+
+async function resolveScheduleFileSignedUrl(fileOrUrl, ttlSec = 120) {
+  const ref = extractSupabaseStorageRef(fileOrUrl);
+  if (!ref) {
+    const raw = typeof fileOrUrl === 'object' ? String(fileOrUrl?.url || '') : String(fileOrUrl || '');
+    return safeHttpUrl(raw);
+  }
+  if (!sb) return '';
+  const cacheKey = `${ref.bucket}::${ref.path}`;
+  const cached = _signedScheduleUrlCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now() + 15000) {
+    return cached.url;
+  }
+  try {
+    const safeTtl = Math.max(30, Math.min(300, Number(ttlSec) || 120));
+    const { data, error } = await sb.storage.from(ref.bucket).createSignedUrl(ref.path, safeTtl);
+    if (error || !data?.signedUrl) return '';
+    _signedScheduleUrlCache.set(cacheKey, {
+      url: data.signedUrl,
+      expiresAt: Date.now() + safeTtl * 1000
+    });
+    return data.signedUrl;
+  } catch (_) {
+    return '';
+  }
+}
+
+window.extractSupabaseStorageRef = extractSupabaseStorageRef;
+window.isSupabaseStorageScheduleFile = isSupabaseStorageScheduleFile;
+window.resolveScheduleFileSignedUrl = resolveScheduleFileSignedUrl;
+window.clearSignedScheduleUrlCache = clearSignedScheduleUrlCache;
 
 function mapVoiceLibRowToApp(r) {
   return {
@@ -4865,10 +4942,14 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
-  setTimeout(() => {
+  const triggerPrint = () => {
     window.print();
     setTimeout(cleanup, 1500);
-  }, 60);
+  };
+  const fontsReady = (typeof document !== 'undefined' && document.fonts && typeof document.fonts.ready?.then === 'function')
+    ? Promise.race([document.fonts.ready, new Promise(res => setTimeout(res, 800))])
+    : Promise.resolve();
+  fontsReady.then(() => setTimeout(triggerPrint, 60)).catch(() => setTimeout(triggerPrint, 60));
   return true;
 }
 

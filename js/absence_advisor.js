@@ -355,6 +355,7 @@ function renderAbsenceView() {
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
             </div>
           </div>
+          <p class="text-[10px] text-slate-500 leading-relaxed">※プライバシー保護のため、住所・電話番号・詳しい病名や医療情報などは入力せず、簡潔に記載してください。</p>
           <button type="submit" id="abs-submit-btn" class="w-full py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-md transition">
             ${curAbsDates.length > 1 ? `📨 ${curAbsDates.length}日分をまとめて登録する` : '📨 欠席・遅刻予定を登録する'}
           </button>
@@ -367,7 +368,10 @@ function renderAbsenceView() {
             <h3 class="text-sm font-extrabold text-slate-900">📋 欠席予定一覧</h3>
             <p class="text-[10px] text-slate-400">備考理由は本人・顧問・役職のみ表示</p>
           </div>
-          ${canExportCsv ? `<button type="button" id="abs-csv-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold shrink-0 whitespace-nowrap">📥 CSV出力</button>` : ''}
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${isAdvisor() ? `<button type="button" id="abs-purge-notes-btn" class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold shrink-0 whitespace-nowrap">🧹 過去理由を消去</button>` : ''}
+            ${canExportCsv ? `<button type="button" id="abs-csv-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold shrink-0 whitespace-nowrap">📥 CSV出力</button>` : ''}
+          </div>
         </div>
         <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl">
           <button type="button" data-abs-f="upcoming" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'upcoming' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">今日以降 (${upcomingCount})</button>
@@ -730,6 +734,37 @@ function bindAbsenceEvents() {
     }
   }));
 
+  document.getElementById('abs-purge-notes-btn')?.addEventListener('click', async () => {
+    if (!isAdvisor() || !sb) return;
+    const now = new Date();
+    const defaultFyEndYear = (now.getMonth() + 1) >= 4 ? now.getFullYear() : (now.getFullYear() - 1);
+    const defaultCutoff = `${defaultFyEndYear}-03-31`;
+    const inputDate = prompt(
+      '【年度末プライバシー整理】\n指定日以前の「欠席・遅刻理由（自由記述）」のみを一括消去します。\n（日付・欠席区分などの出欠記録はそのまま残ります）\n\n消去する基準日（YYYY-MM-DD）を入力してください：',
+      defaultCutoff
+    );
+    if (!inputDate) return;
+    const cleanDate = String(inputDate).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      showToast('日付は YYYY-MM-DD 形式で入力してください', 'warn');
+      return;
+    }
+    if (!confirm(`${cleanDate} 以前の欠席理由テキストを完全に消去します。よろしいですか？（元に戻せません）`)) return;
+    try {
+      const { data, error } = await sb.rpc('purge_sensitive_absence_notes_before', { p_before_date: cleanDate });
+      if (error) throw new Error(error.message);
+      if (data && data.ok === false) throw new Error(data.error || '消去に失敗しました');
+      const cnt = Number(data?.deleted_count || 0);
+      (db.absences || []).forEach(a => {
+        if (String(a.target_date || '').slice(0, 10) <= cleanDate) a.note = '';
+      });
+      renderView();
+      showToast(`🧹 ${cleanDate} 以前の欠席理由 ${cnt}件 を消去しました`, 'success');
+    } catch (err) {
+      showToast(`消去エラー: ${err?.message || err}`, 'error');
+    }
+  });
+
   document.getElementById('abs-csv-btn')?.addEventListener('click', () => {
     const canExport = typeof canExportAbsenceCsv === 'function'
       ? canExportAbsenceCsv()
@@ -863,6 +898,7 @@ function renderAdvisorBoxView() {
             ${advCategories.map(c => `<option value="${esc(c.val)}" ${curAdvCat === c.val ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
           </select>
           <textarea id="adv-body" rows="4" required placeholder="顧問の先生へ伝えたいことを入力..." class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curAdvBody)}</textarea>
+          <p class="text-[10px] text-slate-500 leading-relaxed">※住所・電話番号・詳細な診断名などの機微情報は入力せず、必要に応じて直接顧問へご相談ください。</p>
           <button type="submit" id="adv-submit-btn" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md transition">📨 顧問へ送信する</button>
         </form>
       </section>

@@ -1,11 +1,22 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-sync-token",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://yaeichoir-prog.github.io",
+]);
+
+function corsHeadersFor(req: Request): Record<string, string> {
+  const origin = req.headers.get("origin") || "";
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-sync-token",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
 
 const LOCK_TTL_MS = 45 * 1000;
 const MAX_PUSH_EVENTS = 3000;
@@ -33,11 +44,10 @@ const DEFAULT_SYNC_CONFIG = {
   lastSyncedAt: "",
 };
 
-function jsonResp(payload: Record<string, unknown>, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8" },
-  });
+function makeJsonResp(req: Request) {
+  const headers = { ...corsHeadersFor(req), "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+  return (payload: Record<string, unknown>, status = 200) =>
+    new Response(JSON.stringify(payload), { status, headers });
 }
 
 /**
@@ -993,8 +1003,9 @@ async function applyCalendarEventsDiff(params: {
 }
 
 Deno.serve(async (req: Request) => {
+  const jsonResp = makeJsonResp(req);
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: CORS_HEADERS });
+    return new Response(null, { status: 204, headers: corsHeadersFor(req) });
   }
   if (req.method !== "POST") {
     return jsonResp({ ok: false, error: "Method Not Allowed" }, 405);

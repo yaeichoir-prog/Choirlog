@@ -1522,7 +1522,7 @@ test('PDF/print check list renders each task on its own aligned row without slas
   ]);
   assert.ok(html.includes('class="cs-chk-list"'));
   assert.equal((html.match(/class="cs-chk-row"/g) || []).length, 2);
-  assert.equal((html.match(/<svg width="11" height="11" viewBox="0 0 12 12"/g) || []).length, 2, '印刷用はアプリ上のdone状態に関わらず未チェックSVG四角ボックスで統一');
+  assert.equal((html.match(/<svg width="11" height="11" viewBox="0 0 14 14"/g) || []).length, 2, '印刷用はアプリ上のdone状態に関わらず未チェックSVG四角ボックスで統一');
   assert.ok(!html.includes(' ／ '));
 
   // buildConcertSheetPagesHTML の進行表・係分担表・係別時間割でも cs-chk-row で1タスク1行出力される
@@ -1783,7 +1783,7 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   });
 
   // フォント優先順（Webフォント除外・OS標準システムフォント最優先!important）・印刷時position:static・人名漢字「纐纈健太」保持
-  assert.ok(fullHtml.includes('"Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", "YuGothic", "Meiryo", sans-serif !important'));
+  assert.ok(fullHtml.includes('"BIZ UDPGothic", "Meiryo", "Yu Gothic UI", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important'));
   assert.ok(!fullHtml.includes('Noto Sans JP'), '印刷CSSからWebフォント Noto Sans JP を除外している');
   assert.ok(fullHtml.includes('position: static !important;'));
   assert.ok(fullHtml.includes('纐纈健太'));
@@ -1793,13 +1793,13 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   assert.ok(fullHtml.includes('<span class="cs-nowrap">(13分)</span>'));
   assert.ok(fullHtml.includes('<colgroup><col style="width:14%;"><col style="width:52%;"><col style="width:17%;"><col style="width:17%;"></colgroup>'));
 
-  // プログラム進行表：colgroup6列固定・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離・ロビー演奏のtbody保護
-  assert.ok(fullHtml.includes('<colgroup><col style="width:6%;"><col style="width:8%;"><col style="width:26%;"><col style="width:18%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
+  // プログラム進行表：colgroup6列固定・単一tbody（Chromium列崩れ防止）・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離
+  assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:8%;"><col style="width:25%;"><col style="width:18%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
   assert.ok(fullHtml.includes('cs-order-num">1</span>') && fullHtml.includes('cs-order-num">2</span>'));
   assert.ok(fullHtml.includes('配置：</strong>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
   assert.ok(fullHtml.includes('cs-role-chip">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
   assert.ok(fullHtml.includes('cs-role-chip">伴</span><span class="cs-person-name">纐纈健太</span>'));
-  assert.ok(fullHtml.includes('class="cs-part-tbody-keep"'), '少行数の部（ロビー演奏）は丸ごと改ページ保護');
+  assert.ok(fullHtml.includes('<td colspan="6">■ ロビー演奏'), '部見出しは単一tbody内のcolspan=6で出力');
 
   // 係分担表：別行動/他係混入なし・空3カラム非表示・未割当シフト非表示・空係コンパクト化・見出し絵文字なし
   assert.ok(!fullHtml.includes('別行動'), '別行動が出力されない');
@@ -1807,10 +1807,10 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   assert.ok(!fullHtml.includes('（未割当）'), '未割当シフトは非表示');
   assert.ok(fullHtml.includes('cs-role-box-compact'), '空係カードはコンパクト表示');
 
-  // 積込リスト：8列colgroup固定・空ダミー行除外・全行インラインSVGチェックボックス・空欄下に〃を出さない
+  // 積込リスト：8列colgroup固定・空ダミー行除外・全行インラインSVGチェックボックス(viewBox 14x14)・空欄下に〃を出さない
   assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:37%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:5%;"><col style="width:5%;"></colgroup>'));
   assert.ok(!fullHtml.includes('楽器・舞台備品'), '有効行0件のカテゴリは非表示');
-  assert.ok(fullHtml.includes('<svg width="11" height="11" viewBox="0 0 12 12"'), 'インラインSVGチェックボックスを使用');
+  assert.ok(fullHtml.includes('<svg width="11" height="11" viewBox="0 0 14 14"'), 'インラインSVGチェックボックス(余白付きviewBox)を使用');
   assert.ok(!fullHtml.includes('>〃<'), '親の責任者・置き場が空欄なら子行に〃を出さない');
 });
 

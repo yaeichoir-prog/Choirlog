@@ -3716,7 +3716,8 @@ function buildConcertPrintStyles(posterMode = false) {
       }
       .cs-sheet, .cs-sheet *, .cs-sheet *::before, .cs-sheet *::after {
         box-sizing: border-box;
-        font-family: "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+        --font-sans: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+        font-family: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
@@ -4363,7 +4364,8 @@ function buildConcertPrintStyles(posterMode = false) {
         font-variant-numeric: tabular-nums;
       }
       @media print {
-        html, body, table, th, td, div, span, p, h1, h2, h3, strong,
+        :root, html, body, body *, [class*="print"] *,
+        table, th, td, div, span, p, h1, h2, h3, strong,
         #annual-plan-print-root,
         #annual-plan-print-root *,
         #annual-plan-print-root *::before,
@@ -4372,7 +4374,15 @@ function buildConcertPrintStyles(posterMode = false) {
         .cs-sheet *,
         .cs-sheet *::before,
         .cs-sheet *::after {
-          font-family: "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+          --font-sans: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+          font-family: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+          font-synthesis: none !important;
+        }
+        /* Windows標準フォント(Meiryo/BIZ UDPGothic)のネイティブBold(700)を使い合成800による第2水準漢字欠落を防止 */
+        .cs-sheet strong, .cs-sheet b, .cs-sheet th, .cs-sheet .cs-bold,
+        .cs-sheet .cs-head-title, .cs-sheet .cs-song-title, .cs-sheet .cs-role-name,
+        .cs-sheet .cs-part-banner-tr td, .cs-sheet .cs-sub-h {
+          font-weight: 700 !important;
         }
         .cs-page-num, .no-print { display: none !important; }
         .cs-tbl { display: table !important; table-layout: fixed !important; width: 100% !important; }
@@ -4751,8 +4761,8 @@ function detectConcertTimelineGaps(timeline, minGapMin = 5) {
   return gaps;
 }
 
-const CONCERT_PRINT_CHK_SVG = '<svg width="11" height="11" viewBox="0 0 14 14" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0;overflow:visible;"><rect x="2" y="2" width="10" height="10" fill="none" stroke="#1e293b" stroke-width="1.4"/></svg>';
-const CONCERT_PRINT_PACK_CHK_SVG = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="#1e293b" stroke-width="1.3"/></svg>';
+const CONCERT_PRINT_CHK_SVG = '<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0;overflow:visible;"><rect x="1" y="1" width="10" height="10" fill="none" stroke="#1e293b" stroke-width="1.5" shape-rendering="crispEdges"/></svg>';
+const CONCERT_PRINT_PACK_CHK_SVG = '<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;"><rect x="1" y="1" width="10" height="10" fill="none" stroke="#1e293b" stroke-width="1.5" shape-rendering="crispEdges"/></svg>';
 
 function normalizeConcertPrintHm(raw) {
   const s = String(raw || '').trim();

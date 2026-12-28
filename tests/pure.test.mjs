@@ -1522,7 +1522,7 @@ test('PDF/print check list renders each task on its own aligned row without slas
   ]);
   assert.ok(html.includes('class="cs-chk-list"'));
   assert.equal((html.match(/class="cs-chk-row"/g) || []).length, 2);
-  assert.equal((html.match(/<svg width="11" height="11" viewBox="0 0 14 14"/g) || []).length, 2, '印刷用はアプリ上のdone状態に関わらず未チェックSVG四角ボックスで統一');
+  assert.equal((html.match(/<svg width="11" height="11" viewBox="-1 -1 14 14"/g) || []).length, 2, '印刷用はアプリ上のdone状態に関わらず未チェックSVG四角ボックスで統一');
   assert.ok(!html.includes(' ／ '));
 
   // buildConcertSheetPagesHTML の進行表・係分担表・係別時間割でも cs-chk-row で1タスク1行出力される
@@ -1782,8 +1782,9 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
     includeEmptyRoleNotes: false
   });
 
-  // フォント優先順（Webフォント除外・Meiryo最優先!important）・印刷時position:static・人名漢字「纐纈健太」保持
-  assert.ok(fullHtml.includes('"Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important'));
+  // フォント優先順（--font-sans変数＆OSフォント強制・font-synthesis:none＆weight:700正規化）・印刷時position:static・人名漢字「纐纈健太」保持
+  assert.ok(fullHtml.includes('"BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important'));
+  assert.ok(fullHtml.includes('font-synthesis: none !important;'));
   assert.ok(!fullHtml.includes('Noto Sans JP'), '印刷CSSからWebフォント Noto Sans JP を除外している');
   assert.ok(fullHtml.includes('position: static !important;'));
   assert.ok(fullHtml.includes('纐纈健太'));
@@ -1810,7 +1811,7 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   // 積込リスト：8列colgroup固定・空ダミー行除外・全行ブロックSVGチェックボックス(display:block)・空欄下に〃を出さない
   assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:37%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:5%;"><col style="width:5%;"></colgroup>'));
   assert.ok(!fullHtml.includes('楽器・舞台備品'), '有効行0件のカテゴリは非表示');
-  assert.ok(fullHtml.includes('<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;">'), '積込リストはdisplay:block SVGチェックボックスを使用');
+  assert.ok(fullHtml.includes('<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;">'), '積込リストは余白付きviewBox+display:block SVGチェックボックスを使用');
   assert.ok(!fullHtml.includes('>〃<'), '親の責任者・置き場が空欄なら子行に〃を出さない');
 });
 

@@ -354,5 +354,6 @@
 - 完了・反映済(2026-12-28 v20.106): 進行表PDF全4パートの表示崩れ・フォント欠落・連動テキストバグを修正（`Yu Gothic`/`Hiragino`/`Meiryo` 優先フォント＆濃色枠バッジ統一、`@media print` `position:static` 解除、同時並行「続き」/係重複/3件連続担当集約、プログラム曲番・余白・動線・少曲部 `tbody` 保護、係分担の自係抽出＆空欄3カラム非表示/空係圧縮、積込リスト空行除外・CSS四角チェック・空欄下 `〃` 抑止：`npm test` 全35件PASS、`origin/main` へ push 済）。
 - 完了・反映済(2026-12-29 v20.107 / `409563c`): セキュリティ監査Phase 1〜3堅牢化＋進行表PDF仕上げ修正5項目を本番完全反映済（`origin/main` push・Edge 3関数デプロイ・本番SQL 3本適用・`MUSE_API_TOKEN` 新規発行登録、本番疎通で `anon` 遮断 `401`・`muse-api` 無認証 `401` 確認済、`npm test` 全36件PASS）。
 - 完了・反映済(2026-12-29 v20.108 / `009cd34`): 進行表PDF残存バグ5項目修正を `origin/main` へ push。
-- 完了(2026-12-29 v20.109): 横断grep監査の上で残存バグを根治（`index.html`/`concert_sheet.js` から `Noto Sans JP` 完全除去＆`Meiryo` 最優先 `!important`、時刻列 `(2時間15分)` を独立ブロック `.cs-time-dur` へ分離、サブタスク行 `flex:1 1 0%`＋担当バッジ `flex:0 0 auto` で見切れ解消、プログラム部見出し `colspan="6" white-space:nowrap`＆対象列 `word-break:keep-all`、係分担 `.cs-shift-lbl` 右余白6px＆HTML/記号除外判定、積込チェックを `display:block;margin:0 auto;` 12x12 SVGへ変更：`npm test` 全36件PASS）。
-- 次: ユーザー確認後に `v20.109` を `git commit & push` し、公開URLで定期演奏会PDF（`纐`/`鴎`・`(2時間15分)`・`ドアマン`・`■第1部`・空3カラム非表示・正方形チェック）を実機確認。
+- 完了・反映済(2026-12-29 v20.109 / `47b630d`): 進行表PDF横断監査修正を `origin/main` へ push。
+- 完了(2026-12-29 v20.110): 一括印刷ルート単独確認（`openConcertPrintModal`→`buildConcertVectorPrintHTML`→`printHtmlViaPrintRoot`）の上で、`@media print` の `--font-sans` 変数＋`font-family` 上書き＆`font-synthesis:none`＆印刷時 `font-weight:700` 正規化（合成800による「纐」「纈」「鴎」欠落根絶）、および積込/進行チェックSVGの `viewBox="-1 -1 14 14"`＋`shape-rendering="crispEdges"` 化を実装（p.1〜4の2ページ収まり・時刻3段表示は無変更維持：`index.html`, `js/concert_sheet.js`, `sw.js`, `js/core.js`, `js/app.js`, `tests/pure.test.mjs`、`npm test` 全36件PASS）。
+- 次: ユーザー確認後に `v20.110` を `git commit & push` し、公開URLで `Ctrl+Shift+R` 後に定期演奏会PDFを確認。

@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.110';
+const CHOIR_APP_VERSION = '20.111';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4934,6 +4934,20 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
     return false;
   }
   printRoot.innerHTML = String(html || '');
+  // 印刷直前のDOM最終ガード：係分担の3カラム枠（.cs-role-grid）の本文セルがすべて空/記号のみなら要素ごと除去
+  try {
+    printRoot.querySelectorAll('table.cs-role-grid').forEach(tbl => {
+      const cells = Array.from(tbl.querySelectorAll('tbody td'));
+      if (!cells.length) return;
+      const hasAny = cells.some(td => {
+        const txt = String(td.textContent || '')
+          .replace(/[\s\u3000\u00A0\u200B-\u200D\uFEFF\r\n]+/g, '')
+          .trim();
+        return Boolean(txt && !/^[-‐‑‒–—―ー−_・□☐]+$/.test(txt));
+      });
+      if (!hasAny) tbl.remove();
+    });
+  } catch (_) {}
   const prevTitle = document.title;
   if (docTitle) document.title = String(docTitle);
 

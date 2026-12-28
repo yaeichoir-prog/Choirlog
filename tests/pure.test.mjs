@@ -1782,8 +1782,9 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
     includeEmptyRoleNotes: false
   });
 
-  // フォント優先順（--font-sans変数＆OSフォント強制・font-synthesis:none＆weight:700正規化）・印刷時position:static・人名漢字「纐纈健太」保持
-  assert.ok(fullHtml.includes('"BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important'));
+  // フォント優先順（JIS第1〜第4水準対応 Yu Gothic最優先・Noto Sans JP/BIZ UDPGothic除外・font-synthesis:none＆weight:700正規化）
+  assert.ok(fullHtml.includes('"Yu Gothic", "YuGothic", "Meiryo", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important'));
+  assert.ok(!fullHtml.includes('BIZ UDPGothic'), 'JIS第3水準「纐」非収録の BIZ UDPGothic を除外している');
   assert.ok(fullHtml.includes('font-synthesis: none !important;'));
   assert.ok(!fullHtml.includes('Noto Sans JP'), '印刷CSSからWebフォント Noto Sans JP を除外している');
   assert.ok(fullHtml.includes('position: static !important;'));
@@ -1800,7 +1801,7 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   assert.ok(fullHtml.includes('配置：</strong>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
   assert.ok(fullHtml.includes('cs-role-chip">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
   assert.ok(fullHtml.includes('cs-role-chip">伴</span><span class="cs-person-name">纐纈健太</span>'));
-  assert.ok(fullHtml.includes('<td colspan="6" style="white-space:nowrap;">■ ロビー演奏'), '部見出しは単一tbody内のcolspan=6 nowrapで出力');
+  assert.ok(fullHtml.includes('<td colspan="6" style="text-align:left;white-space:nowrap;">■ ロビー演奏'), '部見出しは単一tbody内のcolspan=6 text-align:left nowrapで出力');
 
   // 係分担表：別行動/他係混入なし・空3カラム非表示・未割当シフト非表示・空係コンパクト化・見出し絵文字なし
   assert.ok(!fullHtml.includes('別行動'), '別行動が出力されない');
@@ -1811,7 +1812,7 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   // 積込リスト：8列colgroup固定・空ダミー行除外・全行ブロックSVGチェックボックス(display:block)・空欄下に〃を出さない
   assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:37%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:5%;"><col style="width:5%;"></colgroup>'));
   assert.ok(!fullHtml.includes('楽器・舞台備品'), '有効行0件のカテゴリは非表示');
-  assert.ok(fullHtml.includes('<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;">'), '積込リストは余白付きviewBox+display:block SVGチェックボックスを使用');
+  assert.ok(fullHtml.includes('<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;">'), '積込リストは13x13(viewBox 14x14)+display:block SVGチェックボックスを使用');
   assert.ok(!fullHtml.includes('>〃<'), '親の責任者・置き場が空欄なら子行に〃を出さない');
 });
 

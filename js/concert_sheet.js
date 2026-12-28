@@ -3716,8 +3716,8 @@ function buildConcertPrintStyles(posterMode = false) {
       }
       .cs-sheet, .cs-sheet *, .cs-sheet *::before, .cs-sheet *::after {
         box-sizing: border-box;
-        --font-sans: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
-        font-family: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+        --font-sans: "Yu Gothic", "YuGothic", "Meiryo", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+        font-family: "Yu Gothic", "YuGothic", "Meiryo", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
       }
@@ -3756,7 +3756,7 @@ function buildConcertPrintStyles(posterMode = false) {
         align-items: flex-end;
         gap: 10px;
       }
-      .cs-head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .cs-head-left { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; min-width: 0; }
       .cs-doc-tag {
         display: inline-block;
         background: #e2e8f0;
@@ -3768,6 +3768,7 @@ function buildConcertPrintStyles(posterMode = false) {
         border-radius: 3px;
         letter-spacing: 0.04em;
         white-space: nowrap;
+        flex-shrink: 0;
       }
       .cs-head-title {
         font-size: ${posterMode ? '18.5px' : '15px'};
@@ -3775,6 +3776,7 @@ function buildConcertPrintStyles(posterMode = false) {
         color: #0f172a;
         margin: 0;
         line-height: 1.25;
+        white-space: nowrap;
       }
       .cs-head-cont {
         font-size: ${posterMode ? '12px' : '10px'};
@@ -3987,7 +3989,7 @@ function buildConcertPrintStyles(posterMode = false) {
         border: 1px solid #64748b;
         border-radius: 2px;
         padding: 0 3.5px;
-        margin-right: 4px;
+        margin-right: 5px;
         white-space: nowrap;
         flex-shrink: 0;
       }
@@ -4016,7 +4018,8 @@ function buildConcertPrintStyles(posterMode = false) {
         white-space: nowrap !important;
         vertical-align: middle !important;
         padding: 5px 4px !important;
-        line-height: 1 !important;
+        height: auto !important;
+        line-height: 1.3 !important;
         overflow: visible !important;
       }
       .cs-pack-chk {
@@ -4064,53 +4067,61 @@ function buildConcertPrintStyles(posterMode = false) {
         gap: 6px;
         width: 100%;
         font-size: ${posterMode ? '10.6px' : '9px'};
-        line-height: 1.35;
+        line-height: 1.4;
+        height: auto !important;
+        max-height: none !important;
+        padding-bottom: 1px;
         color: #0f172a;
         margin-top: 1.5px;
-        overflow: visible;
+        overflow: visible !important;
       }
       .cs-chk-row:first-child { margin-top: 0; }
       .cs-chk-main {
         display: flex;
         align-items: flex-start;
         gap: 5px;
-        flex: 1 1 0%;
+        flex: 1 1 auto;
         min-width: 0;
-        overflow: visible;
+        overflow: visible !important;
       }
       .cs-chk-svg-wrap {
         display: inline-flex;
         align-items: center;
         flex-shrink: 0;
-        margin-top: 1.5px;
-        overflow: visible;
+        margin-top: 2px;
+        overflow: visible !important;
       }
       .cs-chk-txt {
-        flex: 1 1 0%;
+        flex: 1 1 auto;
         min-width: 0;
+        white-space: normal;
         word-break: break-word;
-        overflow-wrap: anywhere;
-        line-height: 1.35;
-        overflow: visible;
+        overflow-wrap: break-word;
+        line-height: 1.4;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
       }
       .cs-chk-who {
         display: inline-block;
         margin-left: 0;
         padding: 0 4px;
         border-radius: 2px;
-        background: #f1f5f9;
-        border: 1px solid #64748b;
-        color: #0f172a;
+        background: #f8fafc !important;
+        border: 1px solid #94a3b8 !important;
+        color: #1e293b !important;
+        opacity: 1 !important;
         font-size: ${posterMode ? '9.2px' : '7.8px'};
-        font-weight: 800;
+        font-weight: 700;
         white-space: nowrap;
         flex: 0 0 auto;
-        overflow: visible;
+        overflow: visible !important;
       }
       .cs-chk-who-accent {
-        background: #e2e8f0;
-        border: 1.2px solid #0f172a;
-        color: #0f172a;
+        background: #e2e8f0 !important;
+        border: 1.2px solid #0f172a !important;
+        color: #0f172a !important;
+        opacity: 1 !important;
       }
 
       /* プログラム進行表：部見出し帯・曲行強調・進行行コンパクト */
@@ -4299,7 +4310,7 @@ function buildConcertPrintStyles(posterMode = false) {
         font-size: ${posterMode ? '11.5px' : '9.5px'};
       }
       .cs-role-shifts:last-child { border-bottom: none; }
-      .cs-shift-item { display: inline-flex; align-items: baseline; gap: 6px; }
+      .cs-shift-item { display: inline-flex; align-items: baseline; gap: 4px; margin-right: 12px; }
       .cs-shift-lbl {
         font-weight: 800;
         color: #0f172a;
@@ -4374,15 +4385,19 @@ function buildConcertPrintStyles(posterMode = false) {
         .cs-sheet *,
         .cs-sheet *::before,
         .cs-sheet *::after {
-          --font-sans: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
-          font-family: "BIZ UDPGothic", "Meiryo", "Yu Gothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+          --font-sans: "Yu Gothic", "YuGothic", "Meiryo", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
+          font-family: "Yu Gothic", "YuGothic", "Meiryo", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important;
           font-synthesis: none !important;
         }
-        /* Windows標準フォント(Meiryo/BIZ UDPGothic)のネイティブBold(700)を使い合成800による第2水準漢字欠落を防止 */
+        /* Windows標準フォント(Yu Gothic/Meiryo)のネイティブBold(700)を使い合成800によるJIS第3水準漢字欠落を防止 */
         .cs-sheet strong, .cs-sheet b, .cs-sheet th, .cs-sheet .cs-bold,
         .cs-sheet .cs-head-title, .cs-sheet .cs-song-title, .cs-sheet .cs-role-name,
         .cs-sheet .cs-part-banner-tr td, .cs-sheet .cs-sub-h {
           font-weight: 700 !important;
+        }
+        .cs-sheet td, .cs-sheet .cs-person-name, .cs-sheet .cs-chk-txt {
+          color: #1e293b !important;
+          opacity: 1 !important;
         }
         .cs-page-num, .no-print { display: none !important; }
         .cs-tbl { display: table !important; table-layout: fixed !important; width: 100% !important; }
@@ -4762,7 +4777,7 @@ function detectConcertTimelineGaps(timeline, minGapMin = 5) {
 }
 
 const CONCERT_PRINT_CHK_SVG = '<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0;overflow:visible;"><rect x="1" y="1" width="10" height="10" fill="none" stroke="#1e293b" stroke-width="1.5" shape-rendering="crispEdges"/></svg>';
-const CONCERT_PRINT_PACK_CHK_SVG = '<svg width="11" height="11" viewBox="-1 -1 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;"><rect x="1" y="1" width="10" height="10" fill="none" stroke="#1e293b" stroke-width="1.5" shape-rendering="crispEdges"/></svg>';
+const CONCERT_PRINT_PACK_CHK_SVG = '<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;"><rect x="1.5" y="1.5" width="11" height="11" fill="none" stroke="#1e293b" stroke-width="1.5" shape-rendering="crispEdges"/></svg>';
 
 function normalizeConcertPrintHm(raw) {
   const s = String(raw || '').trim();
@@ -4780,6 +4795,7 @@ function hasValidConcertRoleContent(val) {
   if (typeof val === 'object') return Object.values(val).some(v => hasValidConcertRoleContent(v));
   const stripped = String(val)
     .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, '')
     .replace(/[\s\u3000\u200B-\u200D\uFEFF\r\n]+/g, '')
     .trim();
   if (!stripped) return false;
@@ -5088,7 +5104,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             </colgroup>
             <thead>
               <tr>
-                <th style="width:26%;white-space:nowrap;">ステージ・部</th>
+                <th style="width:26%;white-space:nowrap;min-width:6.5em;">ステージ・部</th>
                 <th style="width:30%;white-space:nowrap;">開始 〜 終了予定</th>
                 <th style="width:18%;white-space:nowrap;" class="cs-center">曲数</th>
                 <th style="width:26%;white-space:nowrap;" class="cs-center">演奏時間合計</th>
@@ -5164,7 +5180,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
           estHeight: 28,
           html: `
             <tr class="cs-part-banner-tr">
-              <td colspan="6" style="white-space:nowrap;">■ ${esc(rowPart)}${psMeta}</td>
+              <td colspan="6" style="text-align:left;white-space:nowrap;">■ ${esc(rowPart)}${psMeta}</td>
             </tr>
           `
         });
@@ -5195,7 +5211,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               <td><span class="cs-bold" style="color:#0f172a;">▸ ${wrapNowrapConcertTokens(r.title || '進行')}</span></td>
               <td style="word-break:keep-all;overflow-wrap:break-word;">${esc(r.actor || '—')}</td>
               <td class="cs-center cs-num">${esc(r.durationLabel || '—')}</td>
-              <td>${routeTxt || cueTxt ? `${routeTxt}${cueTxt}` : '—'}</td>
+              <td style="white-space:normal;overflow-wrap:break-word;overflow:visible;">${routeTxt || cueTxt ? `${routeTxt}${cueTxt}` : '—'}</td>
             </tr>
           `
         });
@@ -5240,7 +5256,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               <div class="cs-bold cs-num">${esc(r.durationLabel)}</div>
               ${r.changeoverLabel ? `<span class="cs-chg-pill">+転換 ${esc(r.changeoverLabel)}</span>` : ''}
             </td>
-            <td>${tagHtmlList.join('')}${chgHtml}</td>
+            <td style="white-space:normal;overflow-wrap:break-word;overflow:visible;">${tagHtmlList.join('')}${chgHtml}</td>
           </tr>
         `
       });

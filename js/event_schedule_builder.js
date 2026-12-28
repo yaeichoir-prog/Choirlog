@@ -807,12 +807,12 @@ function printEventDayScheduleSheet(ev) {
                     ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
                     : [];
                   if (!list.length) return '';
-                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#334155' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#0f172a;color:#ffffff;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#e2e8f0' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#e2e8f0;border:1px solid #0f172a;color:#0f172a;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
                 };
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
-                      <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">${bIdx === 0 ? '同時並行' : '（続き）'}</div></td>
+                      <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}${bIdx === 0 ? '<div class="ap-subtext">同時並行</div>' : ''}</td>
                       <td class="ap-td ap-font-bold">${esc(br.title || br.groupLabel)}${fmtPrintChks(br.checks, br.groupLabel)}</td>
                       <td class="ap-td">${esc(br.place || '—')}</td>
                       <td class="ap-td"><strong>${esc(br.groupLabel)}</strong>${br.note ? `<br>${esc(br.note)}` : ''}</td>
@@ -1268,12 +1268,12 @@ function printPlanDayScheduleSheet(dateIso) {
                     ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
                     : [];
                   if (!list.length) return '';
-                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#334155' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#0f172a;color:#ffffff;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#e2e8f0' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#e2e8f0;border:1px solid #0f172a;color:#0f172a;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
                 };
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
-                      <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}<div class="ap-subtext">${bIdx === 0 ? '同時並行' : '（続き）'}</div></td>
+                      <td class="ap-td ap-td-center ap-font-bold">${esc(r.time)}${r.endTime ? `〜${esc(r.endTime)}` : ''}${bIdx === 0 ? '<div class="ap-subtext">同時並行</div>' : ''}</td>
                       <td class="ap-td ap-font-bold">${esc(br.title || br.groupLabel)}${fmtPrintChks(br.checks, br.groupLabel)}</td>
                       <td class="ap-td">${esc(br.place || '—')}</td>
                       <td class="ap-td"><strong>${esc(br.groupLabel)}</strong>${br.note ? `<br>${esc(br.note)}` : ''}</td>
@@ -1321,7 +1321,7 @@ function printPlanDayScheduleSheet(dateIso) {
   `;
 
   if (typeof printHtmlViaPrintRoot === 'function') {
-    printHtmlViaPrintRoot(planSheetHtml, `${cleanDate}_${titleLabel}_当日しおり`);
+    printHtmlViaPrintRoot(planSheetHtml, `${titleLabel} 当日しおり（${cleanDate}）`);
     return;
   }
   window.print();

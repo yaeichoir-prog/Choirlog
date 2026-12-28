@@ -1030,7 +1030,7 @@ function collectConcertRoleLinkedChecks(timeline, roles, roleName) {
             checkId: String(chk.id || ''),
             time: String(row.time || '').trim(),
             endTime: String(row.endTime || '').trim(),
-            rowTitle: String(br.title || row.title || '').trim(),
+            rowTitle: String(br.title || '').trim(),
             groupLabel: String(br.groupLabel || '').trim(),
             text: String(chk.text || '').trim(),
             assignee: String(chk.assignee || '').trim(),
@@ -1072,9 +1072,42 @@ function collectConcertRoleLinkedChecks(timeline, roles, roleName) {
 }
 
 /**
+ * 係分担表の連動タスク見出しを整形する（自係名重複・「別行動」・他係連結文字列を除去）
+ */
+function formatConcertRoleSlotTitle(groupLabel, rawTitle, roleName = '') {
+  const grp = String(groupLabel || '').trim();
+  const role = String(roleName || '').trim();
+  let t = String(rawTitle || '').trim();
+  if (!t) return '';
+  // 万一「係A:〇〇 / 係B:△△」の結合文字列が残っていた場合は自係・grp部分のみ抽出
+  if (/[\/／]/.test(t) && /[:：]/.test(t)) {
+    const segs = t.split(/\s*[\/／]\s*/).map(s => s.trim()).filter(Boolean);
+    const targetNorms = [role, grp].map(normalizeRoleTokenForMatch).filter(Boolean);
+    const matchedSeg = segs.find(seg => {
+      const idx = seg.search(/[:：]/);
+      if (idx <= 0) return false;
+      const head = normalizeRoleTokenForMatch(seg.slice(0, idx));
+      return head && targetNorms.includes(head);
+    });
+    if (matchedSeg) {
+      const idx = matchedSeg.search(/[:：]/);
+      t = matchedSeg.slice(idx + 1).trim();
+    } else {
+      t = '';
+    }
+  }
+  if (!t || /^(?:別行動|その他|—|-)$/.test(t)) return '';
+  const tNorm = normalizeRoleTokenForMatch(t);
+  const gNorm = normalizeRoleTokenForMatch(grp);
+  const rNorm = normalizeRoleTokenForMatch(role);
+  if (tNorm && ((gNorm && tNorm === gNorm) || (rNorm && tNorm === rNorm))) return '';
+  return t;
+}
+
+/**
  * 係にリンクされた当日タスクを進行表の時間帯（行・分岐）ごとにブロック分けする
  */
-function groupConcertRoleLinkedChecksBySlot(linkedChecks) {
+function groupConcertRoleLinkedChecksBySlot(linkedChecks, roleName = '') {
   const list = Array.isArray(linkedChecks) ? linkedChecks : [];
   const map = new Map();
   list.forEach(lc => {
@@ -1088,8 +1121,8 @@ function groupConcertRoleLinkedChecksBySlot(linkedChecks) {
       const endTime = String(lc.endTime || '').trim();
       const timeLabel = time ? (endTime ? `${time}〜${endTime}` : time) : '時刻未定';
       const groupLabel = String(lc.groupLabel || '').trim();
-      const rowTitle = String(lc.rowTitle || '').trim() || '進行行';
-      const slotTitle = groupLabel ? `【${groupLabel}】${rowTitle}` : rowTitle;
+      const cleanedTitle = formatConcertRoleSlotTitle(groupLabel, lc.rowTitle, roleName);
+      const slotTitle = cleanedTitle;
       grp = {
         key,
         rowId,
@@ -1098,7 +1131,7 @@ function groupConcertRoleLinkedChecksBySlot(linkedChecks) {
         endTime,
         timeLabel,
         groupLabel,
-        rowTitle,
+        rowTitle: cleanedTitle,
         slotTitle,
         checks: []
       };
@@ -3683,11 +3716,11 @@ function buildConcertPrintStyles(posterMode = false) {
       }
       .cs-sheet, .cs-sheet * {
         box-sizing: border-box;
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
       }
       .cs-sheet {
-        font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+        font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", sans-serif;
         color: #0f172a;
         font-size: ${baseFont};
         line-height: 1.42;
@@ -3702,8 +3735,8 @@ function buildConcertPrintStyles(posterMode = false) {
         break-after: auto;
         page-break-after: auto;
       }
-      .cs-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .cs-nowrap { white-space: nowrap; }
+      .cs-num { font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: 0; }
+      .cs-nowrap { white-space: nowrap; display: inline-block; }
       .cs-empty-dash { color: #94a3b8; font-weight: 500; }
       .cs-place-cell {
         word-break: auto-phrase;
@@ -3722,11 +3755,12 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
       .cs-doc-tag {
         display: inline-block;
-        background: #0f172a;
-        color: #ffffff;
+        background: #e2e8f0;
+        color: #0f172a;
+        border: 1.2px solid #0f172a;
         font-size: ${posterMode ? '11px' : '9.2px'};
         font-weight: 800;
-        padding: 2px 7px;
+        padding: 1.5px 7px;
         border-radius: 3px;
         letter-spacing: 0.04em;
         white-space: nowrap;
@@ -3776,14 +3810,15 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-tbl tfoot { display: table-footer-group; }
       .cs-tbl tr { break-inside: avoid; page-break-inside: avoid; }
       .cs-tbl th {
-        background: #0f172a;
-        color: #ffffff;
+        background: #e2e8f0;
+        color: #0f172a;
         font-weight: 800;
         font-size: ${posterMode ? '11px' : '9.5px'};
         padding: 5px 6px;
-        border: 1px solid #0f172a;
+        border: 1.2px solid #334155;
         text-align: left;
         letter-spacing: 0.02em;
+        white-space: nowrap;
       }
       .cs-tbl td {
         padding: ${cellPad};
@@ -3889,14 +3924,14 @@ function buildConcertPrintStyles(posterMode = false) {
         vertical-align: 1px;
         white-space: nowrap;
         border: 1px solid #334155;
-        background: #ffffff;
+        background: #f8fafc;
         color: #0f172a;
       }
-      .cs-kb-stage { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+      .cs-kb-stage { background: #e2e8f0; color: #0f172a; border: 1.2px solid #0f172a; }
       .cs-kb-bell { background: #ffffff; color: #0f172a; border: 1px dashed #334155; }
       .cs-kb-break { background: #f1f5f9; color: #1e293b; border-color: #64748b; }
-      .cs-kb-deadline { background: #0f172a; color: #ffffff; border-color: #0f172a; }
-      .cs-kb-gather { background: #ffffff; color: #0f172a; border-color: #334155; }
+      .cs-kb-deadline { background: #e2e8f0; color: #0f172a; border: 1.2px solid #0f172a; }
+      .cs-kb-gather { background: #f8fafc; color: #0f172a; border-color: #334155; }
       .cs-kb-rehearsal { background: #f8fafc; color: #0f172a; border-color: #334155; }
 
       .cs-staff-label {
@@ -3904,11 +3939,82 @@ function buildConcertPrintStyles(posterMode = false) {
         font-weight: 800;
         color: #0f172a;
         background: #f1f5f9;
+        border: 1px solid #475569;
+        border-radius: 2px;
+        padding: 1px 5px;
+        font-size: ${posterMode ? '10.2px' : '8.5px'};
+        line-height: 1.32;
+        max-width: 100%;
+        white-space: nowrap;
+      }
+      .cs-staff-label-wrap {
+        white-space: normal;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+      }
+      .cs-chk-grp-hd {
+        margin: 4px 0 2px;
+        font-size: ${posterMode ? '9.6px' : '8.2px'};
+        font-weight: 800;
+        color: #0f172a;
+      }
+      .cs-chk-grp-hd:first-child { margin-top: 0; }
+      .cs-role-chip {
+        display: inline-block;
+        font-size: ${posterMode ? '9.2px' : '8px'};
+        font-weight: 800;
+        color: #0f172a;
+        background: #f1f5f9;
         border: 1px solid #64748b;
         border-radius: 2px;
-        padding: 0.5px 4px;
-        font-size: ${posterMode ? '10.5px' : '8.8px'};
-        line-height: 1.3;
+        padding: 0 3.5px;
+        margin-right: 5px;
+        white-space: nowrap;
+        vertical-align: 0.5px;
+      }
+      .cs-person-line {
+        display: flex;
+        align-items: baseline;
+        gap: 0;
+        margin-bottom: 1.5px;
+      }
+      .cs-person-line:last-child { margin-bottom: 0; }
+      .cs-person-name {
+        white-space: nowrap;
+        display: inline-block;
+        color: #0f172a;
+      }
+      .cs-pack-chk-td {
+        text-align: center;
+        vertical-align: middle !important;
+        padding: 4px 2px !important;
+        line-height: 1 !important;
+        overflow: visible !important;
+      }
+      .cs-pack-chk {
+        display: inline-block;
+        width: ${posterMode ? '13px' : '11px'};
+        height: ${posterMode ? '13px' : '11px'};
+        border: 1.2px solid #334155;
+        border-radius: 1.5px;
+        background: #ffffff;
+        vertical-align: middle;
+        position: relative;
+      }
+      .cs-pack-chk.cs-chk-box-done {
+        background: #e2e8f0;
+        border-color: #0f172a;
+      }
+      .cs-pack-chk.cs-chk-box-done::after {
+        content: "";
+        position: absolute;
+        left: 2.5px;
+        top: 0.5px;
+        width: 3.5px;
+        height: 6.5px;
+        border: solid #0f172a;
+        border-width: 0 1.6px 1.6px 0;
+        transform: rotate(45deg);
       }
 
       /* 進行内タスク：固定CSSチェックボックス＋flex整列（2行折り返しでも頭揃え） */
@@ -3945,8 +4051,8 @@ function buildConcertPrintStyles(posterMode = false) {
         background: #ffffff;
       }
       .cs-chk-box-done {
-        background: #334155;
-        border-color: #334155;
+        background: #e2e8f0;
+        border-color: #0f172a;
       }
       .cs-chk-box-done::after {
         content: "";
@@ -3955,7 +4061,7 @@ function buildConcertPrintStyles(posterMode = false) {
         top: 0.5px;
         width: 3.5px;
         height: 6.5px;
-        border: solid #ffffff;
+        border: solid #0f172a;
         border-width: 0 1.6px 1.6px 0;
         transform: rotate(45deg);
       }
@@ -3978,12 +4084,20 @@ function buildConcertPrintStyles(posterMode = false) {
         vertical-align: 0.5px;
       }
       .cs-chk-who-accent {
-        background: #0f172a;
-        border-color: #0f172a;
-        color: #ffffff;
+        background: #e2e8f0;
+        border: 1.2px solid #0f172a;
+        color: #0f172a;
       }
 
       /* プログラム進行表：部見出し帯・曲行強調・進行行コンパクト */
+      .cs-part-banner-tr {
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      .cs-part-tbody-keep {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
       .cs-part-banner-tr td {
         background: #e2e8f0 !important;
         color: #0f172a !important;
@@ -4006,12 +4120,14 @@ function buildConcertPrintStyles(posterMode = false) {
         min-width: 20px;
         padding: 1px 5px;
         border-radius: 3px;
-        background: #0f172a;
-        color: #ffffff;
+        background: #f1f5f9;
+        color: #0f172a;
+        border: 1.2px solid #0f172a;
         font-weight: 800;
         font-size: ${posterMode ? '12px' : '10px'};
         text-align: center;
         font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
       .cs-song-title { font-size: ${songFont}; font-weight: 800; color: #0f172a; line-height: 1.3; }
       .cs-song-comp { font-size: ${posterMode ? '10.5px' : '9px'}; color: #334155; margin-top: 1px; }
@@ -4105,11 +4221,23 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-role-box {
         border: 1.2px solid #475569;
         border-radius: 3px;
-        overflow: hidden;
-        margin-bottom: 9px;
+        overflow: visible;
+        margin-bottom: 7px;
         background: #ffffff;
         page-break-inside: avoid;
         break-inside: avoid;
+      }
+      .cs-role-box-compact {
+        margin-bottom: 5px;
+      }
+      .cs-role-box-compact .cs-role-hd {
+        padding: 4px 8px;
+        border-bottom: none;
+      }
+      .cs-role-box-compact .cs-role-shifts {
+        padding: 3.5px 8px;
+        border-top: 1px solid #cbd5e1;
+        border-bottom: none;
       }
       .cs-role-hd {
         background: #f1f5f9;
@@ -4122,18 +4250,19 @@ function buildConcertPrintStyles(posterMode = false) {
         align-items: center;
         gap: 8px;
       }
-      .cs-role-name { font-size: ${posterMode ? '14.5px' : '12px'}; font-weight: 800; color: #0f172a; }
-      .cs-role-meta { font-size: ${posterMode ? '11px' : '9.5px'}; font-weight: 700; color: #1e293b; }
+      .cs-role-name { font-size: ${posterMode ? '14.5px' : '11.5px'}; font-weight: 800; color: #0f172a; }
+      .cs-role-meta { font-size: ${posterMode ? '11px' : '9.2px'}; font-weight: 700; color: #1e293b; }
       .cs-role-shifts {
         display: flex;
         flex-wrap: wrap;
-        gap: 4px 10px;
+        gap: 4px 12px;
         padding: 5px 9px;
         background: #ffffff;
         border-bottom: 1px solid #94a3b8;
-        font-size: ${posterMode ? '11.5px' : '9.8px'};
+        font-size: ${posterMode ? '11.5px' : '9.5px'};
       }
-      .cs-shift-item { display: inline-flex; align-items: baseline; gap: 5px; }
+      .cs-role-shifts:last-child { border-bottom: none; }
+      .cs-shift-item { display: inline-flex; align-items: baseline; gap: 6px; }
       .cs-shift-lbl {
         font-weight: 800;
         color: #0f172a;
@@ -4142,7 +4271,25 @@ function buildConcertPrintStyles(posterMode = false) {
         padding: 0.5px 5px;
         border-radius: 2px;
         white-space: nowrap;
+        margin-right: 2px;
       }
+      .cs-role-linked-box {
+        padding: 5px 8px;
+        border-bottom: 1px solid #cbd5e1;
+        background: #f8fafc;
+        font-size: ${posterMode ? '10.6px' : '9px'};
+        color: #0f172a;
+      }
+      .cs-role-linked-box:last-child { border-bottom: none; }
+      .cs-role-linked-slot {
+        margin-bottom: 4px;
+        padding: 3px 6px;
+        border: 1px solid #94a3b8;
+        border-left: 3px solid #334155;
+        border-radius: 2px;
+        background: #ffffff;
+      }
+      .cs-role-linked-slot:last-child { margin-bottom: 0; }
       .cs-shift-unassigned { color: #64748b; font-weight: 600; }
       .cs-role-grid th {
         background: #f1f5f9 !important;
@@ -4181,8 +4328,22 @@ function buildConcertPrintStyles(posterMode = false) {
       }
       @media print {
         .cs-page-num, .no-print { display: none !important; }
+        .cs-tbl,
+        .cs-tbl thead,
+        .cs-tbl tbody,
+        .cs-tbl tfoot,
+        .cs-tbl tr,
+        .cs-tbl th,
+        .cs-tbl td {
+          position: static !important;
+          transform: none !important;
+          overflow: visible !important;
+        }
         .cs-tbl thead { display: table-header-group !important; }
-        .cs-tbl tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+        .cs-tbl tbody { display: table-row-group !important; }
+        .cs-tbl tr { display: table-row !important; break-inside: avoid !important; page-break-inside: avoid !important; }
+        .cs-part-banner-tr { break-after: avoid !important; page-break-after: avoid !important; }
+        .cs-part-tbody-keep { break-inside: avoid !important; page-break-inside: avoid !important; }
       }
       .cs-center { text-align: center; }
       .cs-bold { font-weight: 800; }
@@ -4357,7 +4518,20 @@ function paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode = 
 }
 
 function wrapNowrapConcertTokens(text) {
-  return esc(text || '').replace(/(\d+分\d{2}秒|\d+曲|\d{1,2}:\d{2}(?:〜\d{1,2}:\d{2})?)/g, '<span class="cs-num">$1</span>');
+  return esc(text || '').replace(
+    /(\d+分\d{2}秒|\d+曲|\d{1,2}:\d{2}(?:〜\d{1,2}:\d{2})?|[(（][^()（）]{1,12}[)）]|【[^【】]{1,16}】)/g,
+    '<span class="cs-nowrap">$1</span>'
+  );
+}
+
+function formatConcertStaffLabelHTML(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.length >= 7 && /[・\/／、,]/.test(s)) {
+    const html = esc(s).replace(/([・\/／、,])/g, '$1<wbr>');
+    return `<span class="cs-staff-label cs-staff-label-wrap">${html}</span>`;
+  }
+  return `<span class="cs-staff-label">${esc(s)}</span>`;
 }
 
 function sanitizeConcertPrintChecks(chks) {
@@ -4408,11 +4582,17 @@ function shouldShowConcertKindBadge(badgeLabel, title) {
 /**
  * サブタスクの担当バッジを表示すべきか判定（差分表示）
  * - 親担当（または同時並行の係名）と一致する場合は false（省略）
+ * - サブタスク文言自体に担当名が含まれる場合（例: 「7期男子点呼」に「7期」）も false（省略）
  * - 親が「全員」系（または空）で特定の係が動く裏方タスク、または親と別係の場合は 'accent'（強調表示）
  */
-function shouldShowConcertCheckAssignee(checkAssignee, parentAssignee = '') {
+function shouldShowConcertCheckAssignee(checkAssignee, parentAssignee = '', checkText = '') {
   const ca = String(checkAssignee || '').trim();
   if (!ca) return false;
+  const txt = String(checkText || '').trim();
+  if (txt) {
+    const caBase = ca.replace(/係$/g, '').trim();
+    if (caBase && caBase.length >= 2 && txt.includes(caBase)) return false;
+  }
   const pa = String(parentAssignee || '').trim();
   const caIsAll = isConcertAllAssigneeToken(ca);
   const paIsAll = isConcertAllAssigneeToken(pa);
@@ -4458,12 +4638,18 @@ function resolveConcertOpenTime(ds) {
   const explicit = String(ds?.openTime || '').trim();
   if (explicit) return explicit;
   const rows = Array.isArray(ds?.timeline) ? ds.timeline : [];
+  const isOpenTitle = txt => {
+    const s = String(txt || '').trim();
+    if (!s) return false;
+    if (/開場/.test(s) && !/開場準備|開場設営/.test(s)) return true;
+    if (/(?:客入れ|お客様案内|受付開始)/.test(s) && !/準備|設営|撤去|片付/.test(s)) return true;
+    return false;
+  };
   for (const r of rows) {
     if (!r || !r.time) continue;
-    const t = String(r.title || '').trim();
-    if (/開場/.test(t) && !/開場準備/.test(t)) return String(r.time).trim();
+    if (isOpenTitle(r.title)) return String(r.time).trim();
     const brs = Array.isArray(r.branches) ? r.branches : [];
-    if (brs.some(b => /開場/.test(String(b?.title || '')) && !/開場準備/.test(String(b?.title || '')))) {
+    if (brs.some(b => isOpenTitle(b?.title))) {
       return String(r.time).trim();
     }
   }
@@ -4488,12 +4674,13 @@ function formatConcertTimeCellHTML(startHm, endHm = '', opts = {}) {
   const dur = formatConcertDurationMinLabel(s, e);
   if (opts.isParallelCont) {
     const range = s ? `${esc(s)}${e ? `〜${esc(e)}` : ''}` : '—';
-    return `<span class="cs-time-cont">${range}</span><span class="cs-time-cont-lbl">続き</span>`;
+    const contLbl = opts.showContLabel ? '<span class="cs-time-cont-lbl">続き</span>' : '';
+    return `<span class="cs-time-cont">${range}</span>${contLbl}`;
   }
   const startHtml = `<span class="cs-time-start">${esc(s || '—')}</span>`;
   const subParts = [];
-  if (e) subParts.push(`〜${esc(e)}`);
-  if (dur) subParts.push(esc(dur));
+  if (e) subParts.push(`<span class="cs-nowrap">〜${esc(e)}</span>`);
+  if (dur) subParts.push(`<span class="cs-nowrap">${esc(dur)}</span>`);
   const subHtml = subParts.length ? `<span class="cs-time-sub">${subParts.join(' ')}</span>` : '';
   const parHtml = opts.isParallelFirst ? '<span class="cs-parallel-badge">同時並行</span>' : '';
   return `${startHtml}${subHtml}${parHtml}`;
@@ -4523,20 +4710,52 @@ function renderConcertPrintCheckListHTML(chks, opts = {}) {
   const showAssignee = opts.showAssignee !== false;
   const parentAssignee = String(opts.parentAssignee || '').trim();
   const cls = opts.noBorderTop ? 'cs-chk-list cs-chk-list-plain' : 'cs-chk-list';
-  return `<div class="${cls}">${list.map(c => {
-    let who = '';
+
+  // 各行の担当バッジ表示判定を事前計算
+  const items = list.map(c => {
+    let mode = false;
     if (showAssignee && c.assignee) {
-      const mode = opts.forceAllAssignees
+      mode = opts.forceAllAssignees
         ? 'normal'
-        : shouldShowConcertCheckAssignee(c.assignee, parentAssignee);
-      if (mode) {
-        const whoCls = mode === 'accent' ? 'cs-chk-who cs-chk-who-accent' : 'cs-chk-who';
-        who = `<span class="${whoCls}">${esc(c.assignee)}</span>`;
+        : shouldShowConcertCheckAssignee(c.assignee, parentAssignee, c.text);
+    }
+    const normWho = mode ? normalizeRoleTokenForMatch(c.assignee) : '';
+    return { c, mode, normWho };
+  });
+
+  // 同一担当者が3件以上連続する区間はグループ小見出し1つに集約
+  const htmlParts = [];
+  let idx = 0;
+  while (idx < items.length) {
+    const cur = items[idx];
+    if (cur.mode && cur.normWho) {
+      let runEnd = idx + 1;
+      while (runEnd < items.length && items[runEnd].mode && items[runEnd].normWho === cur.normWho) {
+        runEnd += 1;
+      }
+      if (runEnd - idx >= 3) {
+        const whoCls = cur.mode === 'accent' ? 'cs-chk-who cs-chk-who-accent' : 'cs-chk-who';
+        htmlParts.push(`<div class="cs-chk-grp-hd"><span class="${whoCls}" style="margin-left:0;">${esc(cur.c.assignee)}</span></div>`);
+        for (let k = idx; k < runEnd; k++) {
+          const item = items[k].c;
+          const boxCls = item.done ? 'cs-chk-box cs-chk-box-done' : 'cs-chk-box';
+          htmlParts.push(`<div class="cs-chk-row"><span class="${boxCls}" aria-hidden="true"></span><span class="cs-chk-txt">${wrapNowrapConcertTokens(item.text)}</span></div>`);
+        }
+        idx = runEnd;
+        continue;
       }
     }
-    const boxCls = c.done ? 'cs-chk-box cs-chk-box-done' : 'cs-chk-box';
-    return `<div class="cs-chk-row"><span class="${boxCls}" aria-hidden="true"></span><span class="cs-chk-txt">${esc(c.text)}${who}</span></div>`;
-  }).join('')}</div>`;
+    const item = cur.c;
+    let who = '';
+    if (cur.mode && item.assignee) {
+      const whoCls = cur.mode === 'accent' ? 'cs-chk-who cs-chk-who-accent' : 'cs-chk-who';
+      who = `<span class="${whoCls}">${esc(item.assignee)}</span>`;
+    }
+    const boxCls = item.done ? 'cs-chk-box cs-chk-box-done' : 'cs-chk-box';
+    htmlParts.push(`<div class="cs-chk-row"><span class="${boxCls}" aria-hidden="true"></span><span class="cs-chk-txt">${wrapNowrapConcertTokens(item.text)}${who}</span></div>`);
+    idx += 1;
+  }
+  return `<div class="${cls}">${htmlParts.join('')}</div>`;
 }
 
 function buildConcertLogicalSheets(ev, ds, opts = {}) {
@@ -4553,6 +4772,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
   const posterMode = Boolean(opts.posterMode);
   const showGaps = opts.showGaps !== false;
   const omitVenuePrefix = opts.omitVenuePrefix !== false;
+  const includeEmptyRoleNotes = Boolean(opts.includeEmptyRoleNotes);
 
   const vObj = ev?.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
   const venueName = String(vObj?.name || ev?.venue || ds?.destinationPlace || '').trim();
@@ -4589,7 +4809,14 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
     const stageTimeVal = ds?.stageTime || ds?.program?.startTime || '';
     const hasKeySummary = Boolean(ds?.gatherTime || openTime || stageTimeVal || ds?.dismissTime);
     if (hasKeySummary) {
-      const showOpenCell = Boolean(openTime || ev?.eventType === 'concert' || (ds?.program?.items?.length > 0));
+      const showOpenCell = Boolean(openTime);
+      const formatSummarySub = rawPlace => {
+        const p = String(rawPlace || '').trim();
+        if (!p) return '';
+        const shortened = shortenConcertPlaceName(p, venueName, omitVenuePrefix);
+        if (!shortened || shortened === venueName) return '';
+        return `<div class="cs-keycell-sub">${esc(shortened)}</div>`;
+      };
       blocks.push({
         type: 'html',
         estHeight: 54,
@@ -4598,24 +4825,22 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">集合時刻</div>
               <div class="cs-keycell-val">${esc(ds?.gatherTime || '—')}</div>
-              ${ds?.gatherPlace ? `<div class="cs-keycell-sub">${esc(shortenConcertPlaceName(ds.gatherPlace, venueName, omitVenuePrefix))}</div>` : ''}
+              ${formatSummarySub(ds?.gatherPlace)}
             </div>
             ${showOpenCell ? `
               <div class="cs-keycell">
                 <div class="cs-keycell-lbl">開場時刻</div>
-                <div class="cs-keycell-val">${esc(openTime || '—')}</div>
-                ${venueName ? `<div class="cs-keycell-sub">${esc(venueName)}</div>` : ''}
+                <div class="cs-keycell-val">${esc(openTime)}</div>
               </div>
             ` : ''}
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">開演・本番</div>
               <div class="cs-keycell-val">${esc(stageTimeVal || '—')}</div>
-              ${venueName ? `<div class="cs-keycell-sub">${esc(venueName)}</div>` : ''}
             </div>
             <div class="cs-keycell">
               <div class="cs-keycell-lbl">解散予定</div>
               <div class="cs-keycell-val">${esc(ds?.dismissTime || '—')}</div>
-              ${ds?.dismissPlace ? `<div class="cs-keycell-sub">${esc(shortenConcertPlaceName(ds.dismissPlace, venueName, omitVenuePrefix))}</div>` : ''}
+              ${formatSummarySub(ds?.dismissPlace)}
             </div>
           </div>
         `
@@ -4631,21 +4856,19 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         const brs = Array.isArray(r.branches) ? r.branches : [];
         if (brs.length) {
           // 同時並行は rowspan を廃止し、各係ごとに独立した <tr> として出力（改ページ時の時刻欠落・ヘッダーズレ防止）
+          // 右列「担当・備考」に係名が出るため、中央列先頭には同一係バッジを重ねない
           brs.forEach((br, bIdx) => {
             const brChecks = sanitizeConcertPrintChecks(br.checks);
             const brTitle = String(br.title || '').trim();
             const grpLabel = String(br.groupLabel || '').trim();
-            const showGrpInTitle = Boolean(grpLabel && shouldShowConcertKindBadge(grpLabel, brTitle));
-            const titleHead = showGrpInTitle
-              ? `<span class="cs-kbadge cs-kb-gather">${esc(grpLabel)}</span>${esc(brTitle)}`
-              : esc(brTitle || grpLabel || '—');
+            const displayTitle = (brTitle && !/^(?:別行動)$/.test(brTitle)) ? brTitle : (grpLabel || '—');
             const chkHtml = renderConcertPrintCheckListHTML(brChecks, {
               showAssignee: true,
               parentAssignee: grpLabel
             });
             const placeTxt = shortenConcertPlaceName(br.place || r.place || '', venueName, omitVenuePrefix);
             const staffBits = [
-              grpLabel ? `<span class="cs-staff-label">${esc(grpLabel)}</span>` : '',
+              grpLabel ? formatConcertStaffLabelHTML(grpLabel) : '',
               br.note ? `<div style="margin-top:2px;">${wrapNowrapConcertTokens(br.note)}</div>` : ''
             ].filter(Boolean).join('');
             const rowCls = bIdx === 0 ? 'cs-tl-parallel-first' : 'cs-tl-parallel-cont';
@@ -4654,7 +4877,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               html: `
                 <tr class="${rowCls}">
                   <td class="cs-time-cell">${formatConcertTimeCellHTML(r.time, r.endTime, { isParallelFirst: bIdx === 0, isParallelCont: bIdx > 0 })}</td>
-                  <td><div class="cs-bold">${titleHead}</div>${chkHtml}</td>
+                  <td><div class="cs-bold">${wrapNowrapConcertTokens(displayTitle)}</div>${chkHtml}</td>
                   <td class="cs-place-cell">${placeTxt ? esc(placeTxt) : emptyDash}</td>
                   <td>${staffBits || emptyDash}</td>
                 </tr>
@@ -4673,7 +4896,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             parentAssignee: r.staff || ''
           });
           const placeTxt = shortenConcertPlaceName(r.place || '', venueName, omitVenuePrefix);
-          const staffHtml = r.staff ? `<span class="cs-staff-label">${esc(r.staff)}</span>` : '';
+          const staffHtml = r.staff ? formatConcertStaffLabelHTML(r.staff) : '';
           const noteHtml = r.note ? `<div${staffHtml ? ' style="margin-top:2px;"' : ''}>${wrapNowrapConcertTokens(r.note)}</div>` : '';
           const combinedNote = `${staffHtml}${noteHtml}`;
           tlTableRows.push({
@@ -4681,7 +4904,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             html: `
               <tr class="${info.cls}">
                 <td class="cs-time-cell">${formatConcertTimeCellHTML(r.time, r.endTime)}</td>
-                <td><div class="cs-bold">${badgeHtml}${esc(rowTitle)}</div>${chkHtml}</td>
+                <td><div class="cs-bold">${badgeHtml}${wrapNowrapConcertTokens(rowTitle)}</div>${chkHtml}</td>
                 <td class="cs-place-cell">${placeTxt ? esc(placeTxt) : emptyDash}</td>
                 <td>${combinedNote || emptyDash}</td>
               </tr>
@@ -4771,8 +4994,8 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             <tbody>
               ${progCalc.partSummaries.map(ps => `
                 <tr>
-                  <td class="cs-bold">${esc(ps.part)}</td>
-                  <td class="cs-bold cs-num">${esc(ps.startHm)} 〜 ${esc(ps.endHm)}</td>
+                  <td class="cs-bold cs-nowrap">${esc(ps.part)}</td>
+                  <td class="cs-bold cs-num"><span class="cs-num">${esc(ps.startHm)}</span><span class="cs-num"> 〜 </span><span class="cs-num">${esc(ps.endHm)}</span></td>
                   <td class="cs-center cs-num">${ps.count}曲</td>
                   <td class="cs-center cs-num">${esc(fmtConcertDurationSec(ps.perfSec))}</td>
                 </tr>
@@ -4845,9 +5068,16 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
       }
 
       if (r.rowType === 'action') {
-        const routeTxt = (r.moveFrom || r.moveTo)
-          ? `<div><strong style="color:#0f766e;">動線：</strong>${esc(r.moveFrom || '—')} → <strong>${esc(r.moveTo || '—')}</strong></div>`
-          : '';
+        const mf = String(r.moveFrom || '').trim();
+        const mt = String(r.moveTo || '').trim();
+        let routeTxt = '';
+        if (mf && mt && mf !== mt) {
+          routeTxt = `<div><strong style="color:#0f172a;">動線：</strong>${esc(mf)} → <strong>${esc(mt)}</strong></div>`;
+        } else if (mf) {
+          routeTxt = `<div><strong style="color:#0f172a;">配置：</strong>${esc(mf)}</div>`;
+        } else if (mt) {
+          routeTxt = `<div><strong style="color:#0f172a;">移動先：</strong><strong>${esc(mt)}</strong></div>`;
+        }
         const cueTxt = r.cue
           ? `<div style="color:#334155;">💡 ${esc(r.cue)}</div>`
           : '';
@@ -4859,7 +5089,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             <tr class="cs-prog-action">
               <td class="cs-center"><span class="cs-act-lbl">進行</span></td>
               <td class="cs-center cs-bold cs-num">${esc(r.startHm)}</td>
-              <td><span class="cs-bold" style="color:#0f172a;">▸ ${esc(r.title || '進行')}</span></td>
+              <td><span class="cs-bold" style="color:#0f172a;">▸ ${wrapNowrapConcertTokens(r.title || '進行')}</span></td>
               <td>${esc(r.actor || '—')}</td>
               <td class="cs-center cs-num">${esc(r.durationLabel || '—')}</td>
               <td>${routeTxt || cueTxt ? `${routeTxt}${cueTxt}` : '—'}</td>
@@ -4886,8 +5116,8 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         ? `<div class="cs-chg-callout">🔄 転換：${esc(r.changeoverMemo)}</div>`
         : '';
       const condLines = [
-        r.conductor ? `<div><span style="color:#64748b;font-size:8.8px;">指</span> <span class="cs-bold">${esc(r.conductor)}</span></div>` : '',
-        r.accompanist ? `<div><span style="color:#64748b;font-size:8.8px;">伴</span> ${esc(r.accompanist)}</div>` : ''
+        r.conductor ? `<div class="cs-person-line"><span class="cs-role-chip">指</span><span class="cs-person-name cs-bold">${esc(r.conductor)}</span></div>` : '',
+        r.accompanist ? `<div class="cs-person-line"><span class="cs-role-chip">伴</span><span class="cs-person-name">${esc(r.accompanist)}</span></div>` : ''
       ].filter(Boolean).join('');
 
       progTableRows.push({
@@ -4902,9 +5132,9 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               <div class="cs-song-title">${esc(r.title)}</div>
               ${r.composer ? `<div class="cs-song-comp">${esc(r.composer)}</div>` : ''}
             </td>
-            <td style="font-size:9.6px;line-height:1.35;">${condLines || '<span style="color:#94a3b8;">—</span>'}</td>
+            <td style="font-size:9.5px;line-height:1.38;">${condLines || '<span style="color:#94a3b8;">—</span>'}</td>
             <td class="cs-center cs-num">
-              <div class="cs-bold">${esc(r.durationLabel)}</div>
+              <div class="cs-bold cs-num">${esc(r.durationLabel)}</div>
               ${r.changeoverLabel ? `<span class="cs-chg-pill">+転換 ${esc(r.changeoverLabel)}</span>` : ''}
             </td>
             <td>${tagHtmlList.join('')}${chgHtml}</td>
@@ -4917,15 +5147,16 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
       type: 'table',
       tableClass: 'cs-tbl',
       colCount: 6,
+      groupByBanner: true,
       theadHtml: `
         <thead>
           <tr>
             <th style="width:6%;" class="cs-center">順</th>
             <th style="width:9%;" class="cs-center">時刻</th>
-            <th style="width:27%;">曲名 ／ 進行内容</th>
-            <th style="width:16%;">指揮・伴奏 ／ 対象</th>
-            <th style="width:11%;" class="cs-center">所要・転換</th>
-            <th style="width:31%;">舞台設営 ／ 動線・きっかけ</th>
+            <th style="width:26%;">曲名 ／ 進行内容</th>
+            <th style="width:17%;">指揮・伴奏 ／ 対象</th>
+            <th style="width:12%;" class="cs-center">所要・転換</th>
+            <th style="width:30%;">舞台設営 ／ 動線・きっかけ</th>
           </tr>
         </thead>
       `,
@@ -4968,14 +5199,14 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
     });
   }
 
-  // 3. 係分担表（係カード単位でページ分割、縮小圧縮なし）
+  // 3. 係分担表（係カード単位でページ分割、空欄3カラム省略＆空係コンパクト化）
   const roles = normalizeConcertRoles(ds?.roles);
   if (incRoles && roles.length) {
     const roleBlocks = [];
 
     roles.forEach(r => {
       const linkedChecks = r.name ? collectConcertRoleLinkedChecks(ds?.timeline, roles, r.name) : [];
-      const linkedGroups = groupConcertRoleLinkedChecksBySlot(linkedChecks);
+      const linkedGroups = groupConcertRoleLinkedChecksBySlot(linkedChecks, r.name);
       const firstDirect = r.name
         ? buildConcertRoleTimetableEntries(ds, r.name).find(en => en.category === 'direct' && en.time)
         : null;
@@ -4986,59 +5217,73 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
       ].filter(Boolean).join('　');
 
       const shifts = Array.isArray(r.shifts) && r.shifts.length ? r.shifts : [];
-      const shiftsBarHtml = shifts.length ? `
-        <div class="cs-role-shifts">
-          ${shifts.map(sh => {
-            const memTxt = resolveConcertShiftMembers(sh).displayNames.join('、');
-            return `
+      const assignedShifts = shifts
+        .map(sh => ({ label: sh.label, memTxt: resolveConcertShiftMembers(sh).displayNames.join('、') }))
+        .filter(x => x.memTxt);
+
+      const shiftsBarHtml = assignedShifts.length
+        ? `
+          <div class="cs-role-shifts">
+            ${assignedShifts.map(sh => `
               <span class="cs-shift-item">
                 <span class="cs-shift-lbl">${esc(sh.label)}</span>
-                ${memTxt ? `<span class="cs-bold">${esc(memTxt)}</span>` : '<span class="cs-shift-unassigned">（未割当）</span>'}
+                <span class="cs-bold">${esc(sh.memTxt)}</span>
               </span>
-            `;
-          }).join('')}
-        </div>
-      ` : '';
+            `).join('')}
+          </div>
+        `
+        : (shifts.length ? '<div class="cs-role-shifts"><span class="cs-shift-unassigned">担当：—</span></div>' : '');
 
       const linkedChecksBarHtml = linkedGroups.length ? `
-        <div style="padding:6px 8px;border-bottom:1px solid #cbd5e1;background:#ecfdf5;font-size:9.2px;color:#064e3b;">
-          <div style="font-weight:800;margin-bottom:4px;">🔗 進行表連動タスク（時間帯別・計${linkedChecks.length}件）</div>
+        <div class="cs-role-linked-box">
+          <div style="font-weight:800;margin-bottom:3px;">🔗 進行表連動タスク（時間帯別・計${linkedChecks.length}件）</div>
           ${linkedGroups.map(grp => `
-            <div style="margin-bottom:4px;padding:3px 6px;border:1px solid #a7f3d0;border-radius:4px;background:#ffffff;">
-              <div style="font-weight:800;color:#065f46;margin-bottom:2px;">⏰ ${esc(grp.timeLabel)} ｜ ${esc(grp.slotTitle)}</div>
+            <div class="cs-role-linked-slot">
+              <div style="font-weight:800;color:#0f172a;margin-bottom:2px;">⏰ <span class="cs-num">${esc(grp.timeLabel)}</span>${grp.slotTitle ? ` ｜ ${esc(grp.slotTitle)}` : ''}</div>
               ${renderConcertPrintCheckListHTML(grp.checks, { showAssignee: false, noBorderTop: true })}
             </div>
           `).join('')}
         </div>
       ` : '';
 
+      const hasRoleNotes = Boolean(String(r.prepTasks || '').trim() || String(r.showTasks || '').trim() || String(r.cleanupTasks || '').trim());
+      const showRoleGrid = hasRoleNotes || includeEmptyRoleNotes;
+      const roleGridHtml = showRoleGrid ? `
+        <table class="cs-tbl cs-role-grid" style="margin-bottom:0;border:none;">
+          <thead>
+            <tr>
+              <th style="width:34%;">事前・当日準備業務</th>
+              <th style="width:33%;">本番中・持ち物・動き</th>
+              <th style="width:33%;">終演後・片付け業務</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>${esc(r.prepTasks || '—')}</td>
+              <td>${esc(r.showTasks || '—')}</td>
+              <td>${esc(r.cleanupTasks || '—')}</td>
+            </tr>
+          </tbody>
+        </table>
+      ` : '';
+
+      const isCompactCard = !linkedGroups.length && !showRoleGrid;
+      const estH = isCompactCard
+        ? (assignedShifts.length ? 62 : 42)
+        : ((showRoleGrid ? 145 : 68) + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 16) : 0));
+
       roleBlocks.push({
         type: 'html',
-        estHeight: 195 + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 16) : 0),
+        estHeight: estH,
         html: `
-          <div class="cs-role-box">
+          <div class="cs-role-box${isCompactCard ? ' cs-role-box-compact' : ''}">
             <div class="cs-role-hd">
               <span class="cs-role-name">${esc(r.name)}</span>
               <span class="cs-role-meta">${metaBits}</span>
             </div>
             ${shiftsBarHtml}
             ${linkedChecksBarHtml}
-            <table class="cs-tbl cs-role-grid" style="margin-bottom:0;border:none;">
-              <thead>
-                <tr>
-                  <th style="width:34%;">事前・当日準備業務</th>
-                  <th style="width:33%;">本番中・持ち物・動き</th>
-                  <th style="width:33%;">終演後・片付け業務</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>${esc(r.prepTasks || '—')}</td>
-                  <td>${esc(r.showTasks || '—')}</td>
-                  <td>${esc(r.cleanupTasks || '—')}</td>
-                </tr>
-              </tbody>
-            </table>
+            ${roleGridHtml}
           </div>
         `
       });
@@ -5283,13 +5528,19 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
     });
   }
 
-  // 4. 積込・持ち物リスト
+  // 4. 積込・持ち物リスト（空行除外・行/帰列統一・固定CSSチェックボックス・空欄下〃抑止）
   const packing = normalizeConcertPacking(ds?.packing);
   if (incPacking && packing.length) {
     let rowNo = 0;
     const packBlocks = [];
+    const emptyDashPack = '<span class="cs-empty-dash">—</span>';
     CONCERT_PACKING_CATEGORIES.forEach(cat => {
-      const list = packing.filter(p => p.category === cat.key);
+      const list = packing.filter(p => {
+        if (p.category !== cat.key) return false;
+        const hasName = Boolean(String(p.name || '').trim());
+        const hasValidSub = Array.isArray(p.subItems) && p.subItems.some(s => s && String(s.name || '').trim());
+        return hasName || hasValidSub;
+      });
       if (!list.length) return;
       packBlocks.push({
         type: 'table',
@@ -5306,28 +5557,30 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               <th style="width:8%;" class="cs-center">個数</th>
               <th style="width:14%;">責任者</th>
               <th style="width:16%;">置き場</th>
-              <th style="width:20%;">備考</th>
-              <th style="width:5%;" class="cs-center">行</th>
-              <th style="width:5%;" class="cs-center">帰</th>
+              <th style="width:18%;">備考</th>
+              <th style="width:6%;" class="cs-center">行</th>
+              <th style="width:6%;" class="cs-center">帰</th>
             </tr>
           </thead>
         `,
         rows: list.flatMap(p => {
           rowNo += 1;
           const parentNo = rowNo;
-          const subs = Array.isArray(p.subItems) ? p.subItems.filter(s => s && (s.name || s.note)) : [];
+          const subs = Array.isArray(p.subItems) ? p.subItems.filter(s => s && String(s.name || '').trim()) : [];
+          const hasOwner = Boolean(String(p.owner || '').trim());
+          const hasPlace = Boolean(String(p.place || '').trim());
           const outRows = [{
             estHeight: 30,
             html: `
               <tr${subs.length ? ' style="background:#f8fafc;"' : ''}>
                 <td class="cs-center cs-num cs-bold">${parentNo}</td>
-                <td class="cs-bold">${esc(p.name)}${subs.length ? ` <span style="font-size:8.5px;color:#475569;font-weight:700;">（中身${subs.length}点）</span>` : ''}</td>
-                <td class="cs-center cs-num">${esc(p.qty)}</td>
-                <td>${esc(p.owner)}</td>
-                <td>${esc(p.place)}</td>
-                <td>${esc(p.note)}</td>
-                <td class="cs-center" style="font-size:13px;">${p.checkOut ? '☑' : '□'}</td>
-                <td class="cs-center" style="font-size:13px;">${p.checkBack ? '☑' : '□'}</td>
+                <td class="cs-bold">${esc(p.name)}${subs.length ? ` <span class="cs-nowrap" style="font-size:8.5px;color:#475569;font-weight:700;">（中身${subs.length}点）</span>` : ''}</td>
+                <td class="cs-center cs-num">${esc(p.qty || '—')}</td>
+                <td>${hasOwner ? esc(p.owner) : emptyDashPack}</td>
+                <td>${hasPlace ? esc(p.place) : emptyDashPack}</td>
+                <td>${p.note ? esc(p.note) : emptyDashPack}</td>
+                <td class="cs-pack-chk-td"><span class="cs-pack-chk${p.checkOut ? ' cs-chk-box-done' : ''}" aria-hidden="true"></span></td>
+                <td class="cs-pack-chk-td"><span class="cs-pack-chk${p.checkBack ? ' cs-chk-box-done' : ''}" aria-hidden="true"></span></td>
               </tr>
             `
           }];
@@ -5338,12 +5591,12 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
                 <tr style="background:#ffffff;">
                   <td class="cs-center cs-num" style="font-size:8.5px;color:#64748b;">${parentNo}-${sIdx + 1}</td>
                   <td style="padding-left:14px;color:#1e293b;">└ ${esc(s.name)}</td>
-                  <td class="cs-center cs-num">${esc(s.qty)}</td>
-                  <td style="color:#94a3b8;">〃</td>
-                  <td style="color:#94a3b8;">〃</td>
-                  <td style="font-size:9px;color:#475569;">${esc(s.note)}</td>
-                  <td class="cs-center" style="font-size:12px;">${s.checkOut ? '☑' : '□'}</td>
-                  <td class="cs-center" style="font-size:12px;">${s.checkBack ? '☑' : '□'}</td>
+                  <td class="cs-center cs-num">${esc(s.qty || '—')}</td>
+                  <td class="cs-center" style="color:#64748b;">${hasOwner ? '〃' : emptyDashPack}</td>
+                  <td class="cs-center" style="color:#64748b;">${hasPlace ? '〃' : emptyDashPack}</td>
+                  <td style="font-size:9px;color:#475569;">${s.note ? esc(s.note) : emptyDashPack}</td>
+                  <td class="cs-pack-chk-td"><span class="cs-pack-chk${s.checkOut ? ' cs-chk-box-done' : ''}" aria-hidden="true"></span></td>
+                  <td class="cs-pack-chk-td"><span class="cs-pack-chk${s.checkBack ? ' cs-chk-box-done' : ''}" aria-hidden="true"></span></td>
                 </tr>
               `
             });
@@ -5353,12 +5606,14 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
       });
     });
 
-    logicalSheets.push({
-      tag: '積込・持ち物リスト',
-      title: evTitle,
-      metaHtml: baseMetaHtml,
-      blocks: packBlocks
-    });
+    if (packBlocks.length) {
+      logicalSheets.push({
+        tag: '積込・持ち物リスト',
+        title: evTitle,
+        metaHtml: baseMetaHtml,
+        blocks: packBlocks
+      });
+    }
   }
 
   return { logicalSheets, styleBlock, posterMode };
@@ -5388,6 +5643,24 @@ function buildConcertVectorPrintHTML(ev, ds, opts = {}) {
         if (!rows.length) return '';
         const tblCls = blk.tableClass || 'cs-tbl';
         const sub = blk.subHeaderHtml || '';
+        if (blk.groupByBanner) {
+          // 部見出し（■第1部、■ロビー演奏等）ごとに <tbody> を分け、少行数の部（例：見出し＋1〜2曲）は下端潰れ防止のため丸ごと改ページ
+          const groups = [];
+          let curGrp = [];
+          rows.forEach(r => {
+            if (r.isBanner && curGrp.length) {
+              groups.push(curGrp);
+              curGrp = [];
+            }
+            curGrp.push(r);
+          });
+          if (curGrp.length) groups.push(curGrp);
+          const tbodiesHtml = groups.map(grp => {
+            const keepTogether = grp[0]?.isBanner && grp.length <= 3;
+            return `<tbody${keepTogether ? ' class="cs-part-tbody-keep"' : ''}>${grp.map(r => r.html).join('')}</tbody>`;
+          }).join('');
+          return `${sub}<table class="${tblCls}">${blk.theadHtml || ''}${tbodiesHtml}</table>`;
+        }
         return `${sub}<table class="${tblCls}">${blk.theadHtml || ''}<tbody>${rows.map(r => r.html).join('')}</tbody></table>`;
       }
       return '';
@@ -5507,6 +5780,10 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
           <input type="checkbox" id="csp-omit-venue" checked class="csp-opt-chk accent-indigo-600">
           📍 場所欄からヘッダーと重複する会場名を省略する
         </label>
+        <label class="flex items-center gap-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">
+          <input type="checkbox" id="csp-empty-role-notes" class="csp-opt-chk accent-indigo-600">
+          📝 係分担表に空の手書きメモ欄（事前/本番/終演後）を含める
+        </label>
         <label class="flex items-center gap-2 text-[11px] font-extrabold text-amber-950 cursor-pointer">
           <input type="checkbox" id="csp-poster" class="csp-opt-chk accent-indigo-600">
           🔍 掲示用大きめ文字モード（舞台袖・廊下のA3拡大掲示向け）
@@ -5556,7 +5833,8 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       const common = {
         posterMode: Boolean(root.querySelector('#csp-poster')?.checked),
         showGaps: Boolean(root.querySelector('#csp-show-gaps')?.checked),
-        omitVenuePrefix: Boolean(root.querySelector('#csp-omit-venue')?.checked)
+        omitVenuePrefix: Boolean(root.querySelector('#csp-omit-venue')?.checked),
+        includeEmptyRoleNotes: Boolean(root.querySelector('#csp-empty-role-notes')?.checked)
       };
       if (mode === 'role') {
         return {
@@ -5639,7 +5917,8 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       if (!vectorHtml) { showToast('出力するシートを1つ以上選択してください', 'warn'); return; }
       const mode = getMode();
       const suffix = mode === 'role' ? '係別時間割' : (mode === 'member' ? '個人予定表' : '進行表');
-      const title = `${ev?.date || ''}_${ev?.name || '定期演奏会'}_${suffix}`;
+      const cleanDateTitle = ev?.date ? `（${ev.date}）` : '';
+      const title = `${ev?.name || '定期演奏会'} ${suffix}${cleanDateTitle}`;
       if (typeof printHtmlViaPrintRoot === 'function') {
         printHtmlViaPrintRoot(vectorHtml, title);
       } else {
@@ -5728,6 +6007,9 @@ if (typeof globalThis !== 'undefined') {
     resolveConcertShiftMembers,
     collectConcertRoleLinkedChecks,
     groupConcertRoleLinkedChecksBySlot,
+    formatConcertRoleSlotTitle,
+    formatConcertStaffLabelHTML,
+    wrapNowrapConcertTokens,
     listConcertTimelineTaskTargets,
     getConcertAssignedMembers,
     getConcertSelectableGenerations,

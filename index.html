@@ -47,13 +47,13 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.105">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.106">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
   <style>
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", sans-serif;
       background: #f1f5f9;
       -webkit-tap-highlight-color: transparent;
     }
@@ -291,14 +291,14 @@
       background: #ffffff;
       color: #0f172a;
       position: relative;
-      font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", sans-serif;
     }
     .ap-a4-preview-page {
       box-shadow: 0 2px 10px rgba(15, 23, 42, 0.14);
       margin: 0 auto 14px auto;
     }
     .ap-print-sheet {
-      font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Meiryo", sans-serif;
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "YuGothic", "Meiryo", "Noto Sans JP", sans-serif;
       color: #0f172a;
       background: #ffffff;
       width: 100%;
@@ -491,11 +491,34 @@
       #annual-plan-print-root {
         display: block !important;
         width: 100% !important;
+        position: static !important;
+        overflow: visible !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      #annual-plan-print-root * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      #annual-plan-print-root table,
+      #annual-plan-print-root thead,
+      #annual-plan-print-root tbody,
+      #annual-plan-print-root tfoot,
+      #annual-plan-print-root tr,
+      #annual-plan-print-root th,
+      #annual-plan-print-root td {
+        position: static !important;
+        transform: none !important;
+        overflow: visible !important;
       }
       #annual-plan-print-root thead {
-        display: table-header-group;
+        display: table-header-group !important;
+      }
+      #annual-plan-print-root tbody {
+        display: table-row-group !important;
       }
       #annual-plan-print-root tr {
+        display: table-row !important;
         break-inside: avoid;
         page-break-inside: avoid;
       }
@@ -536,7 +559,7 @@
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('sw.js?v=20.105', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('sw.js?v=20.106', { updateViaCache: 'none' })
           .then(function (reg) {
             window.__choirSwRegistration = reg;
             var notifyWaiting = function () {
@@ -952,11 +975,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.105"></script>
-  <script src="js/memo_tags.js?v=20.105"></script>
-  <script src="js/today_plans.js?v=20.105"></script>
-  <script src="js/notify.js?v=20.105"></script>
-  <script src="js/tutorial.js?v=20.105"></script>
-  <script src="js/app.js?v=20.105"></script>
+  <script src="js/core.js?v=20.106"></script>
+  <script src="js/memo_tags.js?v=20.106"></script>
+  <script src="js/today_plans.js?v=20.106"></script>
+  <script src="js/notify.js?v=20.106"></script>
+  <script src="js/tutorial.js?v=20.106"></script>
+  <script src="js/app.js?v=20.106"></script>
 </body>
 </html>

@@ -356,5 +356,6 @@
 - 完了・反映済(2026-12-29 v20.108 / `009cd34`): 進行表PDF残存バグ5項目修正を `origin/main` へ push。
 - 完了・反映済(2026-12-29 v20.109 / `47b630d`): 進行表PDF横断監査修正を `origin/main` へ push。
 - 完了・反映済(2026-12-29 v20.110 / `e449871`): 印刷時 `--font-sans` 強制・`font-synthesis:none`/700正規化・`crispEdges` SVG を `origin/main` へ push。
-- 完了(2026-12-29 v20.111): 進行表PDF仕上げ修正5項目完了（①JIS第3水準「纐」対応：`BIZ UDPGothic`/`Noto Sans JP`除外→`Yu Gothic`最優先＋濃色`opacity:1`強制、②係分担：`&nbsp;`含む空判定強化＋印刷直前DOM最終ガードで空`.cs-role-grid`を`.remove()`＋時間帯グループ`margin-right:12px`区切り、③積込リスト：`13x13 viewBox="0 0 14 14"` SVG＋`padding:5px 4px;line-height:1.3`で下辺欠け`Π`解消、④プログラム：`ステージ・部 min-width:6.5em`・見出し`colspan="6" text-align:left white-space:nowrap`・6列目`white-space:normal;overflow:visible`・`[指][伴] margin-right:5px`、⑤全体進行表：サブタスク`line-height:1.4`＋担当バッジ濃色固定＋全パート大見出し1行`white-space:nowrap`：`index.html`, `js/concert_sheet.js`, `js/core.js`, `sw.js`, `js/app.js`, `tests/pure.test.mjs`、`npm test` 全36件PASS）。
-- 次: ユーザー確認後に `v20.111` を `git commit & push` し、公開URLで `Ctrl+Shift+R` 後に定期演奏会PDFを確認。
+- 完了・反映済(2026-12-29 v20.111 / `31866a9`): 進行表PDF仕上げ修正5項目を `origin/main` へ push（係分担空3カラム非表示・ドアマン/楽屋へ見切れ解消確認済）。
+- 完了(2026-12-29 v20.112): 進行表PDF最終調整5項目（`Meiryo`最優先＆`Yu Gothic`除外＋`tabular-nums`、全体進行表2ページ完結余白調整＆担当バッジ`flex:0 0 auto`潰れ解消、積込リスト8列`7/35/7/13/13/13/6/6%`＋縦罫線＋全行`&#9744;`統一＋子項目`└`6px余白、プログラム4列目`19%`＆`[指][伴]`5px gap＆6列目見切れ防止、係分担2ページ圧縮＆大見出し1行統一：`index.html`, `js/concert_sheet.js`, `sw.js`, `js/core.js`, `js/app.js`, `tests/pure.test.mjs`、`npm test` 全36件PASS）。
+- 次: ユーザー確認後に `v20.112` を `git commit & push` し、公開URLで最終PDF確認。

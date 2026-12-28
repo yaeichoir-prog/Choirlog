@@ -1262,8 +1262,8 @@ test('groupConcertRoleLinkedChecksBySlot: 係分担タスクを進行表の時�
   );
   const packJoined = packPages.join('\n');
   assert.ok(packJoined.includes('受付セット'), '親項目が印刷される');
-  assert.ok(packJoined.includes('1-1') && packJoined.includes('└ 釣銭箱'), '子項目が階層番号とインデント付きで印刷される');
-  assert.ok(packJoined.includes('1-2') && packJoined.includes('└ 付箋・マジック'), '2つ目の子項目も印刷される');
+  assert.ok(packJoined.includes('1-1') && packJoined.includes('└</span>釣銭箱'), '子項目が階層番号と余白付きインデント記号で印刷される');
+  assert.ok(packJoined.includes('1-2') && packJoined.includes('└</span>付箋・マジック'), '2つ目の子項目も印刷される');
 });
 
 test('v20.89: カレンダー連携タイトルの練習ゴール自動混入除外＆企画のみ日の通常練習誤判定防止', () => {
@@ -1782,9 +1782,10 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
     includeEmptyRoleNotes: false
   });
 
-  // フォント優先順（JIS第1〜第4水準対応 Yu Gothic最優先・Noto Sans JP/BIZ UDPGothic除外・font-synthesis:none＆weight:700正規化）
-  assert.ok(fullHtml.includes('"Yu Gothic", "YuGothic", "Meiryo", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important'));
-  assert.ok(!fullHtml.includes('BIZ UDPGothic'), 'JIS第3水準「纐」非収録の BIZ UDPGothic を除外している');
+  // フォント優先順（Meiryo最優先・Yu Gothic/BIZ UDPGothic/Noto Sans JP除外・font-synthesis:none＆weight:700正規化）
+  assert.ok(fullHtml.includes('"Meiryo", "メイリオ", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "MS PGothic", sans-serif !important'));
+  assert.ok(!fullHtml.includes('BIZ UDPGothic'), 'BIZ UDPGothic を除外している');
+  assert.ok(!fullHtml.includes('Yu Gothic'), '細線かすれ原因の Yu Gothic を除外している');
   assert.ok(fullHtml.includes('font-synthesis: none !important;'));
   assert.ok(!fullHtml.includes('Noto Sans JP'), '印刷CSSからWebフォント Noto Sans JP を除外している');
   assert.ok(fullHtml.includes('position: static !important;'));
@@ -1795,8 +1796,8 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   assert.ok(fullHtml.includes('<span class="cs-time-dur">(13分)</span>'));
   assert.ok(fullHtml.includes('<colgroup><col style="width:14%;"><col style="width:52%;"><col style="width:17%;"><col style="width:17%;"></colgroup>'));
 
-  // プログラム進行表：colgroup6列固定・単一tbody（Chromium列崩れ防止）・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離
-  assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:8%;"><col style="width:25%;"><col style="width:18%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
+  // プログラム進行表：colgroup6列固定(4列目19%)・単一tbody・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離
+  assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:8%;"><col style="width:24%;"><col style="width:19%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
   assert.ok(fullHtml.includes('cs-order-num">1</span>') && fullHtml.includes('cs-order-num">2</span>'));
   assert.ok(fullHtml.includes('配置：</strong>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
   assert.ok(fullHtml.includes('cs-role-chip">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
@@ -1809,10 +1810,10 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
   assert.ok(!fullHtml.includes('（未割当）'), '未割当シフトは非表示');
   assert.ok(fullHtml.includes('cs-role-box-compact'), '空係カードはコンパクト表示');
 
-  // 積込リスト：8列colgroup固定・空ダミー行除外・全行ブロックSVGチェックボックス(display:block)・空欄下に〃を出さない
-  assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:37%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:5%;"><col style="width:5%;"></colgroup>'));
+  // 積込リスト：8列colgroup固定(行6%/帰6%)・空ダミー行除外・全行統一&#9744;・空欄下に〃を出さない
+  assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:35%;"><col style="width:7%;"><col style="width:13%;"><col style="width:13%;"><col style="width:13%;"><col style="width:6%;"><col style="width:6%;"></colgroup>'));
   assert.ok(!fullHtml.includes('楽器・舞台備品'), '有効行0件のカテゴリは非表示');
-  assert.ok(fullHtml.includes('<svg width="13" height="13" viewBox="0 0 14 14" aria-hidden="true" style="display:block;margin:0 auto;overflow:visible;">'), '積込リストは13x13(viewBox 14x14)+display:block SVGチェックボックスを使用');
+  assert.ok(fullHtml.includes('&#9744;</span>'), '積込リストは全行統一の☐(&#9744;)を使用');
   assert.ok(!fullHtml.includes('>〃<'), '親の責任者・置き場が空欄なら子行に〃を出さない');
 });
 
@@ -1876,7 +1877,7 @@ test('v20.107: Private Storage 公開URL後方互換抽出・SW supabase.co 除�
   const pdfHtml = P.buildConcertVectorPrintHTML(pdfEv, pdfDs, { timeline: true, program: false, roles: true, packing: true });
   assert.ok(!pdfHtml.includes('<td><div class="cs-bold">受付</div>'), '同時並行子行で係名と完全一致する中央見出しを省略');
   assert.ok(!pdfHtml.includes('事前・当日準備業務'), '— や空白のみの3カラム業務メモは完全に非表示');
-  assert.ok((pdfHtml.match(/<td class="cs-pack-chk-td"><svg /g) || []).length === 4, '親行・子行(2-1)とも行/帰の両セルにSVGチェックボックスを描画');
+  assert.ok((pdfHtml.match(/<td class="cs-pack-chk-td"><span style="font-size:12pt;/g) || []).length === 4, '親行・子行(2-1)とも行/帰の両セルに統一☐チェックを描画');
 
   const coreCode = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
   assert.ok(coreCode.includes('document.fonts.ready'), '印刷実行前に document.fonts.ready を待機する');

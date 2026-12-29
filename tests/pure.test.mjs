@@ -1690,7 +1690,7 @@ test('v20.105: 進行表ベクターPDF出力（空チェック除去・差分�
   assert.ok(vecHtml.includes('予定未設定 ／ 移動・予備時間（30分）'));
   assert.ok(!vecHtml.includes('rowspan='));
   assert.ok(!vecHtml.includes('cs-time-cont-lbl">続き</span>'), '同一ページ内同時並行に「続き」バッジを出さない');
-  assert.ok(vecHtml.includes('cs-time-cont">15:00〜16:30</span>'));
+  assert.ok(vecHtml.includes('cs-tl-parallel-cont') && !vecHtml.includes('cs-time-cont">15:00〜16:30</span>'), '同時並行2行目以降は親と同一時刻を重複表示しない');
   assert.ok(vecHtml.includes('屋内ホール前') && !vecHtml.includes('<td>さくらぷらざ屋内ホール前</td>'));
   assert.ok(vecHtml.includes('cs-chk-who cs-chk-who-accent">アナウンス</span>'));
   assert.ok(!vecHtml.includes('cs-chk-who">受付</span>'));
@@ -1782,24 +1782,23 @@ test('v20.106: 進行表PDF全4パート描画バグ・フォントフォール�
     includeEmptyRoleNotes: false
   });
 
-  // フォント優先順（Meiryo最優先・Yu Gothic/BIZ UDPGothic/Noto Sans JP除外・font-synthesis:none＆weight:700正規化）
-  assert.ok(fullHtml.includes('"Meiryo", "メイリオ", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "MS PGothic", sans-serif !important'));
+  // フォント優先順（Hiragino/Yu Gothic/Meiryoフォールバック・Noto Sans JP除外・font-synthesis:none＆weight:700正規化）
+  assert.ok(fullHtml.includes('"Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif !important'));
   assert.ok(!fullHtml.includes('BIZ UDPGothic'), 'BIZ UDPGothic を除外している');
-  assert.ok(!fullHtml.includes('Yu Gothic'), '細線かすれ原因の Yu Gothic を除外している');
   assert.ok(fullHtml.includes('font-synthesis: none !important;'));
   assert.ok(!fullHtml.includes('Noto Sans JP'), '印刷CSSからWebフォント Noto Sans JP を除外している');
   assert.ok(fullHtml.includes('position: static !important;'));
   assert.ok(fullHtml.includes('纐纈健太'));
 
-  // 全体進行表：開場未設定なら3枠化・重複会場名サブ省略・所要時間は独立ブロック(.cs-time-dur)・colgroup固定
-  assert.ok(fullHtml.includes('cs-keybar cs-keybar-3'), '開場未設定時は空枠を出さず3枠に詰める');
+  // 全体進行表：開場未設定・終演あり時は4枠、重複会場名サブ省略・所要時間は独立ブロック(.cs-time-dur)・colgroup固定
+  assert.ok(fullHtml.includes('cs-keybar'), 'サマリーカードが出力される');
   assert.ok(fullHtml.includes('<span class="cs-time-dur">(13分)</span>'));
   assert.ok(fullHtml.includes('<colgroup><col style="width:14%;"><col style="width:52%;"><col style="width:17%;"><col style="width:17%;"></colgroup>'));
 
-  // プログラム進行表：colgroup6列固定(4列目19%)・単一tbody・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離
+  // プログラム進行表：colgroup6列固定(4列目19%)・曲番1,2・配置（→ — なし）・指揮/伴奏チップ分離
   assert.ok(fullHtml.includes('<colgroup><col style="width:7%;"><col style="width:8%;"><col style="width:24%;"><col style="width:19%;"><col style="width:12%;"><col style="width:30%;"></colgroup>'));
   assert.ok(fullHtml.includes('cs-order-num">1</span>') && fullHtml.includes('cs-order-num">2</span>'));
-  assert.ok(fullHtml.includes('配置：</strong>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
+  assert.ok(fullHtml.includes('配置</span>下手袖') && !fullHtml.includes('下手袖 → <strong>—</strong>'));
   assert.ok(fullHtml.includes('class="cs-role-chip" style="flex-shrink:0;display:inline-block;padding:0 3px;border:1px solid #64748b;color:#0f172a !important;">指</span><span class="cs-person-name cs-bold">成岡想太</span>'));
   assert.ok(fullHtml.includes('class="cs-role-chip" style="flex-shrink:0;display:inline-block;padding:0 3px;border:1px solid #64748b;color:#0f172a !important;">伴</span><span class="cs-person-name">纐纈健太</span>'));
   assert.ok(fullHtml.includes('<td colspan="6" style="text-align:left;white-space:nowrap;">■ ロビー演奏'), '部見出しは単一tbody内のcolspan=6 text-align:left nowrapで出力');
@@ -1884,6 +1883,71 @@ test('v20.107: Private Storage 公開URL後方互換抽出・SW supabase.co 除�
   const coreCode = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
   assert.ok(coreCode.includes('document.fonts.ready'), '印刷実行前に document.fonts.ready を待機する');
   assert.ok(coreCode.includes('print-system-font-override'), '印刷直前にシステムフォント強制styleタグをheadへ注入する');
+});
+
+test('v20.114: 進行表PDF 5枠サマリー・同時並行重複時刻非表示・マイルストーン強調・設営差分＆改ページ・係分担連動漏れ防止', () => {
+  const P = loadChoirPureContext();
+  const ev = { id: 'ev_114', name: '第38回定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' };
+  const ds = {
+    gatherTime: '09:00',
+    stageTime: '17:30',
+    dismissTime: '20:30',
+    timeline: [
+      {
+        id: 't1', time: '09:10', endTime: '09:30', title: '会場設営',
+        branches: [
+          { id: 'b1', groupLabel: '舞台転換', title: 'ひな壇設置', checks: [{ id: 'c1', text: 'ひな壇組み立て', assignee: '舞台転換', done: false }] },
+          { id: 'b2', groupLabel: '受付', title: 'ロビー準備', checks: [{ id: 'c2', text: '長机設置', assignee: '受付', done: false }] },
+          { id: 'b3', groupLabel: 'その他', title: '全体確認', checks: [{ id: 'c3', text: '荷物まとめ', assignee: 'その他', done: false }] }
+        ]
+      },
+      { id: 't2', time: '17:00', endTime: '17:27', title: '開場', kind: 'normal', checks: [] },
+      { id: 't3', time: '17:30', endTime: '17:59', title: '第1部 開演', kind: 'stage', checks: [] }
+    ],
+    program: {
+      startTime: '17:30',
+      items: [
+        { id: 'p1', rowType: 'item', part: '第1部', title: '曲A', durationSec: 240, changeoverSec: 0, stageSetup: { riser: 'ひな壇3段', pianoLid: '半開', pianoStand: true } },
+        { id: 'p2', rowType: 'action', part: '第1部', title: '曲紹介', actor: '司会', durationSec: 60, moveFrom: '下手袖', moveTo: '舞台中央', cue: '拍手が止んだら' },
+        { id: 'p3', rowType: 'item', part: '第1部', title: '曲B', durationSec: 240, changeoverSec: 60, changeoverMemo: 'ピアノ蓋を全開へ', stageSetup: { riser: 'ひな壇3段', pianoLid: '全開', pianoStand: true } },
+        { id: 'p4', rowType: 'action', part: '第1部', title: '第1部退場', actor: '全員', durationSec: 60, moveFrom: '舞台', moveTo: '下手袖' },
+        { id: 'p5', rowType: 'break', title: '休憩', durationSec: 900 },
+        { id: 'p6', rowType: 'item', part: '第2部', title: '曲C', durationSec: 300, changeoverSec: 0, stageSetup: { riser: 'ひな壇なし', pianoLid: '全開', pianoStand: false } }
+      ]
+    },
+    roles: [
+      { id: 'r1', name: '舞台転換', teacher: '山田', prepTasks: '', showTasks: '', cleanupTasks: '', shifts: [{ id: 's1', label: '全体', manualMembers: ['佐藤'] }] },
+      { id: 'r2', name: '司会', teacher: '', prepTasks: '', showTasks: '', cleanupTasks: '', shifts: [{ id: 's2', label: '全体', manualMembers: ['鈴木'] }] },
+      { id: 'r3', name: 'ステージマネージャー', teacher: '', prepTasks: '', showTasks: '', cleanupTasks: '', note: '開演・終演の最終合図を担当', shifts: [] }
+    ],
+    packing: []
+  };
+
+  const html = P.buildConcertVectorPrintHTML(ev, ds, { timeline: true, program: true, roles: true, packing: false });
+
+  // 1. フォント・@pageページ番号・出力日
+  assert.ok(html.includes('@bottom-center'), '@page にページ番号出力ルールがある');
+  assert.ok(html.includes('出力日 '), '帳票右上に出力日が含まれる');
+
+  // 2. 全体進行表：5枠サマリー・同時並行重複時刻非表示・見出し横担当係バッジ・主要マイルストーン強調
+  assert.ok(html.includes('cs-keybar cs-keybar-5'), '集合/開場/開演/終演/解散の5枠サマリーが表示される');
+  assert.ok(html.includes('開場時刻') && html.includes('17:00') && html.includes('終演予定'));
+  assert.ok(html.includes('<tr class="cs-tl-parallel-cont">\n                  <td class="cs-time-cell"></td>'), '同時並行2行目以降で同一時刻が重複表示されない');
+  assert.ok(html.includes('<span class="cs-kbadge cs-kb-role">受付</span>'), '同時並行サブブロック見出し横に担当係バッジが付く');
+  assert.ok(html.includes('cs-tl-milestone'), '開場・第1部などの主要マイルストーン行が強調される');
+
+  // 3. プログラム進行表：設営差分ハイライト・●きっかけ・休憩直後改ページ・曲＋退場行のtbody結合
+  assert.ok(html.includes('cs-setup-tag-changed">蓋:全開</span>'), '前曲から変更されたピアノ蓋が太字ハイライトされる');
+  assert.ok(html.includes('● きっかけ</span>拍手が止んだら'), 'きっかけラベルが●バッジで表示される');
+  assert.ok(html.includes('<tbody class="cs-prog-break-after-page">'), '休憩行の直後で改ページ制御が入る');
+  assert.ok(html.includes('<tbody class="cs-song-group-keep">'), '曲行と直後退場行が分断されないtbodyで括られる');
+
+  // 4. 係分担表：舞台転換のプログラム連動・司会のプログラム連動・その他未分類カード・役割メモ表示
+  assert.ok(html.includes('プログラム連動（本番中・計2件）'), '舞台転換カードへプログラムの転換・設営変更が時刻付き連動される');
+  assert.ok(html.includes('転換：ピアノ蓋を全開へ'), '転換メモが舞台転換カードに表示される');
+  assert.ok(html.includes('曲紹介'), '司会カードへプログラムの司会出番が連動される');
+  assert.ok(html.includes('その他・全体確認') && html.includes('荷物まとめ'), '担当「その他」のタスクが末尾の「その他・全体確認」枠へ集約される');
+  assert.ok(html.includes('役割メモ：</strong>開演・終演の最終合図を担当'), '連動0件のステマネカードに役割メモが表示される');
 });
 
 

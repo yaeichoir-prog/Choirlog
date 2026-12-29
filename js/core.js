@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.113';
+const CHOIR_APP_VERSION = '20.114';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4956,7 +4956,12 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
-  const triggerPrint = () => {
+  const triggerPrint = async () => {
+    try {
+      if (typeof document !== 'undefined' && document.fonts && typeof document.fonts.ready?.then === 'function') {
+        await Promise.race([document.fonts.ready, new Promise(res => setTimeout(res, 1200))]);
+      }
+    } catch (_) {}
     try {
       // 万一 Google Fonts 等の外部フォントCSSが残存しても印刷時は screen 専用に限定
       document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]').forEach(lk => {
@@ -4966,16 +4971,13 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
       if (existingOverride) existingOverride.remove();
       const overrideStyle = document.createElement('style');
       overrideStyle.id = 'print-system-font-override';
-      overrideStyle.textContent = '@media print { *, *::before, *::after { font-family: "Meiryo", "メイリオ", "MS PGothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif !important; } }';
+      overrideStyle.textContent = '@media print { *, *::before, *::after { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif !important; } }';
       document.head.appendChild(overrideStyle);
     } catch (_) {}
     window.print();
     setTimeout(cleanup, 1500);
   };
-  const fontsReady = (typeof document !== 'undefined' && document.fonts && typeof document.fonts.ready?.then === 'function')
-    ? Promise.race([document.fonts.ready, new Promise(res => setTimeout(res, 800))])
-    : Promise.resolve();
-  fontsReady.then(() => setTimeout(triggerPrint, 60)).catch(() => setTimeout(triggerPrint, 60));
+  setTimeout(() => { triggerPrint(); }, 40);
   return true;
 }
 

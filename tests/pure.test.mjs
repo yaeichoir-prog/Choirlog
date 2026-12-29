@@ -1929,11 +1929,11 @@ test('v20.114: 進行表PDF 5枠サマリー・同時並行重複時刻非表示
   assert.ok(html.includes('@bottom-center'), '@page にページ番号出力ルールがある');
   assert.ok(html.includes('出力日 '), '帳票右上に出力日が含まれる');
 
-  // 2. 全体進行表：5枠サマリー・同時並行重複時刻非表示・見出し横担当係バッジ・主要マイルストーン強調
+  // 2. 全体進行表：5枠サマリー・同時並行重複時刻非表示・重複係バッジ省略・主要マイルストーン強調
   assert.ok(html.includes('cs-keybar cs-keybar-5'), '集合/開場/開演/終演/解散の5枠サマリーが表示される');
   assert.ok(html.includes('開場時刻') && html.includes('17:00') && html.includes('終演予定'));
   assert.ok(html.includes('<tr class="cs-tl-parallel-cont">\n                  <td class="cs-time-cell"></td>'), '同時並行2行目以降で同一時刻が重複表示されない');
-  assert.ok(html.includes('<span class="cs-kbadge cs-kb-role">受付</span>'), '同時並行サブブロック見出し横に担当係バッジが付く');
+  assert.ok(!html.includes('<span class="cs-kbadge cs-kb-role">受付</span>'), '同時並行サブブロック見出し横の同一係バッジは右列と重複するため省略される');
   assert.ok(html.includes('cs-tl-milestone'), '開場・第1部などの主要マイルストーン行が強調される');
 
   // 3. プログラム進行表：設営差分ハイライト・●きっかけ・休憩直後改ページ・曲＋退場行のtbody結合
@@ -1948,6 +1948,83 @@ test('v20.114: 進行表PDF 5枠サマリー・同時並行重複時刻非表示
   assert.ok(html.includes('曲紹介'), '司会カードへプログラムの司会出番が連動される');
   assert.ok(html.includes('その他・全体確認') && html.includes('荷物まとめ'), '担当「その他」のタスクが末尾の「その他・全体確認」枠へ集約される');
   assert.ok(html.includes('役割メモ：</strong>開演・終演の最終合図を担当'), '連動0件のステマネカードに役割メモが表示される');
+});
+
+test('v20.115: 進行表PDF 舞台転換タイミング統合・ロビー除外・見出し統一・重複バッジ＆未入力—除去・@pageヘッダー抑止', () => {
+  const P = loadChoirPureContext();
+  const ev = { id: 'ev_115', name: '第38回定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' };
+  const ds = {
+    gatherTime: '09:00',
+    stageTime: '17:30',
+    dismissTime: '20:30',
+    timeline: [
+      {
+        id: 't1', time: '09:10', endTime: '09:30', title: '会場設営',
+        branches: [
+          { id: 'b1', groupLabel: '舞台転換', title: 'ひな壇組開始', place: '', checks: [{ id: 'c1', text: 'ひな壇設置', assignee: '舞台転換', done: false }] },
+          { id: 'b2', groupLabel: '受付', title: '受付設営開始', place: 'ホワイエ', checks: [] },
+          { id: 'b3', groupLabel: 'その他', title: '', place: '', checks: [{ id: 'c3', text: '服装最終チェック', assignee: 'その他', done: false }] }
+        ]
+      },
+      { id: 't2', time: '17:00', endTime: '17:27', title: '開場', place: '', staff: '', checks: [] }
+    ],
+    program: {
+      startTime: '17:27',
+      items: [
+        { id: 'a_bell1', rowType: 'action', part: '第1部', title: '1ベル', actor: 'アナウンス・影アナ', durationSec: 180, cue: '開演3分前' },
+        { id: 's1', rowType: 'item', part: '第1部', title: '影絵', conductor: '成岡想太', accompanist: '纐纈健太', durationSec: 240, stageSetup: { riser: 'ひな壇3段', pianoLid: '半開', pianoStand: true } },
+        { id: 'brk1', rowType: 'break', title: '休憩', durationSec: 900 },
+        { id: 'a_bell2', rowType: 'action', part: '第2部', title: '本ベル', actor: '女声合唱隊入場', durationSec: 60, cue: 'ステマネ合図' },
+        { id: 's2', rowType: 'item', part: '第2部', title: 'Salve Regina', conductor: '成岡想太', accompanist: '', durationSec: 240, stageSetup: { riser: 'ひな壇3段', pianoLid: 'ピアノなし', pianoStand: false } },
+        { id: 'a_mc', rowType: 'action', part: '第2部', title: '司会・MC', actor: '', durationSec: 60, cue: '拍手後' },
+        { id: 'a_chg', rowType: 'action', part: '第2部', title: '舞台転換', actor: '舞台転換', durationSec: 120, moveFrom: '下手袖', moveTo: '舞台上' },
+        { id: 's3', rowType: 'item', part: '第2部', title: '春に', conductor: '成岡想太', accompanist: '纐纈健太', durationSec: 240, stageSetup: { riser: 'ひな壇3段', pianoLid: '全開', pianoStand: true } },
+        { id: 's_lobby', rowType: 'item', part: 'ロビー演奏', title: '酒讃', conductor: '成岡想太', accompanist: '', durationSec: 180, stageSetup: { riser: 'ひな壇3段', pianoLid: 'ピアノなし', pianoStand: false } }
+      ]
+    },
+    roles: [
+      { id: 'r_chg', name: '舞台転換', shifts: [{ id: 's1', label: '全体', manualMembers: ['佐藤'] }] },
+      { id: 'r_ann', name: 'アナウンス・影アナ', shifts: [{ id: 's2', label: '全体', manualMembers: ['鈴木'] }] },
+      { id: 'r_sm', name: 'ステージマネージャー', shifts: [{ id: 's3', label: '全体', manualMembers: ['高橋'] }] }
+    ],
+    packing: [
+      {
+        id: 'pk1', category: 'staff', name: '受付セット', qty: '1式', owner: '', place: '', note: '',
+        subItems: [{ id: 'sub1', name: '筆記用具', qty: '5', note: '', checkOut: false, checkBack: false }]
+      }
+    ]
+  };
+
+  const html = P.buildConcertVectorPrintHTML(ev, ds, { timeline: true, program: true, roles: true, packing: true, showGaps: false });
+
+  // 1. 舞台転換：休憩への紐付け・明示的な舞台転換行への統合・ロビー演奏の設営差分＆デフォルトバッジ除外
+  assert.ok(html.includes('休憩中の舞台転換（次：2. Salve Regina）'), '休憩を挟む設営差分は休憩タイミングに紐付く');
+  assert.ok(!html.includes('<strong>2. Salve Regina</strong>'), '次曲の開始時刻に別項目として設営変更が重複出力されない');
+  assert.ok(html.includes('<strong>舞台転換</strong>') && html.includes('設営変更：蓋:全開 / Pf譜面台あり'), '直前の明示的な舞台転換行へ設営差分が1件に統合される');
+  assert.ok(!html.includes('<strong>3. 春に</strong>'), '転換行統合後、次曲開始時刻には二重出力されない');
+  assert.ok(!html.includes('酒讃') || !html.match(/酒讃[\s\S]{0,120}設営変更/), 'ロビー演奏の曲に不要な設営変更が抽出されない');
+  const lobbyRowMatch = html.match(/<div class="cs-song-title">酒讃<\/div>[\s\S]*?<\/tr>/);
+  assert.ok(lobbyRowMatch && !lobbyRowMatch[0].includes('ひな壇3段') && !lobbyRowMatch[0].includes('ピアノなし'), 'ロビー演奏のプログラム行でデフォルトのひな壇3段・ピアノなしバッジを非表示にする');
+
+  // 2. プログラム連動の見出し統一＆[影アナ]/[司会]区別＆ステマネ役割見出し
+  assert.ok(html.includes('<strong>1ベル（進行・合図）</strong>'), 'ステマネ側の1ベルは進行・合図見出しになる');
+  assert.ok(html.includes('<strong>本ベル（進行・合図）</strong>') && html.includes('対象: 女声合唱隊入場'), '対象は見出しではなくサブ情報「対象: ...」として表示される');
+  assert.ok(html.includes('<span class="cs-kbadge">[影アナ]</span><strong>1ベル（アナウンス実施）</strong>'), 'アナウンス・影アナ側の1ベルに[影アナ]ラベルが付く');
+  assert.ok(html.includes('<span class="cs-kbadge">[司会]</span><strong>司会・MC</strong>'), 'アナウンス・影アナ内の司会に[司会]ラベルが付く');
+
+  // 3. 重複係バッジ省略・「全体行動・共通確認」改称・自係[その他]バッジ非表示・親タイトルフォールバック
+  assert.ok(!html.includes('class="cs-kbadge cs-kb-role"'), '全体進行表の同時並行で見出し横の同一係バッジが省略される');
+  assert.ok(html.includes('全体行動・共通確認（計1件）') && !html.includes('未分類・その他タスク'), 'その他・全体確認のサブ見出しが「全体行動・共通確認」に改善される');
+  assert.ok(html.includes('09:10〜09:30</span> ｜ 会場設営'), '分岐タイトル空時は親ブロックの進行タイトルを表示する');
+  const otherCardMatch = html.match(/その他・全体確認[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/);
+  assert.ok(otherCardMatch && !otherCardMatch[0].includes('cs-chk-who">その他</span>'), 'その他・全体確認セクション内で[その他]バッジが重複表示されない');
+
+  // 4. 未入力セルの「—」抑制（空欄化）
+  assert.ok(!html.includes('class="cs-empty-dash"'), '印刷表の未入力セルに cs-empty-dash（—）を連続出力しない');
+
+  // 5. @page Chromeブラウザ自動ヘッダー抑止
+  assert.ok(html.includes('@top-left { content: none; }') && html.includes('@top-center { content: none; }') && html.includes('@top-right { content: none; }'), '@page でブラウザ自動ヘッダーを抑止している');
+  assert.ok(html.includes('@bottom-center') && html.includes('counter(page)'), '@bottom-center のページ番号表示は維持されている');
 });
 
 

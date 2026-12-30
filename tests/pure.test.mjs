@@ -2456,6 +2456,22 @@ test('v20.123: 新機能点検修正（出納帳HTML/CSV立替補填合計一致
   assert.ok(accCode.includes("const isPendingAdv = !isPlanned && tx.payment_method === 'advisor_advance'"), '予定行には未精算ボタンを出さない');
 });
 
+test('v20.124: 再点検4件修正（未精算フィルタ予定除外・仕訳区分ロック・履歴呼出デフォルトドラフト・チェック失敗ロールバック）', () => {
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+
+  assert.ok(
+    accCode.includes("if (!(String(tx.status || 'confirmed') !== 'planned' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;"),
+    '未精算フィルタから予定行を除外している'
+  );
+  assert.ok(accCode.includes('typeSel.disabled = Boolean(expectedType);'), '立替補填仕訳時は収支区分を自動ロックする');
+  assert.ok(docsCode.includes('Object.assign(createDefaultParentDraft(s), doc.payload || {})'), '保護者文書履歴呼出がデフォルトドラフトベースである');
+  assert.ok(docsCode.includes('Object.assign(createDefaultLecturerDraft(s), doc.payload || {}'), '領収書履歴呼出がデフォルトドラフトベースである');
+  assert.ok(docsCode.includes('Object.assign(createDefaultKianDraft(s), doc.payload || {})'), '起案履歴呼出がデフォルトドラフトベースである');
+  assert.ok(docsCode.includes('Object.assign(createDefaultCircDraft(s), doc.payload || {})'), '回覧履歴呼出がデフォルトドラフトベースである');
+  assert.ok(docsCode.includes('if (!ok) {\n            curCol.entries[idx][key] = prev;\n            chk.checked = prev;') || docsCode.includes('if (!ok) {\r\n            curCol.entries[idx][key] = prev;\r\n            chk.checked = prev;'), 'チェック保存失敗時にUIと状態をロールバックする');
+});
+
 
 
 

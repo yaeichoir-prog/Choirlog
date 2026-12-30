@@ -1541,13 +1541,15 @@ function openAccountingTransactionModal(book, existingTx = null) {
   const isEdit = Boolean(existingTx);
   const allCats = getCategoriesForBook(book.id);
   const bookTxs = getTransactionsForBook(book.id);
-  const initType = existingTx?.type || 'expense';
   const initDate = existingTx?.transaction_date || (typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10));
   const initVoucher = existingTx?.voucher_no || suggestNextAccountingVoucherNo(book, bookTxs);
   const initPm = existingTx?.payment_method || 'cash';
   const initReimb = existingTx?.reimbursement_status || (initPm === 'advisor_advance' ? 'pending' : 'none');
   const initStatus = existingTx?.status || 'confirmed';
   const initEntryKind = existingTx?.entry_kind || 'normal';
+  const initType = initEntryKind === 'advance_in'
+    ? 'income'
+    : (initEntryKind === 'advance_repay' ? 'expense' : (existingTx?.type || 'expense'));
 
   const renderCatOptions = (type, selectedId = '') => {
     const list = allCats.filter(c => c.type === type && (!c.is_archived || c.id === selectedId));
@@ -1683,17 +1685,23 @@ function openAccountingTransactionModal(book, existingTx = null) {
     const reimbWrap = root.querySelector('#acc-tx-reimb-wrap');
     const reimbSel = root.querySelector('#acc-tx-reimb');
 
+    const syncTypeByKind = (resetCat = false) => {
+      if (!kindSel || !typeSel) return;
+      const k = kindSel.value;
+      const expectedType = k === 'advance_in' ? 'income' : (k === 'advance_repay' ? 'expense' : null);
+      typeSel.disabled = Boolean(expectedType);
+      if (expectedType && typeSel.value !== expectedType) {
+        typeSel.value = expectedType;
+        if (catSel) catSel.innerHTML = renderCatOptions(expectedType, '');
+      } else if (resetCat && expectedType && catSel) {
+        catSel.innerHTML = renderCatOptions(expectedType, catSel.value || '');
+      }
+    };
     typeSel?.addEventListener('change', () => {
       if (catSel) catSel.innerHTML = renderCatOptions(typeSel.value, '');
     });
-    kindSel?.addEventListener('change', () => {
-      const k = kindSel.value;
-      const expectedType = k === 'advance_in' ? 'income' : (k === 'advance_repay' ? 'expense' : null);
-      if (expectedType && typeSel && typeSel.value !== expectedType) {
-        typeSel.value = expectedType;
-        if (catSel) catSel.innerHTML = renderCatOptions(expectedType, '');
-      }
-    });
+    kindSel?.addEventListener('change', () => syncTypeByKind(true));
+    syncTypeByKind(false);
     pmSel?.addEventListener('change', () => {
       const isAdv = pmSel.value === 'advisor_advance';
       reimbWrap?.classList.toggle('hidden', !isAdv);
@@ -1831,7 +1839,7 @@ function renderAccountingView() {
     if (ACC_STATE.filterMonth !== 'all' && String(tx.transaction_date || '').slice(0, 7) !== ACC_STATE.filterMonth) return false;
     if (ACC_STATE.filterCategoryId !== 'all' && String(tx.category_id) !== ACC_STATE.filterCategoryId) return false;
     if (ACC_STATE.filterPayment === 'pending_advance') {
-      if (!(tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;
+      if (!(String(tx.status || 'confirmed') !== 'planned' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;
     } else if (ACC_STATE.filterPayment === 'planned') {
       if (String(tx.status || 'confirmed') !== 'planned') return false;
     } else if (ACC_STATE.filterPayment === 'advance_transfer') {

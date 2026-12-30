@@ -783,76 +783,86 @@ function applyAdvisorDocPrefillIfAny() {
   return false;
 }
 
+function createDefaultParentDraft(s = {}) {
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  return {
+    docDate: todayIso,
+    dateText: toWarekiDateText(todayIso),
+    schoolName: s.school_name || '',
+    clubName: s.club_name || '合唱部',
+    principalName: s.principal_name || '',
+    advisorName: s.advisor_name || '',
+    contactPhone: s.school_phone || '',
+    recipient: `${s.club_name || '合唱部'}保護者の皆様へ`,
+    title: '〇〇のご案内',
+    body: '時下、保護者の皆様におかれましては益々ご清祥のことと存じます。また、日ごろより本校の教育活動に、ご理解とご協力をいただきありがとうございます。\nさて合唱部において、下記のとおり実施することとなりました。ご理解とご協力をお願いいたします。',
+    deadlineLine: '〇月〇日(〇)までに、〇,〇〇〇円を、お子様を通じて顧問までお願いいたします。',
+    amount: 1000,
+    purpose: '参加費用として',
+    receiptDateText: toWarekiDateText(todayIso, { blankDay: true }),
+    noteAboveCut: '※原符の押印はこちらで行います。',
+    items: [
+      { label: '場　所', value: '' },
+      { label: '経　路', value: '' },
+      { label: '日　程', value: '' }
+    ],
+    budgetSnapshot: null
+  };
+}
+
+function createDefaultLecturerDraft(s = {}) {
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  return {
+    title: '特別講師 出勤簿兼領収書',
+    docDate: todayIso,
+    dateText: toWarekiDateText(todayIso, { blankDay: true }),
+    schoolName: s.school_name || '',
+    clubName: s.club_name || '合唱部',
+    lecturerName: '',
+    purposeLabel: '特別講習交通費として',
+    normalRate: Number(s.default_lecturer_rate) || 4500,
+    concertRate: Number(s.default_concert_rate) || 10000,
+    travelExtra: 0,
+    sessions: [{ dateLabel: '', kind: 'normal', subLabel: '' }],
+    linkedTxId: null
+  };
+}
+
+function createDefaultKianDraft(s = {}) {
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  return {
+    docDate: todayIso,
+    kianDateText: toWarekiDateText(todayIso),
+    deadlineDate: '',
+    deadlineDateText: '',
+    docNo: '',
+    guide1: '',
+    guide2: '',
+    department: `${s.school_name || ''} ${s.club_name || '合唱部'}`.trim(),
+    drafterName: s.advisor_name || '',
+    phone: s.advisor_phone || s.school_phone || '',
+    subject: '保護者会費徴収文書',
+    target: `${s.club_name || '合唱部'}保護者あてに`,
+    actionWord: '配付',
+    submitMethod: '',
+    attachments: '案１：1,2年生向け文書\n案２：3年生向け文書\n資料１：徴収名簿'
+  };
+}
+
+function createDefaultCircDraft(s = {}) {
+  return {
+    title: `${s.club_name || '合唱部'}回覧（　/　 START）`,
+    members: Array.isArray(s.circulation_members) && s.circulation_members.length ? [...s.circulation_members] : ['顧問1', '顧問2', '顧問3'],
+    message: '【お知らせ】\nご確認・ご意見いただけたらと思います。'
+  };
+}
+
 function ensureDraftsInitialized() {
   const s = ADV_STATE.settings || {};
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-  if (!ADV_STATE.parentDraft) {
-    ADV_STATE.parentDraft = {
-      docDate: todayIso,
-      dateText: toWarekiDateText(todayIso),
-      schoolName: s.school_name || '',
-      clubName: s.club_name || '合唱部',
-      principalName: s.principal_name || '',
-      advisorName: s.advisor_name || '',
-      contactPhone: s.school_phone || '',
-      recipient: `${s.club_name || '合唱部'}保護者の皆様へ`,
-      title: '〇〇のご案内',
-      body: '時下、保護者の皆様におかれましては益々ご清祥のことと存じます。また、日ごろより本校の教育活動に、ご理解とご協力をいただきありがとうございます。\nさて合唱部において、下記のとおり実施することとなりました。ご理解とご協力をお願いいたします。',
-      deadlineLine: '〇月〇日(〇)までに、〇,〇〇〇円を、お子様を通じて顧問までお願いいたします。',
-      amount: 1000,
-      purpose: '参加費用として',
-      receiptDateText: toWarekiDateText(todayIso, { blankDay: true }),
-      noteAboveCut: '※原符の押印はこちらで行います。',
-      items: [
-        { label: '場　所', value: '' },
-        { label: '経　路', value: '' },
-        { label: '日　程', value: '' }
-      ],
-      budgetSnapshot: null
-    };
-  }
-  if (!ADV_STATE.lecturerDraft) {
-    ADV_STATE.lecturerDraft = {
-      title: '特別講師 出勤簿兼領収書',
-      docDate: todayIso,
-      dateText: toWarekiDateText(todayIso, { blankDay: true }),
-      schoolName: s.school_name || '',
-      clubName: s.club_name || '合唱部',
-      lecturerName: '',
-      purposeLabel: '特別講習交通費として',
-      normalRate: Number(s.default_lecturer_rate) || 4500,
-      concertRate: Number(s.default_concert_rate) || 10000,
-      travelExtra: 0,
-      sessions: [{ dateLabel: '', kind: 'normal', subLabel: '' }],
-      linkedTxId: null
-    };
-  }
-  if (!ADV_STATE.kianDraft) {
-    ADV_STATE.kianDraft = {
-      docDate: todayIso,
-      kianDateText: toWarekiDateText(todayIso),
-      deadlineDate: '',
-      deadlineDateText: '',
-      docNo: '',
-      guide1: '',
-      guide2: '',
-      department: `${s.school_name || ''} ${s.club_name || '合唱部'}`.trim(),
-      drafterName: s.advisor_name || '',
-      phone: s.advisor_phone || s.school_phone || '',
-      subject: '保護者会費徴収文書',
-      target: `${s.club_name || '合唱部'}保護者あてに`,
-      actionWord: '配付',
-      submitMethod: '',
-      attachments: '案１：1,2年生向け文書\n案２：3年生向け文書\n資料１：徴収名簿'
-    };
-  }
-  if (!ADV_STATE.circDraft) {
-    ADV_STATE.circDraft = {
-      title: `${s.club_name || '合唱部'}回覧（　/　 START）`,
-      members: Array.isArray(s.circulation_members) && s.circulation_members.length ? [...s.circulation_members] : ['顧問1', '顧問2', '顧問3'],
-      message: '【お知らせ】\nご確認・ご意見いただけたらと思います。'
-    };
-  }
+  if (!ADV_STATE.parentDraft) ADV_STATE.parentDraft = createDefaultParentDraft(s);
+  if (!ADV_STATE.lecturerDraft) ADV_STATE.lecturerDraft = createDefaultLecturerDraft(s);
+  if (!ADV_STATE.kianDraft) ADV_STATE.kianDraft = createDefaultKianDraft(s);
+  if (!ADV_STATE.circDraft) ADV_STATE.circDraft = createDefaultCircDraft(s);
 }
 
 // ----------------------------------------------------------------------------
@@ -1691,26 +1701,40 @@ function bindAdvisorDocsView() {
   if (curCol && ADV_STATE.subTab === 'collections') {
     const persistEntries = async () => {
       const { error } = await sb.from('advisor_collections').update({ entries: curCol.entries }).eq('id', curCol.id);
-      if (error) showToast(`保存失敗：${error.message}`, 'error');
+      if (error) {
+        showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
+        return false;
+      }
+      return true;
+    };
+    const updateCollectionStatsUI = () => {
+      const statsBox = document.getElementById('adv-col-stats-summary');
+      if (!statsBox) return;
+      const st = computeCollectionStats(curCol);
+      statsBox.innerHTML = curCol.kind === 'collection'
+        ? `<div class="text-emerald-700 font-extrabold">集金済 ${st.paidCount} / ${st.targetCount} 名（回収済 ¥${advFmtYen(st.collectedTotal)} ／ 未納 ${st.unpaidCount} 名）</div>`
+        : (curCol.kind === 'conference'
+          ? `<div class="text-indigo-700 font-extrabold">出席票 ${st.attendedCount} 名 ／ 委任状 ${st.proxyCount} 名</div>`
+          : '');
     };
     document.querySelectorAll('.adv-col-chk').forEach(chk => {
       chk.addEventListener('change', async () => {
         const idx = parseInt(chk.dataset.idx, 10);
         const key = chk.dataset.key;
         if (curCol.entries[idx]) {
-          curCol.entries[idx][key] = Boolean(chk.checked);
+          const prev = Boolean(curCol.entries[idx][key]);
+          const next = Boolean(chk.checked);
+          curCol.entries[idx][key] = next;
           const tr = chk.closest('tr');
-          if (tr && key === 'paid') tr.classList.toggle('bg-emerald-50/40', Boolean(chk.checked));
-          const statsBox = document.getElementById('adv-col-stats-summary');
-          if (statsBox) {
-            const st = computeCollectionStats(curCol);
-            statsBox.innerHTML = curCol.kind === 'collection'
-              ? `<div class="text-emerald-700 font-extrabold">集金済 ${st.paidCount} / ${st.targetCount} 名（回収済 ¥${advFmtYen(st.collectedTotal)} ／ 未納 ${st.unpaidCount} 名）</div>`
-              : (curCol.kind === 'conference'
-                ? `<div class="text-indigo-700 font-extrabold">出席票 ${st.attendedCount} 名 ／ 委任状 ${st.proxyCount} 名</div>`
-                : '');
+          if (tr && key === 'paid') tr.classList.toggle('bg-emerald-50/40', next);
+          updateCollectionStatsUI();
+          const ok = await persistEntries();
+          if (!ok) {
+            curCol.entries[idx][key] = prev;
+            chk.checked = prev;
+            if (tr && key === 'paid') tr.classList.toggle('bg-emerald-50/40', prev);
+            updateCollectionStatsUI();
           }
-          await persistEntries();
         }
       });
     });
@@ -1719,8 +1743,13 @@ function bindAdvisorDocsView() {
         const idx = parseInt(inp.dataset.idx, 10);
         const key = inp.dataset.key;
         if (curCol.entries[idx]) {
+          const prev = curCol.entries[idx][key] ?? '';
           curCol.entries[idx][key] = inp.value;
-          await persistEntries();
+          const ok = await persistEntries();
+          if (!ok) {
+            curCol.entries[idx][key] = prev;
+            inp.value = prev;
+          }
         }
       });
     });
@@ -1850,7 +1879,7 @@ function bindAdvisorDocsView() {
       }
       ADV_STATE.parentDocId = doc.id;
       ADV_STATE.parentDocType = doc.doc_type;
-      ADV_STATE.parentDraft = Object.assign({}, ADV_STATE.parentDraft, doc.payload || {});
+      ADV_STATE.parentDraft = Object.assign(createDefaultParentDraft(s), doc.payload || {});
       renderView();
     });
     document.getElementById('adv-pdoc-new')?.addEventListener('click', () => {
@@ -1947,7 +1976,7 @@ function bindAdvisorDocsView() {
         return;
       }
       ADV_STATE.lecturerDocId = doc.id;
-      ADV_STATE.lecturerDraft = Object.assign({}, d, doc.payload || {}, { linkedTxId: doc.linked_accounting_tx_id || doc.payload?.linkedTxId || null });
+      ADV_STATE.lecturerDraft = Object.assign(createDefaultLecturerDraft(s), doc.payload || {}, { linkedTxId: doc.linked_accounting_tx_id || doc.payload?.linkedTxId || null });
       renderView();
     });
     document.getElementById('adv-lec-new')?.addEventListener('click', () => {
@@ -2081,10 +2110,10 @@ function bindAdvisorDocsView() {
       }
       if (isKian) {
         ADV_STATE.kianDocId = doc.id;
-        ADV_STATE.kianDraft = Object.assign({}, ADV_STATE.kianDraft, doc.payload || {});
+        ADV_STATE.kianDraft = Object.assign(createDefaultKianDraft(s), doc.payload || {});
       } else {
         ADV_STATE.circDocId = doc.id;
-        ADV_STATE.circDraft = Object.assign({}, ADV_STATE.circDraft, doc.payload || {});
+        ADV_STATE.circDraft = Object.assign(createDefaultCircDraft(s), doc.payload || {});
       }
       renderView();
     });

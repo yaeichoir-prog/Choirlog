@@ -83,10 +83,7 @@ function getCalendarYearForFiscalMonth(fy, month) {
 }
 
 function canEditAnnualPlan() {
-  return Boolean(
-    profile?.is_approved &&
-    (isAdvisor() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()))
-  );
+  return Boolean(profile?.is_approved && isAdvisor());
 }
 
 function getGoogleSyncConfig() {
@@ -461,7 +458,7 @@ function resetAnnualPlanSessionState() {
 window.resetAnnualPlanSessionState = resetAnnualPlanSessionState;
 
 async function ensureAnnualPlanYearDataLoaded(fy, force = false) {
-  if (!sb) return false;
+  if (!sb || !isAdvisor()) return false;
   const y = Number(fy) || getCurrentFiscalYear();
   if (!force && _loadedFiscalYears.has(y)) return false;
 
@@ -3360,6 +3357,9 @@ function openAnnualPlanMonthEditModal(fy, month) {
 }
 
 function renderAnnualPlanView() {
+  if (!isAdvisor()) {
+    return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-500">🔒 年間指導計画は顧問専用です</div>';
+  }
   const fy = getSelectedAnnualFiscalYear();
   const wareki = formatWarekiFiscalYear(fy);
   const canEdit = canEditAnnualPlan();

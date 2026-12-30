@@ -172,6 +172,10 @@ function isDayScheduleRelatedTaskItem(task, sub = null) {
 }
 
 function getDayScheduleButtonMetaForTaskItem(task, sub = null) {
+  const canEditDs = typeof canPublishDaySchedule === 'function'
+    ? canPublishDaySchedule()
+    : (typeof canManageEvents === 'function' && canManageEvents());
+  if (!canEditDs) return { show: false, label: '', badgeText: '' };
   const target = resolveDayScheduleTargetForTaskItem(task, sub);
   if (!target.linked) return { show: false, label: '', badgeText: '' };
   let isCreated = false;
@@ -199,6 +203,13 @@ function getDayScheduleButtonMetaForTaskItem(task, sub = null) {
 
 function launchDayScheduleFromAdminTask(task, sub = null) {
   if (!task) return;
+  const canEditDs = typeof canPublishDaySchedule === 'function'
+    ? canPublishDaySchedule()
+    : (typeof canManageEvents === 'function' && canManageEvents());
+  if (!canEditDs) {
+    showToast('当日予定・進行表の作成・編集は権限所持者のみ行えます', 'warn');
+    return;
+  }
   const target = resolveDayScheduleTargetForTaskItem(task, sub);
   if (!target.linked) return;
 

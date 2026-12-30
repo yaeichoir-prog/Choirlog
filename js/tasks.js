@@ -253,7 +253,7 @@ function tkSegBtn(attr, val, cur, label) {
 }
 
 function tkDraftForSong(songId) {
-  if (!songId) return null;
+  if (!songId || !tkCanEdit()) return null;
   const d = (db.milestoneDrafts || []).find(x => x.song_id === songId && x.status === 'pending');
   return d && Array.isArray(d.proposals) && d.proposals.length ? d : null;
 }
@@ -276,6 +276,7 @@ function tkHeaderHtml() {
 }
 
 function tkDraftBannerHtml(song, edit) {
+  if (!edit) return '';
   const draft = song ? tkDraftForSong(song.id) : null;
   if (!draft) return '';
   const when = draft.generated_at ? new Date(draft.generated_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -294,6 +295,7 @@ function tkDraftBannerHtml(song, edit) {
 }
 
 function tkNightlyStatusHtml() {
+  if (!isAdvisor()) return '';
   const st = db.nightlyBatchStatus;
   if (!st || !st.ran_at) return '';
   const when = new Date(st.ran_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });

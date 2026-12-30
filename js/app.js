@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.120';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.121';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -289,9 +289,11 @@ function renderView() {
   // 権限のない運営専用タブが残っていた場合は安全にトップ画面へ戻す
   if (
     (ui.tab === 'manageEvents' && !canManageEvents()) ||
+    (ui.tab === 'dayScheduleBuilder' && !canManageEvents()) ||
     (ui.tab === 'createPlan' && !canEditPlan()) ||
     (ui.tab === 'createExercise' && !canEditExercise()) ||
     (ui.tab === 'createPart' && !canEditPartPlan()) ||
+    (ui.tab === 'annualPlan' && !isAdvisor()) ||
     (ui.tab === 'muse' && !isAdvisor()) ||
     (ui.tab === 'accounting' && !isAdvisor())
   ) {
@@ -466,11 +468,13 @@ function getNavMenuGroups() {
   const pendingAiTaskCount = isAdvisor()
     ? (db.tasks || []).filter(t => t && t.review_status === 'pending_review').length
     : 0;
-  const gcalAttentionCount = (db.calendarSyncItems || []).filter(
-    it => it && (it.sync_state === 'updated' || it.sync_state === 'calendar_deleted')
-  ).length;
+  const gcalAttentionCount = isAdvisor()
+    ? (db.calendarSyncItems || []).filter(
+        it => it && (it.sync_state === 'updated' || it.sync_state === 'calendar_deleted')
+      ).length
+    : 0;
   const gcalConfigured = Boolean(db.googleSyncConfig && db.googleSyncConfig.bridgeConfigured);
-  const canEditAnnual = Boolean(isAdvisor() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()));
+  const canEditAnnual = isAdvisor();
 
   const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
   const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan());
@@ -488,7 +492,7 @@ function getNavMenuGroups() {
         { tab: 'diary', label: '📖 練習日誌・検索' },
         { tab: 'songs', label: '🎼 曲・マイルストーン' },
         { tab: 'events', matchTabs: ['events', 'stageHistory', 'manageEvents'], label: '🎤 本番・ステージ履歴' },
-        { tab: 'annualPlan', label: '📆 年間指導計画', badge: gcalAttentionCount ? `確認${gcalAttentionCount}` : '', badgeTone: 'amber' }
+        ...(isAdvisor() ? [{ tab: 'annualPlan', label: '📆 年間指導計画', badge: gcalAttentionCount ? `確認${gcalAttentionCount}` : '', badgeTone: 'amber' }] : [])
       ]
     },
     {
@@ -593,6 +597,10 @@ function handleNavMenuAction(tab, subTab, action) {
   } else if (action === 'instagramSetting') {
     openInstagramSettingModal();
   } else if (action === 'googleSync') {
+    if (!isAdvisor()) {
+      showToast('Classroom・カレンダー連携設定は顧問専用です', 'warn');
+      return;
+    }
     ensureScriptsLoaded(TAB_SCRIPT_DEPS.annualPlan).then(() => {
       if (typeof openGoogleSyncSettingModal === 'function') openGoogleSyncSettingModal();
     }).catch(err => showToast(err?.message || '連携画面の読み込みに失敗しました', 'error'));

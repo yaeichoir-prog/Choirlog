@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.120';
+const CHOIR_APP_VERSION = '20.121';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1201,7 +1201,7 @@ async function loadAllData(options = {}) {
         sb.from('choir_events').select('*').order('date', { ascending: true }),
         sb.from('milestones').select('*').order('due_date', { ascending: true }),
         sb.from('tasks').select('*').order('created_at', { ascending: true }),
-        sb.from('milestone_drafts').select('*').eq('status', 'pending'),
+        canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null }),
         sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-14)).lte('target_date', offsetDateISO(45)).order('target_date', { ascending: true })
       ]);
 
@@ -1336,7 +1336,7 @@ async function loadAllData(options = {}) {
       sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
       sb.from('milestones').select('*').order('due_date', { ascending: true }),
       sb.from('tasks').select('*').order('created_at', { ascending: true }),
-      sb.from('milestone_drafts').select('*').eq('status', 'pending'),
+      canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null }),
       sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-30)).lte('target_date', offsetDateISO(75)).order('target_date', { ascending: true })
     ]);
 
@@ -2143,7 +2143,7 @@ async function refreshMilestonesAndTasks() {
     const [msRes, tkRes, drRes] = await Promise.all([
       sb.from('milestones').select('*').order('due_date', { ascending: true }),
       sb.from('tasks').select('*').order('created_at', { ascending: true }),
-      sb.from('milestone_drafts').select('*').eq('status', 'pending')
+      canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null })
     ]);
     if (!msRes.error && Array.isArray(msRes.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
     if (!tkRes.error && Array.isArray(tkRes.data)) db.tasks = tkRes.data;
@@ -2326,6 +2326,7 @@ function applyRealtimePayloadToLocalDb(payload) {
       return false;
     }
     case 'milestone_drafts': {
+      if (!canEditPartPlan()) return false;
       if (evType === 'DELETE' && oldRow?.song_id) {
         db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== oldRow.song_id);
         return true;
@@ -2512,6 +2513,7 @@ function applyRealtimePayloadToLocalDb(payload) {
       return false;
     }
     case 'annual_teaching_plans': {
+      if (!isAdvisor()) return false;
       if (evType === 'DELETE' && oldRow?.fiscal_year) {
         if (db.annualPlans) delete db.annualPlans[String(oldRow.fiscal_year)];
         return true;

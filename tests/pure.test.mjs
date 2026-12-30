@@ -2284,6 +2284,49 @@ test('v20.120: 定期演奏会の係分担3業務メモ欄（事前準備・本�
   assert.ok(!csCode.includes('cs-cr-prep') && !csCode.includes('csp-empty-role-notes'), 'UIからも3業務メモ欄と印刷チェックボックスが削除されている');
 });
 
+test('v20.121: 画面・機能の可視性厳格化（年間指導計画=顧問のみ、当日予定編集=権限所持者のみ、課題システム情報=権限限定）', () => {
+  const appCode = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const annualCode = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+  const builderCode = fs.readFileSync(path.join(ROOT, 'js/event_schedule_builder.js'), 'utf8');
+  const adminTasksCode = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const tasksCode = fs.readFileSync(path.join(ROOT, 'js/tasks.js'), 'utf8');
+  const coreCode = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const migSql = fs.readFileSync(
+    path.join(ROOT, 'supabase/migrations/20261230050000_v20_121_visibility_hardening.sql'),
+    'utf8'
+  );
+
+  // ① 年間指導計画・月別予定表・カレンダー連携設定（顧問のみ）
+  assert.ok(appCode.includes("ui.tab === 'annualPlan' && !isAdvisor()"), 'renderView に annualPlan の顧問ガードがある');
+  assert.ok(appCode.includes("isAdvisor() ? [{ tab: 'annualPlan'"), 'サイドバーの annualPlan が顧問のみ表示');
+  assert.ok(appCode.includes('const canEditAnnual = isAdvisor();'), 'googleSync 設定メニューが顧問のみ表示');
+  assert.ok(annualCode.includes('return Boolean(profile?.is_approved && isAdvisor());'), 'canEditAnnualPlan が顧問のみ');
+  assert.ok(annualCode.includes('if (!sb || !isAdvisor()) return false;'), '年間指導計画データ取得が顧問のみ');
+  assert.ok(annualCode.includes('年間指導計画は顧問専用です'), 'renderAnnualPlanView に顧問専用ガードがある');
+  assert.ok(coreCode.includes("case 'annual_teaching_plans': {\n      if (!isAdvisor()) return false;") || coreCode.includes("case 'annual_teaching_plans': {\r\n      if (!isAdvisor()) return false;"), 'Realtime でも annual_teaching_plans を非顧問から遮断');
+
+  // ② 当日予定ビルダー（編集は権限所持者のみ）
+  assert.ok(appCode.includes("ui.tab === 'dayScheduleBuilder' && !canManageEvents()"), 'renderView に dayScheduleBuilder の権限ガードがある');
+  assert.ok(!builderCode.includes('(!isPast && (!hasDs || isDraftOnly))'), '本番当日予定の一般部員下書き編集許可が撤去されている');
+  assert.ok(!builderCode.includes("(!isPast && (!hasDs || rawStatus === 'draft'))"), '外部練習当日予定の一般部員下書き編集許可が撤去されている');
+  assert.ok(builderCode.includes('当日予定・進行表の作成・編集は顧問または幹部・パートリーダーのみ行えます'), 'ビルダー起動時の権限チェックがある');
+  assert.ok(adminTasksCode.includes('if (!canEditDs) return { show: false'), '事務タスクからの当日予定編集ボタンも権限所持者のみ');
+
+  // ③ 課題整理のシステム情報（夜間Muse=顧問のみ、milestone_drafts=幹部・顧問のみ）
+  assert.ok(tasksCode.includes('if (!songId || !tkCanEdit()) return null;'), 'tkDraftForSong が編集権限者限定');
+  assert.ok(tasksCode.includes('function tkDraftBannerHtml(song, edit) {\n  if (!edit) return \'\';') || tasksCode.includes('function tkDraftBannerHtml(song, edit) {\r\n  if (!edit) return \'\';'), 'tkDraftBannerHtml が編集権限者限定');
+  assert.ok(tasksCode.includes('function tkNightlyStatusHtml() {\n  if (!isAdvisor()) return \'\';') || tasksCode.includes('function tkNightlyStatusHtml() {\r\n  if (!isAdvisor()) return \'\';'), 'tkNightlyStatusHtml が顧問のみ表示');
+  assert.ok(coreCode.includes("canEditPartPlan() ? sb.from('milestone_drafts')"), 'milestone_drafts の初期/差分取得が編集権限者限定');
+  assert.ok(coreCode.includes("case 'milestone_drafts': {\n      if (!canEditPartPlan()) return false;") || coreCode.includes("case 'milestone_drafts': {\r\n      if (!canEditPartPlan()) return false;"), 'Realtime でも milestone_drafts を非権限者から遮断');
+
+  // DBマイグレーション（RLS ＆ RPC）
+  assert.ok(migSql.includes('CREATE POLICY annual_teaching_plans_select_advisor ON public.annual_teaching_plans'), 'annual_teaching_plans SELECT 顧問専用RLS');
+  assert.ok(migSql.includes('IF v_uid IS NULL OR NOT public.is_advisor() THEN'), 'save_annual_plan_atomic 顧問専用ガード');
+  assert.ok(migSql.includes('CREATE OR REPLACE FUNCTION public.save_event_day_schedule'), 'save_event_day_schedule 権限強化');
+  assert.ok(migSql.includes('CREATE OR REPLACE FUNCTION public.save_plan_day_schedule'), 'save_plan_day_schedule 権限強化');
+  assert.ok(migSql.includes('CREATE POLICY milestone_drafts_select ON public.milestone_drafts'), 'milestone_drafts SELECT 権限所持者限定RLS');
+});
+
 
 
 

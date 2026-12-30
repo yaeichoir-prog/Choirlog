@@ -374,4 +374,6 @@
 - 反映・確認済(2026-12-30 v20.119 / `9df6b09`): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）へ `20261230020000_v20_119_admin_task_advisor_hardening.sql` 適用＆ロールバック付き非破壊SQL検証（非顧問拒否・返却サニタイズ・コメント通知復元・顧問専用通知0件）全PASS後、`origin/main` へ commit & push。公開URL（PC・モバイル390x844）で `?v=20.119` 配信・事務タスク作成/サブタスク完了/コメント投稿/顧問のみ切替/一括複製モーダル/削除原状復帰をエラー0件で確認完了。
 - 次: 通常運用で出た新規要望・フィードバックへの対応（未対応バックログ0件）。
 - 完了(2026-12-30 v20.120): 点検②の5件（`sync_admin_tasks_for_event_date_atomic` 顧問専用保護＆返却サニタイズ・`events.js` nullガード・`notify.js` フィルタリセット・`core.js` 初期状態＆印刷スタイル除去）、顧問専用「マルチ会計管理＆決算書出力」（3テーブル＋非公開Storage `accounting_receipts`＋顧問限定RLS＆年度締め保護・`js/accounting.js`・`app.js` 顧問限定メニュー＆遮断）、および定演係分担3業務メモ欄（事前準備・本番中・終演後片付け）のUI＆PDF完全撤去（`js/concert_sheet.js`）を実装（`npm test` 全44件PASS）。
-- 次: Supabase SQL Editor で `20261230030000_v20_120_sync_admin_tasks_advisor_fix.sql` → `20261230040000_add_accounting.sql` を実行後、公開URLで顧問／非顧問の実機確認を実施。
+- 反映済(2026-12-30 v20.120 / `608a624`): 本番Supabaseへ2本（`v20_120_sync_admin_tasks_advisor_fix`・`add_accounting`）適用済、`origin/main` push済。
+- 完了(2026-12-30 v20.121): 画面・機能の可視性厳格化を実装（①年間指導計画・カレンダー連携設定を顧問専用、②当日予定ビルダー編集を権限所持者限定、③課題整理の夜間Museログを顧問のみ・AI提案下書きを編集権限者限定：`js/app.js`,`js/annual_plan.js`,`js/event_schedule_builder.js`,`js/admin_tasks.js`,`js/tasks.js`,`js/core.js`,`supabase/migrations/20261230050000_v20_121_visibility_hardening.sql`、`npm test` 全45件PASS）。
+- 次: ①Supabase SQL Editor（`hcqthvfcmbhyrhqacqwx`）で `supabase/migrations/20261230050000_v20_121_visibility_hardening.sql` を適用（MCP別アカウントのため手動実行要）、②公開URL実機で `v20.120`（顧問専用会計・定演3メモ欄撤去）および `v20.121`（顧問／幹部／一般部員の可視性）を確認。

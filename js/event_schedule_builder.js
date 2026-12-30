@@ -893,7 +893,7 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
   const canEditSchedule = Boolean(
     isActiveMemberProfile() &&
     profile?.is_approved &&
-    (canPublish || (!isPast && (!hasDs || isDraftOnly)))
+    canPublish
   );
   const canViewDraft = Boolean(canPublish || isDraftAuthor || canEditSchedule);
 
@@ -1351,7 +1351,7 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   const canEditSchedule = Boolean(
     isActiveMemberProfile() &&
     profile?.is_approved &&
-    (canPublish || (!isPast && (!hasDs || rawStatus === 'draft')))
+    canPublish
   );
   const canAssignTasks = typeof canManageAdminTasks === 'function' && canManageAdminTasks();
 
@@ -1830,6 +1830,13 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
   }
   if (!profile?.is_approved) {
     showToast('承認済みメンバーのみ利用できます', 'warn');
+    return null;
+  }
+  const canEditBuilder = typeof canPublishDaySchedule === 'function'
+    ? canPublishDaySchedule()
+    : (typeof canManageEvents === 'function' && canManageEvents());
+  if (!canEditBuilder) {
+    showToast('当日予定・進行表の作成・編集は顧問または幹部・パートリーダーのみ行えます', 'warn');
     return null;
   }
 

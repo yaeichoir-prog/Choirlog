@@ -1462,9 +1462,9 @@ function renderParentDocsSubTab(s) {
           </div>
           ${(d.items || []).map((it, idx) => `
             <div class="flex items-start gap-1.5">
-              <input type="text" class="adv-p-it-lbl w-24 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(it.label || '')}" placeholder="見出し">
+              <input type="text" class="adv-p-it-lbl w-24 shrink-0 min-w-0 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(it.label || '')}" placeholder="見出し">
               <textarea rows="2" class="adv-p-it-val flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs" data-idx="${idx}" placeholder="内容">${esc(it.value || '')}</textarea>
-              <button type="button" class="adv-p-it-del px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}">×</button>
+              <button type="button" class="adv-p-it-del shrink-0 px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}">×</button>
             </div>
           `).join('')}
         </div>
@@ -1536,15 +1536,15 @@ function renderLecturerSubTab(s) {
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
           ${(d.sessions || []).map((sess, idx) => `
-            <div class="flex items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200">
-              <input type="text" class="adv-l-sdate w-24 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(sess.dateLabel || '')}" placeholder="例：11/6">
-              <select class="adv-l-skind px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}">
+            <div class="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200">
+              <input type="text" class="adv-l-sdate w-24 shrink-0 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(sess.dateLabel || '')}" placeholder="例：11/6">
+              <select class="adv-l-skind min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}">
                 <option value="normal" ${sess.kind === 'normal' ? 'selected' : ''}>通常</option>
                 <option value="concert" ${sess.kind === 'concert' ? 'selected' : ''}>本番</option>
                 <option value="custom" ${sess.kind === 'custom' ? 'selected' : ''}>個別金額</option>
               </select>
-              ${sess.kind === 'custom' ? `<input type="number" class="adv-l-samt w-20 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs text-right" data-idx="${idx}" value="${Number(sess.customAmount) || 0}">` : ''}
-              <button type="button" class="adv-l-sdel ml-auto px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}">×</button>
+              ${sess.kind === 'custom' ? `<input type="number" class="adv-l-samt w-20 shrink-0 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs text-right" data-idx="${idx}" value="${Number(sess.customAmount) || 0}">` : ''}
+              <button type="button" class="adv-l-sdel ml-auto shrink-0 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}">×</button>
             </div>
           `).join('')}
         </div>

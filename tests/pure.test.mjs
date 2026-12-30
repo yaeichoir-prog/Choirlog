@@ -2563,6 +2563,18 @@ test('v20.127: 会計管理・顧問事務モバイル横はみ出し修正（w-
   assert.ok(htmlEmptyStr.includes('<td>会費</td><td class="adv-num">—</td>'), 'budget が空文字の行は 0 ではなく — を出力する');
 });
 
+test('v20.128: css/tailwind.css に w-20/w-24/w-28 を補完し顧問事務モバイル崩れを解消', () => {
+  const cssCode = fs.readFileSync(path.join(ROOT, 'css/tailwind.css'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+
+  assert.ok(cssCode.includes('.w-20{width:5rem}'), 'tailwind.css に .w-20 がある');
+  assert.ok(cssCode.includes('.w-24{width:6rem}'), 'tailwind.css に .w-24 がある');
+  assert.ok(cssCode.includes('.w-28{width:7rem}'), 'tailwind.css に .w-28 がある');
+  assert.ok(docsCode.includes('class="adv-p-it-lbl w-24 shrink-0 min-w-0'), '記書き見出し入力に shrink-0 min-w-0 がある');
+  assert.ok(docsCode.includes('class="adv-l-sdate w-24 shrink-0 min-w-0'), '講師活動日入力に shrink-0 min-w-0 がある');
+  assert.ok(docsCode.includes('class="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200"'), '講師活動日行に flex-wrap がある');
+});
+
 
 
 

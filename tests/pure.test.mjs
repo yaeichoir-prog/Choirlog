@@ -2575,6 +2575,51 @@ test('v20.128: css/tailwind.css に w-20/w-24/w-28 を補完し顧問事務モ�
   assert.ok(docsCode.includes('class="flex flex-wrap items-center gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200"'), '講師活動日行に flex-wrap がある');
 });
 
+test('v20.129: 証憑No.採番/振り直しの予定・立替除外、出納帳の予定行残高表示、講師個別回数表示', () => {
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const sandbox = {
+    globalThis: {},
+    esc: s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    getTodayISO: () => '2026-12-30'
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(accCode, sandbox);
+  const A = sandbox.ChoirPure;
+
+  const book = { fiscal_year: 2026, name: '保護者会費（学校活動費）', short_code: '保護', carryover_amount: 0 };
+  const cats = [
+    { id: 'c1', type: 'income', name: '雑収入', sort_order: 10 },
+    { id: 'c2', type: 'expense', name: '謝礼', sort_order: 20 }
+  ];
+  const txs = [
+    { id: 't1', category_id: 'c1', transaction_date: '2026-04-01', voucher_no: '26-保護-001', type: 'income', status: 'confirmed', entry_kind: 'normal', amount: 20000, summary: '繰越' },
+    { id: 't2', category_id: 'c2', transaction_date: '2026-05-01', voucher_no: '26-保護-002', type: 'expense', status: 'confirmed', entry_kind: 'normal', amount: 5000, summary: '謝礼' },
+    { id: 't3', category_id: 'c1', transaction_date: '2026-07-06', voucher_no: null, type: 'income', status: 'confirmed', entry_kind: 'advance_in', amount: 43000, summary: 'EX会計建て替え' },
+    { id: 't4', category_id: 'c2', transaction_date: '2026-12-30', voucher_no: null, type: 'expense', status: 'planned', entry_kind: 'normal', amount: 9000, summary: '支払予定謝礼' }
+  ];
+
+  // 予定・立替補填を除外して次番号が 003 になること（005 に飛ばない）
+  assert.equal(A.suggestNextAccountingVoucherNo(book, txs), '26-保護-003');
+  const plan = A.buildAccountingRenumberPlan(book, txs);
+  assert.deepEqual(plan.map(p => p.id), ['t1', 't2'], '振り直し対象は確定通常収支のみ');
+
+  // 出納帳HTML・CSVの予定行差引残高
+  const ledgerHtml = A.buildLedgerReportHTML(book, cats, txs);
+  assert.ok(ledgerHtml.includes('<td class="acc-num">（予定）</td>'), '出納帳HTMLの予定行は差引残高を（予定）表示にする');
+  assert.ok(ledgerHtml.includes('white-space:nowrap;">収入金額</th>'), '収入金額ヘッダーの折り返しを防止する');
+  const ledgerCsv = A.buildAccountingLedgerCsv(book, cats, txs);
+  const plannedLine = ledgerCsv.split('\r\n').find(l => l.includes('支払予定謝礼'));
+  assert.ok(plannedLine && plannedLine.includes(',9000,,現金,'), '出納帳CSVの予定行は差引残高列を空欄にする');
+
+  // モーダル自動連動・予定確定時採番・講師個別回数表示
+  assert.ok(accCode.includes('const syncVoucherAuto = () =>'), '新規明細モーダルに証憑No.自動連動がある');
+  assert.ok(accCode.includes('patch.voucher_no = suggestNextAccountingVoucherNo(book, txs)'), '予定確定時に空の証憑No.を自動採番する');
+  assert.ok(docsCode.includes("calc.customCount ? ` / 個別 ${calc.customCount}回` : ''"), '講師領収書初期描画に個別回数表示がある');
+  assert.ok(docsCode.includes("calcNow.customCount ? ` / 個別 ${calcNow.customCount}回` : ''"), '講師領収書リアルタイム更新に個別回数表示がある');
+});
+
 
 
 

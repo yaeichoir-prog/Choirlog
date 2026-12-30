@@ -1531,7 +1531,7 @@ function renderLecturerSubTab(s) {
 
       <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold text-slate-700">活動日一覧（<span id="adv-lec-count-val">通常 ${calc.normalCount}回 / 本番 ${calc.concertCount}回</span>）</span>
+          <span class="text-xs font-extrabold text-slate-700">活動日一覧（<span id="adv-lec-count-val">通常 ${calc.normalCount}回 / 本番 ${calc.concertCount}回${calc.customCount ? ` / 個別 ${calc.customCount}回` : ''}</span>）</span>
           <button type="button" id="adv-l-add-sess" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">＋ 活動日を追加</button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -1980,7 +1980,7 @@ function bindAdvisorDocsView() {
       const totEl = document.getElementById('adv-lec-total-val');
       if (totEl) totEl.textContent = advFmtYen(calcNow.total);
       const cntEl = document.getElementById('adv-lec-count-val');
-      if (cntEl) cntEl.textContent = `通常 ${calcNow.normalCount}回 / 本番 ${calcNow.concertCount}回`;
+      if (cntEl) cntEl.textContent = `通常 ${calcNow.normalCount}回 / 本番 ${calcNow.concertCount}回${calcNow.customCount ? ` / 個別 ${calcNow.customCount}回` : ''}`;
     };
     const bindL = (id, key, isNum = false) => {
       document.getElementById(id)?.addEventListener('input', e => {

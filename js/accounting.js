@@ -170,11 +170,17 @@ function formatAccountingVoucherNo(fiscalYear, shortCode, seqNum) {
   return `${fy2}-${code}-${seq}`;
 }
 
+function isVoucherEligibleAccountingTx(tx) {
+  if (!tx) return false;
+  return String(tx.status || 'confirmed') !== 'planned' && String(tx.entry_kind || 'normal') === 'normal';
+}
+
 function suggestNextAccountingVoucherNo(book, transactions = []) {
   const fy = Number(book?.fiscal_year) || getDefaultAccountingFiscalYear();
   const code = String(book?.short_code || '会計').trim() || '会計';
+  const eligible = (transactions || []).filter(isVoucherEligibleAccountingTx);
   let maxSeq = 0;
-  for (const tx of (transactions || [])) {
+  for (const tx of eligible) {
     const vn = String(tx?.voucher_no || '').trim();
     const m = /-(\d+)$/.exec(vn);
     if (m) {
@@ -182,7 +188,7 @@ function suggestNextAccountingVoucherNo(book, transactions = []) {
       if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
     }
   }
-  const nextSeq = Math.max(maxSeq + 1, (transactions || []).length + 1);
+  const nextSeq = Math.max(maxSeq + 1, eligible.length + 1);
   return formatAccountingVoucherNo(fy, code, nextSeq);
 }
 
@@ -204,7 +210,7 @@ function sortAccountingTransactionsChrono(transactions = []) {
 function buildAccountingRenumberPlan(book, transactions = []) {
   const fy = Number(book?.fiscal_year) || getDefaultAccountingFiscalYear();
   const code = String(book?.short_code || '会計').trim() || '会計';
-  const sorted = [...(transactions || [])].sort((a, b) => {
+  const sorted = (transactions || []).filter(isVoucherEligibleAccountingTx).sort((a, b) => {
     const da = String(a?.transaction_date || '');
     const db_ = String(b?.transaction_date || '');
     if (da !== db_) return da.localeCompare(db_);
@@ -533,7 +539,7 @@ function buildAccountingLedgerCsv(book, categories = [], transactions = []) {
       r.counterparty,
       r.incomeAmount || '',
       r.expenseAmount || '',
-      r.balance,
+      r.status === 'planned' ? '' : r.balance,
       pmLabel,
       rbLabel,
       r.memo
@@ -1087,9 +1093,9 @@ function buildLedgerReportHTML(book, categories, transactions) {
             <th style="width:12%;">証憑No.</th>
             <th style="width:13%;">科目</th>
             <th style="width:25%;">摘要（支払先・内容）</th>
-            <th style="width:10%;">収入金額</th>
-            <th style="width:10%;">支出金額</th>
-            <th style="width:11%;">差引残高</th>
+            <th style="width:10%;white-space:nowrap;">収入金額</th>
+            <th style="width:10%;white-space:nowrap;">支出金額</th>
+            <th style="width:11%;white-space:nowrap;">差引残高</th>
             <th style="width:9%;">備考</th>
           </tr>
         </thead>
@@ -1127,7 +1133,7 @@ function buildLedgerReportHTML(book, categories, transactions) {
                 <td>${esc(desc)}</td>
                 <td class="acc-num">${r.incomeAmount ? fmtYen(r.incomeAmount) : ''}</td>
                 <td class="acc-num">${r.expenseAmount ? fmtYen(r.expenseAmount) : ''}</td>
-                <td class="acc-num">${fmtYen(r.balance)}</td>
+                <td class="acc-num">${r.status === 'planned' ? '（予定）' : fmtYen(r.balance)}</td>
                 <td style="font-size:7.8pt;">${esc(noteParts.join(' / '))}</td>
               </tr>
             `;
@@ -1684,10 +1690,23 @@ function openAccountingTransactionModal(book, existingTx = null) {
   `, root => {
     const typeSel = root.querySelector('#acc-tx-type');
     const catSel = root.querySelector('#acc-tx-cat');
+    const statusSel = root.querySelector('#acc-tx-status');
     const kindSel = root.querySelector('#acc-tx-kind');
+    const vnoIn = root.querySelector('#acc-tx-vno');
     const pmSel = root.querySelector('#acc-tx-pm');
     const reimbWrap = root.querySelector('#acc-tx-reimb-wrap');
     const reimbSel = root.querySelector('#acc-tx-reimb');
+
+    let autoVoucherTouched = isEdit;
+    const autoVoucherValue = !isEdit ? initVoucher : '';
+    vnoIn?.addEventListener('input', () => {
+      autoVoucherTouched = true;
+    });
+    const syncVoucherAuto = () => {
+      if (isEdit || autoVoucherTouched || !vnoIn) return;
+      const isNormalConfirmed = (!statusSel || statusSel.value === 'confirmed') && (!kindSel || kindSel.value === 'normal');
+      vnoIn.value = isNormalConfirmed ? autoVoucherValue : '';
+    };
 
     const syncReimbVisibility = () => {
       if (!pmSel || !reimbWrap) return;
@@ -1708,11 +1727,13 @@ function openAccountingTransactionModal(book, existingTx = null) {
         catSel.innerHTML = renderCatOptions(expectedType, catSel.value || '');
       }
       syncReimbVisibility();
+      syncVoucherAuto();
     };
     typeSel?.addEventListener('change', () => {
       if (catSel) catSel.innerHTML = renderCatOptions(typeSel.value, '');
       syncReimbVisibility();
     });
+    statusSel?.addEventListener('change', syncVoucherAuto);
     kindSel?.addEventListener('change', () => syncTypeByKind(true));
     syncTypeByKind(false);
     pmSel?.addEventListener('change', syncReimbVisibility);
@@ -2343,11 +2364,16 @@ function bindAccountingView() {
       if (!id || !confirm('この支払・入金予定を「確定済」に変更しますか？')) return;
       btn.disabled = true;
       try {
-        const { error } = await sb.from('accounting_transactions').update({ status: 'confirmed' }).eq('id', id);
+        const targetTx = txs.find(x => x.id === id);
+        const patch = { status: 'confirmed' };
+        if (targetTx && String(targetTx.entry_kind || 'normal') === 'normal' && !String(targetTx.voucher_no || '').trim()) {
+          patch.voucher_no = suggestNextAccountingVoucherNo(book, txs);
+        }
+        const { error } = await sb.from('accounting_transactions').update(patch).eq('id', id);
         if (error) throw error;
         await loadAccountingData(true);
         renderView();
-        showToast('確定済に変更しました', 'success');
+        showToast(patch.voucher_no ? `確定済に変更しました（証憑No. ${patch.voucher_no}）` : '確定済に変更しました', 'success');
       } catch (err) {
         showToast(`更新失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       } finally {

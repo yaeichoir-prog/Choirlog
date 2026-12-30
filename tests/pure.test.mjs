@@ -2488,6 +2488,54 @@ test('v20.125: 点検修正6件（異年度誤記帳防止・最新スナップ�
   assert.ok(docsCode.includes('id="adv-lec-total-val"') && docsCode.includes('id="adv-lec-count-val"'), '講師領収書の合計・回数バッジが即時同期対象になっている');
 });
 
+test('v20.126: 再点検5件修正（領収書記帳後キャッシュ同期・履歴空選択ドラフト初期化・取引日引継ぎ・保護者予算合計・ブック削除フィルタ＆プリフィル初期化）', () => {
+  const P = loadChoirPureContext();
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+
+  // 1. 保護者向け予算・決算表の収入計・支出計に予算合計が出力される（予算未設定時は—）
+  const htmlWithBudget = P.buildParentDocumentHTML('parent_budget', {
+    title: '予算報告',
+    budgetSnapshot: {
+      carryover: 10000,
+      incomeWithCarryover: 60000,
+      totalExpense: 25000,
+      bookBalance: 35000,
+      incomeRows: [{ name: '会費', budget: 50000, amount: 50000, note: '' }],
+      expenseRows: [{ name: '会場費', budget: 30000, amount: 25000, note: '' }]
+    }
+  }, {});
+  assert.ok(htmlWithBudget.includes('<td>前年度繰越金</td><td class="adv-num">10,000</td>'), '前年度繰越金の予算額が出力される');
+  assert.ok(htmlWithBudget.includes('<td>収入計 (A)</td><td class="adv-num">60,000</td>'), '収入計の予算合計（繰越込）が出力される');
+  assert.ok(htmlWithBudget.includes('<td>支出計 (B)</td><td class="adv-num">30,000</td>'), '支出計の予算合計が出力される');
+
+  const htmlNoBudget = P.buildParentDocumentHTML('parent_budget', {
+    title: '決算報告',
+    budgetSnapshot: {
+      carryover: 10000,
+      incomeWithCarryover: 60000,
+      totalExpense: 25000,
+      bookBalance: 35000,
+      incomeRows: [{ name: '会費', budget: null, amount: 50000, note: '' }],
+      expenseRows: [{ name: '会場費', budget: null, amount: 25000, note: '' }]
+    }
+  }, {});
+  assert.ok(htmlNoBudget.includes('<td>収入計 (A)</td><td class="adv-num">—</td>'), '予算未設定時は収入計予算が—のまま');
+  assert.ok(htmlNoBudget.includes('<td>支出計 (B)</td><td class="adv-num">—</td>'), '予算未設定時は支出計予算が—のまま');
+
+  // 2. 講師領収書→会計記帳時の取引日引継ぎ＆記帳後のドキュメント再読込
+  assert.ok(docsCode.includes('date: d.docDate || undefined'), '講師領収書から会計記帳時に docDate を引き継ぐ');
+  assert.ok(docsCode.includes('if (!linkErr) {\n            await loadAdvisorDocsData(true);') || docsCode.includes('if (!linkErr) {\r\n            await loadAdvisorDocsData(true);'), '記帳後の紐づけ更新成功時にドキュメント一覧を再同期する');
+
+  // 3. 履歴空選択時のドラフト初期化
+  assert.ok(docsCode.includes("ADV_STATE.parentDocId = '';\n        ADV_STATE.parentDraft = null;") || docsCode.includes("ADV_STATE.parentDocId = '';\r\n        ADV_STATE.parentDraft = null;"), '保護者文書履歴の空選択でドラフトを初期化する');
+  assert.ok(docsCode.includes("ADV_STATE.lecturerDocId = '';\n        ADV_STATE.lecturerDraft = null;") || docsCode.includes("ADV_STATE.lecturerDocId = '';\r\n        ADV_STATE.lecturerDraft = null;"), '講師領収書履歴の空選択でドラフトを初期化する');
+
+  // 4. ログアウト時プリフィル破棄＆ブック削除時フィルタ初期化
+  assert.ok(docsCode.includes("delete window.__ADV_DOC_PREFILL__;"), 'resetAdvisorDocsState で __ADV_DOC_PREFILL__ を破棄する');
+  assert.ok(accCode.includes("showToast('会計ブックを削除しました', 'success');\n        ACC_STATE.filterMonth = 'all';") || accCode.includes("showToast('会計ブックを削除しました', 'success');\r\n        ACC_STATE.filterMonth = 'all';"), 'ブック削除時にフィルタ状態を初期化する');
+});
+
 
 
 

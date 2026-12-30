@@ -1351,6 +1351,10 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         const { error } = await sb.from('accounting_books').delete().eq('id', existingBook.id);
         if (error) throw error;
         showToast('会計ブックを削除しました', 'success');
+        ACC_STATE.filterMonth = 'all';
+        ACC_STATE.filterCategoryId = 'all';
+        ACC_STATE.filterPayment = 'all';
+        ACC_STATE.filterKeyword = '';
         closeModal(true);
         await loadAccountingData(true);
         renderView();

@@ -73,6 +73,9 @@ function resetAdvisorDocsState() {
   ADV_STATE.kianDraft = null;
   ADV_STATE.circDocId = '';
   ADV_STATE.circDraft = null;
+  if (typeof window !== 'undefined' && '__ADV_DOC_PREFILL__' in window) {
+    delete window.__ADV_DOC_PREFILL__;
+  }
 }
 
 function ensureAdvisorAccessForDocs() {
@@ -288,15 +291,19 @@ function buildParentBudgetTableHTML(snap, escFn) {
   const e = typeof escFn === 'function' ? escFn : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const incomeRows = Array.isArray(snap.incomeRows) ? snap.incomeRows : [];
   const expenseRows = Array.isArray(snap.expenseRows) ? snap.expenseRows : [];
+  const hasAnyIncBudget = incomeRows.some(r => r.budget !== null && r.budget !== undefined && r.budget !== '');
+  const hasAnyExpBudget = expenseRows.some(r => r.budget !== null && r.budget !== undefined && r.budget !== '');
+  const incBudgetTotal = incomeRows.reduce((s, r) => s + (Number(r.budget) || 0), 0) + (Number(snap.carryover) || 0);
+  const expBudgetTotal = expenseRows.reduce((s, r) => s + (Number(r.budget) || 0), 0);
   const renderRows = (list) => list.map(r => `<tr><td>${e(r.name || '')}</td><td class="adv-num">${r.budget !== null && r.budget !== undefined ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td style="font-size:8.5pt;">${e(r.note || '')}</td></tr>`).join('');
   return `
     <div style="font-weight:700;margin-bottom:4px;">1. 収入の部</div>
     <table class="adv-tbl" style="margin-bottom:10px;">
       <thead><tr><th>項目</th><th style="width:18%;">予算額</th><th style="width:18%;">実績額</th><th>備考</th></tr></thead>
       <tbody>
-        <tr><td>前年度繰越金</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.carryover)}</td><td></td></tr>
+        <tr><td>前年度繰越金</td><td class="adv-num">${hasAnyIncBudget ? advFmtYen(snap.carryover) : '—'}</td><td class="adv-num">${advFmtYen(snap.carryover)}</td><td></td></tr>
         ${renderRows(incomeRows)}
-        <tr style="font-weight:700;background:#f8fafc;"><td>収入計 (A)</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.incomeWithCarryover)}</td><td></td></tr>
+        <tr style="font-weight:700;background:#f8fafc;"><td>収入計 (A)</td><td class="adv-num">${hasAnyIncBudget ? advFmtYen(incBudgetTotal) : '—'}</td><td class="adv-num">${advFmtYen(snap.incomeWithCarryover)}</td><td></td></tr>
       </tbody>
     </table>
     <div style="font-weight:700;margin-bottom:4px;">2. 支出の部</div>
@@ -304,7 +311,7 @@ function buildParentBudgetTableHTML(snap, escFn) {
       <thead><tr><th>項目</th><th style="width:18%;">予算額</th><th style="width:18%;">実績額</th><th>備考</th></tr></thead>
       <tbody>
         ${renderRows(expenseRows)}
-        <tr style="font-weight:700;background:#f8fafc;"><td>支出計 (B)</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.totalExpense)}</td><td></td></tr>
+        <tr style="font-weight:700;background:#f8fafc;"><td>支出計 (B)</td><td class="adv-num">${hasAnyExpBudget ? advFmtYen(expBudgetTotal) : '—'}</td><td class="adv-num">${advFmtYen(snap.totalExpense)}</td><td></td></tr>
       </tbody>
     </table>
     <div style="margin-top:8px;font-weight:700;text-align:right;">差引残高 (A−B)：${advFmtYen(snap.bookBalance)} 円</div>
@@ -1903,6 +1910,7 @@ function bindAdvisorDocsView() {
       const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
       if (!doc) {
         ADV_STATE.parentDocId = '';
+        ADV_STATE.parentDraft = null;
         renderView();
         return;
       }
@@ -2007,6 +2015,7 @@ function bindAdvisorDocsView() {
       const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
       if (!doc) {
         ADV_STATE.lecturerDocId = '';
+        ADV_STATE.lecturerDraft = null;
         renderView();
         return;
       }
@@ -2076,13 +2085,17 @@ function bindAdvisorDocsView() {
           categoryHint: '謝礼',
           amount: calc.total,
           summary: `特別講師 謝礼 ${d.lecturerName || ''} ${dates}`.trim(),
-          counterparty: d.lecturerName || ''
+          counterparty: d.lecturerName || '',
+          date: d.docDate || undefined
         });
         d.linkedTxId = tx.id;
         let linkErr = null;
         if (ADV_STATE.lecturerDocId) {
           const res = await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId);
           linkErr = res.error || null;
+          if (!linkErr) {
+            await loadAdvisorDocsData(true);
+          }
         }
         renderView();
         if (linkErr) {
@@ -2145,8 +2158,13 @@ function bindAdvisorDocsView() {
       const isKian = ADV_STATE.kianMode === 'kian';
       const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
       if (!doc) {
-        if (isKian) ADV_STATE.kianDocId = '';
-        else ADV_STATE.circDocId = '';
+        if (isKian) {
+          ADV_STATE.kianDocId = '';
+          ADV_STATE.kianDraft = null;
+        } else {
+          ADV_STATE.circDocId = '';
+          ADV_STATE.circDraft = null;
+        }
         renderView();
         return;
       }

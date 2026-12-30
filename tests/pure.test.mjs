@@ -2536,6 +2536,33 @@ test('v20.126: 再点検5件修正（領収書記帳後キャッシュ同期・�
   assert.ok(accCode.includes("showToast('会計ブックを削除しました', 'success');\n        ACC_STATE.filterMonth = 'all';") || accCode.includes("showToast('会計ブックを削除しました', 'success');\r\n        ACC_STATE.filterMonth = 'all';"), 'ブック削除時にフィルタ状態を初期化する');
 });
 
+test('v20.127: 会計管理・顧問事務モバイル横はみ出し修正（w-full min-w-0）＆保護者予算表空文字ガード', () => {
+  const P = loadChoirPureContext();
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+
+  assert.ok(accCode.includes('id="acc-f-month" class="w-full min-w-0'), '会計月フィルタに w-full min-w-0 がある');
+  assert.ok(accCode.includes('id="acc-f-cat" class="w-full min-w-0'), '会計科目フィルタに w-full min-w-0 がある');
+  assert.ok(accCode.includes('id="acc-f-pm" class="w-full min-w-0'), '会計支払方法フィルタに w-full min-w-0 がある');
+  assert.ok(accCode.includes('id="acc-f-kw"') && accCode.includes('class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">'), '会計検索入力に w-full min-w-0 がある');
+  assert.ok(docsCode.includes('id="adv-pdoc-history" class="flex-1 min-w-0 w-full'), '保護者文書履歴セレクトに min-w-0 がある');
+  assert.ok(docsCode.includes('id="adv-lec-history" class="flex-1 min-w-0 w-full'), '講師領収書履歴セレクトに min-w-0 がある');
+  assert.ok(docsCode.includes('id="adv-kc-history" class="flex-1 min-w-0 w-full'), '起案・回覧履歴セレクトに min-w-0 がある');
+
+  const htmlEmptyStr = P.buildParentDocumentHTML('parent_budget', {
+    title: '予算報告',
+    budgetSnapshot: {
+      carryover: 10000,
+      incomeWithCarryover: 60000,
+      totalExpense: 25000,
+      bookBalance: 35000,
+      incomeRows: [{ name: '会費', budget: '', amount: 50000, note: '' }],
+      expenseRows: [{ name: '会場費', budget: '', amount: 25000, note: '' }]
+    }
+  }, {});
+  assert.ok(htmlEmptyStr.includes('<td>会費</td><td class="adv-num">—</td>'), 'budget が空文字の行は 0 ではなく — を出力する');
+});
+
 
 
 

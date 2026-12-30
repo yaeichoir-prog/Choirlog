@@ -2026,15 +2026,15 @@ function renderAccountingView() {
 
             <!-- フィルタ -->
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <select id="acc-f-month" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <select id="acc-f-month" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 <option value="all">月：すべて</option>
                 ${months.map(m => `<option value="${esc(m)}" ${ACC_STATE.filterMonth === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
               </select>
-              <select id="acc-f-cat" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <select id="acc-f-cat" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 <option value="all">科目：すべて</option>
                 ${cats.map(c => `<option value="${esc(c.id)}" ${ACC_STATE.filterCategoryId === String(c.id) ? 'selected' : ''}>${c.type === 'income' ? '[収]' : '[支]'} ${esc(c.name)}</option>`).join('')}
               </select>
-              <select id="acc-f-pm" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <select id="acc-f-pm" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 <option value="all" ${ACC_STATE.filterPayment === 'all' ? 'selected' : ''}>区分・支払：すべて</option>
                 <option value="planned" ${ACC_STATE.filterPayment === 'planned' ? 'selected' : ''}>⏳ 支払・入金予定のみ</option>
                 <option value="advance_transfer" ${ACC_STATE.filterPayment === 'advance_transfer' ? 'selected' : ''}>🔄 立替・借入補填のみ</option>
@@ -2044,7 +2044,7 @@ function renderAccountingView() {
                 <option value="advisor_advance" ${ACC_STATE.filterPayment === 'advisor_advance' ? 'selected' : ''}>顧問立替</option>
               </select>
               <input id="acc-f-kw" type="search" value="${esc(ACC_STATE.filterKeyword)}" placeholder="摘要・支払先・証憑No.検索"
-                class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             </div>
 
             <!-- 明細リスト -->

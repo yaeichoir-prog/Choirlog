@@ -295,7 +295,7 @@ function buildParentBudgetTableHTML(snap, escFn) {
   const hasAnyExpBudget = expenseRows.some(r => r.budget !== null && r.budget !== undefined && r.budget !== '');
   const incBudgetTotal = incomeRows.reduce((s, r) => s + (Number(r.budget) || 0), 0) + (Number(snap.carryover) || 0);
   const expBudgetTotal = expenseRows.reduce((s, r) => s + (Number(r.budget) || 0), 0);
-  const renderRows = (list) => list.map(r => `<tr><td>${e(r.name || '')}</td><td class="adv-num">${r.budget !== null && r.budget !== undefined ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td style="font-size:8.5pt;">${e(r.note || '')}</td></tr>`).join('');
+  const renderRows = (list) => list.map(r => `<tr><td>${e(r.name || '')}</td><td class="adv-num">${r.budget !== null && r.budget !== undefined && r.budget !== '' ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td style="font-size:8.5pt;">${e(r.note || '')}</td></tr>`).join('');
   return `
     <div style="font-weight:700;margin-bottom:4px;">1. 収入の部</div>
     <table class="adv-tbl" style="margin-bottom:10px;">
@@ -1405,7 +1405,7 @@ function renderParentDocsSubTab(s) {
       ${savedDocs.length ? `
         <div class="flex items-center gap-2 text-xs">
           <span class="font-bold text-slate-500 whitespace-nowrap">保存済文書：</span>
-          <select id="adv-pdoc-history" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="adv-pdoc-history" class="flex-1 min-w-0 w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="">（保存済みから呼び出す…）</option>
             ${savedDocs.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.parentDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
@@ -1463,7 +1463,7 @@ function renderParentDocsSubTab(s) {
           ${(d.items || []).map((it, idx) => `
             <div class="flex items-start gap-1.5">
               <input type="text" class="adv-p-it-lbl w-24 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(it.label || '')}" placeholder="見出し">
-              <textarea rows="2" class="adv-p-it-val flex-1 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs" data-idx="${idx}" placeholder="内容">${esc(it.value || '')}</textarea>
+              <textarea rows="2" class="adv-p-it-val flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs" data-idx="${idx}" placeholder="内容">${esc(it.value || '')}</textarea>
               <button type="button" class="adv-p-it-del px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}">×</button>
             </div>
           `).join('')}
@@ -1498,7 +1498,7 @@ function renderLecturerSubTab(s) {
 
       ${saved.length ? `
         <div class="flex items-center gap-2 text-xs">
-          <select id="adv-lec-history" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="adv-lec-history" class="flex-1 min-w-0 w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="">（保存済み領収書から呼び出す…）</option>
             ${saved.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.lecturerDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
@@ -1582,7 +1582,7 @@ function renderKianSubTab(s) {
       ${savedKc.length ? `
         <div class="flex items-center gap-2 text-xs">
           <span class="font-bold text-slate-500 whitespace-nowrap">保存済：</span>
-          <select id="adv-kc-history" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="adv-kc-history" class="flex-1 min-w-0 w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="">（保存済みから呼び出す…）</option>
             ${savedKc.map(doc => `<option value="${esc(doc.id)}" ${doc.id === activeId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>

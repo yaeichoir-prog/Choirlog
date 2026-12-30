@@ -38,6 +38,9 @@ const ADV_STATE = {
   roster: [],
   collections: [],
   documents: [],
+  calendarItems: [],
+  lecturerAccTxs: [],
+  plannedLecturerTxs: [],
   selectedCollectionId: '',
   // 保護者文書ドラフト
   parentDocId: '',
@@ -64,6 +67,9 @@ function resetAdvisorDocsState() {
   ADV_STATE.roster = [];
   ADV_STATE.collections = [];
   ADV_STATE.documents = [];
+  ADV_STATE.calendarItems = [];
+  ADV_STATE.lecturerAccTxs = [];
+  ADV_STATE.plannedLecturerTxs = [];
   ADV_STATE.selectedCollectionId = '';
   ADV_STATE.parentDocId = '';
   ADV_STATE.parentDraft = null;
@@ -147,6 +153,237 @@ function computeLecturerReceiptSummary(payload = {}) {
   if (customCount > 0) lines.push(`その他調整 ${advFmtYen(customSum)}円（${customCount}回分）`);
   if (travelExtra > 0) lines.push(`交通費実費 ${advFmtYen(travelExtra)}円`);
   return { normalCount, concertCount, customCount, customSum, travelExtra, total, breakdownLines: lines };
+}
+
+function parseNonNegRate(val, fallback) {
+  if (val === '' || val === null || val === undefined) return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.round(n);
+}
+
+function normalizeCalendarMatchText(text) {
+  return String(text || '').replace(/[\uFE0E\uFE0F]/g, '');
+}
+
+function getActiveSourcePlannedTxIds(draft = {}) {
+  const srcName = String(draft?.sourceLecturerName || '').trim();
+  const curName = String(draft?.lecturerName || '').trim();
+  if (srcName && curName !== srcName) return [];
+  const sessions = Array.isArray(draft?.sessions) ? draft.sessions : [];
+  const fromSessions = [...new Set(sessions.map(x => String(x?.sourceTxId || '').trim()).filter(Boolean))];
+  if (fromSessions.length) return fromSessions;
+  if (srcName) return [];
+  return Array.isArray(draft?.sourcePlannedTxIds)
+    ? [...new Set(draft.sourcePlannedTxIds.map(x => String(x || '').trim()).filter(Boolean))]
+    : [];
+}
+
+function normalizeLecturerProfiles(settings = {}, members = []) {
+  const defNormal = parseNonNegRate(settings?.default_lecturer_rate, 4500);
+  const defConcert = parseNonNegRate(settings?.default_concert_rate, 10000);
+  const memberById = new Map((Array.isArray(members) ? members : []).filter(m => m && m.id).map(m => [String(m.id), m]));
+  const map = new Map();
+  const upsert = (entry) => {
+    const name = String(entry?.name || '').trim();
+    if (!name) return;
+    const linked = entry?.profileId ? memberById.get(String(entry.profileId)) : null;
+    const resolvedName = String(linked?.nickname || name).trim() || name;
+    const resolvedMark = String(linked?.calendar_mark || entry?.calendarMark || '').trim();
+    const prev = map.get(resolvedName);
+    map.set(resolvedName, {
+      name: resolvedName,
+      calendarMark: resolvedMark || prev?.calendarMark || '',
+      profileId: entry?.profileId ? String(entry.profileId) : (prev?.profileId || ''),
+      normalRate: parseNonNegRate(entry?.normalRate, prev?.normalRate ?? defNormal),
+      concertRate: parseNonNegRate(entry?.concertRate, prev?.concertRate ?? defConcert)
+    });
+  };
+  if (Array.isArray(settings?.lecturer_profiles)) {
+    for (const lp of settings.lecturer_profiles) upsert(lp);
+  }
+  if (Array.isArray(settings?.lecturer_names)) {
+    for (const n of settings.lecturer_names) upsert({ name: n });
+  }
+  if (Array.isArray(members)) {
+    for (const m of members) {
+      if (!m || !m.nickname) continue;
+      const isStaff = m.role === 'trainer' || m.role === 'accompanist';
+      const mark = String(m.calendar_mark || '').trim();
+      if (isStaff && mark) {
+        upsert({ name: m.nickname, calendarMark: mark, profileId: m.id });
+      }
+    }
+  }
+  return [...map.values()];
+}
+
+function formatShortMDFromIso(iso) {
+  const m = /^\d{4}-(\d{1,2})-(\d{1,2})/.exec(String(iso || ''));
+  if (!m) return String(iso || '');
+  return `${parseInt(m[1], 10)}/${parseInt(m[2], 10)}`;
+}
+
+function matchLecturerNameInText(text, lecturerName) {
+  const raw = String(text || '');
+  const full = String(lecturerName || '').trim();
+  if (!raw || !full) return false;
+  const compact = full.replace(/\s+/g, '');
+  if (raw.includes(full) || raw.includes(compact)) return true;
+  return false;
+}
+
+function detectLecturerVisitsFromCalendar(calendarItems = [], lecturerProfiles = [], existingTxs = []) {
+  const profiles = Array.isArray(lecturerProfiles) ? lecturerProfiles : [];
+  const items = Array.isArray(calendarItems) ? calendarItems : [];
+  const txs = Array.isArray(existingTxs) ? existingTxs : [];
+  const out = [];
+  const seen = new Set();
+
+  for (const ev of items) {
+    if (!ev || !ev.target_date) continue;
+    const syncState = String(ev.sync_state || '');
+    if (syncState === 'calendar_deleted' || syncState === 'ignored') continue;
+    const dateIso = String(ev.target_date).slice(0, 10);
+    const md = formatShortMDFromIso(dateIso);
+    const evSummary = String(ev.summary ?? ev.title ?? '').trim();
+    const haystack = `${evSummary} ${String(ev.description || '')}`.trim();
+    if (!haystack) continue;
+    const normHaystack = normalizeCalendarMatchText(haystack);
+    const isConcert = /本番|コンクール|演奏会|合唱祭|アンコン|フェスタ/.test(haystack);
+
+    for (const lp of profiles) {
+      const marks = String(lp.calendarMark || '').split(/[,、，/／|]/).map(s => s.trim()).filter(Boolean);
+      const hitByMark = marks.some(mk => {
+        const normMk = normalizeCalendarMatchText(mk);
+        return Boolean(normMk) && normHaystack.includes(normMk);
+      });
+      const hitByName = matchLecturerNameInText(haystack, lp.name);
+      if (!hitByMark && !hitByName) continue;
+
+      const key = `${dateIso}::${lp.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const mdRe = new RegExp(`(^|[^0-9])${md.replace('/', '\\/')}([^0-9]|$)`);
+      const alreadyRecorded = txs.some(tx => {
+        if (!tx) return false;
+        const sameLecturer = matchLecturerNameInText(`${tx.counterparty || ''} ${tx.summary || ''}`, lp.name);
+        if (!sameLecturer) return false;
+        const txSummary = String(tx.summary || '');
+        const txMemo = String(tx.memo || '');
+        const isPlanned = String(tx.status || 'confirmed') === 'planned';
+        if (mdRe.test(txSummary) || txMemo.includes(dateIso)) return true;
+        const txDateIso = String(tx.transaction_date || '').slice(0, 10);
+        if (isPlanned) {
+          return txDateIso === dateIso;
+        }
+        const hasAnyDateToken = /\d{1,2}\/\d{1,2}/.test(txSummary);
+        return !hasAnyDateToken && txDateIso === dateIso;
+      });
+      if (alreadyRecorded) continue;
+
+      const kind = isConcert ? 'concert' : 'normal';
+      const amount = kind === 'concert' ? parseNonNegRate(lp.concertRate, 10000) : parseNonNegRate(lp.normalRate, 4500);
+      out.push({
+        date: dateIso,
+        md,
+        lecturerName: lp.name,
+        calendarMark: lp.calendarMark || '',
+        kind,
+        amount,
+        eventTitle: evSummary,
+        eventId: ev.id || null
+      });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.lecturerName.localeCompare(b.lecturerName, 'ja'));
+}
+
+function groupUnpaidLecturerTransactions(plannedTxs = []) {
+  const map = new Map();
+  for (const tx of (Array.isArray(plannedTxs) ? plannedTxs : [])) {
+    if (!tx || String(tx.status || '') !== 'planned') continue;
+    const name = String(tx.counterparty || '').trim() || '（講師未指定）';
+    if (!map.has(name)) map.set(name, { name, count: 0, total: 0, items: [] });
+    const g = map.get(name);
+    g.count += 1;
+    g.total += Math.max(0, Math.round(Number(tx.amount) || 0));
+    g.items.push(tx);
+  }
+  for (const g of map.values()) {
+    g.items.sort((a, b) => String(a.transaction_date || '').localeCompare(String(b.transaction_date || '')));
+  }
+  return [...map.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ja'));
+}
+
+function buildLecturerSessionsFromTransactions(txs = [], normalRate = 4500, concertRate = 10000) {
+  const sorted = [...(Array.isArray(txs) ? txs : [])].sort((a, b) => String(a?.transaction_date || '').localeCompare(String(b?.transaction_date || '')));
+  const sessions = [];
+  for (const tx of sorted) {
+    if (!tx) continue;
+    const sourceTxId = tx.id ? String(tx.id) : null;
+    const raw = String(tx.summary || '');
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const tokens = raw.match(/\d{1,2}\/\d{1,2}(?:[（(][^）)]+[）)])?/g) || [];
+    if (tokens.length > 1) {
+      const parsed = tokens.map(tok => ({
+        dateLabel: tok.replace(/[（(][^）)]+[）)]/g, ''),
+        isCon: /本番/.test(tok)
+      }));
+      const conCount = parsed.filter(x => x.isCon).length;
+      const normCount = parsed.length - conCount;
+
+      if (conCount * concertRate + normCount * normalRate === amt) {
+        for (const p of parsed) {
+          sessions.push({ dateLabel: p.dateLabel, kind: p.isCon ? 'concert' : 'normal', subLabel: '', sourceTxId });
+        }
+      } else if (conCount > 0 && normCount > 0 && amt >= conCount * concertRate) {
+        const rem = amt - conCount * concertRate;
+        const base = Math.floor(rem / normCount);
+        let normSeen = 0;
+        for (const p of parsed) {
+          if (p.isCon) {
+            sessions.push({ dateLabel: p.dateLabel, kind: 'concert', subLabel: '', sourceTxId });
+          } else {
+            normSeen += 1;
+            const partAmt = normSeen === normCount ? (rem - base * (normCount - 1)) : base;
+            if (partAmt === normalRate) {
+              sessions.push({ dateLabel: p.dateLabel, kind: 'normal', subLabel: '', sourceTxId });
+            } else {
+              sessions.push({ dateLabel: p.dateLabel, kind: 'custom', customAmount: partAmt, subLabel: '', sourceTxId });
+            }
+          }
+        }
+      } else {
+        const n = parsed.length;
+        const base = Math.floor(amt / n);
+        parsed.forEach((p, idx) => {
+          const partAmt = idx === n - 1 ? (amt - base * (n - 1)) : base;
+          if (p.isCon && partAmt === concertRate) {
+            sessions.push({ dateLabel: p.dateLabel, kind: 'concert', subLabel: '', sourceTxId });
+          } else if (!p.isCon && partAmt === normalRate) {
+            sessions.push({ dateLabel: p.dateLabel, kind: 'normal', subLabel: '', sourceTxId });
+          } else {
+            sessions.push({ dateLabel: p.dateLabel, kind: 'custom', customAmount: partAmt, subLabel: '', sourceTxId });
+          }
+        });
+      }
+      continue;
+    }
+    const dateLabel = tokens.length === 1
+      ? tokens[0].replace(/[（(][^）)]+[）)]/g, '')
+      : formatShortMDFromIso(tx.transaction_date);
+    const isCon = /本番/.test(raw) || (amt === concertRate && concertRate !== normalRate);
+    if (amt === concertRate && isCon) {
+      sessions.push({ dateLabel, kind: 'concert', subLabel: '', sourceTxId });
+    } else if (amt === normalRate && !/短縮|調整|特別金額/.test(raw)) {
+      sessions.push({ dateLabel, kind: 'normal', subLabel: '', sourceTxId });
+    } else {
+      sessions.push({ dateLabel, kind: 'custom', customAmount: amt, subLabel: '', sourceTxId });
+    }
+  }
+  return sessions.length ? sessions : [{ dateLabel: '', kind: 'normal', subLabel: '' }];
 }
 
 function computeCollectionStats(col = {}) {
@@ -718,11 +955,15 @@ async function loadAdvisorDocsData(force = false) {
       : (Number(ADV_STATE.selectedYear) || getDefaultAdvisorFiscalYear());
     ADV_STATE.selectedYear = fy;
 
-    const [setRes, rosRes, colRes, docRes] = await Promise.all([
+    const fyStart = `${fy}-04-01`;
+    const fyEnd = `${fy + 1}-03-31`;
+    const [setRes, rosRes, colRes, docRes, calRes, booksRes] = await Promise.all([
       sb.from('advisor_office_settings').select('*').eq('fiscal_year', fy).maybeSingle(),
       sb.from('advisor_roster').select('*').eq('fiscal_year', fy).order('grade', { ascending: true, nullsFirst: false }).order('class_no', { ascending: true, nullsFirst: false }).order('seat_no', { ascending: true, nullsFirst: false }).order('sort_order', { ascending: true }),
       sb.from('advisor_collections').select('*').eq('fiscal_year', fy).order('event_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
-      sb.from('advisor_documents').select('*').eq('fiscal_year', fy).order('doc_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false })
+      sb.from('advisor_documents').select('*').eq('fiscal_year', fy).order('doc_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
+      sb.from('calendar_sync_items').select('id, target_date, summary, description, sync_state, start_time, end_time').gte('target_date', fyStart).lte('target_date', fyEnd).order('target_date', { ascending: true }).limit(1200).then(r => r, () => ({ data: [], error: null })),
+      sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true }).then(r => r, () => ({ data: [], error: null }))
     ]);
     if (setRes.error) throw setRes.error;
     if (rosRes.error) throw rosRes.error;
@@ -738,6 +979,8 @@ async function loadAdvisorDocsData(force = false) {
       advisor_phone: '',
       school_phone: '',
       circulation_members: [],
+      lecturer_names: [],
+      lecturer_profiles: [],
       default_lecturer_rate: 4500,
       default_concert_rate: 10000,
       fee_guide_memo: ''
@@ -745,6 +988,24 @@ async function loadAdvisorDocsData(force = false) {
     ADV_STATE.roster = Array.isArray(rosRes.data) ? rosRes.data : [];
     ADV_STATE.collections = Array.isArray(colRes.data) ? colRes.data : [];
     ADV_STATE.documents = Array.isArray(docRes.data) ? docRes.data : [];
+    ADV_STATE.calendarItems = Array.isArray(calRes?.data) ? calRes.data : [];
+
+    // 当該年度の謝礼関連会計明細（未払い・既計上チェック用）を軽量取得
+    ADV_STATE.lecturerAccTxs = [];
+    ADV_STATE.plannedLecturerTxs = [];
+    const books = Array.isArray(booksRes?.data) ? booksRes.data : [];
+    const openBooks = books.filter(b => !b.is_closed);
+    const mainBook = openBooks.find(b => b.book_type === 'parents') || openBooks[0] || books.find(b => b.book_type === 'parents') || books[0] || null;
+    if (mainBook) {
+      const [catRes, txRes] = await Promise.all([
+        sb.from('accounting_categories').select('id, type, name').eq('book_id', mainBook.id).then(r => r, () => ({ data: [] })),
+        sb.from('accounting_transactions').select('id, book_id, category_id, transaction_date, type, status, entry_kind, amount, summary, counterparty, memo').eq('book_id', mainBook.id).eq('type', 'expense').eq('entry_kind', 'normal').order('transaction_date', { ascending: true }).then(r => r, () => ({ data: [] }))
+      ]);
+      const shareiIds = new Set((catRes?.data || []).filter(c => /謝礼/.test(String(c.name || ''))).map(c => String(c.id)));
+      const lecTxs = (txRes?.data || []).filter(t => shareiIds.has(String(t.category_id)) || /謝礼|講師/.test(String(t.summary || '')));
+      ADV_STATE.lecturerAccTxs = lecTxs;
+      ADV_STATE.plannedLecturerTxs = lecTxs.filter(t => String(t.status || 'confirmed') === 'planned');
+    }
     if (!ADV_STATE.collections.some(c => c.id === ADV_STATE.selectedCollectionId)) {
       ADV_STATE.selectedCollectionId = ADV_STATE.collections[0]?.id || '';
     }
@@ -885,13 +1146,34 @@ function openAdvisorOfficeSettingsModal() {
   if (!ensureAdvisorAccessForDocs()) return;
   const s = ADV_STATE.settings || {};
   const circStr = Array.isArray(s.circulation_members) ? s.circulation_members.join(', ') : '';
+  const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
+  const staffMembers = allMembers.filter(m => m && (m.role === 'trainer' || m.role === 'accompanist'));
+  const lecProfiles = normalizeLecturerProfiles(s, allMembers);
+  const prevProfileIds = new Set(lecProfiles.map(x => String(x.profileId || '')).filter(Boolean));
+  const defNormal = parseNonNegRate(s.default_lecturer_rate, 4500);
+  const defConcert = parseNonNegRate(s.default_concert_rate, 10000);
+
+  const renderLecRow = (lp, idx) => `
+    <div class="adv-lp-row flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-slate-50 border border-slate-200" data-idx="${idx}">
+      <input type="text" class="adv-lp-name flex-1 min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(lp.name || '')}" placeholder="氏名（フルネーム）">
+      <input type="text" class="adv-lp-mark w-20 shrink-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(lp.calendarMark || '')}" placeholder="記号(例:☘)">
+      <input type="number" min="0" class="adv-lp-nrate w-20 shrink-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" value="${parseNonNegRate(lp.normalRate, defNormal)}" title="通常単価">
+      <input type="number" min="0" class="adv-lp-crate w-20 shrink-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" value="${parseNonNegRate(lp.concertRate, defConcert)}" title="本番単価">
+      <select class="adv-lp-pid min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold" title="アプリ会員連携">
+        <option value="">アプリ未連携</option>
+        ${allMembers.filter(m => m && m.nickname && (m.role === 'trainer' || m.role === 'accompanist' || m.id === lp.profileId)).map(m => `<option value="${esc(m.id)}" ${String(m.id) === String(lp.profileId || '') ? 'selected' : ''}>${esc(m.nickname)}${m.calendar_mark ? ` (${esc(m.calendar_mark)})` : ''}</option>`).join('')}
+      </select>
+      <button type="button" class="adv-lp-del shrink-0 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">×</button>
+    </div>
+  `;
+
   openModal(`
     <form id="adv-set-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">⚙️ 顧問事務 基本設定（${ADV_STATE.selectedYear}年度）</h2>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
-      <div class="text-xs text-slate-500">ここで設定した学校名・校長名・顧問名・連絡先は、保護者文書・領収書・起案用紙へ自動差し込みされます（顧問専用DB保存）。</div>
+      <div class="text-xs text-slate-500">ここで設定した学校名・校長名・顧問名・講師マスタは、保護者文書・領収書・カレンダー自動検知・会計連携へ反映されます（顧問専用DB保存）。</div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
@@ -920,17 +1202,30 @@ function openAdvisorOfficeSettingsModal() {
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">講師デフォルト通常単価（円）</label>
-          <input id="adv-s-nrate" type="number" min="0" value="${Number(s.default_lecturer_rate) || 4500}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
+          <input id="adv-s-nrate" type="number" min="0" value="${defNormal}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">講師デフォルト本番単価（円）</label>
-          <input id="adv-s-crate" type="number" min="0" value="${Number(s.default_concert_rate) || 10000}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
+          <input id="adv-s-crate" type="number" min="0" value="${defConcert}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
         </div>
       </div>
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">顧問回覧メンバー（カンマ区切り・先頭が「戻り」）</label>
         <input id="adv-s-circ" type="text" value="${esc(circStr)}" placeholder="例：〇〇, △△, □□" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <label class="text-xs font-extrabold text-slate-700">🎓 特別講師マスタ（氏名・カレンダー記号・通常/本番単価・アプリ連携）</label>
+          <div class="flex items-center gap-1.5">
+            ${staffMembers.length ? '<button type="button" id="adv-lp-import-staff" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-extrabold">👥 登録スタッフ取込</button>' : ''}
+            <button type="button" id="adv-lp-add" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold">＋ 講師を追加</button>
+          </div>
+        </div>
+        <div id="adv-lp-list" class="space-y-1.5">
+          ${(lecProfiles.length ? lecProfiles : [{ name: '', calendarMark: '', profileId: '', normalRate: defNormal, concertRate: defConcert }]).map(renderLecRow).join('')}
+        </div>
       </div>
 
       <div>
@@ -944,12 +1239,65 @@ function openAdvisorOfficeSettingsModal() {
       </div>
     </form>
   `, root => {
+    const listEl = root.querySelector('#adv-lp-list');
+    const bindRowDel = () => {
+      listEl?.querySelectorAll('.adv-lp-del').forEach(btn => {
+        btn.onclick = () => btn.closest('.adv-lp-row')?.remove();
+      });
+    };
+    bindRowDel();
+
+    root.querySelector('#adv-lp-add')?.addEventListener('click', () => {
+      if (!listEl) return;
+      const curN = parseNonNegRate(root.querySelector('#adv-s-nrate')?.value, defNormal);
+      const curC = parseNonNegRate(root.querySelector('#adv-s-crate')?.value, defConcert);
+      listEl.insertAdjacentHTML('beforeend', renderLecRow({ name: '', calendarMark: '', profileId: '', normalRate: curN, concertRate: curC }, Date.now()));
+      bindRowDel();
+    });
+
+    root.querySelector('#adv-lp-import-staff')?.addEventListener('click', () => {
+      if (!listEl) return;
+      const existingNames = new Set([...listEl.querySelectorAll('.adv-lp-name')].map(el => el.value.trim()).filter(Boolean));
+      const existingPids = new Set([...listEl.querySelectorAll('.adv-lp-pid')].map(el => el.value.trim()).filter(Boolean));
+      let added = 0;
+      for (const m of staffMembers) {
+        const nick = String(m.nickname || '').trim();
+        if (!nick || existingNames.has(nick) || existingPids.has(String(m.id))) continue;
+        listEl.insertAdjacentHTML('beforeend', renderLecRow({
+          name: nick,
+          calendarMark: String(m.calendar_mark || '').trim(),
+          profileId: String(m.id),
+          normalRate: defNormal,
+          concertRate: defConcert
+        }, Date.now() + added));
+        added += 1;
+      }
+      bindRowDel();
+      showToast(added ? `登録スタッフ ${added}名を追加しました` : '未登録のトレーナー・伴奏者は見つかりませんでした', added ? 'success' : 'info');
+    });
+
     root.querySelector('#adv-set-form')?.addEventListener('submit', async e => {
       e.preventDefault();
       const btn = root.querySelector('#adv-set-save');
       if (btn) btn.disabled = true;
       try {
         const circ = String(root.querySelector('#adv-s-circ')?.value || '').split(/[,、，]/).map(x => x.trim()).filter(Boolean);
+        const baseN = parseNonNegRate(root.querySelector('#adv-s-nrate')?.value, 4500);
+        const baseC = parseNonNegRate(root.querySelector('#adv-s-crate')?.value, 10000);
+        const parsedProfiles = [];
+        const seenNames = new Set();
+        listEl?.querySelectorAll('.adv-lp-row').forEach(row => {
+          const name = String(row.querySelector('.adv-lp-name')?.value || '').trim();
+          if (!name || seenNames.has(name)) return;
+          seenNames.add(name);
+          parsedProfiles.push({
+            name,
+            calendarMark: String(row.querySelector('.adv-lp-mark')?.value || '').trim(),
+            profileId: String(row.querySelector('.adv-lp-pid')?.value || '').trim() || null,
+            normalRate: parseNonNegRate(row.querySelector('.adv-lp-nrate')?.value, baseN),
+            concertRate: parseNonNegRate(row.querySelector('.adv-lp-crate')?.value, baseC)
+          });
+        });
         const payload = {
           fiscal_year: ADV_STATE.selectedYear,
           school_name: String(root.querySelector('#adv-s-school')?.value || '').trim(),
@@ -958,13 +1306,44 @@ function openAdvisorOfficeSettingsModal() {
           advisor_name: String(root.querySelector('#adv-s-advisor')?.value || '').trim(),
           school_phone: String(root.querySelector('#adv-s-sphone')?.value || '').trim(),
           advisor_phone: String(root.querySelector('#adv-s-aphone')?.value || '').trim(),
-          default_lecturer_rate: Math.max(0, parseInt(root.querySelector('#adv-s-nrate')?.value || '4500', 10) || 4500),
-          default_concert_rate: Math.max(0, parseInt(root.querySelector('#adv-s-crate')?.value || '10000', 10) || 10000),
+          default_lecturer_rate: baseN,
+          default_concert_rate: baseC,
           circulation_members: circ,
+          lecturer_names: parsedProfiles.map(x => x.name),
+          lecturer_profiles: parsedProfiles,
           fee_guide_memo: String(root.querySelector('#adv-s-memo')?.value || '').trim() || null
         };
         const { error } = await sb.from('advisor_office_settings').upsert(payload, { onConflict: 'fiscal_year' });
         if (error) throw error;
+
+        // 連携済みプロフィールの calendar_mark を双方向同期（変更・削除・紐づけ解除を反映し再復活を防ぐ）
+        const memberByIdNow = new Map(allMembers.filter(m => m && m.id).map(m => [String(m.id), m]));
+        const nextProfileIds = new Set();
+        const syncErrs = [];
+        const nowIso = new Date().toISOString();
+        for (const lp of parsedProfiles) {
+          if (!lp.profileId) continue;
+          const pid = String(lp.profileId);
+          nextProfileIds.add(pid);
+          const m = memberByIdNow.get(pid);
+          const nextMark = lp.calendarMark || null;
+          const curMark = String(m?.calendar_mark || '').trim() || null;
+          if (curMark !== nextMark) {
+            const { error: pErr } = await sb.from('profiles').update({ calendar_mark: nextMark, updated_at: nowIso }).eq('id', pid);
+            if (pErr) syncErrs.push(pErr.message);
+            else if (m) m.calendar_mark = nextMark;
+          }
+        }
+        for (const oldPid of prevProfileIds) {
+          if (nextProfileIds.has(oldPid)) continue;
+          const m = memberByIdNow.get(oldPid);
+          if (String(m?.calendar_mark || '').trim()) {
+            const { error: pErr } = await sb.from('profiles').update({ calendar_mark: null, updated_at: nowIso }).eq('id', oldPid);
+            if (pErr) syncErrs.push(pErr.message);
+            else if (m) m.calendar_mark = null;
+          }
+        }
+
         ADV_STATE.parentDraft = null;
         ADV_STATE.lecturerDraft = null;
         ADV_STATE.kianDraft = null;
@@ -972,13 +1351,247 @@ function openAdvisorOfficeSettingsModal() {
         closeModal(true);
         await loadAdvisorDocsData(true);
         renderView();
-        showToast('顧問事務の基本設定を保存しました', 'success');
+        if (syncErrs.length) {
+          showToast(`基本設定は保存しましたが、一部カレンダー記号の同期に失敗しました：${syncErrs[0]}`, 'warn');
+        } else {
+          showToast('顧問事務の基本設定を保存しました', 'success');
+        }
       } catch (err) {
         if (btn) btn.disabled = false;
         showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
     });
   }, { wide: true });
+}
+
+async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerName, kind = 'normal', amount, memo = '' }) {
+  if (!ensureAdvisorAccessForDocs() || !sb) throw new Error('顧問権限が必要です');
+  const fy = Number(fiscalYear) || ADV_STATE.selectedYear || getDefaultAdvisorFiscalYear();
+  const md = formatShortMDFromIso(date);
+  const kindSuffix = kind === 'concert' ? '（本番）' : (kind === 'custom' ? '（特別金額）' : '');
+  const summary = `特別講師 謝礼 ${lecturerName} ${md}${kindSuffix}`.trim();
+
+  if (typeof window.quickInsertAccountingFromAdvisorDocs === 'function') {
+    return window.quickInsertAccountingFromAdvisorDocs({
+      fiscalYear: fy,
+      type: 'expense',
+      status: 'planned',
+      categoryHint: '謝礼',
+      date,
+      amount,
+      summary,
+      counterparty: lecturerName,
+      memo
+    });
+  }
+
+  // 会計モジュール未読込時でも直接未払い予定を安全にINSERT
+  const { data: books, error: bErr } = await sb.from('accounting_books').select('id, fiscal_year, book_type, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true });
+  if (bErr) throw bErr;
+  const openBooks = (books || []).filter(b => !b.is_closed);
+  const book = openBooks.find(b => b.book_type === 'parents') || openBooks[0];
+  if (!book) throw new Error(`${fy}年度の未締め会計ブックが見つかりません`);
+  const { data: cats, error: cErr } = await sb.from('accounting_categories').select('id, type, name, is_archived').eq('book_id', book.id).eq('type', 'expense');
+  if (cErr) throw cErr;
+  const activeCats = (cats || []).filter(c => !c.is_archived);
+  const cat = activeCats.find(c => /謝礼/.test(String(c.name || ''))) || activeCats[0];
+  if (!cat) throw new Error('記帳先の謝礼科目が見つかりません');
+  const { data: tx, error: tErr } = await sb.from('accounting_transactions').insert({
+    book_id: book.id,
+    category_id: cat.id,
+    transaction_date: date,
+    voucher_no: null,
+    type: 'expense',
+    status: 'planned',
+    entry_kind: 'normal',
+    amount: Math.max(0, Math.round(Number(amount) || 0)),
+    summary,
+    counterparty: lecturerName || null,
+    payment_method: 'cash',
+    reimbursement_status: 'none',
+    memo: String(memo || '').trim() || null
+  }).select().single();
+  if (tErr) throw tErr;
+  return { book, tx };
+}
+
+async function enqueueLecturerVisitToCalendar({ date, lecturerName, calendarMark = '', startTime = '', endTime = '', kind = 'normal', memo = '' }) {
+  if (!sb || !date) return { queued: false, reason: 'no_client' };
+  const labelPrefix = calendarMark ? `${calendarMark} ` : '';
+  const suffix = kind === 'concert' ? '（本番）' : '';
+  const title = `${labelPrefix}${lecturerName}${suffix}`.trim();
+  const isAllDay = !(startTime && endTime);
+  const uidKey = `${date}_${Date.now().toString(36)}`;
+  const actorName = (typeof profile !== 'undefined' && profile?.nickname) ? String(profile.nickname).trim() : 'ChoirLog';
+  const nowIso = new Date().toISOString();
+  try {
+    const { error } = await sb.from('calendar_outbox').insert({
+      id: `lecturer::${uidKey}`,
+      entity_kind: 'lecturer',
+      entity_id: uidKey,
+      action: 'upsert',
+      target_date: date,
+      title,
+      description: String(memo || 'ChoirLog 顧問事務より講師来校登録').trim(),
+      location: '',
+      is_all_day: isAllDay,
+      start_time: isAllDay ? '' : startTime,
+      end_time: isAllDay ? '' : endTime,
+      gcal_event_id: '',
+      status: 'pending',
+      error_message: '',
+      updated_by: actorName,
+      updated_at: nowIso
+    });
+    if (error) return { queued: false, reason: error.message };
+    return { queued: true };
+  } catch (err) {
+    return { queued: false, reason: String(err?.message || err) };
+  }
+}
+
+function openQuickLecturerVisitModal(s) {
+  if (!ensureAdvisorAccessForDocs()) return;
+  const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
+  const profiles = normalizeLecturerProfiles(s, allMembers);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const first = profiles[0] || { name: '', calendarMark: '', normalRate: parseNonNegRate(s?.default_lecturer_rate, 4500), concertRate: parseNonNegRate(s?.default_concert_rate, 10000) };
+
+  openModal(`
+    <form id="adv-qv-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">📅 講師来校をサッと登録（未払い蓄積＆カレンダー連携）</h2>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      </div>
+
+      ${profiles.length ? `
+        <div class="flex flex-wrap items-center gap-1.5">
+          ${profiles.map((lp, idx) => `
+            <button type="button" class="adv-qv-chip px-2.5 py-1 rounded-full border text-xs font-bold ${idx === 0 ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-700 border-slate-200'}" data-idx="${idx}">
+              ${lp.calendarMark ? `${esc(lp.calendarMark)} ` : ''}${esc(lp.name)}
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">講師氏名</label>
+          <input id="adv-qv-name" type="text" required value="${esc(first.name)}" placeholder="フルネーム" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">来校日</label>
+          <input id="adv-qv-date" type="date" required value="${todayIso}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">区分</label>
+          <select id="adv-qv-kind" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="normal">通常指導（¥${advFmtYen(first.normalRate)}）</option>
+            <option value="concert">本番・伴奏（¥${advFmtYen(first.concertRate)}）</option>
+            <option value="custom">特別金額（手動入力）</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">予定謝礼額（円）</label>
+          <input id="adv-qv-amt" type="number" min="0" required value="${parseNonNegRate(first.normalRate, 4500)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">開始時刻（任意・空欄で終日）</label>
+          <input id="adv-qv-start" type="time" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">終了時刻（任意）</label>
+          <input id="adv-qv-end" type="time" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-extrabold text-slate-700 mb-1">メモ（任意）</label>
+        <input id="adv-qv-memo" type="text" placeholder="例：短縮指導 / 定期演奏会合わせ" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      </div>
+
+      <label class="flex items-center gap-2 p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-900 cursor-pointer">
+        <input id="adv-qv-push-cal" type="checkbox" checked class="w-4 h-4">
+        <span>📅 Googleカレンダー連携キューにも登録する（次回同期でカレンダーへ自動反映）</span>
+      </label>
+
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" data-close-modal="1" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
+        <button type="submit" id="adv-qv-save" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">登録する（未払いへ蓄積）</button>
+      </div>
+    </form>
+  `, root => {
+    let selectedLp = first;
+    const nameEl = root.querySelector('#adv-qv-name');
+    const kindEl = root.querySelector('#adv-qv-kind');
+    const amtEl = root.querySelector('#adv-qv-amt');
+
+    const syncAmount = () => {
+      const k = kindEl?.value || 'normal';
+      if (k === 'normal' && amtEl) amtEl.value = String(parseNonNegRate(selectedLp?.normalRate, 4500));
+      else if (k === 'concert' && amtEl) amtEl.value = String(parseNonNegRate(selectedLp?.concertRate, 10000));
+    };
+    kindEl?.addEventListener('change', syncAmount);
+
+    root.querySelectorAll('.adv-qv-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = parseInt(btn.dataset.idx, 10);
+        selectedLp = profiles[idx] || first;
+        if (nameEl) nameEl.value = selectedLp.name || '';
+        if (kindEl) {
+          kindEl.options[0].textContent = `通常指導（¥${advFmtYen(selectedLp.normalRate)}）`;
+          kindEl.options[1].textContent = `本番・伴奏（¥${advFmtYen(selectedLp.concertRate)}）`;
+        }
+        syncAmount();
+        root.querySelectorAll('.adv-qv-chip').forEach(b => {
+          const active = parseInt(b.dataset.idx, 10) === idx;
+          b.className = `adv-qv-chip px-2.5 py-1 rounded-full border text-xs font-bold ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-700 border-slate-200'}`;
+        });
+      });
+    });
+
+    root.querySelector('#adv-qv-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const saveBtn = root.querySelector('#adv-qv-save');
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const lecturerName = String(nameEl?.value || '').trim();
+        const date = String(root.querySelector('#adv-qv-date')?.value || '').trim();
+        const kind = String(kindEl?.value || 'normal');
+        const amount = Math.max(0, parseInt(amtEl?.value || '0', 10) || 0);
+        const startTime = String(root.querySelector('#adv-qv-start')?.value || '').trim();
+        const endTime = String(root.querySelector('#adv-qv-end')?.value || '').trim();
+        const memo = String(root.querySelector('#adv-qv-memo')?.value || '').trim();
+        const pushCal = Boolean(root.querySelector('#adv-qv-push-cal')?.checked);
+        if (!lecturerName || !date) { showToast('講師氏名と来校日を入力してください', 'warn'); if (saveBtn) saveBtn.disabled = false; return; }
+
+        const matchedLp = profiles.find(p => p.name === lecturerName) || selectedLp;
+        const fy = typeof getFiscalYearFromISO === 'function' ? (getFiscalYearFromISO(date) || ADV_STATE.selectedYear) : ADV_STATE.selectedYear;
+        await insertLecturerPlannedAccountingTx({ fiscalYear: fy, date, lecturerName, kind, amount, memo });
+
+        let calMsg = '';
+        if (pushCal) {
+          const calRes = await enqueueLecturerVisitToCalendar({
+            date,
+            lecturerName,
+            calendarMark: matchedLp?.calendarMark || '',
+            startTime,
+            endTime,
+            kind,
+            memo
+          });
+          calMsg = calRes.queued ? ' ＋ カレンダー登録キュー済' : '（※カレンダーキュー登録は未連携のためスキップ）';
+        }
+        closeModal(true);
+        await loadAdvisorDocsData(true);
+        renderView();
+        showToast(`未払い予定へ蓄積しました（${lecturerName} ¥${advFmtYen(amount)}）${calMsg}`, 'success');
+      } catch (err) {
+        if (saveBtn) saveBtn.disabled = false;
+        showToast(`登録失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      }
+    });
+  });
 }
 
 function openAdvisorRosterModal() {
@@ -1483,11 +2096,64 @@ function renderLecturerSubTab(s) {
   const d = ADV_STATE.lecturerDraft;
   const calc = computeLecturerReceiptSummary(d);
   const saved = (ADV_STATE.documents || []).filter(x => x.doc_type === 'lecturer_receipt');
+  const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
+  const lecturerProfiles = normalizeLecturerProfiles(s, allMembers);
+  const detectedVisits = detectLecturerVisitsFromCalendar(ADV_STATE.calendarItems, lecturerProfiles, ADV_STATE.lecturerAccTxs);
+  const unpaidGroups = groupUnpaidLecturerTransactions(ADV_STATE.plannedLecturerTxs);
 
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="text-sm font-extrabold text-slate-900">🎓 特別講師 出勤簿兼領収書（合計：<span id="adv-lec-total-val">${advFmtYen(calc.total)}</span> 円）${d.linkedTxId ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計連携済</span>' : ''}</div>
+        <div>
+          <div class="text-sm font-extrabold text-slate-900">📅 講師来校・未払い謝礼管理</div>
+          <div class="text-[11px] text-slate-500">来校登録やカレンダー記号検知から未払い（支払予定）を蓄積し、領収書作成→支払確定まで一気通貫で連携します。</div>
+        </div>
+        <button type="button" id="adv-lec-quick-visit" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">＋ 講師来校をサッと登録</button>
+      </div>
+
+      ${detectedVisits.length ? `
+        <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-1.5">
+            <span class="text-xs font-extrabold text-amber-900">🔔 カレンダーから未計上の講師来校を ${detectedVisits.length}件 検知</span>
+            <button type="button" id="adv-lec-add-all-cal" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold">まとめて未払いへ計上</button>
+          </div>
+          <div class="space-y-1 max-h-72 overflow-y-auto">
+            ${detectedVisits.map((v, idx) => `
+              <div class="flex flex-wrap items-center justify-between gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-amber-200 text-xs">
+                <div class="min-w-0">
+                  <span class="font-extrabold text-slate-900">${esc(v.date)}</span>
+                  <span class="ml-1.5 font-extrabold text-indigo-700">${v.calendarMark ? `${esc(v.calendarMark)} ` : ''}${esc(v.lecturerName)}</span>
+                  <span class="ml-1 text-[11px] text-slate-500">${v.kind === 'concert' ? '本番' : '通常'} ¥${advFmtYen(v.amount)}</span>
+                  <span class="ml-1 text-[11px] text-slate-400">(${esc(v.eventTitle)})</span>
+                </div>
+                <button type="button" class="adv-lec-add-cal shrink-0 px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-[11px] font-extrabold" data-idx="${idx}">＋ 未払い計上</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="space-y-1.5">
+        <div class="text-xs font-extrabold text-slate-700">💰 講師別・未払い（支払予定）まとめ</div>
+        ${unpaidGroups.length ? `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            ${unpaidGroups.map((g, idx) => `
+              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-xs font-extrabold text-slate-900">${esc(g.name)} <span class="text-rose-600 ml-1">¥${advFmtYen(g.total)}</span></div>
+                  <div class="text-[11px] text-slate-500 truncate">${g.count}件：${esc(g.items.map(x => formatShortMDFromIso(x.transaction_date)).join(', '))}</div>
+                </div>
+                <button type="button" class="adv-lec-from-unpaid shrink-0 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold" data-idx="${idx}">📄 領収書を作成</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : '<div class="text-xs text-slate-400">現在、未払い（支払予定）の講師謝礼はありません。</div>'}
+      </div>
+    </section>
+
+    <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-sm font-extrabold text-slate-900">🎓 特別講師 出勤簿兼領収書（合計：<span id="adv-lec-total-val">${advFmtYen(calc.total)}</span> 円）${d.linkedTxId ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計連携済</span>' : ''}${(() => { const activeSrcIds = getActiveSourcePlannedTxIds(d); return activeSrcIds.length ? `<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold">未払い${activeSrcIds.length}件から作成</span>` : ''; })()}</div>
         <div class="flex items-center gap-1.5 flex-wrap">
           <button type="button" id="adv-lec-to-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">💰 会計(謝礼)へ記帳</button>
           ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
@@ -1509,7 +2175,8 @@ function renderLecturerSubTab(s) {
       <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-0.5">講師氏名</label>
-          <input id="adv-l-name" type="text" value="${esc(d.lecturerName || '')}" placeholder="例：〇〇 〇〇" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="adv-l-name" type="text" list="adv-l-name-list" value="${esc(d.lecturerName || '')}" placeholder="例：〇〇 〇〇" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          ${lecturerProfiles.length ? `<datalist id="adv-l-name-list">${lecturerProfiles.map(lp => `<option value="${esc(lp.name)}"></option>`).join('')}</datalist>` : ''}
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-0.5">通常単価（円）</label>
@@ -1528,6 +2195,15 @@ function renderLecturerSubTab(s) {
           <input id="adv-l-date" type="text" value="${esc(d.dateText || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
+
+      ${lecturerProfiles.length ? `
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <span class="text-[11px] font-bold text-slate-500">講師候補：</span>
+          ${lecturerProfiles.map(lp => `
+            <button type="button" class="adv-l-name-chip px-2.5 py-1 rounded-full border text-xs font-bold ${String(d.lecturerName || '').trim() === lp.name ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}" data-name="${esc(lp.name)}" data-nrate="${Number(lp.normalRate) || 4500}" data-crate="${Number(lp.concertRate) || 10000}">${lp.calendarMark ? `${esc(lp.calendarMark)} ` : ''}${esc(lp.name)}</button>
+          `).join('')}
+        </div>
+      ` : ''}
 
       <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
         <div class="flex items-center justify-between">
@@ -1988,7 +2664,141 @@ function bindAdvisorDocsView() {
         syncLec();
       });
     };
-    bindL('adv-l-name', 'lecturerName');
+    const clearSourceLinksIfLecturerChanged = () => {
+      const srcName = String(d.sourceLecturerName || '').trim();
+      const curName = String(d.lecturerName || '').trim();
+      if (srcName && curName !== srcName) {
+        d.sourcePlannedTxIds = [];
+        d.sourceLecturerName = '';
+        if (Array.isArray(d.sessions)) {
+          d.sessions.forEach(sess => { if (sess && 'sourceTxId' in sess) delete sess.sourceTxId; });
+        }
+      }
+    };
+    document.getElementById('adv-l-name')?.addEventListener('input', e => {
+      d.lecturerName = e.target.value;
+      clearSourceLinksIfLecturerChanged();
+      syncLec();
+    });
+    document.getElementById('adv-lec-quick-visit')?.addEventListener('click', () => openQuickLecturerVisitModal(s));
+
+    const allMembersNow = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
+    const lecProfilesNow = normalizeLecturerProfiles(s, allMembersNow);
+    const detectedNow = detectLecturerVisitsFromCalendar(ADV_STATE.calendarItems, lecProfilesNow, ADV_STATE.lecturerAccTxs);
+    const unpaidGroupsNow = groupUnpaidLecturerTransactions(ADV_STATE.plannedLecturerTxs);
+
+    document.querySelectorAll('.adv-lec-add-cal').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const v = detectedNow[parseInt(btn.dataset.idx, 10)];
+        if (!v) return;
+        btn.disabled = true;
+        try {
+          await insertLecturerPlannedAccountingTx({
+            fiscalYear: ADV_STATE.selectedYear,
+            date: v.date,
+            lecturerName: v.lecturerName,
+            kind: v.kind,
+            amount: v.amount,
+            memo: `カレンダー自動検知: ${v.eventTitle}`
+          });
+          await loadAdvisorDocsData(true);
+          renderView();
+          showToast(`${v.date} ${v.lecturerName} を未払い予定へ計上しました`, 'success');
+        } catch (err) {
+          btn.disabled = false;
+          showToast(`計上失敗：${err.message}`, 'error');
+        }
+      });
+    });
+
+    document.getElementById('adv-lec-add-all-cal')?.addEventListener('click', async e => {
+      if (!detectedNow.length) return;
+      if (!confirm(`カレンダー検知分 ${detectedNow.length}件 をまとめて会計（謝礼・未払い予定）へ計上しますか？`)) return;
+      const btn = e.currentTarget;
+      if (btn) btn.disabled = true;
+      let succeeded = 0;
+      try {
+        for (const v of detectedNow) {
+          await insertLecturerPlannedAccountingTx({
+            fiscalYear: ADV_STATE.selectedYear,
+            date: v.date,
+            lecturerName: v.lecturerName,
+            kind: v.kind,
+            amount: v.amount,
+            memo: `カレンダー自動検知: ${v.eventTitle}`
+          });
+          succeeded += 1;
+        }
+        await loadAdvisorDocsData(true);
+        renderView();
+        showToast(`${detectedNow.length}件 を未払い予定へ計上しました`, 'success');
+      } catch (err) {
+        if (succeeded > 0) {
+          await loadAdvisorDocsData(true);
+          renderView();
+          showToast(`${succeeded}件計上後に失敗：${err.message}`, 'error');
+        } else {
+          if (btn) btn.disabled = false;
+          showToast(`一括計上失敗：${err.message}`, 'error');
+        }
+      }
+    });
+
+    document.querySelectorAll('.adv-lec-from-unpaid').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const g = unpaidGroupsNow[parseInt(btn.dataset.idx, 10)];
+        if (!g) return;
+        const lp = lecProfilesNow.find(p => p.name === g.name);
+        const defN = parseNonNegRate(s.default_lecturer_rate, 4500);
+        const defC = parseNonNegRate(s.default_concert_rate, 10000);
+        const nRate = parseNonNegRate(lp?.normalRate, defN);
+        const cRate = parseNonNegRate(lp?.concertRate, defC);
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        ADV_STATE.lecturerDocId = '';
+        ADV_STATE.lecturerDraft = Object.assign(createDefaultLecturerDraft(s), {
+          docDate: todayIso,
+          dateText: toWarekiDateText(todayIso, { blankDay: true }),
+          lecturerName: g.name,
+          sourceLecturerName: g.name,
+          normalRate: nRate,
+          concertRate: cRate,
+          travelExtra: 0,
+          sessions: buildLecturerSessionsFromTransactions(g.items, nRate, cRate),
+          sourcePlannedTxIds: g.items.map(x => x.id).filter(Boolean),
+          linkedTxId: null
+        });
+        renderView();
+        showToast(`${g.name} の未払い ${g.count}件 を領収書へ読み込みました`, 'info');
+      });
+    });
+
+    document.querySelectorAll('.adv-l-name-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const picked = String(btn.dataset.name || '').trim();
+        if (!picked) return;
+        d.lecturerName = picked;
+        clearSourceLinksIfLecturerChanged();
+        const inp = document.getElementById('adv-l-name');
+        if (inp) inp.value = picked;
+        const nr = parseInt(btn.dataset.nrate || '', 10);
+        const cr = parseInt(btn.dataset.crate || '', 10);
+        if (Number.isFinite(nr) && nr >= 0) {
+          d.normalRate = nr;
+          const nrEl = document.getElementById('adv-l-nrate');
+          if (nrEl) nrEl.value = String(nr);
+        }
+        if (Number.isFinite(cr) && cr >= 0) {
+          d.concertRate = cr;
+          const crEl = document.getElementById('adv-l-crate');
+          if (crEl) crEl.value = String(cr);
+        }
+        document.querySelectorAll('.adv-l-name-chip').forEach(b => {
+          const active = String(b.dataset.name || '').trim() === picked;
+          b.className = `adv-l-name-chip px-2.5 py-1 rounded-full border text-xs font-bold ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}`;
+        });
+        syncLec();
+      });
+    });
     bindL('adv-l-nrate', 'normalRate', true);
     bindL('adv-l-crate', 'concertRate', true);
     bindL('adv-l-travel', 'travelExtra', true);
@@ -2075,7 +2885,9 @@ function bindAdvisorDocsView() {
       if (calc.total <= 0) { showToast('合計金額が0円です', 'warn'); return; }
       const dates = (d.sessions || []).map(x => x.dateLabel + (x.kind === 'concert' ? '(本番)' : '')).filter(Boolean).join(',');
       const dupWarn = d.linkedTxId ? '⚠️ この領収書は既に会計明細と連携済みです。\n重複して追加記帳しますか？\n\n' : '';
-      if (!confirm(`${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ記帳しますか？`)) return;
+      const srcIds = getActiveSourcePlannedTxIds(d);
+      const srcNote = srcIds.length ? `\n（※元の未払い予定明細 ${srcIds.length}件 は自動的に整理されます）` : '';
+      if (!confirm(`${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ確定記帳しますか？${srcNote}`)) return;
       if (btn) btn.disabled = true;
       try {
         if (typeof window.quickInsertAccountingFromAdvisorDocs !== 'function') throw new Error('会計モジュールが未読込です');
@@ -2089,6 +2901,24 @@ function bindAdvisorDocsView() {
           date: d.docDate || undefined
         });
         d.linkedTxId = tx.id;
+        let cleanupErr = null;
+        if (srcIds.length) {
+          try {
+            if (typeof window.deletePlannedAccountingTransactionsForAdvisorDocs === 'function') {
+              await window.deletePlannedAccountingTransactionsForAdvisorDocs(srcIds);
+            } else {
+              const { error: delErr } = await sb.from('accounting_transactions').delete().in('id', srcIds).eq('status', 'planned');
+              if (delErr) throw delErr;
+            }
+            d.sourcePlannedTxIds = [];
+            d.sourceLecturerName = '';
+            if (Array.isArray(d.sessions)) {
+              d.sessions.forEach(sess => { if (sess && 'sourceTxId' in sess) delete sess.sourceTxId; });
+            }
+          } catch (delErr) {
+            cleanupErr = delErr;
+          }
+        }
         let linkErr = null;
         if (ADV_STATE.lecturerDocId) {
           const res = await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId);
@@ -2096,9 +2926,13 @@ function bindAdvisorDocsView() {
           if (!linkErr) {
             await loadAdvisorDocsData(true);
           }
+        } else {
+          await loadAdvisorDocsData(true);
         }
         renderView();
-        if (linkErr) {
+        if (cleanupErr) {
+          showToast(`会計への確定記帳は完了しましたが、元の未払い予定明細の自動整理に失敗しました：${cleanupErr.message}`, 'warn');
+        } else if (linkErr) {
           showToast(`会計への記帳は完了しましたが、領収書履歴との紐づけ更新に失敗しました：${linkErr.message}`, 'warn');
         } else {
           showToast(`「${book.name}」の謝礼へ ¥${advFmtYen(calc.total)} を記帳しました`, 'success');
@@ -2263,6 +3097,12 @@ if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     toWarekiDateText,
     computeLecturerReceiptSummary,
+    normalizeLecturerProfiles,
+    normalizeCalendarMatchText,
+    getActiveSourcePlannedTxIds,
+    detectLecturerVisitsFromCalendar,
+    groupUnpaidLecturerTransactions,
+    buildLecturerSessionsFromTransactions,
     computeCollectionStats,
     buildParentBudgetTableHTML,
     buildParentDocumentHTML,

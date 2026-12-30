@@ -2562,13 +2562,14 @@ async function quickInsertAccountingFromAdvisorDocs(prefill = {}) {
   const cat = cats.find(c => keyword && c.name.includes(keyword)) || cats[0];
   if (!cat) throw new Error('記帳先の科目が見つかりません。');
   const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const txStatus = prefill.status || 'confirmed';
   const payload = {
     book_id: book.id,
     category_id: cat.id,
     transaction_date: prefill.date || todayIso,
-    voucher_no: suggestNextAccountingVoucherNo(book, getTransactionsForBook(book.id)),
+    voucher_no: txStatus === 'planned' ? null : suggestNextAccountingVoucherNo(book, getTransactionsForBook(book.id)),
     type: prefill.type || 'expense',
-    status: prefill.status || 'confirmed',
+    status: txStatus,
     entry_kind: 'normal',
     amount: Math.max(0, Math.round(Number(prefill.amount) || 0)),
     summary: String(prefill.summary || '').trim() || '顧問事務より記帳',
@@ -2592,6 +2593,15 @@ if (typeof window !== 'undefined') {
   };
   window.resetAccountingState = resetAccountingState;
   window.quickInsertAccountingFromAdvisorDocs = quickInsertAccountingFromAdvisorDocs;
+  window.deletePlannedAccountingTransactionsForAdvisorDocs = async (txIds = []) => {
+    if (!ensureAdvisorAccessForAccounting() || !sb) throw new Error('顧問権限が必要です');
+    const ids = (Array.isArray(txIds) ? txIds : []).map(x => String(x || '').trim()).filter(Boolean);
+    if (!ids.length) return 0;
+    const { error } = await sb.from('accounting_transactions').delete().in('id', ids).eq('status', 'planned');
+    if (error) throw error;
+    await loadAccountingData(true);
+    return ids.length;
+  };
   window.getAccountingSnapshotForAdvisorDocs = async (fy) => {
     if (!ensureAdvisorAccessForAccounting()) return null;
     await loadAccountingData(true);

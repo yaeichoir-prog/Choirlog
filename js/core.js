@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.129';
+const CHOIR_APP_VERSION = '20.131';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1197,7 +1197,7 @@ async function loadAllData(options = {}) {
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(DELTA_MEMO_LIMIT),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         fetchAbsencesSecurely(DELTA_ABS_LIMIT),
-        sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
+        sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
         fetchAdminTasksSecurely(300),
         sb.from('choir_events').select('*').order('date', { ascending: true }),
         sb.from('milestones').select('*').order('due_date', { ascending: true }),
@@ -1328,7 +1328,7 @@ async function loadAllData(options = {}) {
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
       fetchAbsencesSecurely(120),
-      sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
+      sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }),
       repHeadPromise,

@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.129';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.131';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -900,6 +900,12 @@ function openProfileModal() {
             </select>
           </div>
         </div>
+        ${(isFixedStaffRole || profile?.role === 'accompanist') ? `
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-600 mb-1">📅 カレンダー表示記号（任意・講師来校の自動連携用）</label>
+            <input id="pe-cal-mark" type="text" maxlength="16" value="${esc(profile?.calendar_mark || '')}" placeholder="例：☘ / 🐉 / ❤ / 🍉" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          </div>
+        ` : ''}
         <button type="submit" id="pe-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
           💾 氏名・プロフィールの変更を保存する
         </button>
@@ -1023,6 +1029,10 @@ function openProfileModal() {
         birth_day: rawBd ? Number(rawBd) : null,
         updated_at: new Date().toISOString()
       };
+      const calMarkEl = root.querySelector('#pe-cal-mark');
+      if (calMarkEl) {
+        patch.calendar_mark = calMarkEl.value.trim() || null;
+      }
       if (!isFixedStaffRole) {
         patch.part = root.querySelector('#pe-part')?.value || '';
         const rawCohort = root.querySelector('#pe-cohort')?.value || '';
@@ -2534,7 +2544,7 @@ async function loadOrPromptProfile(user) {
   currentUser = user;
   const { data, error } = await sb
     .from('profiles')
-    .select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, updated_at')
+    .select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark, updated_at')
     .eq('id', user.id)
     .maybeSingle();
   if (error) {

@@ -2632,3 +2632,137 @@ test('v20.129: 証憑No.採番/振り直しの予定・立替除外、出納帳�
 
 
 
+
+test('v20.131: 講師マスタ正規化・カレンダー記号自動検知・未払いまとめ＆領収書セッション生成', () => {
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const migCode = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230080000_v20_131_lecturer_calendar_link.sql'), 'utf8');
+  const ctx = { window: {}, globalThis: {} };
+  vm.runInNewContext(docsCode, ctx);
+  const D = ctx.globalThis.ChoirPure;
+
+  // 0. calendar_sync_items の実カラム summary を参照し、title を SELECT しないこと
+  assert.match(docsCode, /calendar_sync_items['"]\)\.select\(['"][^'"]*\bsummary\b[^'"]*['"]\)/, 'calendar_sync_items は summary を SELECT すること');
+  assert.doesNotMatch(docsCode, /calendar_sync_items['"]\)\.select\(['"][^'"]*\btitle\b[^'"]*['"]\)/, 'calendar_sync_items で存在しない title を SELECT しないこと');
+
+  // 0b. calendar_outbox は entity_kind='lecturer' と id を使い、created_at / 'daily_plan' を使わないこと
+  const enqMatch = docsCode.match(/async function enqueueLecturerVisitToCalendar[\s\S]*?\n\}/);
+  assert.ok(enqMatch, 'enqueueLecturerVisitToCalendar が存在すること');
+  assert.match(enqMatch[0], /entity_kind:\s*'lecturer'/);
+  assert.match(enqMatch[0], /id:\s*`lecturer::/);
+  assert.doesNotMatch(enqMatch[0], /created_at\s*:/);
+  assert.doesNotMatch(enqMatch[0], /entity_kind:\s*'daily_plan'/);
+  assert.match(migCode, /calendar_outbox_kind_check[\s\S]*'lecturer'::text/, 'マイグレーションに lecturer CHECK 制約拡張があること');
+
+  // 1. アプリ登録メンバー（calendar_mark付き）と設定マスタの正規化マージ＋単価0円保持
+  const profiles = D.normalizeLecturerProfiles(
+    {
+      default_lecturer_rate: 4500,
+      default_concert_rate: 10000,
+      lecturer_profiles: [
+        { name: '講師A', calendarMark: '★', profileId: 'm1', normalRate: 4500, concertRate: 10000 },
+        { name: '講師B', calendarMark: '●', normalRate: 5000, concertRate: 10000 },
+        { name: '講師D', calendarMark: '☘', normalRate: 0, concertRate: 0 }
+      ]
+    },
+    [
+      { id: 'm1', nickname: '講師A', role: 'trainer', calendar_mark: '☆' },
+      { id: 'm2', nickname: '講師C', role: 'accompanist', calendar_mark: '◆' }
+    ]
+  );
+  assert.equal(profiles.length, 4);
+  assert.equal(profiles.find(p => p.name === '講師A')?.calendarMark, '☆', 'アプリ登録メンバー側の最新calendar_markを優先');
+  assert.equal(profiles.find(p => p.name === '講師C')?.calendarMark, '◆', '未登録スタッフも記号付きなら自動取り込み');
+  assert.equal(profiles.find(p => p.name === '講師D')?.normalRate, 0, '通常単価0円がデフォルト額で上書きされないこと');
+  assert.equal(profiles.find(p => p.name === '講師D')?.concertRate, 0, '本番単価0円がデフォルト額で上書きされないこと');
+
+  // 1b. 同姓部員誤爆防止（山田花子 に対して 山田さん は不一致）
+  const yProfiles = D.normalizeLecturerProfiles(
+    { default_lecturer_rate: 4500, default_concert_rate: 10000, lecturer_profiles: [{ name: '山田花子', calendarMark: '❤', normalRate: 4500, concertRate: 10000 }] },
+    []
+  );
+
+  // 2. カレンダー自動検知（summary参照・ignored除外・異体字セレクタ正規化・別月領収書当日支払・同姓誤爆防止）
+  const calItems = [
+    { id: 'e1', target_date: '2026-11-10', summary: '☆ 発声指導', sync_state: 'synced' },
+    { id: 'e2', target_date: '2026-11-15', summary: '◆ 本番コンクール伴奏', sync_state: 'synced' },
+    { id: 'e3', target_date: '2026-11-20', summary: '● 通常練習', sync_state: 'synced' },
+    { id: 'e4', target_date: '2026-11-25', summary: '● 削除済み予定', sync_state: 'calendar_deleted' },
+    { id: 'e5', target_date: '2026-11-26', summary: '● 無視済み予定', sync_state: 'ignored' },
+    { id: 'e6', target_date: '2026-11-28', summary: '☘\uFE0F 練習指導', sync_state: 'synced' }
+  ];
+  const existingTxs = [
+    { id: 'tx1', transaction_date: '2026-11-10', status: 'planned', counterparty: '講師A', summary: '特別講師 謝礼 講師A 11/10', amount: 4500 },
+    // 当日(11/20)支払だが、別月(10/10)分の確定領収書 → 11/20 来校は検知すべき
+    { id: 'tx2', transaction_date: '2026-11-20', status: 'confirmed', counterparty: '講師B', summary: '特別講師 謝礼 講師B 10/10', amount: 5000 }
+  ];
+  const detected = D.detectLecturerVisitsFromCalendar(calItems, profiles, existingTxs);
+  assert.equal(detected.length, 3, '既計上(11/10)・削除済(11/25)・ignored(11/26)を除き、異体字(11/28)と別月領収書同日支払(11/20)を検知');
+  assert.equal(detected[0].lecturerName, '講師C');
+  assert.equal(detected[0].kind, 'concert');
+  assert.equal(detected[0].amount, 10000);
+  assert.equal(detected[0].eventTitle, '◆ 本番コンクール伴奏');
+  assert.equal(detected[1].lecturerName, '講師B');
+  assert.equal(detected[1].date, '2026-11-20');
+  assert.equal(detected[1].amount, 5000);
+  assert.equal(detected[2].lecturerName, '講師D');
+  assert.equal(detected[2].date, '2026-11-28');
+  assert.equal(detected[2].amount, 0);
+
+  // 同姓部員誤爆なし＋異体字セレクタ ❤️ 照合
+  const yDetected = D.detectLecturerVisitsFromCalendar([
+    { id: 'y1', target_date: '2026-12-01', summary: '山田さん 見学', sync_state: 'synced' },
+    { id: 'y2', target_date: '2026-12-02', summary: '❤\uFE0F 伴奏合わせ', sync_state: 'synced' }
+  ], yProfiles, []);
+  assert.equal(yDetected.length, 1, '同姓部員の「山田さん」には誤爆せず、異体字付きハートのみ検知');
+  assert.equal(yDetected[0].date, '2026-12-02');
+
+  // 3. 未払いまとめ＆特別金額・複数日混在・割り切れない金額の1円単位整合
+  const planned = [
+    { id: 'p1', transaction_date: '2026-12-01', status: 'planned', counterparty: '講師A', summary: '特別講師 謝礼 講師A 12/1', amount: 4500 },
+    { id: 'p2', transaction_date: '2026-12-19', status: 'planned', counterparty: '講師A', summary: '特別講師 謝礼 講師A 12/19（短縮）', amount: 1100 }
+  ];
+  const groups = D.groupUnpaidLecturerTransactions(planned);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].total, 5600);
+  const sessions = D.buildLecturerSessionsFromTransactions(groups[0].items, 4500, 10000);
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].kind, 'normal');
+  assert.equal(sessions[0].sourceTxId, 'p1');
+  assert.equal(sessions[1].kind, 'custom');
+  assert.equal(sessions[1].customAmount, 1100);
+  assert.equal(sessions[1].sourceTxId, 'p2');
+  const sum = D.computeLecturerReceiptSummary({ normalRate: 4500, concertRate: 10000, travelExtra: 0, sessions });
+  assert.equal(sum.total, 5600);
+
+  // 3b. 複数日まとめ（通常+本番混在 14,500円）と割り切れない合計（10,000円 / 3日）
+  const mixedSessions = D.buildLecturerSessionsFromTransactions([
+    { id: 'm1', transaction_date: '2026-12-10', summary: '特別講師 謝礼 講師A 12/5, 12/10(本番)', amount: 14500 }
+  ], 4500, 10000);
+  assert.equal(D.computeLecturerReceiptSummary({ normalRate: 4500, concertRate: 10000, travelExtra: 0, sessions: mixedSessions }).total, 14500);
+
+  const unevenSessions = D.buildLecturerSessionsFromTransactions([
+    { id: 'u1', transaction_date: '2026-12-20', summary: '特別講師 謝礼 講師A 12/10, 12/15, 12/20', amount: 10000 }
+  ], 4500, 10000);
+  assert.equal(D.computeLecturerReceiptSummary({ normalRate: 4500, concertRate: 10000, travelExtra: 0, sessions: unevenSessions }).total, 10000);
+
+  // 4. getActiveSourcePlannedTxIds: 削除済み行・別講師切替後は対象外IDを除外
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({ lecturerName: '講師A', sourceLecturerName: '講師A', sourcePlannedTxIds: ['p1', 'p2'], sessions })),
+    ['p1', 'p2']
+  );
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({ lecturerName: '講師A', sourceLecturerName: '講師A', sourcePlannedTxIds: ['p1', 'p2'], sessions: [sessions[0]] })),
+    ['p1'],
+    '活動日行削除後は残った行の sourceTxId のみ返す'
+  );
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({ lecturerName: '講師B', sourceLecturerName: '講師A', sourcePlannedTxIds: ['p1', 'p2'], sessions })),
+    [],
+    '別講師へ変更後は未払いIDを除外'
+  );
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({ lecturerName: '講師A', sourceLecturerName: '講師A', sourcePlannedTxIds: ['p1', 'p2'], sessions: [] })),
+    [],
+    '全行削除時は空配列を返す'
+  );
+});

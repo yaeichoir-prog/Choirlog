@@ -2766,3 +2766,54 @@ test('v20.131: 講師マスタ正規化・カレンダー記号自動検知・�
     '全行削除時は空配列を返す'
   );
 });
+
+test('v20.132: 講師書き戻しのgoogle-sync隔離・顧問専用会計/保護者総会テンプレート2種', () => {
+  // 1. google-sync が entityKind === "lecturer" を item_kind="other" かつ kind_locked:true に隔離すること
+  const gsCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
+  assert.match(gsCode, /const isPushedLecturer = pushedMeta\?\.entityKind === "lecturer";/);
+  assert.match(gsCode, /isPushedLecturer \? "other" : resolveEffectiveItemKind\(ev, prev\)/);
+  assert.match(gsCode, /kind_locked: isPushedLecturer \? true : Boolean\(prev\?\.kind_locked\)/);
+
+  // 2. admin_task_templates.js に顧問専用2テンプレが存在し、カスタム設定マージ時も自動補完されること
+  const tplCode = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const ctx = { window: {}, globalThis: {} };
+  vm.runInNewContext(tplCode, ctx);
+  const W = ctx.window;
+  const defs = W.getDefaultAdminTaskTemplatesConfig().templates;
+  const accTpl = defs.find(t => t.key === 'advisor_year_end_accounting');
+  const pmTpl = defs.find(t => t.key === 'advisor_parent_meeting');
+  assert.ok(accTpl, 'advisor_year_end_accounting が存在');
+  assert.ok(pmTpl, 'advisor_parent_meeting が存在');
+  assert.equal(accTpl.advisor_only, true);
+  assert.equal(accTpl.group, 'advisor');
+  assert.equal(accTpl.category, '会計・備品');
+  assert.equal(pmTpl.advisor_only, true);
+  assert.equal(pmTpl.group, 'advisor');
+  assert.equal(pmTpl.category, '会計・備品');
+
+  const merged = W.normalizeAdminTaskTemplatesConfig({
+    version: 1,
+    common_items: [],
+    templates: [{ key: 'regular_concert', group: 'event', label: '定演', category: '定期演奏会', dateMode: 'event', items: [] }]
+  });
+  assert.ok(merged.templates.some(t => t.key === 'advisor_year_end_accounting'), 'カスタム設定にも会計締めテンプレを自動補完');
+  assert.ok(merged.templates.some(t => t.key === 'advisor_parent_meeting'), 'カスタム設定にも保護者総会テンプレを自動補完');
+
+  // 3. 基準日からの逆算日付と顧問自動割当
+  const activeMembers = [{ id: 'adv1', role: 'advisor', nickname: '顧問A' }, { id: 'm1', role: 'member', nickname: '部員B' }];
+  const accItems = W.buildAdminTaskTemplateItems('advisor_year_end_accounting', '2027-03-26', { activeMembers });
+  assert.equal(accItems.length, 6);
+  const draftDocItem = accItems.find(x => x.offset_days === -24);
+  assert.equal(draftDocItem?.due_date, '2027-03-02');
+  assert.deepEqual(Array.from(draftDocItem?.assignee_ids || []), ['adv1']);
+  const pmItems = W.buildAdminTaskTemplateItems('advisor_parent_meeting', '2027-05-08', { activeMembers });
+  assert.equal(pmItems.length, 5);
+  assert.equal(pmItems.find(x => x.offset_days === -30)?.due_date, '2027-04-08');
+  assert.deepEqual(Array.from(pmItems[0]?.assignee_ids || []), ['adv1']);
+
+  // 4. admin_tasks.js が非顧問から advisor_only テンプレを隠し、作成時に親・サブタスク双方へ引き継ぐこと
+  const atCode = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  assert.match(atCode, /const visibleTemplates = templates\.filter\(t => isAdvUser \|\| !t\.advisor_only\);/);
+  assert.match(atCode, /const isAdvOnlyTpl = isAdvUser && Boolean\(tpl\.advisor_only\);/);
+  assert.match(atCode, /advisor_only:\s*isAdvOnlyTpl/);
+});

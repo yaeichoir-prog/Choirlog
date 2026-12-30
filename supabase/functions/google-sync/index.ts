@@ -607,9 +607,10 @@ async function applyCalendarEventsDiff(params: {
       continue;
     }
 
-    const itemKind = resolveEffectiveItemKind(ev, prev);
-    const hash = buildContentHash(ev, itemKind);
     const pushedMeta = justPushedMap?.get(itemId) || null;
+    const isPushedLecturer = pushedMeta?.entityKind === "lecturer";
+    const itemKind: CalendarItemKind = isPushedLecturer ? "other" : resolveEffectiveItemKind(ev, prev);
+    const hash = buildContentHash(ev, itemKind);
     const isNew = !prev;
     const prevHashWithoutKind = prev
       ? [
@@ -858,7 +859,7 @@ async function applyCalendarEventsDiff(params: {
         ical_uid: String(prev?.ical_uid || ""),
         target_date: ev.targetDate,
         item_kind: itemKind,
-        kind_locked: Boolean(prev?.kind_locked),
+        kind_locked: isPushedLecturer ? true : Boolean(prev?.kind_locked),
         summary: ev.title || "",
         description: ev.description || "",
         location: ev.location || "",

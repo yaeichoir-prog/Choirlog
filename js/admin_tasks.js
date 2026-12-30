@@ -3495,13 +3495,16 @@ async function openAdminTaskTemplateModal(opts = {}) {
 
   const events = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   const activeMembers = getActiveAssignableMembers();
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
   const templates = getEffectiveAdminTaskTemplates();
+  const visibleTemplates = templates.filter(t => isAdvUser || !t.advisor_only);
   const commonItems = typeof getEffectiveAdminTaskCommonItems === 'function'
     ? getEffectiveAdminTaskCommonItems()
     : (window.ADMIN_TASK_COMMON_ITEMS || []);
-  const eventTemplates = templates.filter(t => t.group === 'event');
-  const spotTemplates = templates.filter(t => t.group === 'spot');
-  const dailyTemplates = templates.filter(t => t.group === 'daily');
+  const eventTemplates = visibleTemplates.filter(t => t.group === 'event');
+  const spotTemplates = visibleTemplates.filter(t => t.group === 'spot');
+  const dailyTemplates = visibleTemplates.filter(t => t.group === 'daily');
+  const advisorTemplates = visibleTemplates.filter(t => t.group === 'advisor');
   const isCustomized = typeof hasCustomAdminTaskTemplates === 'function' && hasCustomAdminTaskTemplates();
 
   const initEventIdsArr = Array.isArray(opts.eventIds)
@@ -3511,9 +3514,9 @@ async function openAdminTaskTemplateModal(opts = {}) {
   const initEv = initEventIdsArr[0] ? events.find(e => e.id === initEventIdsArr[0]) : null;
   const initEventName = String(opts.eventName || initEv?.name || '').trim();
   const initBaseDate = String(opts.baseDate || initEv?.date || '').slice(0, 10);
-  const initTemplateKey = opts.templateKey
+  const rawInitKey = opts.templateKey
     || (initEventName ? inferAdminTaskTemplateKey(initEventName) : 'regular_concert');
-  const initTpl = getAdminTaskTemplateByKey(initTemplateKey);
+  const initTpl = visibleTemplates.find(t => t.key === rawInitKey) || visibleTemplates[0] || getAdminTaskTemplateByKey('regular_concert');
   const initTitle = selectedEventIds.size > 1
     ? `${initTpl.label} 準備`
     : (initEventName
@@ -3552,6 +3555,9 @@ async function openAdminTaskTemplateModal(opts = {}) {
             </optgroup>` : ''}
             ${dailyTemplates.length ? `<optgroup label="📌 通年（期限なしチェックリスト）">
               ${dailyTemplates.map(t => `<option value="${esc(t.key)}" ${t.key === initTpl.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+            </optgroup>` : ''}
+            ${(isAdvUser && advisorTemplates.length) ? `<optgroup label="🔒 顧問専用（会計・保護者会・基準日から逆算）">
+              ${advisorTemplates.map(t => `<option value="${esc(t.key)}" ${t.key === initTpl.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
             </optgroup>` : ''}
           </select>
         </div>
@@ -3797,6 +3803,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
         return;
       }
       const tpl = getAdminTaskTemplateByKey(typeSel.value);
+      const isAdvOnlyTpl = isAdvUser && Boolean(tpl.advisor_only);
       const baseDate = baseDateInp.value ? String(baseDateInp.value).slice(0, 10) : '';
       const pickedEventIds = [...selectedEventIds];
       const eventId = pickedEventIds[0] || null;
@@ -3830,6 +3837,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
           verified_by: '',
           verified_at: null,
           advisor_comment: '',
+          advisor_only: isAdvOnlyTpl,
           action_type: isDsAction ? 'day_schedule' : '',
           schedule_target_type: dsTargetType,
           schedule_target_date: dsTargetType === 'plan' ? (baseDate || '') : '',
@@ -3857,6 +3865,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
           priority: 'normal',
           assignee_ids: parentAssignees,
           subtasks,
+          advisor_only: isAdvOnlyTpl,
           status: 'open'
         }, true);
         closeModal();

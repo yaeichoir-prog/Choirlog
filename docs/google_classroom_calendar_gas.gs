@@ -492,6 +492,7 @@ function applyPendingEditsToGoogleCalendar_(cal, pendingList) {
         } catch (_) {}
       }
       // gcalEventId未紐付けでも同日に同種イベントが1件だけある場合は重複作成を避けて更新
+      // ※ entityKind === 'lecturer' は既存練習予定を上書きせず必ず新規イベントとして作成する
       if (!hitEv && entityKind === 'plan' && dayEvents.length === 1) {
         const candTitle = String(dayEvents[0].getTitle() || '').trim();
         if (/^(部活|部活動|合唱部|合唱練習|練習|通常練習|放課後練習|午前練|午後練|練習休み)/.test(candTitle)) {

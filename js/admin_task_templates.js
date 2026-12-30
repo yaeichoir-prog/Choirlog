@@ -647,11 +647,116 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         require_submission: false
       }
     ]
+  },
+  // ④ 顧問専用テンプレート（非顧問には非表示・作成時に親/サブタスク双方 advisor_only: true）
+  {
+    key: 'advisor_year_end_accounting',
+    group: 'advisor',
+    label: '🔒 年度末会計締め・追徴＆次年度部費改定（定演基準）',
+    category: '会計・備品',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    advisor_only: true,
+    keywords: ['会計締め', '追徴', '部費改定', '年度末会計'],
+    items: [
+      {
+        title: '未払い講師謝礼・立替金の全件精算＆領収書回収',
+        offset_days: -40,
+        owner_role: 'advisor',
+        note: '顧問事務の未払いまとめ・会計管理の未精算立替を確認し、領収書を回収',
+        require_submission: false
+      },
+      {
+        title: '定演見込経費を含めた年度末着地試算・超過額（追徴額）の確定',
+        offset_days: -30,
+        owner_role: 'advisor',
+        note: '定期演奏会の残額見込を含めて収支試算し、1人あたりの追徴額を確定',
+        require_submission: false
+      },
+      {
+        title: '超過分徴収文書・次年度部費再検討依頼書の作成と校内起案',
+        offset_days: -24,
+        owner_role: 'advisor',
+        note: '3月初旬を目途に顧問事務・文書生成から会計データ差込で作成し校内起案',
+        require_submission: true,
+        submission_prompt: '文書2種（超過分徴収・次年度部費再検討依頼）の起案・決裁状況を記録'
+      },
+      {
+        title: '保護者会代表へ年度末会計見込＆次年度部費改定案を送付・合意取得',
+        offset_days: -18,
+        owner_role: 'advisor',
+        note: '追徴額と次年度部費見直し案の根拠資料を共有し、保護者会の事前合意を取得',
+        require_submission: false
+      },
+      {
+        title: '定期演奏会にて超過分徴収文書を配布',
+        offset_days: 0,
+        owner_role: 'advisor',
+        note: '定演終演後（または直前）に保護者・部員へ超過分徴収文書を配布',
+        require_submission: false
+      },
+      {
+        title: '最終出納簿・領収書一式を保護者会会計へ提出・監査完了',
+        offset_days: 5,
+        owner_role: 'advisor',
+        note: '会計管理から決算書・出納帳PDFを出力し、領収書一式とともに監査受検',
+        require_submission: true,
+        submission_prompt: '保護者会会計の監査完了日と次年度繰越残高を記録'
+      }
+    ]
+  },
+  {
+    key: 'advisor_parent_meeting',
+    group: 'advisor',
+    label: '🔒 保護者総会（5月頭）準備・開催＆部費徴収開始',
+    category: '会計・備品',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    advisor_only: true,
+    keywords: ['保護者総会', '総会', '部費徴収'],
+    items: [
+      {
+        title: '保護者総会の日程・会場（音楽理論室等）の確定と代表調整',
+        offset_days: -30,
+        owner_role: 'advisor',
+        note: '5月初旬開催を目途に、合唱発表・練習見学と合わせたタイムスケジュールを保護者会代表と確定',
+        require_submission: false
+      },
+      {
+        title: '保護者総会案内（出欠票・委任状付）の作成・校内起案・生徒配布',
+        offset_days: -20,
+        owner_role: 'advisor',
+        note: '顧問事務・文書生成の過去総会案内を複製して作成・起案・配布',
+        require_submission: true,
+        submission_prompt: '配布日と提出締切を記録'
+      },
+      {
+        title: '前年度決算報告書・新年度予算案（改定部費案）の最終確定＆配布資料印刷',
+        offset_days: -10,
+        owner_role: 'advisor',
+        note: '会計管理の決算書と保護者向け予算表を印刷し、部員数分の資料を準備',
+        require_submission: false
+      },
+      {
+        title: '保護者総会 開催（合唱発表・決算報告・新年度部費額の承認）',
+        offset_days: 0,
+        owner_role: 'advisor',
+        note: '出欠票・委任状の回収、決算・予算案・改定部費額の承認取得',
+        require_submission: false
+      },
+      {
+        title: '承認後の部費徴収案内配布＆徴収チェックシート作成',
+        offset_days: 10,
+        owner_role: 'advisor',
+        note: '顧問事務の徴収チェックシートを新設し、振込・納入状況の管理を開始',
+        require_submission: false
+      }
+    ]
   }
 ];
 
 const VALID_ADMIN_TASK_OWNER_ROLES = new Set(['advisor', 'leader', 'conductor', 'partLeader', 'member']);
-const VALID_ADMIN_TASK_GROUPS = new Set(['event', 'spot', 'daily']);
+const VALID_ADMIN_TASK_GROUPS = new Set(['event', 'spot', 'daily', 'advisor']);
 const VALID_ADMIN_TASK_DATE_MODES = new Set(['event', 'lesson', 'none']);
 
 function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
@@ -721,6 +826,7 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
     includeCommonDefault: dateMode === 'event' ? Boolean(raw?.includeCommonDefault) : false,
     keywords,
     items,
+    advisor_only: Boolean(raw?.advisor_only),
     isCustom: Boolean(raw?.isCustom)
   };
 }
@@ -756,6 +862,13 @@ function normalizeAdminTaskTemplatesConfig(raw) {
     seenKeys.add(k);
     return { ...tpl, key: k };
   });
+  // カスタム保存済み環境でも組み込みの顧問専用テンプレートが欠落していれば自動補完する
+  for (const defTpl of fallback.templates) {
+    if (defTpl.advisor_only && !seenKeys.has(defTpl.key)) {
+      seenKeys.add(defTpl.key);
+      dedupedTemplates.push(defTpl);
+    }
+  }
   return {
     version: 1,
     common_items: commonItems,

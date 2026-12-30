@@ -4958,18 +4958,7 @@ function renderAdminTasksView() {
       <section class="p-3.5 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-base font-extrabold">📋 事務タスク</h2>
-          ${isAdvUser && !isPastMode ? `
-          <div class="pt-1 border-t border-slate-100 space-y-1">
-            <button type="button" id="atd-advisor-only-btn"
-              class="w-full py-2 px-3 rounded-xl border text-xs font-extrabold transition ${targetAdvOnly ? 'bg-slate-800 hover:bg-slate-900 text-white border-slate-800' : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'}">
-              ${targetAdvOnly
-                ? `🔓 ${isSub ? 'このサブタスクを' : ''}部員にも公開する（顧問のみ解除）`
-                : `🔒 ${isSub ? 'このサブタスクを' : ''}顧問のみ表示にする`}
-            </button>
-            ${isSub && parentAdvOnly ? '<p class="text-[10px] font-bold text-rose-700 text-center">※ 親タスク自体が「🔒 顧問のみ」のため、部員には表示されません</p>' : ''}
-          </div>
-        ` : ''}
-        ${canManage ? `
+          ${canManage ? `
             <button type="button" id="atask-add-menu-btn"
               class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm transition">
               ＋ 追加

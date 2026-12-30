@@ -503,18 +503,21 @@ function buildAccountingSummaryCsv(book, categories = [], transactions = []) {
 function buildAccountingLedgerCsv(book, categories = [], transactions = []) {
   const rows = buildAccountingLedgerRows(book, categories, transactions);
   const summary = computeAccountingSummary(book, transactions);
+  const hasAdvanceTransfer = summary.advanceInTotal > 0 || summary.advanceRepayTotal > 0;
   const lines = [
-    ['日付', '証憑No.', '収支区分', '科目', '摘要', '支払先・入金元', '収入金額', '支出金額', '差引残高', '支払方法', '立替精算状態', '備考'].map(accEscapeCsv).join(',')
+    ['日付', '証憑No.', '収支区分', '状態', '仕訳区分', '科目', '摘要', '支払先・入金元', '収入金額', '支出金額', '差引残高', '支払方法', '立替精算状態', '備考'].map(accEscapeCsv).join(',')
   ];
 
   for (const r of rows) {
     if (r.isCarryover) {
       lines.push([
-        '', '', '繰越', '前年度繰越金', r.summary, '', r.incomeAmount, '', r.balance, '', '', ''
+        '', '', '繰越', '確定済', '繰越', '前年度繰越金', r.summary, '', r.incomeAmount, '', r.balance, '', '', ''
       ].map(accEscapeCsv).join(','));
       continue;
     }
-    const typeLabel = r.type === 'income' ? '収入' : '支出';
+    const typeLabel = (r.entry_kind === 'advance_in' || (r.entry_kind === 'normal' && r.type === 'income')) ? '収入' : '支出';
+    const statusLabel = ACCOUNTING_STATUS_LABELS[r.status] || r.status || '確定済';
+    const kindLabel = ACCOUNTING_ENTRY_KIND_LABELS[r.entry_kind] || r.entry_kind || '通常収支';
     const pmLabel = ACCOUNTING_PAYMENT_LABELS[r.payment_method] || r.payment_method;
     const rbLabel = r.payment_method === 'advisor_advance'
       ? (ACCOUNTING_REIMB_LABELS[r.reimbursement_status] || r.reimbursement_status) + (r.reimbursed_at ? `(${r.reimbursed_at})` : '')
@@ -523,6 +526,8 @@ function buildAccountingLedgerCsv(book, categories = [], transactions = []) {
       r.transaction_date,
       r.voucher_no,
       typeLabel,
+      statusLabel,
+      kindLabel,
       r.categoryName,
       r.summary,
       r.counterparty,
@@ -536,12 +541,22 @@ function buildAccountingLedgerCsv(book, categories = [], transactions = []) {
   }
 
   lines.push([
-    '', '', '合計', '（前年度繰越除く）', '', '',
+    '', '', '合計', '', '', '（前年度繰越・立替補填・予定除く本来収支）', '', '',
     summary.totalIncome,
     summary.totalExpense,
     summary.bookBalance,
     '', '', ''
   ].map(accEscapeCsv).join(','));
+
+  if (hasAdvanceTransfer) {
+    lines.push([
+      '', '', '補填込合計', '', '', '（立替・借入補填込 最終差引残高）', '', '',
+      summary.totalIncome + summary.advanceInTotal,
+      summary.totalExpense + summary.advanceRepayTotal,
+      summary.bookBalance + summary.advanceNetBalance,
+      '', '', ''
+    ].map(accEscapeCsv).join(','));
+  }
 
   return '\uFEFF' + lines.join('\r\n');
 }
@@ -1118,12 +1133,21 @@ function buildLedgerReportHTML(book, categories, transactions) {
             `;
           }).join('')}
           <tr class="acc-total-row">
-            <td colspan="4" class="acc-center">合計（前年度繰越除く収入計 ／ 支出計 ／ 最終差引残高）</td>
+            <td colspan="4" class="acc-center">${(summary.advanceInTotal > 0 || summary.advanceRepayTotal > 0) ? '本来収支合計（繰越・立替補填・予定除く）' : '合計（前年度繰越除く収入計 ／ 支出計 ／ 最終差引残高）'}</td>
             <td class="acc-num">${fmtYen(summary.totalIncome)}</td>
             <td class="acc-num">${fmtYen(summary.totalExpense)}</td>
             <td class="acc-num">${fmtYen(summary.bookBalance)}</td>
             <td></td>
           </tr>
+          ${(summary.advanceInTotal > 0 || summary.advanceRepayTotal > 0) ? `
+            <tr class="acc-total-row">
+              <td colspan="4" class="acc-center">立替・借入補填込 合計（最終差引残高）</td>
+              <td class="acc-num">${fmtYen(summary.totalIncome + summary.advanceInTotal)}</td>
+              <td class="acc-num">${fmtYen(summary.totalExpense + summary.advanceRepayTotal)}</td>
+              <td class="acc-num">${fmtYen(summary.bookBalance + summary.advanceNetBalance)}</td>
+              <td style="font-size:7.8pt;">補填残 ${fmtYen(summary.advanceNetBalance)}</td>
+            </tr>
+          ` : ''}
         </tbody>
       </table>
     </div>
@@ -1654,12 +1678,21 @@ function openAccountingTransactionModal(book, existingTx = null) {
   `, root => {
     const typeSel = root.querySelector('#acc-tx-type');
     const catSel = root.querySelector('#acc-tx-cat');
+    const kindSel = root.querySelector('#acc-tx-kind');
     const pmSel = root.querySelector('#acc-tx-pm');
     const reimbWrap = root.querySelector('#acc-tx-reimb-wrap');
     const reimbSel = root.querySelector('#acc-tx-reimb');
 
     typeSel?.addEventListener('change', () => {
       if (catSel) catSel.innerHTML = renderCatOptions(typeSel.value, '');
+    });
+    kindSel?.addEventListener('change', () => {
+      const k = kindSel.value;
+      const expectedType = k === 'advance_in' ? 'income' : (k === 'advance_repay' ? 'expense' : null);
+      if (expectedType && typeSel && typeSel.value !== expectedType) {
+        typeSel.value = expectedType;
+        if (catSel) catSel.innerHTML = renderCatOptions(expectedType, '');
+      }
     });
     pmSel?.addEventListener('change', () => {
       const isAdv = pmSel.value === 'advisor_advance';
@@ -1711,13 +1744,16 @@ function openAccountingTransactionModal(book, existingTx = null) {
 
         const status = root.querySelector('#acc-tx-status')?.value || 'confirmed';
         const entry_kind = root.querySelector('#acc-tx-kind')?.value || 'normal';
+        const normalizedType = entry_kind === 'advance_in'
+          ? 'income'
+          : (entry_kind === 'advance_repay' ? 'expense' : typeSel.value);
 
         const payload = {
           book_id: book.id,
           category_id: catId,
           transaction_date: root.querySelector('#acc-tx-date').value,
           voucher_no: String(root.querySelector('#acc-tx-vno')?.value || '').trim() || null,
-          type: typeSel.value,
+          type: normalizedType,
           status,
           entry_kind,
           amount: Math.max(0, parseInt(root.querySelector('#acc-tx-amt').value || '0', 10) || 0),
@@ -2003,7 +2039,7 @@ function renderAccountingView() {
                   const isPlanned = String(tx.status || 'confirmed') === 'planned';
                   const entryKind = String(tx.entry_kind || 'normal');
                   const isAdvanceTransfer = entryKind !== 'normal';
-                  const isPendingAdv = tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
+                  const isPendingAdv = !isPlanned && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
                   const catName = catMap.get(String(tx.category_id)) || '不明科目';
                   const isLecturerHonorarium = !isInc && !isAdvanceTransfer && /謝礼/.test(catName);
                   return `
@@ -2467,7 +2503,7 @@ function bindAccountingView() {
 // 外部（顧問事務・文書作成）から会計明細へ1タップ記帳するためのヘルパー
 async function quickInsertAccountingFromAdvisorDocs(prefill = {}) {
   if (!ensureAdvisorAccessForAccounting() || !sb) throw new Error('顧問権限が必要です');
-  await loadAccountingData(false);
+  await loadAccountingData(true);
   const fy = Number(prefill.fiscalYear) || getDefaultAccountingFiscalYear();
   const candidates = ACC_STATE.books.filter(b => Number(b.fiscal_year) === fy && !b.is_closed);
   const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || ACC_STATE.books.find(b => !b.is_closed);

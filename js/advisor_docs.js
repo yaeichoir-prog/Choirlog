@@ -283,6 +283,34 @@ function getAdvisorDocPrintStylesHTML() {
   `;
 }
 
+function buildParentBudgetTableHTML(snap, escFn) {
+  if (!snap || typeof snap !== 'object') return '';
+  const e = typeof escFn === 'function' ? escFn : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  const incomeRows = Array.isArray(snap.incomeRows) ? snap.incomeRows : [];
+  const expenseRows = Array.isArray(snap.expenseRows) ? snap.expenseRows : [];
+  const renderRows = (list) => list.map(r => `<tr><td>${e(r.name || '')}</td><td class="adv-num">${r.budget !== null && r.budget !== undefined ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td style="font-size:8.5pt;">${e(r.note || '')}</td></tr>`).join('');
+  return `
+    <div style="font-weight:700;margin-bottom:4px;">1. 収入の部</div>
+    <table class="adv-tbl" style="margin-bottom:10px;">
+      <thead><tr><th>項目</th><th style="width:18%;">予算額</th><th style="width:18%;">実績額</th><th>備考</th></tr></thead>
+      <tbody>
+        <tr><td>前年度繰越金</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.carryover)}</td><td></td></tr>
+        ${renderRows(incomeRows)}
+        <tr style="font-weight:700;background:#f8fafc;"><td>収入計 (A)</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.incomeWithCarryover)}</td><td></td></tr>
+      </tbody>
+    </table>
+    <div style="font-weight:700;margin-bottom:4px;">2. 支出の部</div>
+    <table class="adv-tbl">
+      <thead><tr><th>項目</th><th style="width:18%;">予算額</th><th style="width:18%;">実績額</th><th>備考</th></tr></thead>
+      <tbody>
+        ${renderRows(expenseRows)}
+        <tr style="font-weight:700;background:#f8fafc;"><td>支出計 (B)</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.totalExpense)}</td><td></td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:8px;font-weight:700;text-align:right;">差引残高 (A−B)：${advFmtYen(snap.bookBalance)} 円</div>
+  `;
+}
+
 function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
   const escFn = typeof esc === 'function' ? esc : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
   const schoolName = String(payload.schoolName || settings.school_name || '〇〇高等学校').trim();
@@ -331,7 +359,9 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
   }
 
   if (docType === 'parent_budget') {
-    const rowsHtml = String(payload.tableHtml || '');
+    const rowsHtml = payload.budgetSnapshot
+      ? buildParentBudgetTableHTML(payload.budgetSnapshot, escFn)
+      : '';
     return `
       ${getAdvisorDocPrintStylesHTML()}
       <div class="adv-doc" style="padding:4px 2px;">
@@ -717,7 +747,7 @@ async function loadAdvisorDocsData(force = false) {
 
 function applyAdvisorDocPrefillIfAny() {
   const pf = window.__ADV_DOC_PREFILL__;
-  if (!pf) return;
+  if (!pf) return false;
   delete window.__ADV_DOC_PREFILL__;
   const s = ADV_STATE.settings || {};
   if (pf.subTab === 'lecturer') {
@@ -748,7 +778,9 @@ function applyAdvisorDocPrefillIfAny() {
       sessions,
       linkedTxId: pf.linkedTxId || null
     };
+    return true;
   }
+  return false;
 }
 
 function ensureDraftsInitialized() {
@@ -776,7 +808,7 @@ function ensureDraftsInitialized() {
         { label: '経　路', value: '' },
         { label: '日　程', value: '' }
       ],
-      tableHtml: ''
+      budgetSnapshot: null
     };
   }
   if (!ADV_STATE.lecturerDraft) {
@@ -1052,11 +1084,13 @@ function openAdvisorRosterModal() {
       btn.addEventListener('click', async () => {
         if (!confirm('名簿から削除しますか？')) return;
         const { error } = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos);
-        if (!error) {
-          await loadAdvisorDocsData(true);
-          openAdvisorRosterModal();
-          renderView();
+        if (error) {
+          showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
+          return;
         }
+        await loadAdvisorDocsData(true);
+        openAdvisorRosterModal();
+        renderView();
       });
     });
   }, { wide: true });
@@ -1269,7 +1303,8 @@ function renderCollectionsSubTab() {
       ${!cur ? '<div class="p-6 text-center text-xs text-slate-400">「＋ 新規シート」から集金・懇談会・公欠届の名簿を作成してください。</div>' : `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div class="space-y-0.5 text-xs">
-            <div class="font-extrabold text-slate-900">${esc(cur.title)} <span class="font-bold text-slate-500">（対象 ${stats.targetCount} 名${cur.unit_amount ? ` ／ 単価 ¥${advFmtYen(cur.unit_amount)}` : ''}）</span></div>
+            <div class="font-extrabold text-slate-900">${esc(cur.title)} <span class="font-bold text-slate-500">（対象 ${stats.targetCount} 名${cur.unit_amount ? ` ／ 単価 ¥${advFmtYen(cur.unit_amount)}` : ''}）</span>${cur.linked_accounting_tx_id ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計記帳済</span>' : ''}</div>
+            <div id="adv-col-stats-summary">
             ${cur.kind === 'collection' ? `
               <div class="text-emerald-700 font-extrabold">
                 集金済 ${stats.paidCount} / ${stats.targetCount} 名（回収済 ¥${advFmtYen(stats.collectedTotal)} ／ 未納 ${stats.unpaidCount} 名）
@@ -1277,6 +1312,7 @@ function renderCollectionsSubTab() {
             ` : (cur.kind === 'conference' ? `
               <div class="text-indigo-700 font-extrabold">出席票 ${stats.attendedCount} 名 ／ 委任状 ${stats.proxyCount} 名</div>
             ` : '')}
+            </div>
             ${cur.note ? `<div class="text-slate-500">${esc(cur.note)}</div>` : ''}
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -1336,9 +1372,10 @@ function renderParentDocsSubTab(s) {
             <button type="button" data-pdoc-type="${t.id}" class="adv-pdoc-type px-3 py-1.5 rounded-xl text-xs font-extrabold ${ADV_STATE.parentDocType === t.id ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">${t.label}</button>
           `).join('')}
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1.5 flex-wrap">
           ${ADV_STATE.parentDocType === 'parent_budget' ? '<button type="button" id="adv-pdoc-load-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold">📥 会計データを差込</button>' : ''}
-          <button type="button" id="adv-pdoc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">💾 履歴保存</button>
+          ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
+          <button type="button" id="adv-pdoc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.parentDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-pdoc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
         </div>
       </div>
@@ -1350,6 +1387,7 @@ function renderParentDocsSubTab(s) {
             <option value="">（保存済みから呼び出す…）</option>
             ${savedDocs.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.parentDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
+          ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-del" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>' : ''}
         </div>
       ` : ''}
 
@@ -1427,19 +1465,23 @@ function renderLecturerSubTab(s) {
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="text-sm font-extrabold text-slate-900">🎓 特別講師 出勤簿兼領収書（合計：${advFmtYen(calc.total)} 円）</div>
+        <div class="text-sm font-extrabold text-slate-900">🎓 特別講師 出勤簿兼領収書（合計：${advFmtYen(calc.total)} 円）${d.linkedTxId ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計連携済</span>' : ''}</div>
         <div class="flex items-center gap-1.5 flex-wrap">
           <button type="button" id="adv-lec-to-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">💰 会計(謝礼)へ記帳</button>
-          <button type="button" id="adv-lec-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">💾 履歴保存</button>
+          ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
+          <button type="button" id="adv-lec-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.lecturerDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-lec-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
         </div>
       </div>
 
       ${saved.length ? `
-        <select id="adv-lec-history" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-          <option value="">（保存済み領収書から呼び出す…）</option>
-          ${saved.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.lecturerDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
-        </select>
+        <div class="flex items-center gap-2 text-xs">
+          <select id="adv-lec-history" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="">（保存済み領収書から呼び出す…）</option>
+            ${saved.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.lecturerDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
+          </select>
+          ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-del" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>' : ''}
+        </div>
       ` : ''}
 
       <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -1499,6 +1541,8 @@ function renderKianSubTab(s) {
   const mode = ADV_STATE.kianMode;
   const k = ADV_STATE.kianDraft;
   const c = ADV_STATE.circDraft;
+  const activeId = mode === 'kian' ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
+  const savedKc = (ADV_STATE.documents || []).filter(x => x.doc_type === mode);
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1506,11 +1550,23 @@ function renderKianSubTab(s) {
           <button type="button" data-kmode="kian" class="adv-kmode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${mode === 'kian' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">🏛️ 校内起案用紙</button>
           <button type="button" data-kmode="circulation" class="adv-kmode-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${mode === 'circulation' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">🔁 顧問回覧表</button>
         </div>
-        <div class="flex items-center gap-1.5">
-          <button type="button" id="adv-kc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">💾 履歴保存</button>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${activeId ? '<button type="button" id="adv-kc-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
+          <button type="button" id="adv-kc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${activeId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-kc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
         </div>
       </div>
+
+      ${savedKc.length ? `
+        <div class="flex items-center gap-2 text-xs">
+          <span class="font-bold text-slate-500 whitespace-nowrap">保存済：</span>
+          <select id="adv-kc-history" class="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="">（保存済みから呼び出す…）</option>
+            ${savedKc.map(doc => `<option value="${esc(doc.id)}" ${doc.id === activeId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
+          </select>
+          ${activeId ? '<button type="button" id="adv-kc-del" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>' : ''}
+        </div>
+      ` : ''}
 
       ${mode === 'kian' ? `
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1587,7 +1643,10 @@ function bindAdvisorDocsView() {
     });
     return;
   }
-  applyAdvisorDocPrefillIfAny();
+  if (applyAdvisorDocPrefillIfAny()) {
+    renderView();
+    return;
+  }
 
   document.getElementById('adv-retry-btn')?.addEventListener('click', async () => {
     await loadAdvisorDocsData(true);
@@ -1596,6 +1655,15 @@ function bindAdvisorDocsView() {
 
   document.getElementById('adv-year-sel')?.addEventListener('change', async e => {
     ADV_STATE.selectedYear = parseInt(e.target.value, 10) || getDefaultAdvisorFiscalYear();
+    ADV_STATE.selectedCollectionId = '';
+    ADV_STATE.parentDocId = '';
+    ADV_STATE.parentDraft = null;
+    ADV_STATE.lecturerDocId = '';
+    ADV_STATE.lecturerDraft = null;
+    ADV_STATE.kianDocId = '';
+    ADV_STATE.kianDraft = null;
+    ADV_STATE.circDocId = '';
+    ADV_STATE.circDraft = null;
     await loadAdvisorDocsData(true);
     renderView();
   });
@@ -1631,8 +1699,18 @@ function bindAdvisorDocsView() {
         const key = chk.dataset.key;
         if (curCol.entries[idx]) {
           curCol.entries[idx][key] = Boolean(chk.checked);
+          const tr = chk.closest('tr');
+          if (tr && key === 'paid') tr.classList.toggle('bg-emerald-50/40', Boolean(chk.checked));
+          const statsBox = document.getElementById('adv-col-stats-summary');
+          if (statsBox) {
+            const st = computeCollectionStats(curCol);
+            statsBox.innerHTML = curCol.kind === 'collection'
+              ? `<div class="text-emerald-700 font-extrabold">集金済 ${st.paidCount} / ${st.targetCount} 名（回収済 ¥${advFmtYen(st.collectedTotal)} ／ 未納 ${st.unpaidCount} 名）</div>`
+              : (curCol.kind === 'conference'
+                ? `<div class="text-indigo-700 font-extrabold">出席票 ${st.attendedCount} 名 ／ 委任状 ${st.proxyCount} 名</div>`
+                : '');
+          }
           await persistEntries();
-          renderView();
         }
       });
     });
@@ -1654,16 +1732,21 @@ function bindAdvisorDocsView() {
     document.getElementById('adv-col-del-btn')?.addEventListener('click', async () => {
       if (!confirm(`シート「${curCol.title}」を削除しますか？`)) return;
       const { error } = await sb.from('advisor_collections').delete().eq('id', curCol.id);
-      if (!error) {
-        await loadAdvisorDocsData(true);
-        renderView();
-        showToast('シートを削除しました', 'success');
+      if (error) {
+        showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
+        return;
       }
+      await loadAdvisorDocsData(true);
+      renderView();
+      showToast('シートを削除しました', 'success');
     });
-    document.getElementById('adv-col-to-acc-btn')?.addEventListener('click', async () => {
+    document.getElementById('adv-col-to-acc-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
       const stats = computeCollectionStats(curCol);
       if (stats.collectedTotal <= 0) { showToast('集金済みの金額が0円です', 'warn'); return; }
-      if (!confirm(`「${curCol.title}」の回収済合計 ¥${advFmtYen(stats.collectedTotal)}（${stats.paidCount}名分）を会計（雑収入）へ記帳しますか？`)) return;
+      const dupWarn = curCol.linked_accounting_tx_id ? '⚠️ このシートは既に会計へ記帳済みです。\n重複して追加記帳しますか？\n\n' : '';
+      if (!confirm(`${dupWarn}「${curCol.title}」の回収済合計 ¥${advFmtYen(stats.collectedTotal)}（${stats.paidCount}名分）を会計（雑収入）へ記帳しますか？`)) return;
+      if (btn) btn.disabled = true;
       try {
         if (typeof window.quickInsertAccountingFromAdvisorDocs !== 'function') throw new Error('会計モジュールが未読込です');
         const { book, tx } = await window.quickInsertAccountingFromAdvisorDocs({
@@ -1675,9 +1758,13 @@ function bindAdvisorDocsView() {
           date: curCol.event_date || undefined
         });
         await sb.from('advisor_collections').update({ linked_accounting_tx_id: tx.id }).eq('id', curCol.id);
+        curCol.linked_accounting_tx_id = tx.id;
+        renderView();
         showToast(`「${book.name}」へ ¥${advFmtYen(stats.collectedTotal)} を記帳しました`, 'success');
       } catch (err) {
         showToast(`記帳失敗：${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     document.getElementById('adv-col-to-doc-btn')?.addEventListener('click', () => {
@@ -1741,55 +1828,72 @@ function bindAdvisorDocsView() {
       }
       const snap = await window.getAccountingSnapshotForAdvisorDocs(ADV_STATE.selectedYear);
       if (!snap) { showToast('当年度の会計ブックが見つかりません', 'warn'); return; }
-      const rows = (list) => list.map(r => `<tr><td>${esc(r.name)}</td><td class="adv-num">${r.budget !== null ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td style="font-size:8.5pt;">${esc(r.note || '')}</td></tr>`).join('');
       d.title = `${snap.book.fiscal_year}年度 ${snap.book.name} 予算・収支のご報告`;
-      d.tableHtml = `
-        <div style="font-weight:700;margin-bottom:4px;">1. 収入の部</div>
-        <table class="adv-tbl" style="margin-bottom:10px;">
-          <thead><tr><th>項目</th><th style="width:18%;">予算額</th><th style="width:18%;">実績額</th><th>備考</th></tr></thead>
-          <tbody>
-            <tr><td>前年度繰越金</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.summary.carryover)}</td><td></td></tr>
-            ${rows(snap.breakdown.income)}
-            <tr style="font-weight:700;background:#f8fafc;"><td>収入計 (A)</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.summary.incomeWithCarryover)}</td><td></td></tr>
-          </tbody>
-        </table>
-        <div style="font-weight:700;margin-bottom:4px;">2. 支出の部</div>
-        <table class="adv-tbl">
-          <thead><tr><th>項目</th><th style="width:18%;">予算額</th><th style="width:18%;">実績額</th><th>備考</th></tr></thead>
-          <tbody>
-            ${rows(snap.breakdown.expense)}
-            <tr style="font-weight:700;background:#f8fafc;"><td>支出計 (B)</td><td class="adv-num">—</td><td class="adv-num">${advFmtYen(snap.summary.totalExpense)}</td><td></td></tr>
-          </tbody>
-        </table>
-        <div style="margin-top:8px;font-weight:700;text-align:right;">差引残高 (A−B)：${advFmtYen(snap.summary.bookBalance)} 円</div>
-      `;
+      d.budgetSnapshot = {
+        carryover: snap.summary.carryover,
+        incomeWithCarryover: snap.summary.incomeWithCarryover,
+        totalExpense: snap.summary.totalExpense,
+        bookBalance: snap.summary.bookBalance,
+        incomeRows: snap.breakdown.income.map(r => ({ name: r.name, budget: r.budget, amount: r.amount, note: r.note || '' })),
+        expenseRows: snap.breakdown.expense.map(r => ({ name: r.name, budget: r.budget, amount: r.amount, note: r.note || '' }))
+      };
+      delete d.tableHtml;
       renderView();
       showToast(`「${snap.book.name}」の最新集計を差し込みました`, 'success');
     });
     document.getElementById('adv-pdoc-history')?.addEventListener('change', e => {
       const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
-      if (!doc) return;
+      if (!doc) {
+        ADV_STATE.parentDocId = '';
+        renderView();
+        return;
+      }
       ADV_STATE.parentDocId = doc.id;
       ADV_STATE.parentDocType = doc.doc_type;
       ADV_STATE.parentDraft = Object.assign({}, ADV_STATE.parentDraft, doc.payload || {});
       renderView();
     });
-    document.getElementById('adv-pdoc-save')?.addEventListener('click', async () => {
+    document.getElementById('adv-pdoc-new')?.addEventListener('click', () => {
+      ADV_STATE.parentDocId = '';
+      ADV_STATE.parentDraft = null;
+      renderView();
+    });
+    document.getElementById('adv-pdoc-del')?.addEventListener('click', async () => {
+      if (!ADV_STATE.parentDocId || !confirm('選択中の保存済み保護者文書を削除しますか？')) return;
+      const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.parentDocId);
+      if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+      ADV_STATE.parentDocId = '';
+      await loadAdvisorDocsData(true);
+      renderView();
+      showToast('文書を削除しました', 'success');
+    });
+    document.getElementById('adv-pdoc-save')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn) btn.disabled = true;
       try {
         const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-        const { error } = await sb.from('advisor_documents').insert({
+        const rec = {
           fiscal_year: ADV_STATE.selectedYear,
           doc_type: ADV_STATE.parentDocType,
           title: d.title || '保護者文書',
           doc_date: d.docDate || todayIso,
           payload: d
-        });
-        if (error) throw error;
+        };
+        if (ADV_STATE.parentDocId) {
+          const { error } = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.parentDocId);
+          if (error) throw error;
+        } else {
+          const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
+          if (error) throw error;
+          ADV_STATE.parentDocId = data.id;
+        }
         await loadAdvisorDocsData(true);
         renderView();
-        showToast('保護者文書を履歴保存しました', 'success');
+        showToast('保護者文書を保存しました', 'success');
       } catch (err) {
         showToast(`保存失敗：${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     document.getElementById('adv-pdoc-print')?.addEventListener('click', () => {
@@ -1837,39 +1941,71 @@ function bindAdvisorDocsView() {
     });
     document.getElementById('adv-lec-history')?.addEventListener('change', e => {
       const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
-      if (!doc) return;
+      if (!doc) {
+        ADV_STATE.lecturerDocId = '';
+        renderView();
+        return;
+      }
       ADV_STATE.lecturerDocId = doc.id;
-      ADV_STATE.lecturerDraft = Object.assign({}, d, doc.payload || {});
+      ADV_STATE.lecturerDraft = Object.assign({}, d, doc.payload || {}, { linkedTxId: doc.linked_accounting_tx_id || doc.payload?.linkedTxId || null });
       renderView();
     });
-    document.getElementById('adv-lec-save')?.addEventListener('click', async () => {
+    document.getElementById('adv-lec-new')?.addEventListener('click', () => {
+      ADV_STATE.lecturerDocId = '';
+      ADV_STATE.lecturerDraft = null;
+      renderView();
+    });
+    document.getElementById('adv-lec-del')?.addEventListener('click', async () => {
+      if (!ADV_STATE.lecturerDocId || !confirm('選択中の保存済み領収書を削除しますか？')) return;
+      const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.lecturerDocId);
+      if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+      ADV_STATE.lecturerDocId = '';
+      await loadAdvisorDocsData(true);
+      renderView();
+      showToast('領収書を削除しました', 'success');
+    });
+    document.getElementById('adv-lec-save')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn) btn.disabled = true;
       try {
         const calc = computeLecturerReceiptSummary(d);
         const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-        const { error } = await sb.from('advisor_documents').insert({
+        const rec = {
           fiscal_year: ADV_STATE.selectedYear,
           doc_type: 'lecturer_receipt',
           title: `特別講師謝礼 ${d.lecturerName || ''} (${advFmtYen(calc.total)}円)`.trim(),
           doc_date: d.docDate || todayIso,
           payload: d,
           linked_accounting_tx_id: d.linkedTxId || null
-        });
-        if (error) throw error;
+        };
+        if (ADV_STATE.lecturerDocId) {
+          const { error } = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.lecturerDocId);
+          if (error) throw error;
+        } else {
+          const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
+          if (error) throw error;
+          ADV_STATE.lecturerDocId = data.id;
+        }
         await loadAdvisorDocsData(true);
         renderView();
-        showToast('領収書データを履歴保存しました', 'success');
+        showToast('領収書データを保存しました', 'success');
       } catch (err) {
         showToast(`保存失敗：${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
-    document.getElementById('adv-lec-to-acc')?.addEventListener('click', async () => {
+    document.getElementById('adv-lec-to-acc')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
       const calc = computeLecturerReceiptSummary(d);
       if (calc.total <= 0) { showToast('合計金額が0円です', 'warn'); return; }
       const dates = (d.sessions || []).map(x => x.dateLabel + (x.kind === 'concert' ? '(本番)' : '')).filter(Boolean).join(',');
-      if (!confirm(`特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ記帳しますか？`)) return;
+      const dupWarn = d.linkedTxId ? '⚠️ この領収書は既に会計明細と連携済みです。\n重複して追加記帳しますか？\n\n' : '';
+      if (!confirm(`${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ記帳しますか？`)) return;
+      if (btn) btn.disabled = true;
       try {
         if (typeof window.quickInsertAccountingFromAdvisorDocs !== 'function') throw new Error('会計モジュールが未読込です');
-        const { book } = await window.quickInsertAccountingFromAdvisorDocs({
+        const { book, tx } = await window.quickInsertAccountingFromAdvisorDocs({
           fiscalYear: ADV_STATE.selectedYear,
           type: 'expense',
           categoryHint: '謝礼',
@@ -1877,9 +2013,16 @@ function bindAdvisorDocsView() {
           summary: `特別講師 謝礼 ${d.lecturerName || ''} ${dates}`.trim(),
           counterparty: d.lecturerName || ''
         });
+        d.linkedTxId = tx.id;
+        if (ADV_STATE.lecturerDocId) {
+          await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId);
+        }
+        renderView();
         showToast(`「${book.name}」の謝礼へ ¥${advFmtYen(calc.total)} を記帳しました`, 'success');
       } catch (err) {
         showToast(`記帳失敗：${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     document.getElementById('adv-lec-print')?.addEventListener('click', () => {
@@ -1927,22 +2070,76 @@ function bindAdvisorDocsView() {
       document.getElementById('adv-c-msg')?.addEventListener('input', e => { c.message = e.target.value; syncC(); });
     }
 
-    document.getElementById('adv-kc-save')?.addEventListener('click', async () => {
+    document.getElementById('adv-kc-history')?.addEventListener('change', e => {
+      const isKian = ADV_STATE.kianMode === 'kian';
+      const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
+      if (!doc) {
+        if (isKian) ADV_STATE.kianDocId = '';
+        else ADV_STATE.circDocId = '';
+        renderView();
+        return;
+      }
+      if (isKian) {
+        ADV_STATE.kianDocId = doc.id;
+        ADV_STATE.kianDraft = Object.assign({}, ADV_STATE.kianDraft, doc.payload || {});
+      } else {
+        ADV_STATE.circDocId = doc.id;
+        ADV_STATE.circDraft = Object.assign({}, ADV_STATE.circDraft, doc.payload || {});
+      }
+      renderView();
+    });
+    document.getElementById('adv-kc-new')?.addEventListener('click', () => {
+      if (ADV_STATE.kianMode === 'kian') {
+        ADV_STATE.kianDocId = '';
+        ADV_STATE.kianDraft = null;
+      } else {
+        ADV_STATE.circDocId = '';
+        ADV_STATE.circDraft = null;
+      }
+      renderView();
+    });
+    document.getElementById('adv-kc-del')?.addEventListener('click', async () => {
+      const isKian = ADV_STATE.kianMode === 'kian';
+      const targetId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
+      if (!targetId || !confirm('選択中の保存済み文書を削除しますか？')) return;
+      const { error } = await sb.from('advisor_documents').delete().eq('id', targetId);
+      if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+      if (isKian) ADV_STATE.kianDocId = '';
+      else ADV_STATE.circDocId = '';
+      await loadAdvisorDocsData(true);
+      renderView();
+      showToast('文書を削除しました', 'success');
+    });
+    document.getElementById('adv-kc-save')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn) btn.disabled = true;
       try {
         const isKian = ADV_STATE.kianMode === 'kian';
+        const activeId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
         const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-        const { error } = await sb.from('advisor_documents').insert({
+        const rec = {
           fiscal_year: ADV_STATE.selectedYear,
           doc_type: isKian ? 'kian' : 'circulation',
           title: isKian ? (ADV_STATE.kianDraft.subject || '校内起案') : (ADV_STATE.circDraft.title || '顧問回覧表'),
           doc_date: todayIso,
           payload: isKian ? ADV_STATE.kianDraft : ADV_STATE.circDraft
-        });
-        if (error) throw error;
+        };
+        if (activeId) {
+          const { error } = await sb.from('advisor_documents').update(rec).eq('id', activeId);
+          if (error) throw error;
+        } else {
+          const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
+          if (error) throw error;
+          if (isKian) ADV_STATE.kianDocId = data.id;
+          else ADV_STATE.circDocId = data.id;
+        }
         await loadAdvisorDocsData(true);
-        showToast('履歴保存しました', 'success');
+        renderView();
+        showToast('保存しました', 'success');
       } catch (err) {
         showToast(`保存失敗：${err.message}`, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     });
     document.getElementById('adv-kc-print')?.addEventListener('click', () => {
@@ -1973,6 +2170,7 @@ if (typeof globalThis !== 'undefined') {
     toWarekiDateText,
     computeLecturerReceiptSummary,
     computeCollectionStats,
+    buildParentBudgetTableHTML,
     buildParentDocumentHTML,
     buildLecturerReceiptHTML,
     buildKianDocumentHTML,

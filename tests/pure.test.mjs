@@ -2393,6 +2393,69 @@ test('v20.122: 会計拡張（支払予定・立替補填の分離集計）＆�
   assert.ok(!docsCode.includes('070(5374)') && !docsCode.includes('小坂梨紗') && !docsCode.includes('甲斐'), '公開JSに個人情報・実名・電話番号を含めない');
 });
 
+test('v20.123: 新機能点検修正（出納帳HTML/CSV立替補填合計一致・budgetSnapshot XSS防御・履歴呼出/上書き・二重記帳ガード）', () => {
+  const P = loadChoirPureContext();
+  const book = { fiscal_year: 2026, name: '保護者会費', carryover_amount: 10000 };
+  const cats = [
+    { id: 'c1', type: 'income', name: '会費', sort_order: 1 },
+    { id: 'c2', type: 'expense', name: '会場費', sort_order: 1 }
+  ];
+  const txs = [
+    { id: 't1', category_id: 'c1', transaction_date: '2026-04-10', type: 'income', status: 'confirmed', entry_kind: 'normal', amount: 50000, summary: '会費' },
+    { id: 't2', category_id: 'c2', transaction_date: '2026-05-01', type: 'expense', status: 'confirmed', entry_kind: 'normal', amount: 80000, summary: '会場費' },
+    { id: 't3', category_id: 'c1', transaction_date: '2026-06-01', type: 'income', status: 'confirmed', entry_kind: 'advance_in', amount: 30000, summary: 'EX会計立替', counterparty: 'EX会計' },
+    { id: 't4', category_id: 'c2', transaction_date: '2026-07-01', type: 'expense', status: 'planned', entry_kind: 'normal', amount: 5000, summary: '予定支出' }
+  ];
+
+  // 1. 出納帳最終行残高 = 10000 + 50000 - 80000 + 30000 = 10000（予定5000は残高に影響しない）
+  const ledgerRows = P.buildAccountingLedgerRows(book, cats, txs);
+  assert.equal(ledgerRows[ledgerRows.length - 1].balance, 10000);
+
+  // 出納帳HTMLに本来収支合計(-20,000)と補填込合計(10,000)の両方が出力され最終残高と一致
+  const ledgerHtml = P.buildLedgerReportHTML(book, cats, txs);
+  assert.ok(ledgerHtml.includes('本来収支合計'));
+  assert.ok(ledgerHtml.includes('立替・借入補填込 合計（最終差引残高）'));
+  assert.ok(ledgerHtml.includes('10,000'));
+
+  // 出納帳CSVに「状態」「仕訳区分」列と「補填込合計」行が含まれる
+  const ledgerCsv = P.buildAccountingLedgerCsv(book, cats, txs);
+  assert.ok(ledgerCsv.includes('状態') && ledgerCsv.includes('仕訳区分'));
+  assert.ok(ledgerCsv.includes('支払・入金予定'));
+  assert.ok(ledgerCsv.includes('立替・借入受入'));
+  assert.ok(ledgerCsv.includes('補填込合計'));
+
+  // 2. parent_budget は生 tableHtml を無視し、budgetSnapshot を XSS エスケープして描画する
+  const rawAttemptHtml = P.buildParentDocumentHTML('parent_budget', {
+    title: 'テスト',
+    tableHtml: '<img src=x onerror=alert(1)>'
+  }, {});
+  assert.ok(!rawAttemptHtml.includes('onerror=alert(1)'), '生 tableHtml は描画されない');
+
+  const safeBudgetHtml = P.buildParentDocumentHTML('parent_budget', {
+    title: '予算報告',
+    budgetSnapshot: {
+      carryover: 1000,
+      incomeWithCarryover: 2000,
+      totalExpense: 500,
+      bookBalance: 1500,
+      incomeRows: [{ name: '<script>x</script>会費', budget: 1000, amount: 1000, note: '<b>注</b>' }],
+      expenseRows: [{ name: '雑費', budget: 500, amount: 500, note: '' }]
+    }
+  }, {});
+  assert.ok(!safeBudgetHtml.includes('<script>x</script>'));
+  assert.ok(safeBudgetHtml.includes('&lt;script&gt;x&lt;/script&gt;会費'));
+  assert.ok(safeBudgetHtml.includes('1,500 円'));
+
+  // 3. フロントコード契約（プリフィル再描画・起案履歴・二重記帳ガード・仕訳連動）
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  assert.ok(docsCode.includes('if (applyAdvisorDocPrefillIfAny()) {'), 'プリフィル適用時に再描画する');
+  assert.ok(docsCode.includes('id="adv-kc-history"'), '起案・回覧タブに履歴呼び出しプルダウンがある');
+  assert.ok(docsCode.includes('この領収書は既に会計明細と連携済みです'), '講師領収書の二重記帳警告がある');
+  assert.ok(docsCode.includes('このシートは既に会計へ記帳済みです'), '徴収シートの二重記帳警告がある');
+  assert.ok(accCode.includes("const isPendingAdv = !isPlanned && tx.payment_method === 'advisor_advance'"), '予定行には未精算ボタンを出さない');
+});
+
 
 
 

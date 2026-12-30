@@ -758,6 +758,7 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
 const VALID_ADMIN_TASK_OWNER_ROLES = new Set(['advisor', 'leader', 'conductor', 'partLeader', 'member']);
 const VALID_ADMIN_TASK_GROUPS = new Set(['event', 'spot', 'daily', 'advisor']);
 const VALID_ADMIN_TASK_DATE_MODES = new Set(['event', 'lesson', 'none']);
+const RESERVED_ADVISOR_TEMPLATE_KEYS = new Set(['advisor_year_end_accounting', 'advisor_parent_meeting']);
 
 function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
   const title = String(raw?.title || '').trim();
@@ -802,13 +803,15 @@ function sortAdminTaskTemplateItemsByOffset(items, dateMode = 'event') {
 }
 
 function normalizeAdminTaskTemplateDef(raw, idx = 0) {
-  const group = VALID_ADMIN_TASK_GROUPS.has(String(raw?.group || '')) ? String(raw.group) : 'event';
+  const rawKey = String(raw?.key || `custom_${idx + 1}`).trim();
+  const key = rawKey.replace(/[^a-zA-Z0-9_-]/g, '_') || `custom_${idx + 1}`;
+  const rawGroup = VALID_ADMIN_TASK_GROUPS.has(String(raw?.group || '')) ? String(raw.group) : 'event';
+  const advisorOnly = rawGroup === 'advisor' || Boolean(raw?.advisor_only) || RESERVED_ADVISOR_TEMPLATE_KEYS.has(key);
+  const group = advisorOnly ? 'advisor' : rawGroup;
   const defaultDateMode = group === 'daily' ? 'none' : (group === 'spot' ? 'lesson' : 'event');
   const dateMode = VALID_ADMIN_TASK_DATE_MODES.has(String(raw?.dateMode || ''))
     ? String(raw.dateMode)
     : defaultDateMode;
-  const rawKey = String(raw?.key || `custom_${idx + 1}`).trim();
-  const key = rawKey.replace(/[^a-zA-Z0-9_-]/g, '_') || `custom_${idx + 1}`;
   const keywords = Array.isArray(raw?.keywords)
     ? raw.keywords.map(k => String(k || '').trim()).filter(Boolean)
     : String(raw?.keywords || '').split(/[,、，\n]+/).map(k => k.trim()).filter(Boolean);
@@ -826,7 +829,7 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
     includeCommonDefault: dateMode === 'event' ? Boolean(raw?.includeCommonDefault) : false,
     keywords,
     items,
-    advisor_only: Boolean(raw?.advisor_only),
+    advisor_only: advisorOnly,
     isCustom: Boolean(raw?.isCustom)
   };
 }
@@ -842,18 +845,29 @@ function getDefaultAdminTaskTemplatesConfig() {
   };
 }
 
-function normalizeAdminTaskTemplatesConfig(raw) {
+function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
+  const includeAdvisorOnly = opts?.includeAdvisorOnly !== undefined ? Boolean(opts.includeAdvisorOnly) : true;
   const fallback = getDefaultAdminTaskTemplatesConfig();
-  if (!raw || typeof raw !== 'object') return fallback;
+  if (!raw || typeof raw !== 'object') {
+    return includeAdvisorOnly
+      ? fallback
+      : {
+          ...fallback,
+          templates: fallback.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key))
+        };
+  }
   const commonItems = Array.isArray(raw.common_items)
     ? sortAdminTaskTemplateItemsByOffset(
         raw.common_items.map((it, i) => normalizeAdminTaskTemplateItem(it, i, 'event')).filter(it => it.title),
         'event'
       )
     : fallback.common_items;
-  const templates = Array.isArray(raw.templates) && raw.templates.length > 0
+  const normalizedList = Array.isArray(raw.templates) && raw.templates.length > 0
     ? raw.templates.map((tpl, i) => normalizeAdminTaskTemplateDef(tpl, i))
     : fallback.templates;
+  const templates = includeAdvisorOnly
+    ? normalizedList
+    : normalizedList.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
   // キー重複を防止
   const seenKeys = new Set();
   const dedupedTemplates = templates.map((tpl, idx) => {
@@ -862,11 +876,13 @@ function normalizeAdminTaskTemplatesConfig(raw) {
     seenKeys.add(k);
     return { ...tpl, key: k };
   });
-  // カスタム保存済み環境でも組み込みの顧問専用テンプレートが欠落していれば自動補完する
-  for (const defTpl of fallback.templates) {
-    if (defTpl.advisor_only && !seenKeys.has(defTpl.key)) {
-      seenKeys.add(defTpl.key);
-      dedupedTemplates.push(defTpl);
+  // カスタム保存済み環境でも組み込みの顧問専用テンプレートが欠落していれば自動補完する（顧問表示時のみ）
+  if (includeAdvisorOnly) {
+    for (const defTpl of fallback.templates) {
+      if (defTpl.advisor_only && !seenKeys.has(defTpl.key)) {
+        seenKeys.add(defTpl.key);
+        dedupedTemplates.push(defTpl);
+      }
     }
   }
   return {
@@ -879,14 +895,45 @@ function normalizeAdminTaskTemplatesConfig(raw) {
 }
 
 function hasCustomAdminTaskTemplates() {
-  return Boolean(typeof db !== 'undefined' && db?.adminTaskTemplatesCustom && typeof db.adminTaskTemplatesCustom === 'object');
+  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+  return Boolean(typeof db !== 'undefined' && (db?.adminTaskTemplatesCustom || (isAdv && db?.adminTaskTemplatesAdvisorCustom)));
 }
 
 function getEffectiveAdminTaskTemplatesConfig() {
-  if (hasCustomAdminTaskTemplates()) {
-    return normalizeAdminTaskTemplatesConfig(db.adminTaskTemplatesCustom);
+  const hasIsAdvisorFn = typeof isAdvisor === 'function';
+  const isAdv = hasIsAdvisorFn ? isAdvisor() : true;
+  const fallback = getDefaultAdminTaskTemplatesConfig();
+  const pubCustom = (typeof db !== 'undefined' && db?.adminTaskTemplatesCustom && typeof db.adminTaskTemplatesCustom === 'object')
+    ? db.adminTaskTemplatesCustom
+    : null;
+  const advCustom = (isAdv && typeof db !== 'undefined' && db?.adminTaskTemplatesAdvisorCustom && typeof db.adminTaskTemplatesAdvisorCustom === 'object')
+    ? db.adminTaskTemplatesAdvisorCustom
+    : null;
+  if (!pubCustom && !advCustom) {
+    return isAdv
+      ? fallback
+      : {
+          ...fallback,
+          templates: fallback.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key))
+        };
   }
-  return getDefaultAdminTaskTemplatesConfig();
+
+  const pubTemplatesRaw = Array.isArray(pubCustom?.templates) && pubCustom.templates.length > 0
+    ? pubCustom.templates.filter(t => !Boolean(t?.advisor_only) && String(t?.group || '') !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(String(t?.key || '').trim()))
+    : fallback.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
+  const advTemplatesRaw = isAdv
+    ? ((Array.isArray(advCustom?.templates) && advCustom.templates.length > 0)
+        ? advCustom.templates
+        : fallback.templates.filter(t => t.advisor_only || t.group === 'advisor' || RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key)))
+    : [];
+
+  return normalizeAdminTaskTemplatesConfig({
+    version: 1,
+    common_items: Array.isArray(pubCustom?.common_items) ? pubCustom.common_items : fallback.common_items,
+    templates: [...pubTemplatesRaw, ...advTemplatesRaw],
+    updated_at: pubCustom?.updated_at || advCustom?.updated_at || null,
+    updated_by: pubCustom?.updated_by || advCustom?.updated_by || null
+  }, { includeAdvisorOnly: isAdv });
 }
 
 function getEffectiveAdminTaskCommonItems() {
@@ -904,13 +951,29 @@ async function ensureAdminTaskTemplatesLoaded(force = false) {
   }
   if (!sb) return getEffectiveAdminTaskTemplatesConfig();
   try {
-    const { data, error } = await sb
-      .from('app_meta')
-      .select('key, value')
-      .eq('key', 'admin_task_templates')
-      .maybeSingle();
-    if (!error && typeof db !== 'undefined' && db) {
-      db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
+    const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+    if (isAdv) {
+      const { data, error } = await sb
+        .from('app_meta')
+        .select('key, value')
+        .in('key', ['admin_task_templates', 'admin_task_templates_advisor']);
+      if (!error && typeof db !== 'undefined' && db) {
+        const rows = Array.isArray(data) ? data : [];
+        const pubRow = rows.find(r => r && r.key === 'admin_task_templates');
+        const advRow = rows.find(r => r && r.key === 'admin_task_templates_advisor');
+        db.adminTaskTemplatesCustom = (pubRow && pubRow.value && typeof pubRow.value === 'object') ? pubRow.value : null;
+        db.adminTaskTemplatesAdvisorCustom = (advRow && advRow.value && typeof advRow.value === 'object') ? advRow.value : null;
+      }
+    } else {
+      const { data, error } = await sb
+        .from('app_meta')
+        .select('key, value')
+        .eq('key', 'admin_task_templates')
+        .maybeSingle();
+      if (!error && typeof db !== 'undefined' && db) {
+        db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
+        db.adminTaskTemplatesAdvisorCustom = null;
+      }
     }
   } catch (err) {
     console.warn('[ChoirLog adminTaskTemplates load warning]', err);
@@ -920,38 +983,87 @@ async function ensureAdminTaskTemplatesLoaded(force = false) {
 
 async function saveAdminTaskTemplatesConfig(rawConfig) {
   if (!sb) throw new Error('データベース未接続です');
-  const normalized = normalizeAdminTaskTemplatesConfig(rawConfig);
+  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+  const normalized = normalizeAdminTaskTemplatesConfig(rawConfig, { includeAdvisorOnly: isAdv });
+  const publicTemplates = normalized.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
+  const advisorTemplates = normalized.templates.filter(t => t.advisor_only || t.group === 'advisor' || RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
   const nowIso = new Date().toISOString();
-  const payload = {
+  const uid = (typeof currentUser !== 'undefined' && currentUser?.id) ? currentUser.id : null;
+  const publicPayload = {
     version: 1,
     common_items: normalized.common_items,
-    templates: normalized.templates,
+    templates: publicTemplates,
     updated_at: nowIso,
-    updated_by: currentUser?.id || null
+    updated_by: uid
   };
   const { error } = await sb
     .from('app_meta')
-    .upsert({ key: 'admin_task_templates', value: payload, updated_at: nowIso }, { onConflict: 'key' });
+    .upsert({ key: 'admin_task_templates', value: publicPayload, updated_at: nowIso }, { onConflict: 'key' });
   if (error) throw error;
+
+  let advisorPayload = null;
+  if (isAdv) {
+    advisorPayload = {
+      version: 1,
+      templates: advisorTemplates,
+      updated_at: nowIso,
+      updated_by: uid
+    };
+    const { error: advErr } = await sb
+      .from('app_meta')
+      .upsert({ key: 'admin_task_templates_advisor', value: advisorPayload, updated_at: nowIso }, { onConflict: 'key' });
+    if (advErr) {
+      if (typeof db !== 'undefined' && db && db._lazyLoaded) {
+        db._lazyLoaded.adminTaskTemplates = false;
+      }
+      throw advErr;
+    }
+  }
+
   if (typeof db !== 'undefined' && db) {
-    db.adminTaskTemplatesCustom = payload;
+    db.adminTaskTemplatesCustom = publicPayload;
+    if (isAdv) db.adminTaskTemplatesAdvisorCustom = advisorPayload;
     if (db._lazyLoaded) db._lazyLoaded.adminTaskTemplates = true;
   }
-  return payload;
+  return {
+    ...normalized,
+    updated_at: nowIso,
+    updated_by: uid
+  };
 }
 
 async function resetAdminTaskTemplatesConfig() {
   if (!sb) throw new Error('データベース未接続です');
+  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
   const { error } = await sb
     .from('app_meta')
     .delete()
     .eq('key', 'admin_task_templates');
   if (error) throw error;
+  if (isAdv) {
+    const { error: advErr } = await sb
+      .from('app_meta')
+      .delete()
+      .eq('key', 'admin_task_templates_advisor');
+    if (advErr) {
+      if (typeof db !== 'undefined' && db && db._lazyLoaded) {
+        db._lazyLoaded.adminTaskTemplates = false;
+      }
+      throw advErr;
+    }
+  }
   if (typeof db !== 'undefined' && db) {
     db.adminTaskTemplatesCustom = null;
+    if (isAdv) db.adminTaskTemplatesAdvisorCustom = null;
     if (db._lazyLoaded) db._lazyLoaded.adminTaskTemplates = true;
   }
-  return getDefaultAdminTaskTemplatesConfig();
+  const defCfg = getDefaultAdminTaskTemplatesConfig();
+  return isAdv
+    ? defCfg
+    : {
+        ...defCfg,
+        templates: defCfg.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key))
+      };
 }
 
 function getAdminTaskTemplateByKey(key) {
@@ -959,8 +1071,11 @@ function getAdminTaskTemplateByKey(key) {
   return list.find(t => t.key === key) || list[0];
 }
 
-function inferAdminTaskTemplateKey(eventName) {
-  const list = getEffectiveAdminTaskTemplates();
+function inferAdminTaskTemplateKey(eventName, opts = {}) {
+  const includeAdvisorOnly = opts?.includeAdvisorOnly !== undefined
+    ? Boolean(opts.includeAdvisorOnly)
+    : (typeof isAdvisor === 'function' ? isAdvisor() : false);
+  const list = getEffectiveAdminTaskTemplates().filter(t => includeAdvisorOnly || (!t.advisor_only && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key)));
   const s = String(eventName || '').toLowerCase();
   if (!s) return list.find(t => t.key === 'regular_concert')?.key || list[0]?.key || 'regular_concert';
   // 「部内コンクール」より先に「コンクール」が部分一致しないよう、最長一致キーワードのテンプレートを優先
@@ -1071,7 +1186,9 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
 window.ADMIN_TASK_EVENT_TEMPLATES = ADMIN_TASK_EVENT_TEMPLATES;
 window.ADMIN_TASK_COMMON_ITEMS = ADMIN_TASK_COMMON_ITEMS;
 window.ADMIN_TASK_OWNER_ROLE_LABELS = ADMIN_TASK_OWNER_ROLE_LABELS;
+window.RESERVED_ADVISOR_TEMPLATE_KEYS = RESERVED_ADVISOR_TEMPLATE_KEYS;
 window.getDefaultAdminTaskTemplatesConfig = getDefaultAdminTaskTemplatesConfig;
+window.normalizeAdminTaskTemplateDef = normalizeAdminTaskTemplateDef;
 window.normalizeAdminTaskTemplatesConfig = normalizeAdminTaskTemplatesConfig;
 window.hasCustomAdminTaskTemplates = hasCustomAdminTaskTemplates;
 window.getEffectiveAdminTaskTemplatesConfig = getEffectiveAdminTaskTemplatesConfig;

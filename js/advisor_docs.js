@@ -166,14 +166,24 @@ function normalizeCalendarMatchText(text) {
   return String(text || '').replace(/[\uFE0E\uFE0F]/g, '');
 }
 
+function findLecturerProfileByName(profiles = [], name = '') {
+  const target = String(name || '').trim();
+  if (!target) return null;
+  const list = Array.isArray(profiles) ? profiles : [];
+  const exact = list.find(lp => String(lp?.name || '').trim() === target);
+  if (exact) return exact;
+  const targetCompact = target.replace(/\s+/g, '');
+  return list.find(lp => String(lp?.name || '').replace(/\s+/g, '') === targetCompact) || null;
+}
+
 function getActiveSourcePlannedTxIds(draft = {}) {
   const srcName = String(draft?.sourceLecturerName || '').trim();
   const curName = String(draft?.lecturerName || '').trim();
-  if (srcName && curName !== srcName) return [];
+  if (srcName && curName.replace(/\s+/g, '') !== srcName.replace(/\s+/g, '')) return [];
   const sessions = Array.isArray(draft?.sessions) ? draft.sessions : [];
   const fromSessions = [...new Set(sessions.map(x => String(x?.sourceTxId || '').trim()).filter(Boolean))];
   if (fromSessions.length) return fromSessions;
-  if (srcName) return [];
+  if (srcName || draft?.sourceSessionLinked) return [];
   return Array.isArray(draft?.sourcePlannedTxIds)
     ? [...new Set(draft.sourcePlannedTxIds.map(x => String(x || '').trim()).filter(Boolean))]
     : [];
@@ -1027,16 +1037,26 @@ function applyAdvisorDocPrefillIfAny() {
     ADV_STATE.subTab = 'lecturer';
     ADV_STATE.lecturerDocId = '';
     const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-    // 摘要から日付パターン（例: 10/30, 12/19（本番））を簡易抽出
+    const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
+    const lecProfiles = normalizeLecturerProfiles(s, allMembers);
+    const cpTrim = String(pf.counterparty || '').trim();
+    const matchedLp = findLecturerProfileByName(lecProfiles, cpTrim);
+    const normalRate = parseNonNegRate(matchedLp?.normalRate, parseNonNegRate(s.default_lecturer_rate, 4500));
+    const concertRate = parseNonNegRate(matchedLp?.concertRate, parseNonNegRate(s.default_concert_rate, 10000));
+    const isPlanned = String(pf.status || 'confirmed') === 'planned';
     const raw = String(pf.summary || '');
-    const tokens = raw.match(/\d{1,2}\/\d{1,2}(?:[（(][^）)]+[）)])?/g) || [];
-    const sessions = tokens.length
-      ? tokens.map(t => ({
-          dateLabel: t.replace(/[（(][^）)]+[）)]/g, ''),
-          kind: /本番/.test(t) ? 'concert' : 'normal',
-          subLabel: ''
-        }))
-      : [{ dateLabel: '', kind: 'normal', subLabel: '' }];
+    const rawSessions = buildLecturerSessionsFromTransactions(
+      [{ id: pf.linkedTxId || null, transaction_date: pf.date || todayIso, summary: raw, amount: pf.amount }],
+      normalRate,
+      concertRate
+    );
+    const sessions = isPlanned
+      ? rawSessions
+      : rawSessions.map(sess => {
+          const copy = { ...sess };
+          delete copy.sourceTxId;
+          return copy;
+        });
     ADV_STATE.lecturerDraft = {
       title: raw || '特別講師 領収書',
       docDate: pf.date || todayIso,
@@ -1044,12 +1064,15 @@ function applyAdvisorDocPrefillIfAny() {
       schoolName: s.school_name || '',
       clubName: s.club_name || '合唱部',
       lecturerName: pf.counterparty || '',
+      sourceLecturerName: isPlanned ? cpTrim : '',
+      sourcePlannedTxIds: (isPlanned && pf.linkedTxId) ? [String(pf.linkedTxId)] : [],
+      sourceSessionLinked: Boolean(isPlanned && pf.linkedTxId),
       purposeLabel: '特別講習交通費として',
-      normalRate: Number(s.default_lecturer_rate) || 4500,
-      concertRate: Number(s.default_concert_rate) || 10000,
+      normalRate,
+      concertRate,
       travelExtra: 0,
       sessions,
-      linkedTxId: pf.linkedTxId || null
+      linkedTxId: isPlanned ? null : (pf.linkedTxId || null)
     };
     return true;
   }
@@ -1093,8 +1116,8 @@ function createDefaultLecturerDraft(s = {}) {
     clubName: s.club_name || '合唱部',
     lecturerName: '',
     purposeLabel: '特別講習交通費として',
-    normalRate: Number(s.default_lecturer_rate) || 4500,
-    concertRate: Number(s.default_concert_rate) || 10000,
+    normalRate: parseNonNegRate(s.default_lecturer_rate, 4500),
+    concertRate: parseNonNegRate(s.default_concert_rate, 10000),
     travelExtra: 0,
     sessions: [{ dateLabel: '', kind: 'normal', subLabel: '' }],
     linkedTxId: null
@@ -1424,6 +1447,8 @@ async function enqueueLecturerVisitToCalendar({ date, lecturerName, calendarMark
   const uidKey = `${date}_${Date.now().toString(36)}`;
   const actorName = (typeof profile !== 'undefined' && profile?.nickname) ? String(profile.nickname).trim() : 'ChoirLog';
   const nowIso = new Date().toISOString();
+  const cleanMemo = String(memo || '').trim();
+  const calDesc = cleanMemo ? `[ChoirLog 講師来校] ${cleanMemo}` : '[ChoirLog 講師来校] ChoirLog 顧問事務より講師来校登録';
   try {
     const { error } = await sb.from('calendar_outbox').insert({
       id: `lecturer::${uidKey}`,
@@ -1432,7 +1457,7 @@ async function enqueueLecturerVisitToCalendar({ date, lecturerName, calendarMark
       action: 'upsert',
       target_date: date,
       title,
-      description: String(memo || 'ChoirLog 顧問事務より講師来校登録').trim(),
+      description: calDesc,
       location: '',
       is_all_day: isAllDay,
       start_time: isAllDay ? '' : startTime,
@@ -1564,8 +1589,18 @@ function openQuickLecturerVisitModal(s) {
         const memo = String(root.querySelector('#adv-qv-memo')?.value || '').trim();
         const pushCal = Boolean(root.querySelector('#adv-qv-push-cal')?.checked);
         if (!lecturerName || !date) { showToast('講師氏名と来校日を入力してください', 'warn'); if (saveBtn) saveBtn.disabled = false; return; }
+        if ((startTime && !endTime) || (!startTime && endTime)) {
+          showToast('開始時刻と終了時刻は両方入力してください（終日の場合は両方空欄）', 'warn');
+          if (saveBtn) saveBtn.disabled = false;
+          return;
+        }
+        if (startTime && endTime && endTime <= startTime) {
+          showToast('終了時刻は開始時刻より後の時刻を入力してください', 'warn');
+          if (saveBtn) saveBtn.disabled = false;
+          return;
+        }
 
-        const matchedLp = profiles.find(p => p.name === lecturerName) || selectedLp;
+        const matchedLp = findLecturerProfileByName(profiles, lecturerName);
         const fy = typeof getFiscalYearFromISO === 'function' ? (getFiscalYearFromISO(date) || ADV_STATE.selectedYear) : ADV_STATE.selectedYear;
         await insertLecturerPlannedAccountingTx({ fiscalYear: fy, date, lecturerName, kind, amount, memo });
 
@@ -2200,7 +2235,7 @@ function renderLecturerSubTab(s) {
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
           <span class="text-[11px] font-bold text-slate-500">講師候補：</span>
           ${lecturerProfiles.map(lp => `
-            <button type="button" class="adv-l-name-chip px-2.5 py-1 rounded-full border text-xs font-bold ${String(d.lecturerName || '').trim() === lp.name ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}" data-name="${esc(lp.name)}" data-nrate="${Number(lp.normalRate) || 4500}" data-crate="${Number(lp.concertRate) || 10000}">${lp.calendarMark ? `${esc(lp.calendarMark)} ` : ''}${esc(lp.name)}</button>
+            <button type="button" class="adv-l-name-chip px-2.5 py-1 rounded-full border text-xs font-bold ${String(d.lecturerName || '').trim() === lp.name ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}" data-name="${esc(lp.name)}" data-nrate="${parseNonNegRate(lp.normalRate, 4500)}" data-crate="${parseNonNegRate(lp.concertRate, 10000)}">${lp.calendarMark ? `${esc(lp.calendarMark)} ` : ''}${esc(lp.name)}</button>
           `).join('')}
         </div>
       ` : ''}
@@ -2660,16 +2695,17 @@ function bindAdvisorDocsView() {
     };
     const bindL = (id, key, isNum = false) => {
       document.getElementById(id)?.addEventListener('input', e => {
-        d[key] = isNum ? (parseInt(e.target.value || '0', 10) || 0) : e.target.value;
+        d[key] = isNum ? Math.max(0, parseInt(e.target.value || '0', 10) || 0) : e.target.value;
         syncLec();
       });
     };
     const clearSourceLinksIfLecturerChanged = () => {
       const srcName = String(d.sourceLecturerName || '').trim();
       const curName = String(d.lecturerName || '').trim();
-      if (srcName && curName !== srcName) {
+      if (srcName && curName.replace(/\s+/g, '') !== srcName.replace(/\s+/g, '')) {
         d.sourcePlannedTxIds = [];
         d.sourceLecturerName = '';
+        d.sourceSessionLinked = false;
         if (Array.isArray(d.sessions)) {
           d.sessions.forEach(sess => { if (sess && 'sourceTxId' in sess) delete sess.sourceTxId; });
         }
@@ -2748,7 +2784,7 @@ function bindAdvisorDocsView() {
       btn.addEventListener('click', () => {
         const g = unpaidGroupsNow[parseInt(btn.dataset.idx, 10)];
         if (!g) return;
-        const lp = lecProfilesNow.find(p => p.name === g.name);
+        const lp = findLecturerProfileByName(lecProfilesNow, g.name);
         const defN = parseNonNegRate(s.default_lecturer_rate, 4500);
         const defC = parseNonNegRate(s.default_concert_rate, 10000);
         const nRate = parseNonNegRate(lp?.normalRate, defN);
@@ -2765,6 +2801,7 @@ function bindAdvisorDocsView() {
           travelExtra: 0,
           sessions: buildLecturerSessionsFromTransactions(g.items, nRate, cRate),
           sourcePlannedTxIds: g.items.map(x => x.id).filter(Boolean),
+          sourceSessionLinked: true,
           linkedTxId: null
         });
         renderView();
@@ -2816,7 +2853,7 @@ function bindAdvisorDocsView() {
       el.addEventListener('change', () => { d.sessions[parseInt(el.dataset.idx, 10)].kind = el.value; renderView(); });
     });
     document.querySelectorAll('.adv-l-samt').forEach(el => {
-      el.addEventListener('input', () => { d.sessions[parseInt(el.dataset.idx, 10)].customAmount = parseInt(el.value || '0', 10) || 0; syncLec(); });
+      el.addEventListener('input', () => { d.sessions[parseInt(el.dataset.idx, 10)].customAmount = Math.max(0, parseInt(el.value || '0', 10) || 0); syncLec(); });
     });
     document.querySelectorAll('.adv-l-sdel').forEach(el => {
       el.addEventListener('click', () => { d.sessions.splice(parseInt(el.dataset.idx, 10), 1); renderView(); });
@@ -2912,6 +2949,7 @@ function bindAdvisorDocsView() {
             }
             d.sourcePlannedTxIds = [];
             d.sourceLecturerName = '';
+            d.sourceSessionLinked = false;
             if (Array.isArray(d.sessions)) {
               d.sessions.forEach(sess => { if (sess && 'sourceTxId' in sess) delete sess.sourceTxId; });
             }
@@ -3099,7 +3137,10 @@ if (typeof globalThis !== 'undefined') {
     computeLecturerReceiptSummary,
     normalizeLecturerProfiles,
     normalizeCalendarMatchText,
+    findLecturerProfileByName,
     getActiveSourcePlannedTxIds,
+    applyAdvisorDocPrefillIfAny,
+    enqueueLecturerVisitToCalendar,
     detectLecturerVisitsFromCalendar,
     groupUnpaidLecturerTransactions,
     buildLecturerSessionsFromTransactions,

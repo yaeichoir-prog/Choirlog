@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.132';
+const CHOIR_APP_VERSION = '20.133';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -133,6 +133,7 @@ function createInitialDb() {
     instagramUrl: '',
     nightlyBatchStatus: null,
     adminTaskTemplatesCustom: null,
+    adminTaskTemplatesAdvisorCustom: null,
     annualPlans: {},
     calendarSyncItems: [],
     googleSyncConfig: null,
@@ -1443,6 +1444,7 @@ async function loadAllData(options = {}) {
       db.postEventLinks = [];
       db.postAttachments = [];
       db.adminTaskTemplatesCustom = null;
+      db.adminTaskTemplatesAdvisorCustom = null;
       db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
       db._lazyRetryAfter = {};
     }
@@ -1611,13 +1613,28 @@ async function loadLazyGroupOnce(group, force = false) {
           db.catalog = db.catalogFromDb ? catRes.data : DEFAULT_CATALOG.map(c => ({ ...c }));
         }
       } else if (group === 'adminTaskTemplates') {
-        const { data, error } = await sb
-          .from('app_meta')
-          .select('key, value')
-          .eq('key', 'admin_task_templates')
-          .maybeSingle();
-        if (error) throw error;
-        db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
+        const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+        if (isAdv) {
+          const { data, error } = await sb
+            .from('app_meta')
+            .select('key, value')
+            .in('key', ['admin_task_templates', 'admin_task_templates_advisor']);
+          if (error) throw error;
+          const rows = Array.isArray(data) ? data : [];
+          const pubRow = rows.find(r => r && r.key === 'admin_task_templates');
+          const advRow = rows.find(r => r && r.key === 'admin_task_templates_advisor');
+          db.adminTaskTemplatesCustom = (pubRow && pubRow.value && typeof pubRow.value === 'object') ? pubRow.value : null;
+          db.adminTaskTemplatesAdvisorCustom = (advRow && advRow.value && typeof advRow.value === 'object') ? advRow.value : null;
+        } else {
+          const { data, error } = await sb
+            .from('app_meta')
+            .select('key, value')
+            .eq('key', 'admin_task_templates')
+            .maybeSingle();
+          if (error) throw error;
+          db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
+          db.adminTaskTemplatesAdvisorCustom = null;
+        }
       }
       db._lazyLoaded[group] = true;
       delete db._lazyRetryAfter[group];

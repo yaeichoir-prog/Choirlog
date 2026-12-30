@@ -1155,8 +1155,12 @@ async function resolveTemplateSnapshotForCompletedTask(task) {
 
 async function requestMuseTemplateUpdateForCompletedTask(task) {
   if (!sb || !task) return { ok: false, skipped: true };
+  if (Boolean(task.advisor_only)) return { ok: false, skipped: true, reason: 'advisor_only' };
   try {
     const snap = await resolveTemplateSnapshotForCompletedTask(task);
+    if (Boolean(snap.template?.advisor_only)) {
+      return { ok: false, skipped: true, reason: 'advisor_only' };
+    }
     if (!snap.template_key || !snap.template) {
       return { ok: false, skipped: true, reason: 'no_explicit_template' };
     }
@@ -3515,7 +3519,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
   const initEventName = String(opts.eventName || initEv?.name || '').trim();
   const initBaseDate = String(opts.baseDate || initEv?.date || '').slice(0, 10);
   const rawInitKey = opts.templateKey
-    || (initEventName ? inferAdminTaskTemplateKey(initEventName) : 'regular_concert');
+    || (initEventName ? inferAdminTaskTemplateKey(initEventName, { includeAdvisorOnly: isAdvUser }) : 'regular_concert');
   const initTpl = visibleTemplates.find(t => t.key === rawInitKey) || visibleTemplates[0] || getAdminTaskTemplateByKey('regular_concert');
   const initTitle = selectedEventIds.size > 1
     ? `${initTpl.label} 準備`
@@ -3730,8 +3734,8 @@ async function openAdminTaskTemplateModal(opts = {}) {
       if (picked.length) {
         const byDate = [...picked].sort((a, b) => String(a.date || '9999-12-31').localeCompare(String(b.date || '9999-12-31')));
         const firstEv = byDate[0];
-        const inferred = inferAdminTaskTemplateKey(picked.map(e => e.name).join(' '));
-        const tpl = getAdminTaskTemplateByKey(inferred);
+        const inferred = inferAdminTaskTemplateKey(picked.map(e => e.name).join(' '), { includeAdvisorOnly: isAdvUser });
+        const tpl = visibleTemplates.find(t => t.key === inferred) || visibleTemplates[0] || getAdminTaskTemplateByKey('regular_concert');
         typeSel.value = tpl.key;
         optCommon.checked = Boolean(tpl.includeCommonDefault);
         if (firstEv?.date) baseDateInp.value = String(firstEv.date).slice(0, 10);
@@ -3745,7 +3749,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
     }, { emptyLabel: '本番を選ばず手動入力（複数チェックで共通タスク化）' });
 
     typeSel.addEventListener('change', () => {
-      const tpl = getAdminTaskTemplateByKey(typeSel.value);
+      const tpl = visibleTemplates.find(t => t.key === typeSel.value) || visibleTemplates[0] || getAdminTaskTemplateByKey('regular_concert');
       optCommon.checked = Boolean(tpl.includeCommonDefault);
       if (!userEditedTitle) {
         titleInp.value = tpl.dateMode === 'none' ? tpl.label : `${tpl.label} 準備`;
@@ -4078,7 +4082,9 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
     await ensureAdminTaskTemplatesLoaded();
   }
 
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
   const draft = JSON.parse(JSON.stringify(getEffectiveAdminTaskTemplatesConfig()));
+  draft.templates = draft.templates.filter(t => isAdvUser || !t.advisor_only);
   let selectedKey = opts.selectedKey || draft.templates[0]?.key || '__common__';
   if (selectedKey !== '__common__' && !draft.templates.some(t => t.key === selectedKey)) {
     selectedKey = draft.templates[0]?.key || '__common__';
@@ -4227,6 +4233,7 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
       const eventTpls = draft.templates.filter(t => t.group === 'event');
       const spotTpls = draft.templates.filter(t => t.group === 'spot');
       const dailyTpls = draft.templates.filter(t => t.group === 'daily');
+      const advisorTpls = isAdvUser ? draft.templates.filter(t => t.group === 'advisor') : [];
       targetSel.innerHTML = `
         <option value="__common__" ${selectedKey === '__common__' ? 'selected' : ''}>📌 共通タスク（全イベント共通：${draft.common_items.length}件）</option>
         ${eventTpls.length ? `<optgroup label="🎤 本番・行事（本番日から逆算）">
@@ -4237,6 +4244,9 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
         </optgroup>` : ''}
         ${dailyTpls.length ? `<optgroup label="📌 通年（期限なしチェックリスト）">
           ${dailyTpls.map(t => `<option value="${esc(t.key)}" ${selectedKey === t.key ? 'selected' : ''}>${esc(formatOptionText(t))}</option>`).join('')}
+        </optgroup>` : ''}
+        ${advisorTpls.length ? `<optgroup label="🔒 顧問専用（会計・保護者会・基準日から逆算）">
+          ${advisorTpls.map(t => `<option value="${esc(t.key)}" ${selectedKey === t.key ? 'selected' : ''}>${esc(formatOptionText(t))}</option>`).join('')}
         </optgroup>` : ''}
       `;
     };
@@ -4268,10 +4278,11 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
               <label class="block text-[10px] font-extrabold text-slate-600 mb-0.5">種別・日付計算</label>
-              <select id="tpled-meta-group" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              <select id="tpled-meta-group" ${window.RESERVED_ADVISOR_TEMPLATE_KEYS?.has(tpl.key) ? 'disabled' : ''} class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 disabled:opacity-60 text-xs font-bold">
                 <option value="event" ${tpl.group === 'event' ? 'selected' : ''}>🎤 本番・行事（本番日から逆算）</option>
                 <option value="spot" ${tpl.group === 'spot' ? 'selected' : ''}>🎓 スポット（実施日から逆算）</option>
                 <option value="daily" ${tpl.group === 'daily' ? 'selected' : ''}>📌 通年（期限なしチェックリスト）</option>
+                ${isAdvUser ? `<option value="advisor" ${tpl.group === 'advisor' ? 'selected' : ''}>🔒 顧問専用（基準日から逆算）</option>` : ''}
               </select>
             </div>
             <div>
@@ -4321,10 +4332,25 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
         if (tBtn) tBtn.textContent = `⚙️ 詳細設定 ${metaOpen ? '▲' : '▼'}`;
       });
       metaPanel.querySelector('#tpled-meta-group')?.addEventListener('change', e => {
+        if (window.RESERVED_ADVISOR_TEMPLATE_KEYS?.has(tpl.key)) {
+          tpl.group = 'advisor';
+          tpl.advisor_only = true;
+          tpl.dateMode = 'event';
+          tpl.includeCommonDefault = false;
+          e.target.value = 'advisor';
+          return;
+        }
         const g = e.target.value;
         tpl.group = g;
-        tpl.dateMode = g === 'daily' ? 'none' : (g === 'spot' ? 'lesson' : 'event');
-        if (tpl.dateMode !== 'event') tpl.includeCommonDefault = false;
+        if (g === 'advisor') {
+          tpl.advisor_only = true;
+          tpl.dateMode = 'event';
+          tpl.includeCommonDefault = false;
+        } else {
+          tpl.advisor_only = false;
+          tpl.dateMode = g === 'daily' ? 'none' : (g === 'spot' ? 'lesson' : 'event');
+          if (tpl.dateMode !== 'event') tpl.includeCommonDefault = false;
+        }
         isDirty = true;
         sortActiveListByDate();
         renderTargetOptions();
@@ -4668,7 +4694,7 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
           return;
         }
       }
-      const cleaned = normalizeAdminTaskTemplatesConfig(draft);
+      const cleaned = normalizeAdminTaskTemplatesConfig(draft, { includeAdvisorOnly: isAdvUser });
       if (!cleaned.templates.length) {
         showToast('テンプレートを1件以上残してください', 'error');
         return;

@@ -43,6 +43,119 @@ const RATE_LIMIT_PER_MIN = 60;
 const CLAIM_LEASE_MS = 15 * 60 * 1000; // 15分リース（スタック時は再claim可能）
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const RESERVED_ADVISOR_TEMPLATE_KEYS = new Set([
+  "advisor_year_end_accounting",
+  "advisor_parent_meeting",
+]);
+
+function isTruthyFlag(val: unknown): boolean {
+  if (val === true) return true;
+  const s = String(val ?? "").trim().toLowerCase();
+  return s === "true" || s === "t" || s === "1";
+}
+
+function isAdvisorOnlyTemplateDef(rec: Record<string, unknown>): boolean {
+  const key = String(rec.key || "").trim();
+  return (
+    isTruthyFlag(rec.advisor_only) ||
+    String(rec.group || "") === "advisor" ||
+    (key !== "" && RESERVED_ADVISOR_TEMPLATE_KEYS.has(key))
+  );
+}
+
+function sanitizePublicAdminTaskTemplates(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw ?? null;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.templates)) return obj;
+  return {
+    ...obj,
+    templates: obj.templates.filter((t) => {
+      if (!t || typeof t !== "object" || Array.isArray(t)) return false;
+      return !isAdvisorOnlyTemplateDef(t as Record<string, unknown>);
+    }),
+  };
+}
+
+function extractTemplateKeysFromRequestPayload(payload: Record<string, unknown>): string[] {
+  const keys = new Set<string>();
+  const addKey = (v: unknown) => {
+    const s = String(v ?? "").trim();
+    if (s) keys.add(s);
+  };
+  addKey(payload.template_key);
+  const taskObj = payload.task;
+  if (taskObj && typeof taskObj === "object" && !Array.isArray(taskObj)) {
+    addKey((taskObj as Record<string, unknown>).template_key);
+  }
+  const curTpl = payload.current_template;
+  if (curTpl && typeof curTpl === "object" && !Array.isArray(curTpl)) {
+    const ct = curTpl as Record<string, unknown>;
+    addKey(ct.template_key);
+    const tplDef = ct.template;
+    if (tplDef && typeof tplDef === "object" && !Array.isArray(tplDef)) {
+      addKey((tplDef as Record<string, unknown>).key);
+    }
+  }
+  return Array.from(keys);
+}
+
+function isAdvisorOnlyTemplateUpdateRequest(
+  row: Record<string, unknown>,
+  advisorTaskIds: Set<string>,
+  advisorTplKeys: Set<string>,
+): boolean {
+  if (String(row.type || "") !== "update_admin_task_template") return false;
+  const payload = row.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const p = payload as Record<string, unknown>;
+  const taskId = String(p.task_id || "").trim();
+  if (taskId && advisorTaskIds.has(taskId)) return true;
+
+  const taskObj = p.task;
+  if (taskObj && typeof taskObj === "object" && !Array.isArray(taskObj)) {
+    const t = taskObj as Record<string, unknown>;
+    if (isTruthyFlag(t.advisor_only)) return true;
+    const tid = String(t.id || "").trim();
+    if (tid && advisorTaskIds.has(tid)) return true;
+  }
+
+  for (const k of extractTemplateKeysFromRequestPayload(p)) {
+    if (RESERVED_ADVISOR_TEMPLATE_KEYS.has(k) || advisorTplKeys.has(k)) {
+      return true;
+    }
+  }
+
+  const curTpl = p.current_template;
+  if (curTpl && typeof curTpl === "object" && !Array.isArray(curTpl)) {
+    const tplDef = (curTpl as Record<string, unknown>).template;
+    if (tplDef && typeof tplDef === "object" && !Array.isArray(tplDef)) {
+      if (isAdvisorOnlyTemplateDef(tplDef as Record<string, unknown>)) return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeMuseRequestForResponse(row: Record<string, unknown>): Record<string, unknown> {
+  if (String(row.type || "") !== "update_admin_task_template") return row;
+  const payload = row.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return row;
+  const p = { ...(payload as Record<string, unknown>) };
+  if (p.current_template !== undefined) {
+    p.current_template = sanitizePublicAdminTaskTemplates(p.current_template);
+  }
+  if (p.task && typeof p.task === "object" && !Array.isArray(p.task)) {
+    const t = { ...(p.task as Record<string, unknown>) };
+    if (Array.isArray(t.subtasks)) {
+      t.subtasks = t.subtasks.filter((s) => {
+        if (!s || typeof s !== "object" || Array.isArray(s)) return false;
+        return !isTruthyFlag((s as Record<string, unknown>).advisor_only);
+      });
+    }
+    p.task = t;
+  }
+  return { ...row, payload: p };
+}
+
 function corsHeadersFor(req: Request): Record<string, string> {
   const origin = req.headers.get("origin") || "";
   const base: Record<string, string> = {
@@ -289,7 +402,51 @@ Deno.serve(async (req: Request) => {
       if (error) {
         return await respondErr(500, "internal_error", "Failed to fetch requests.");
       }
-      return await respond(200, { requests: data || [] });
+
+      const rawRows = (data || []) as Array<Record<string, unknown>>;
+      const tplReqRows = rawRows.filter((r) => String(r.type || "") === "update_admin_task_template");
+      let advisorTaskIds = new Set<string>();
+      let advisorTplKeys = new Set<string>();
+
+      if (tplReqRows.length > 0) {
+        const taskIds = [...new Set(
+          tplReqRows
+            .map((r) => {
+              const p = (r.payload && typeof r.payload === "object") ? (r.payload as Record<string, unknown>) : {};
+              return String(p.task_id || "").trim();
+            })
+            .filter(Boolean),
+        )];
+        const [advTasksRes, advMetaRes] = await Promise.all([
+          taskIds.length
+            ? admin.from("admin_tasks").select("id, advisor_only, template_key").in("id", taskIds)
+            : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
+          admin.from("app_meta").select("value").eq("key", "admin_task_templates_advisor").maybeSingle(),
+        ]);
+
+        const advMetaVal = advMetaRes.data?.value;
+        if (advMetaVal && typeof advMetaVal === "object" && Array.isArray((advMetaVal as Record<string, unknown>).templates)) {
+          for (const elem of (advMetaVal as Record<string, unknown>).templates as unknown[]) {
+            if (elem && typeof elem === "object") {
+              const k = String((elem as Record<string, unknown>).key || "").trim();
+              if (k) advisorTplKeys.add(k);
+            }
+          }
+        }
+        for (const t of (advTasksRes.data || []) as Array<Record<string, unknown>>) {
+          const tid = String(t.id || "").trim();
+          const tkey = String(t.template_key || "").trim();
+          if (tid && (isTruthyFlag(t.advisor_only) || (tkey && (RESERVED_ADVISOR_TEMPLATE_KEYS.has(tkey) || advisorTplKeys.has(tkey))))) {
+            advisorTaskIds.add(tid);
+          }
+        }
+      }
+
+      const safeRows = rawRows
+        .filter((r) => !isAdvisorOnlyTemplateUpdateRequest(r, advisorTaskIds, advisorTplKeys))
+        .map((r) => sanitizeMuseRequestForResponse(r));
+
+      return await respond(200, { requests: safeRows });
     }
 
     // ------------------------------------------------------------------------
@@ -344,6 +501,60 @@ Deno.serve(async (req: Request) => {
           "conflict",
           `Request is already in status '${existing.status}'.`,
         );
+      }
+      // 顧問専用タスク・テンプレート更新依頼は外部へ渡さず即キャンセル＆403遮断
+      if (claimed.type === "update_admin_task_template") {
+        const p = (claimed.payload && typeof claimed.payload === "object")
+          ? (claimed.payload as Record<string, unknown>)
+          : {};
+        const tid = String(p.task_id || "").trim();
+        const [advTaskRes, advMetaRes] = await Promise.all([
+          tid
+            ? admin.from("admin_tasks").select("id, advisor_only, template_key").eq("id", tid).maybeSingle()
+            : Promise.resolve({ data: null as Record<string, unknown> | null }),
+          admin.from("app_meta").select("value").eq("key", "admin_task_templates_advisor").maybeSingle(),
+        ]);
+        const advisorTplKeys = new Set<string>();
+        const advMetaVal = advMetaRes.data?.value;
+        if (advMetaVal && typeof advMetaVal === "object" && Array.isArray((advMetaVal as Record<string, unknown>).templates)) {
+          for (const elem of (advMetaVal as Record<string, unknown>).templates as unknown[]) {
+            if (elem && typeof elem === "object") {
+              const k = String((elem as Record<string, unknown>).key || "").trim();
+              if (k) advisorTplKeys.add(k);
+            }
+          }
+        }
+        const advisorTaskIds = new Set<string>();
+        if (advTaskRes.data) {
+          const td = advTaskRes.data as Record<string, unknown>;
+          const tkey = String(td.template_key || "").trim();
+          if (tid && (isTruthyFlag(td.advisor_only) || (tkey && (RESERVED_ADVISOR_TEMPLATE_KEYS.has(tkey) || advisorTplKeys.has(tkey))))) {
+            advisorTaskIds.add(tid);
+          }
+        }
+        if (isAdvisorOnlyTemplateUpdateRequest(claimed as Record<string, unknown>, advisorTaskIds, advisorTplKeys)) {
+          let { error: cancelErr } = await admin
+            .from("muse_requests")
+            .update({
+              status: "cancelled",
+              error: "advisor_only_blocked",
+              claim_expires_at: null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", reqId);
+          if (cancelErr && String(cancelErr.message || "").includes("claim_expires_at")) {
+            await admin
+              .from("muse_requests")
+              .update({
+                status: "cancelled",
+                error: "advisor_only_blocked",
+                updated_at: new Date().toISOString(),
+              })
+              .eq("id", reqId);
+          }
+          return await respondErr(403, "forbidden", "Advisor-only template update requests cannot be claimed.");
+        }
+        return await respond(200, { request: sanitizeMuseRequestForResponse(claimed as Record<string, unknown>) });
       }
       // マイルストーン提案依頼には既存の有効マイルストーンを同梱（Muse側で重複案を避けるため）
       if (claimed.type === "suggest_milestones") {
@@ -484,7 +695,7 @@ Deno.serve(async (req: Request) => {
         open_tasks: tasksRes.data || [],
         open_milestones: msRes.data || [],
         categories: Array.from(VALID_CATEGORIES),
-        admin_task_templates: tplMetaRes.data?.value ?? null,
+        admin_task_templates: sanitizePublicAdminTaskTemplates(tplMetaRes.data?.value ?? null),
       });
     }
 

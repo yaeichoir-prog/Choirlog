@@ -180,6 +180,11 @@ function classifyCalendarItem(title: string, isAllDay: boolean, description = ""
     return "other";
   }
 
+  // 2.6. ChoirLog 顧問事務から登録された講師来校予定は練習日・練習時間集計から隔離
+  if (desc.includes("[ChoirLog 講師来校]") || desc.includes("ChoirLog 顧問事務より講師来校登録")) {
+    return "other";
+  }
+
   // 3. 本番・ステージ行事判定（「〜説明会」「〜抽選会」「〜練習」「〜リハ」「〜会議」「〜打上げ」「〜鑑賞」等は本番から除外）
   if (
     /(コンクール|コンテスト|合唱祭|定期演奏会|定演|演奏会|コンサート|本番|大会|フェスティバル|音楽祭|文化祭|発表会|新入生歓迎(?:演奏|コンサート|ステージ|ライブ|発表)|壮行会|訪問演奏|依頼演奏|予選|本選|アンサンブルコンテスト)/i.test(t) &&
@@ -548,6 +553,8 @@ async function applyCalendarEventsDiff(params: {
     if (prevState === "ignored" || prevState === "unlinked") continue;
     if (ignorePastEvents && ev.targetDate < todayIso) continue;
     if (matchesExcludeKeywords(ev.title, ev.description, excludeList)) continue;
+    const pushedMetaAgg = justPushedMap?.get(itemId) || null;
+    if (pushedMetaAgg?.entityKind === "lecturer") continue;
     const kind = resolveEffectiveItemKind(ev, prev || null);
     if (kind !== "practice") continue;
     const win = resolvePracticeWindowForCalEvent(ev, getDefaultPracticeWindow(ev.targetDate));

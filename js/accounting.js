@@ -2390,6 +2390,7 @@ function bindAccountingView() {
         subTab: 'lecturer',
         fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),
         linkedTxId: tx.id,
+        status: String(tx.status || 'confirmed'),
         amount: tx.amount,
         summary: tx.summary,
         counterparty: tx.counterparty || '',

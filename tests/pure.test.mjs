@@ -2817,3 +2817,415 @@ test('v20.132: 講師書き戻しのgoogle-sync隔離・顧問専用会計/保�
   assert.match(atCode, /const isAdvOnlyTpl = isAdvUser && Boolean\(tpl\.advisor_only\);/);
   assert.match(atCode, /advisor_only:\s*isAdvOnlyTpl/);
 });
+
+test('v20.133: 再点検修正（google-sync講師隔離・Muse advisor_only遮断・app_meta分離・テンプレ正規化/推定・来校登録/planned遷移/0円保持）', async () => {
+  // 1. google-sync: 1周目 practiceDayAgg 除外 & 講師マーカー隔離（実実行含む）
+  const gsCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
+  assert.match(gsCode, /desc\.includes\("\[ChoirLog 講師来校\]"\)/);
+  assert.match(gsCode, /const pushedMetaAgg = justPushedMap\?\.get\(itemId\) \|\| null;\s*\n\s*if \(pushedMetaAgg\?\.entityKind === "lecturer"\) continue;/);
+  assert.match(gsCode, /kind_locked: isPushedLecturer \? true : Boolean\(prev\?\.kind_locked\)/);
+
+  const clsStart = gsCode.indexOf('function classifyCalendarItem(');
+  const clsEnd = gsCode.indexOf('\nfunction normalizeOffPlanGoal(', clsStart);
+  assert.ok(clsStart >= 0 && clsEnd > clsStart, 'google-sync に classifyCalendarItem が存在');
+  const clsJs = gsCode
+    .slice(clsStart, clsEnd)
+    .replace(/:\s*string/g, '')
+    .replace(/:\s*boolean/g, '')
+    .replace(/\):\s*CalendarItemKind/g, ')')
+    .replace(/:\s*RawCalEvent/g, '')
+    .replace(/:\s*Record<string,\s*unknown>\s*\|\s*null/g, '')
+    .replace(/\s+as\s+CalendarItemKind/g, '');
+  const gsCtx = { VALID_ITEM_KINDS: new Set(['practice', 'event', 'project', 'partial', 'off', 'other']) };
+  vm.runInNewContext(`${clsJs}\n; this.classifyCalendarItem = classifyCalendarItem; this.resolveEffectiveItemKind = resolveEffectiveItemKind;`, gsCtx);
+  const longLecturerDesc = `[ChoirLog 講師来校] ${'あ'.repeat(1200)}`.slice(0, 1000);
+  assert.equal(gsCtx.classifyCalendarItem('山田 太郎', false, longLecturerDesc), 'other');
+  assert.equal(gsCtx.classifyCalendarItem('☘ 山田 太郎', true, 'ChoirLog 顧問事務より講師来校登録'), 'other');
+  assert.equal(
+    gsCtx.resolveEffectiveItemKind(
+      { title: '通常練習', isAllDay: false, description: '' },
+      { kind_locked: true, item_kind: 'other' }
+    ),
+    'other'
+  );
+
+  // 2. SQL: app_meta_select 顧問限定・予約キー除去・安全boolean判定・REVOKE ALL・全経路キー照合・既存muse_requests掃除
+  const sqlCode = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230090000_v20_133_muse_advisor_only_guard.sql'), 'utf8');
+  assert.match(sqlCode, /key <> 'admin_task_templates_advisor'::text OR public\.is_advisor\(\)/);
+  assert.match(sqlCode, /CREATE OR REPLACE FUNCTION public\.strip_advisor_only_from_public_admin_templates\(\)/);
+  assert.match(sqlCode, /REVOKE ALL ON FUNCTION public\.strip_advisor_only_from_public_admin_templates\(\) FROM PUBLIC, anon, authenticated;/);
+  assert.match(sqlCode, /DROP TRIGGER IF EXISTS trg_strip_advisor_only_from_public_admin_templates ON public\.app_meta;/);
+  assert.doesNotMatch(sqlCode, /::boolean\b/, '非boolean JSONB での 22P02 防止のため ::boolean 直接キャストを禁止');
+  assert.match(sqlCode, /v_candidate_keys text\[\]/);
+  assert.match(sqlCode, /NULLIF\(btrim\(COALESCE\(p_template_key, ''\)\), ''\)/);
+  assert.match(sqlCode, /NULLIF\(btrim\(COALESCE\(v_task_json ->> 'template_key', ''\)\), ''\)/);
+  assert.match(sqlCode, /NULLIF\(btrim\(COALESCE\(p_current_template ->> 'template_key', ''\)\), ''\)/);
+  assert.match(sqlCode, /NULLIF\(btrim\(COALESCE\(p_current_template -> 'template' ->> 'key', ''\)\), ''\)/);
+  assert.match(sqlCode, /v_candidate_keys && ARRAY\['advisor_year_end_accounting', 'advisor_parent_meeting'\]::text\[\]/);
+  assert.match(sqlCode, /COALESCE\(elem ->> 'key', ''\) IN \('advisor_year_end_accounting', 'advisor_parent_meeting'\)/);
+  assert.match(sqlCode, /WHERE m\.key IN \('admin_task_templates', 'admin_task_templates_advisor'\)/);
+  assert.match(sqlCode, /v_tpl_snapshot := jsonb_set\(v_tpl_snapshot, '\{templates\}', v_clean_tpl_arr, true\);/);
+  assert.match(sqlCode, /RETURN jsonb_build_object\('skipped', true, 'reason', 'advisor_only'\);/);
+  assert.match(sqlCode, /CONTINUE WHEN lower\(COALESCE\(v_elem ->> 'advisor_only', ''\)\) IN \('true', 't', '1'\);/);
+  assert.match(sqlCode, /error = 'advisor_only_sanitized'/);
+  assert.match(sqlCode, /REVOKE ALL ON FUNCTION public\.request_muse_template_update\(text, text, jsonb\) FROM PUBLIC, anon;/);
+
+  // 3. muse-api ヘルパー実実行: GET /context, GET /requests, POST /requests/:id/claim 保護
+  const museApiCode = fs.readFileSync(path.join(ROOT, 'supabase/functions/muse-api/index.ts'), 'utf8');
+  const helperStart = museApiCode.indexOf('const RESERVED_ADVISOR_TEMPLATE_KEYS =');
+  const helperEnd = museApiCode.indexOf('\nfunction corsHeadersFor(', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'muse-api にトップレベルサニタイズヘルパーが存在');
+  assert.match(museApiCode, /admin_task_templates: sanitizePublicAdminTaskTemplates\(tplMetaRes\.data\?\.value \?\? null\)/);
+  assert.match(museApiCode, /\.filter\(\(r\) => !isAdvisorOnlyTemplateUpdateRequest\(r, advisorTaskIds, advisorTplKeys\)\)/);
+  assert.match(museApiCode, /error: "advisor_only_blocked"/);
+  assert.match(museApiCode, /return await respond\(200, \{ request: sanitizeMuseRequestForResponse\(claimed as Record<string, unknown>\) \}\);/);
+  const helperJs = museApiCode
+    .slice(helperStart, helperEnd)
+    .replace(/new Set<string>\(\)/g, 'new Set()')
+    .replace(/:\s*Set<string>/g, '')
+    .replace(/:\s*string\[\]/g, '')
+    .replace(/:\s*Record<string,\s*unknown>/g, '')
+    .replace(/:\s*unknown/g, '')
+    .replace(/:\s*boolean/g, '')
+    .replace(/\s+as\s+Record<string,\s*unknown>/g, '');
+  const museCtx = {};
+  vm.runInNewContext(`${helperJs}
+    this.isAdvisorOnlyTemplateDef = isAdvisorOnlyTemplateDef;
+    this.sanitizePublicAdminTaskTemplates = sanitizePublicAdminTaskTemplates;
+    this.isAdvisorOnlyTemplateUpdateRequest = isAdvisorOnlyTemplateUpdateRequest;
+    this.sanitizeMuseRequestForResponse = sanitizeMuseRequestForResponse;
+  `, museCtx);
+  const sanitizedTpl = museCtx.sanitizePublicAdminTaskTemplates({
+    version: 1,
+    templates: [
+      { key: 'pub1', group: 'event', advisor_only: false },
+      { key: 'adv1', group: 'advisor', advisor_only: true },
+      { key: 'adv2', group: 'advisor', advisor_only: false },
+      { key: 'adv3', group: 'event', advisor_only: true },
+      { key: 'adv4', group: 'event', advisor_only: 'true' },
+      { key: 'pub2', group: 'event', advisor_only: 'false' },
+      { key: 'advisor_year_end_accounting', group: 'event', advisor_only: false },
+      { key: 'advisor_parent_meeting', group: 'event', advisor_only: false }
+    ]
+  });
+  assert.deepEqual(Array.from(sanitizedTpl.templates.map(t => t.key)), ['pub1', 'pub2']);
+  assert.equal(
+    museCtx.isAdvisorOnlyTemplateUpdateRequest(
+      {
+        type: 'update_admin_task_template',
+        payload: {
+          task_id: 't1',
+          template_key: 'regular_concert',
+          current_template: { template: { key: 'advisor_parent_meeting', group: 'event', advisor_only: false } }
+        }
+      },
+      new Set(),
+      new Set()
+    ),
+    true
+  );
+  assert.equal(
+    museCtx.isAdvisorOnlyTemplateUpdateRequest(
+      { type: 'update_admin_task_template', payload: { task_id: 'adv_task', template_key: 'regular_concert' } },
+      new Set(['adv_task']),
+      new Set()
+    ),
+    true
+  );
+  assert.equal(
+    museCtx.isAdvisorOnlyTemplateUpdateRequest(
+      { type: 'update_admin_task_template', payload: { task_id: 't2', template_key: 'custom_adv_1' } },
+      new Set(),
+      new Set(['custom_adv_1'])
+    ),
+    true
+  );
+  const sanitizedReq = museCtx.sanitizeMuseRequestForResponse({
+    type: 'update_admin_task_template',
+    payload: {
+      task_id: 'pub_t1',
+      task: {
+        subtasks: [
+          { title: '公開サブ', advisor_only: false },
+          { title: '顧問サブ', advisor_only: true },
+          { title: '顧問サブ文字列', advisor_only: 'true' }
+        ]
+      },
+      current_template: {
+        templates: [
+          { key: 'regular_concert', group: 'event', advisor_only: false },
+          { key: 'advisor_year_end_accounting', group: 'event', advisor_only: false }
+        ]
+      }
+    }
+  });
+  assert.deepEqual(Array.from(sanitizedReq.payload.task.subtasks.map(s => s.title)), ['公開サブ']);
+  assert.deepEqual(Array.from(sanitizedReq.payload.current_template.templates.map(t => t.key)), ['regular_concert']);
+
+  const atCode = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  assert.match(atCode, /if \(Boolean\(task\.advisor_only\)\) return \{ ok: false, skipped: true, reason: 'advisor_only' \};/);
+  assert.match(atCode, /if \(Boolean\(snap\.template\?\.advisor_only\)\)/);
+  assert.match(atCode, /const tpl = visibleTemplates\.find\(t => t\.key === typeSel\.value\)/);
+  assert.doesNotMatch(atCode, /preservedAdvisorTemplates/);
+  assert.match(atCode, /RESERVED_ADVISOR_TEMPLATE_KEYS\?\.has\(tpl\.key\)/);
+
+  // 4. admin_task_templates.js 実実行: 正規化統一・予約キー降格防止・fail-closed推定・非顧問非返却・2キー分離/部分失敗
+  const tplCode = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const upserts = [];
+  const deletes = [];
+  let failSecondUpsert = false;
+  let failSecondDelete = false;
+  let mockIsAdv = false;
+  const mockDb = { adminTaskTemplatesCustom: null, adminTaskTemplatesAdvisorCustom: null, _lazyLoaded: { adminTaskTemplates: true } };
+  const mockSb = {
+    from: table => ({
+      upsert: async row => {
+        upserts.push({ table, row });
+        if (failSecondUpsert && row.key === 'admin_task_templates_advisor') {
+          return { error: new Error('adv upsert failed') };
+        }
+        return { error: null };
+      },
+      delete: () => ({
+        eq: async (col, val) => {
+          deletes.push({ table, col, val });
+          if (failSecondDelete && val === 'admin_task_templates_advisor') {
+            return { error: new Error('adv delete failed') };
+          }
+          return { error: null };
+        }
+      })
+    })
+  };
+  const ctx = {
+    window: {},
+    globalThis: {},
+    db: mockDb,
+    sb: mockSb,
+    currentUser: { id: 'u1' },
+    isAdvisor: () => mockIsAdv
+  };
+  vm.runInNewContext(tplCode, ctx);
+  const T = ctx.window;
+
+  const normAdv1 = T.normalizeAdminTaskTemplateDef({ key: 'x', group: 'advisor', advisor_only: false, label: 'A', items: [] });
+  assert.equal(normAdv1.advisor_only, true);
+  assert.equal(normAdv1.group, 'advisor');
+  const normAdv2 = T.normalizeAdminTaskTemplateDef({ key: 'y', group: 'event', advisor_only: true, label: 'B', items: [] });
+  assert.equal(normAdv2.advisor_only, true);
+  assert.equal(normAdv2.group, 'advisor');
+  const normReserved = T.normalizeAdminTaskTemplateDef({ key: 'advisor_year_end_accounting', group: 'event', advisor_only: false, label: '偽装', items: [] });
+  assert.equal(normReserved.advisor_only, true);
+  assert.equal(normReserved.group, 'advisor');
+
+  // isAdvisor 未定義時も fail-closed で顧問専用テンプレを推定しない
+  const isolatedCtx = { window: {}, globalThis: {} };
+  vm.runInNewContext(tplCode, isolatedCtx);
+  assert.notEqual(isolatedCtx.window.inferAdminTaskTemplateKey('保護者総会'), 'advisor_parent_meeting');
+  assert.notEqual(isolatedCtx.window.inferAdminTaskTemplateKey('年度末会計締め'), 'advisor_year_end_accounting');
+
+  assert.notEqual(T.inferAdminTaskTemplateKey('保護者総会'), 'advisor_parent_meeting');
+  assert.notEqual(T.inferAdminTaskTemplateKey('保護者総会', { includeAdvisorOnly: false }), 'advisor_parent_meeting');
+  assert.notEqual(T.inferAdminTaskTemplateKey('保護者総会', { includeAdvisorOnly: true }), 'advisor_parent_meeting');
+  assert.notEqual(T.inferAdminTaskTemplateKey('年度末会計締め', { includeAdvisorOnly: false }), 'advisor_year_end_accounting');
+  mockIsAdv = true;
+  assert.equal(T.inferAdminTaskTemplateKey('保護者総会', { includeAdvisorOnly: true }), 'advisor_parent_meeting');
+  assert.notEqual(T.inferAdminTaskTemplateKey('保護者総会', { includeAdvisorOnly: false }), 'advisor_parent_meeting');
+  mockIsAdv = false;
+
+  // 非顧問の getEffectiveAdminTaskTemplatesConfig は顧問テンプレを含まない
+  mockIsAdv = false;
+  assert.equal(T.getEffectiveAdminTaskTemplatesConfig().templates.some(t => t.advisor_only || t.group === 'advisor'), false);
+
+  // 非顧問の保存・リセットは公開キーのみ操作し、顧問専用キーへは書き込まない/消さない
+  await T.saveAdminTaskTemplatesConfig(T.getDefaultAdminTaskTemplatesConfig());
+  assert.deepEqual(upserts.map(u => u.row.key), ['admin_task_templates']);
+  assert.equal(upserts[0].row.value.templates.some(t => t.advisor_only || t.group === 'advisor'), false);
+  await T.resetAdminTaskTemplatesConfig();
+  assert.deepEqual(deletes.map(d => d.val), ['admin_task_templates']);
+
+  // 顧問の保存は2キーへ分離保存し、公開キーには advisor_only 要素が0件
+  upserts.length = 0;
+  deletes.length = 0;
+  mockIsAdv = true;
+  await T.saveAdminTaskTemplatesConfig(T.getDefaultAdminTaskTemplatesConfig());
+  assert.deepEqual(upserts.map(u => u.row.key), ['admin_task_templates', 'admin_task_templates_advisor']);
+  assert.equal(upserts[0].row.value.templates.some(t => t.advisor_only || t.group === 'advisor'), false);
+  assert.ok(upserts[1].row.value.templates.every(t => t.advisor_only && t.group === 'advisor'));
+  await T.resetAdminTaskTemplatesConfig();
+  assert.deepEqual(deletes.map(d => d.val), ['admin_task_templates', 'admin_task_templates_advisor']);
+
+  // 2件目失敗時は db キャッシュを片側更新せず _lazyLoaded.adminTaskTemplates を false に落とす
+  const sentinelPub = { version: 1, templates: [{ key: 'keep' }] };
+  const sentinelAdv = { version: 1, templates: [{ key: 'keep_adv', advisor_only: true, group: 'advisor' }] };
+  mockDb.adminTaskTemplatesCustom = sentinelPub;
+  mockDb.adminTaskTemplatesAdvisorCustom = sentinelAdv;
+  mockDb._lazyLoaded.adminTaskTemplates = true;
+  failSecondUpsert = true;
+  await assert.rejects(() => T.saveAdminTaskTemplatesConfig(T.getDefaultAdminTaskTemplatesConfig()), /adv upsert failed/);
+  assert.equal(mockDb.adminTaskTemplatesCustom, sentinelPub);
+  assert.equal(mockDb.adminTaskTemplatesAdvisorCustom, sentinelAdv);
+  assert.equal(mockDb._lazyLoaded.adminTaskTemplates, false);
+  failSecondUpsert = false;
+
+  mockDb._lazyLoaded.adminTaskTemplates = true;
+  failSecondDelete = true;
+  await assert.rejects(() => T.resetAdminTaskTemplatesConfig(), /adv delete failed/);
+  assert.equal(mockDb.adminTaskTemplatesCustom, sentinelPub);
+  assert.equal(mockDb.adminTaskTemplatesAdvisorCustom, sentinelAdv);
+  assert.equal(mockDb._lazyLoaded.adminTaskTemplates, false);
+  failSecondDelete = false;
+
+  // ensureAdminTaskTemplatesLoaded フォールバック経路（顧問2キー／非顧問1キー）
+  const fetchedQueries = [];
+  const loadCtx = {
+    window: {},
+    globalThis: {},
+    db: { adminTaskTemplatesCustom: null, adminTaskTemplatesAdvisorCustom: null },
+    isAdvisor: () => mockIsAdv,
+    sb: {
+      from: table => ({
+        select: () => ({
+          in: async (col, vals) => {
+            fetchedQueries.push({ table, op: 'in', col, vals });
+            return { data: [{ key: 'admin_task_templates', value: { version: 1, templates: [] } }, { key: 'admin_task_templates_advisor', value: { version: 1, templates: [] } }], error: null };
+          },
+          eq: (col, val) => ({
+            maybeSingle: async () => {
+              fetchedQueries.push({ table, op: 'eq', col, val });
+              return { data: { key: 'admin_task_templates', value: { version: 1, templates: [] } }, error: null };
+            }
+          })
+        })
+      })
+    }
+  };
+  vm.runInNewContext(tplCode, loadCtx);
+  mockIsAdv = true;
+  await loadCtx.window.ensureAdminTaskTemplatesLoaded(true);
+  assert.deepEqual(Array.from(fetchedQueries[0].vals), ['admin_task_templates', 'admin_task_templates_advisor']);
+  mockIsAdv = false;
+  await loadCtx.window.ensureAdminTaskTemplatesLoaded(true);
+  assert.equal(fetchedQueries[1].val, 'admin_task_templates');
+  assert.equal(loadCtx.db.adminTaskTemplatesAdvisorCustom, null);
+
+  assert.match(atCode, /const advisorTpls = isAdvUser \? draft\.templates\.filter\(t => t\.group === 'advisor'\) : \[\];/);
+  assert.match(atCode, /<option value="advisor"/);
+  assert.match(atCode, /inferAdminTaskTemplateKey\(picked\.map\(e => e\.name\)\.join\(' '\), \{ includeAdvisorOnly: isAdvUser \}\)/);
+
+  // 5. advisor_docs.js & accounting.js 実実行テスト
+  const advCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const calInserts = [];
+  const advCtx = {
+    window: {},
+    globalThis: {},
+    db: { members: [] },
+    profile: { nickname: '顧問テスト' },
+    getTodayISO: () => '2026-12-30',
+    sb: {
+      from: table => ({
+        insert: async row => { calInserts.push({ table, row }); return { error: null }; }
+      })
+    }
+  };
+  vm.runInNewContext(advCode, advCtx);
+  const D = advCtx.globalThis.ChoirPure;
+
+  // findLecturerProfileByName: 空白差照合
+  const sampleProfiles = [{ name: '山田 太郎', calendarMark: '☘', normalRate: 0, concertRate: 12000 }];
+  assert.equal(D.findLecturerProfileByName(sampleProfiles, '山田太郎')?.calendarMark, '☘');
+  assert.equal(D.findLecturerProfileByName(sampleProfiles, ' 山田 太郎 ')?.concertRate, 12000);
+  assert.equal(D.findLecturerProfileByName(sampleProfiles, '別人'), null);
+
+  // getActiveSourcePlannedTxIds: 空白差維持 / 別講師名解除 / sourceSessionLinked全削除解除
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({
+      lecturerName: '山田太郎',
+      sourceLecturerName: '山田 太郎',
+      sourceSessionLinked: true,
+      sourcePlannedTxIds: ['p1'],
+      sessions: [{ sourceTxId: 'p1' }]
+    })),
+    ['p1']
+  );
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({
+      lecturerName: '佐藤 花子',
+      sourceLecturerName: '山田 太郎',
+      sourceSessionLinked: true,
+      sourcePlannedTxIds: ['p1'],
+      sessions: [{ sourceTxId: 'p1' }]
+    })),
+    []
+  );
+  assert.deepEqual(
+    Array.from(D.getActiveSourcePlannedTxIds({
+      lecturerName: '',
+      sourceLecturerName: '',
+      sourceSessionLinked: true,
+      sourcePlannedTxIds: ['p1'],
+      sessions: []
+    })),
+    []
+  );
+
+  // applyAdvisorDocPrefillIfAny: planned 遷移（空白差講師名 & 0円単価保持）と confirmed 遷移
+  vm.runInNewContext(`ADV_STATE.settings = {
+    school_name: 'テスト高校',
+    club_name: '合唱部',
+    default_lecturer_rate: 4500,
+    default_concert_rate: 10000,
+    lecturer_profiles: [{ name: '山田 太郎', normalRate: 0, concertRate: 12000 }]
+  };`, advCtx);
+  advCtx.window.__ADV_DOC_PREFILL__ = {
+    subTab: 'lecturer',
+    linkedTxId: 'tx_p1',
+    status: 'planned',
+    amount: 0,
+    summary: '特別講師 謝礼 山田太郎 12/20',
+    counterparty: '山田太郎',
+    date: '2026-12-20'
+  };
+  assert.equal(D.applyAdvisorDocPrefillIfAny(), true);
+  const plannedDraft = vm.runInNewContext('ADV_STATE.lecturerDraft', advCtx);
+  assert.equal(plannedDraft.linkedTxId, null);
+  assert.deepEqual(Array.from(plannedDraft.sourcePlannedTxIds), ['tx_p1']);
+  assert.equal(plannedDraft.sourceSessionLinked, true);
+  assert.equal(plannedDraft.normalRate, 0);
+  assert.equal(plannedDraft.concertRate, 12000);
+
+  advCtx.window.__ADV_DOC_PREFILL__ = {
+    subTab: 'lecturer',
+    linkedTxId: 'tx_c2',
+    status: 'confirmed',
+    amount: 4500,
+    summary: '特別講師 謝礼 講師X 12/21',
+    counterparty: '講師X',
+    date: '2026-12-21'
+  };
+  assert.equal(D.applyAdvisorDocPrefillIfAny(), true);
+  const confirmedDraft = vm.runInNewContext('ADV_STATE.lecturerDraft', advCtx);
+  assert.equal(confirmedDraft.linkedTxId, 'tx_c2');
+  assert.deepEqual(Array.from(confirmedDraft.sourcePlannedTxIds), []);
+  assert.equal(confirmedDraft.sourceSessionLinked, false);
+
+  // 長文メモ（1200文字）でも GAS 側 slice(0, 1000) 後に [ChoirLog 講師来校] マーカーが残ること
+  const calRes = await D.enqueueLecturerVisitToCalendar({
+    date: '2026-12-30',
+    lecturerName: '山田 太郎',
+    calendarMark: '☘',
+    memo: 'あ'.repeat(1200)
+  });
+  assert.equal(calRes.queued, true);
+  assert.ok(calInserts[0].row.description.slice(0, 1000).startsWith('[ChoirLog 講師来校] '));
+
+  assert.match(advCode, /const matchedLp = findLecturerProfileByName\(profiles, lecturerName\);/);
+  assert.match(advCode, /const lp = findLecturerProfileByName\(lecProfilesNow, g\.name\);/);
+  assert.match(advCode, /if \(startTime && endTime && endTime <= startTime\)/);
+  assert.match(advCode, /data-nrate="\$\{parseNonNegRate\(lp\.normalRate, 4500\)\}"/);
+  assert.match(advCode, /data-crate="\$\{parseNonNegRate\(lp\.concertRate, 10000\)\}"/);
+  assert.match(advCode, /normalRate: parseNonNegRate\(s\.default_lecturer_rate, 4500\)/);
+  assert.match(advCode, /Math\.max\(0, parseInt\(e\.target\.value \|\| '0', 10\) \|\| 0\)/);
+  assert.match(accCode, /status: String\(tx\.status \|\| 'confirmed'\)/);
+});

@@ -1685,6 +1685,13 @@ function openAccountingTransactionModal(book, existingTx = null) {
     const reimbWrap = root.querySelector('#acc-tx-reimb-wrap');
     const reimbSel = root.querySelector('#acc-tx-reimb');
 
+    const syncReimbVisibility = () => {
+      if (!pmSel || !reimbWrap) return;
+      const isNormalExpense = (!kindSel || kindSel.value === 'normal') && (!typeSel || typeSel.value === 'expense');
+      const isAdv = pmSel.value === 'advisor_advance' && isNormalExpense;
+      reimbWrap.classList.toggle('hidden', !isAdv);
+      if (isAdv && reimbSel && reimbSel.value !== 'settled') reimbSel.value = 'pending';
+    };
     const syncTypeByKind = (resetCat = false) => {
       if (!kindSel || !typeSel) return;
       const k = kindSel.value;
@@ -1696,17 +1703,15 @@ function openAccountingTransactionModal(book, existingTx = null) {
       } else if (resetCat && expectedType && catSel) {
         catSel.innerHTML = renderCatOptions(expectedType, catSel.value || '');
       }
+      syncReimbVisibility();
     };
     typeSel?.addEventListener('change', () => {
       if (catSel) catSel.innerHTML = renderCatOptions(typeSel.value, '');
+      syncReimbVisibility();
     });
     kindSel?.addEventListener('change', () => syncTypeByKind(true));
     syncTypeByKind(false);
-    pmSel?.addEventListener('change', () => {
-      const isAdv = pmSel.value === 'advisor_advance';
-      reimbWrap?.classList.toggle('hidden', !isAdv);
-      if (isAdv && reimbSel && reimbSel.value !== 'settled') reimbSel.value = 'pending';
-    });
+    pmSel?.addEventListener('change', syncReimbVisibility);
 
     root.querySelector('#acc-tx-del-btn')?.addEventListener('click', async () => {
       if (!confirm('この明細を削除しますか？')) return;
@@ -1745,16 +1750,17 @@ function openAccountingTransactionModal(book, existingTx = null) {
           receipt_path = null;
         }
 
-        const pm = pmSel.value || 'cash';
-        const reimbStatus = pm === 'advisor_advance' ? (reimbSel?.value || 'pending') : 'none';
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
-        const reimbursed_at = reimbStatus === 'settled' ? (existingTx?.reimbursed_at || todayIso) : null;
-
         const status = root.querySelector('#acc-tx-status')?.value || 'confirmed';
         const entry_kind = root.querySelector('#acc-tx-kind')?.value || 'normal';
         const normalizedType = entry_kind === 'advance_in'
           ? 'income'
           : (entry_kind === 'advance_repay' ? 'expense' : typeSel.value);
+
+        const pm = pmSel.value || 'cash';
+        const isNormalExpenseAdv = pm === 'advisor_advance' && entry_kind === 'normal' && normalizedType === 'expense';
+        const reimbStatus = isNormalExpenseAdv ? (reimbSel?.value || 'pending') : 'none';
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const reimbursed_at = reimbStatus === 'settled' ? (existingTx?.reimbursed_at || todayIso) : null;
 
         const payload = {
           book_id: book.id,
@@ -1839,7 +1845,7 @@ function renderAccountingView() {
     if (ACC_STATE.filterMonth !== 'all' && String(tx.transaction_date || '').slice(0, 7) !== ACC_STATE.filterMonth) return false;
     if (ACC_STATE.filterCategoryId !== 'all' && String(tx.category_id) !== ACC_STATE.filterCategoryId) return false;
     if (ACC_STATE.filterPayment === 'pending_advance') {
-      if (!(String(tx.status || 'confirmed') !== 'planned' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;
+      if (!(String(tx.status || 'confirmed') !== 'planned' && String(tx.entry_kind || 'normal') === 'normal' && tx.type === 'expense' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;
     } else if (ACC_STATE.filterPayment === 'planned') {
       if (String(tx.status || 'confirmed') !== 'planned') return false;
     } else if (ACC_STATE.filterPayment === 'advance_transfer') {
@@ -2047,7 +2053,7 @@ function renderAccountingView() {
                   const isPlanned = String(tx.status || 'confirmed') === 'planned';
                   const entryKind = String(tx.entry_kind || 'normal');
                   const isAdvanceTransfer = entryKind !== 'normal';
-                  const isPendingAdv = !isPlanned && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
+                  const isPendingAdv = !isPlanned && !isAdvanceTransfer && !isInc && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
                   const catName = catMap.get(String(tx.category_id)) || '不明科目';
                   const isLecturerHonorarium = !isInc && !isAdvanceTransfer && /謝礼/.test(catName);
                   return `
@@ -2217,6 +2223,8 @@ function bindAccountingView() {
     ACC_STATE.selectedBookId = booksInYear[0]?.id || '';
     ACC_STATE.filterMonth = 'all';
     ACC_STATE.filterCategoryId = 'all';
+    ACC_STATE.filterPayment = 'all';
+    ACC_STATE.filterKeyword = '';
     renderView();
   });
 
@@ -2225,6 +2233,8 @@ function bindAccountingView() {
       ACC_STATE.selectedBookId = btn.dataset.accBook || '';
       ACC_STATE.filterMonth = 'all';
       ACC_STATE.filterCategoryId = 'all';
+      ACC_STATE.filterPayment = 'all';
+      ACC_STATE.filterKeyword = '';
       renderView();
     });
   });
@@ -2348,6 +2358,7 @@ function bindAccountingView() {
       if (!tx) return;
       window.__ADV_DOC_PREFILL__ = {
         subTab: 'lecturer',
+        fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),
         linkedTxId: tx.id,
         amount: tx.amount,
         summary: tx.summary,
@@ -2514,7 +2525,7 @@ async function quickInsertAccountingFromAdvisorDocs(prefill = {}) {
   await loadAccountingData(true);
   const fy = Number(prefill.fiscalYear) || getDefaultAccountingFiscalYear();
   const candidates = ACC_STATE.books.filter(b => Number(b.fiscal_year) === fy && !b.is_closed);
-  const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || ACC_STATE.books.find(b => !b.is_closed);
+  const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || null;
   if (!book) throw new Error(`${fy}年度の未締め会計ブックが見つかりません。先に「🔒 会計管理」でブックを作成してください。`);
   const cats = getCategoriesForBook(book.id).filter(c => c.type === (prefill.type || 'expense') && !c.is_archived);
   const keyword = String(prefill.categoryHint || '');
@@ -2553,7 +2564,7 @@ if (typeof window !== 'undefined') {
   window.quickInsertAccountingFromAdvisorDocs = quickInsertAccountingFromAdvisorDocs;
   window.getAccountingSnapshotForAdvisorDocs = async (fy) => {
     if (!ensureAdvisorAccessForAccounting()) return null;
-    await loadAccountingData(false);
+    await loadAccountingData(true);
     const year = Number(fy) || getDefaultAccountingFiscalYear();
     const book = ACC_STATE.books.find(b => Number(b.fiscal_year) === year && b.book_type === 'parents')
       || ACC_STATE.books.find(b => Number(b.fiscal_year) === year);

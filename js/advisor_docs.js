@@ -703,7 +703,12 @@ async function loadAdvisorDocsData(force = false) {
   ADV_STATE.loading = true;
   ADV_STATE.error = '';
   try {
-    const fy = Number(ADV_STATE.selectedYear) || getDefaultAdvisorFiscalYear();
+    const pfFy = !ADV_STATE.loaded && window.__ADV_DOC_PREFILL__?.fiscalYear
+      ? Number(window.__ADV_DOC_PREFILL__.fiscalYear)
+      : null;
+    const fy = (Number.isFinite(pfFy) && pfFy > 2000)
+      ? pfFy
+      : (Number(ADV_STATE.selectedYear) || getDefaultAdvisorFiscalYear());
     ADV_STATE.selectedYear = fy;
 
     const [setRes, rosRes, colRes, docRes] = await Promise.all([
@@ -1475,7 +1480,7 @@ function renderLecturerSubTab(s) {
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="text-sm font-extrabold text-slate-900">🎓 特別講師 出勤簿兼領収書（合計：${advFmtYen(calc.total)} 円）${d.linkedTxId ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計連携済</span>' : ''}</div>
+        <div class="text-sm font-extrabold text-slate-900">🎓 特別講師 出勤簿兼領収書（合計：<span id="adv-lec-total-val">${advFmtYen(calc.total)}</span> 円）${d.linkedTxId ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計連携済</span>' : ''}</div>
         <div class="flex items-center gap-1.5 flex-wrap">
           <button type="button" id="adv-lec-to-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">💰 会計(謝礼)へ記帳</button>
           ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
@@ -1519,7 +1524,7 @@ function renderLecturerSubTab(s) {
 
       <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-extrabold text-slate-700">活動日一覧（通常 ${calc.normalCount}回 / 本番 ${calc.concertCount}回）</span>
+          <span class="text-xs font-extrabold text-slate-700">活動日一覧（<span id="adv-lec-count-val">通常 ${calc.normalCount}回 / 本番 ${calc.concertCount}回</span>）</span>
           <button type="button" id="adv-l-add-sess" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">＋ 活動日を追加</button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -1653,6 +1658,23 @@ function bindAdvisorDocsView() {
     });
     return;
   }
+  const pfFy = window.__ADV_DOC_PREFILL__?.fiscalYear ? Number(window.__ADV_DOC_PREFILL__.fiscalYear) : null;
+  if (pfFy && Number.isFinite(pfFy) && pfFy !== Number(ADV_STATE.selectedYear)) {
+    ADV_STATE.selectedYear = pfFy;
+    ADV_STATE.selectedCollectionId = '';
+    ADV_STATE.parentDocId = '';
+    ADV_STATE.parentDraft = null;
+    ADV_STATE.lecturerDocId = '';
+    ADV_STATE.lecturerDraft = null;
+    ADV_STATE.kianDocId = '';
+    ADV_STATE.kianDraft = null;
+    ADV_STATE.circDocId = '';
+    ADV_STATE.circDraft = null;
+    loadAdvisorDocsData(true).then(() => {
+      if (ui.tab === 'advisorDocs') renderView();
+    });
+    return;
+  }
   if (applyAdvisorDocPrefillIfAny()) {
     renderView();
     return;
@@ -1745,10 +1767,12 @@ function bindAdvisorDocsView() {
         if (curCol.entries[idx]) {
           const prev = curCol.entries[idx][key] ?? '';
           curCol.entries[idx][key] = inp.value;
+          if (key === 'amount') updateCollectionStatsUI();
           const ok = await persistEntries();
           if (!ok) {
             curCol.entries[idx][key] = prev;
             inp.value = prev;
+            if (key === 'amount') updateCollectionStatsUI();
           }
         }
       });
@@ -1786,10 +1810,14 @@ function bindAdvisorDocsView() {
           summary: `${curCol.title} 集金（${stats.paidCount}名分）`,
           date: curCol.event_date || undefined
         });
-        await sb.from('advisor_collections').update({ linked_accounting_tx_id: tx.id }).eq('id', curCol.id);
-        curCol.linked_accounting_tx_id = tx.id;
+        const { error: linkErr } = await sb.from('advisor_collections').update({ linked_accounting_tx_id: tx.id }).eq('id', curCol.id);
+        if (linkErr) {
+          showToast(`会計への記帳は完了しましたが、連携記録の保存に失敗しました：${linkErr.message}`, 'warn');
+        } else {
+          curCol.linked_accounting_tx_id = tx.id;
+          showToast(`「${book.name}」へ ¥${advFmtYen(stats.collectedTotal)} を記帳しました`, 'success');
+        }
         renderView();
-        showToast(`「${book.name}」へ ¥${advFmtYen(stats.collectedTotal)} を記帳しました`, 'success');
       } catch (err) {
         showToast(`記帳失敗：${err.message}`, 'error');
       } finally {
@@ -1797,9 +1825,10 @@ function bindAdvisorDocsView() {
       }
     });
     document.getElementById('adv-col-to-doc-btn')?.addEventListener('click', () => {
-      ensureDraftsInitialized();
       ADV_STATE.subTab = 'parent';
+      ADV_STATE.parentDocId = '';
       ADV_STATE.parentDocType = 'parent_fee';
+      ADV_STATE.parentDraft = createDefaultParentDraft(s);
       ADV_STATE.parentDraft.title = `${curCol.title} のご案内`;
       ADV_STATE.parentDraft.amount = Number(curCol.unit_amount) || 0;
       ADV_STATE.parentDraft.purpose = `${curCol.title} 費用として`;
@@ -1892,6 +1921,7 @@ function bindAdvisorDocsView() {
       const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.parentDocId);
       if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
       ADV_STATE.parentDocId = '';
+      ADV_STATE.parentDraft = null;
       await loadAdvisorDocsData(true);
       renderView();
       showToast('文書を削除しました', 'success');
@@ -1938,6 +1968,11 @@ function bindAdvisorDocsView() {
     const syncLec = () => {
       const box = document.getElementById('adv-lecturer-preview');
       if (box) box.innerHTML = buildLecturerReceiptHTML(d, s);
+      const calcNow = computeLecturerReceiptSummary(d);
+      const totEl = document.getElementById('adv-lec-total-val');
+      if (totEl) totEl.textContent = advFmtYen(calcNow.total);
+      const cntEl = document.getElementById('adv-lec-count-val');
+      if (cntEl) cntEl.textContent = `通常 ${calcNow.normalCount}回 / 本番 ${calcNow.concertCount}回`;
     };
     const bindL = (id, key, isNum = false) => {
       document.getElementById(id)?.addEventListener('input', e => {
@@ -1989,6 +2024,7 @@ function bindAdvisorDocsView() {
       const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.lecturerDocId);
       if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
       ADV_STATE.lecturerDocId = '';
+      ADV_STATE.lecturerDraft = null;
       await loadAdvisorDocsData(true);
       renderView();
       showToast('領収書を削除しました', 'success');
@@ -2043,11 +2079,17 @@ function bindAdvisorDocsView() {
           counterparty: d.lecturerName || ''
         });
         d.linkedTxId = tx.id;
+        let linkErr = null;
         if (ADV_STATE.lecturerDocId) {
-          await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId);
+          const res = await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId);
+          linkErr = res.error || null;
         }
         renderView();
-        showToast(`「${book.name}」の謝礼へ ¥${advFmtYen(calc.total)} を記帳しました`, 'success');
+        if (linkErr) {
+          showToast(`会計への記帳は完了しましたが、領収書履歴との紐づけ更新に失敗しました：${linkErr.message}`, 'warn');
+        } else {
+          showToast(`「${book.name}」の謝礼へ ¥${advFmtYen(calc.total)} を記帳しました`, 'success');
+        }
       } catch (err) {
         showToast(`記帳失敗：${err.message}`, 'error');
       } finally {
@@ -2133,8 +2175,13 @@ function bindAdvisorDocsView() {
       if (!targetId || !confirm('選択中の保存済み文書を削除しますか？')) return;
       const { error } = await sb.from('advisor_documents').delete().eq('id', targetId);
       if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
-      if (isKian) ADV_STATE.kianDocId = '';
-      else ADV_STATE.circDocId = '';
+      if (isKian) {
+        ADV_STATE.kianDocId = '';
+        ADV_STATE.kianDraft = null;
+      } else {
+        ADV_STATE.circDocId = '';
+        ADV_STATE.circDraft = null;
+      }
       await loadAdvisorDocsData(true);
       renderView();
       showToast('文書を削除しました', 'success');

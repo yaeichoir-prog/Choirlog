@@ -2453,7 +2453,7 @@ test('v20.123: 新機能点検修正（出納帳HTML/CSV立替補填合計一致
   assert.ok(docsCode.includes('id="adv-kc-history"'), '起案・回覧タブに履歴呼び出しプルダウンがある');
   assert.ok(docsCode.includes('この領収書は既に会計明細と連携済みです'), '講師領収書の二重記帳警告がある');
   assert.ok(docsCode.includes('このシートは既に会計へ記帳済みです'), '徴収シートの二重記帳警告がある');
-  assert.ok(accCode.includes("const isPendingAdv = !isPlanned && tx.payment_method === 'advisor_advance'"), '予定行には未精算ボタンを出さない');
+  assert.ok(accCode.includes("const isPendingAdv = !isPlanned && !isAdvanceTransfer && !isInc && tx.payment_method === 'advisor_advance'"), '予定行・通常支出以外には未精算ボタンを出さない');
 });
 
 test('v20.124: 再点検4件修正（未精算フィルタ予定除外・仕訳区分ロック・履歴呼出デフォルトドラフト・チェック失敗ロールバック）', () => {
@@ -2461,8 +2461,8 @@ test('v20.124: 再点検4件修正（未精算フィルタ予定除外・仕訳�
   const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
 
   assert.ok(
-    accCode.includes("if (!(String(tx.status || 'confirmed') !== 'planned' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;"),
-    '未精算フィルタから予定行を除外している'
+    accCode.includes("if (!(String(tx.status || 'confirmed') !== 'planned' && String(tx.entry_kind || 'normal') === 'normal' && tx.type === 'expense' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending')) return false;"),
+    '未精算フィルタから予定行・通常支出以外を除外している'
   );
   assert.ok(accCode.includes('typeSel.disabled = Boolean(expectedType);'), '立替補填仕訳時は収支区分を自動ロックする');
   assert.ok(docsCode.includes('Object.assign(createDefaultParentDraft(s), doc.payload || {})'), '保護者文書履歴呼出がデフォルトドラフトベースである');
@@ -2470,6 +2470,22 @@ test('v20.124: 再点検4件修正（未精算フィルタ予定除外・仕訳�
   assert.ok(docsCode.includes('Object.assign(createDefaultKianDraft(s), doc.payload || {})'), '起案履歴呼出がデフォルトドラフトベースである');
   assert.ok(docsCode.includes('Object.assign(createDefaultCircDraft(s), doc.payload || {})'), '回覧履歴呼出がデフォルトドラフトベースである');
   assert.ok(docsCode.includes('if (!ok) {\n            curCol.entries[idx][key] = prev;\n            chk.checked = prev;') || docsCode.includes('if (!ok) {\r\n            curCol.entries[idx][key] = prev;\r\n            chk.checked = prev;'), 'チェック保存失敗時にUIと状態をロールバックする');
+});
+
+test('v20.125: 点検修正6件（異年度誤記帳防止・最新スナップショット・立替整合・年度連動・保護者文書新規化・講師合計即時同期）', () => {
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+
+  assert.ok(
+    !accCode.includes("candidates.find(b => b.book_type === 'parents') || candidates[0] || ACC_STATE.books.find(b => !b.is_closed)"),
+    '異年度ブックへのフォールバック誤記帳が除去されている'
+  );
+  assert.ok(accCode.includes("const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || null;"), '指定年度の未締めブックのみ対象とする');
+  assert.ok(accCode.includes('window.getAccountingSnapshotForAdvisorDocs = async (fy) => {\n    if (!ensureAdvisorAccessForAccounting()) return null;\n    await loadAccountingData(true);') || accCode.includes('window.getAccountingSnapshotForAdvisorDocs = async (fy) => {\r\n    if (!ensureAdvisorAccessForAccounting()) return null;\r\n    await loadAccountingData(true);'), '保護者文書差込時に会計データを最新取得する');
+  assert.ok(accCode.includes("const isNormalExpenseAdv = pm === 'advisor_advance' && entry_kind === 'normal' && normalizedType === 'expense';"), '通常支出以外は立替精算状態をnoneへ正規化する');
+  assert.ok(accCode.includes('fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),'), '会計から講師領収書へ年度を引き継ぐ');
+  assert.ok(docsCode.includes('ADV_STATE.parentDocId = \'\';\n      ADV_STATE.parentDocType = \'parent_fee\';\n      ADV_STATE.parentDraft = createDefaultParentDraft(s);') || docsCode.includes('ADV_STATE.parentDocId = \'\';\r\n      ADV_STATE.parentDocType = \'parent_fee\';\r\n      ADV_STATE.parentDraft = createDefaultParentDraft(s);'), '徴収シートから保護者文書作成時は新規ドラフトとして開始する');
+  assert.ok(docsCode.includes('id="adv-lec-total-val"') && docsCode.includes('id="adv-lec-count-val"'), '講師領収書の合計・回数バッジが即時同期対象になっている');
 });
 
 

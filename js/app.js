@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.133';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.135';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -383,6 +383,8 @@ function renderView() {
         } else {
           ui.pendingBackgroundRender = true;
         }
+      }).catch(err => {
+        console.warn('[ChoirLog lazy tab data load failed]', targetTab, err);
       });
     }
   } catch (err) {
@@ -1023,6 +1025,15 @@ function openProfileModal() {
         showToast('誕生日は「月」と「日」を両方選択してください（未設定にする場合は両方空にしてください）', 'warn');
         return;
       }
+      if (rawBm && rawBd) {
+        const bmN = Number(rawBm);
+        const bdN = Number(rawBd);
+        const maxDays = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        if (!Number.isInteger(bmN) || bmN < 1 || bmN > 12 || !Number.isInteger(bdN) || bdN < 1 || bdN > maxDays[bmN - 1]) {
+          showToast(`存在しない日付です（${bmN}月${bdN}日）`, 'warn');
+          return;
+        }
+      }
       const patch = {
         nickname,
         birth_month: rawBm ? Number(rawBm) : null,
@@ -1045,12 +1056,14 @@ function openProfileModal() {
       const saveBtn = root.querySelector('#pe-save-btn');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
       try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
         const { data: updatedRows, error } = await sb.from('profiles').update(patch).eq('id', currentUser.id).select('id');
         if (error || !updatedRows?.length) {
           showToast(`保存エラー：${error?.message || '権限がないため変更を反映できませんでした'}`, 'error');
           return;
         }
         profile = { ...(profile || {}), ...patch };
+        if (typeof writeCachedApprovedProfile === 'function') writeCachedApprovedProfile(profile);
         const meInMembers = (db.members || []).find(m => m.id === currentUser.id);
         if (meInMembers) Object.assign(meInMembers, patch);
         closeModal();
@@ -1325,6 +1338,9 @@ function openInstagramSettingModal() {
     return;
   }
   const curUrl = String(db.instagramUrl || '').trim();
+  const safeCurUrl = typeof safeHttpUrl === 'function'
+    ? safeHttpUrl(curUrl)
+    : (/^https?:\/\//i.test(curUrl) ? curUrl : '');
   openModal(`
     <div class="space-y-3">
       <div class="flex items-center justify-between">
@@ -1338,8 +1354,8 @@ function openInstagramSettingModal() {
         <label for="ig-url-in" class="block text-[11px] font-extrabold text-slate-700">Instagram URL</label>
         <input id="ig-url-in" type="url" value="${esc(curUrl)}" placeholder="https://www.instagram.com/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
       </div>
-      ${curUrl ? `
-        <a href="${esc(curUrl)}" target="_blank" rel="noopener noreferrer"
+      ${safeCurUrl ? `
+        <a href="${esc(safeCurUrl)}" target="_blank" rel="noopener noreferrer"
           class="w-full py-2 rounded-xl bg-pink-50 hover:bg-pink-100 border border-pink-200 text-pink-800 text-xs font-extrabold flex items-center justify-center gap-1">
           📷 現在のリンクを開いて確認 ↗
         </a>
@@ -1800,28 +1816,53 @@ function openMemberRosterModal() {
               const nowIso = new Date().toISOString();
               const patch = { member_status: 'retired', role: 'member', sub_roles: [], updated_at: nowIso };
               if (typeof markLocalWrite === 'function') markLocalWrite();
+              let updatedIdSet = new Set();
               const updQuery = sb.from('profiles').update(patch);
               if (typeof updQuery.in === 'function') {
-                const { error } = await updQuery.in('id', ids);
+                const { data: updatedRows, error } = await updQuery.in('id', ids).select('id');
                 if (error) throw error;
+                (updatedRows || []).forEach(r => { if (r?.id) updatedIdSet.add(r.id); });
               } else {
                 for (const uid of ids) {
-                  const { error } = await sb.from('profiles').update(patch).eq('id', uid);
+                  const { data: updatedRows, error } = await sb.from('profiles').update(patch).eq('id', uid).select('id');
                   if (error) throw error;
+                  if (updatedRows?.length) updatedIdSet.add(uid);
                 }
               }
-              cohortActive.forEach(m => { m.member_status = 'retired'; m.role = 'member'; m.sub_roles = []; });
+              if (updatedIdSet.size === 0) {
+                btn.disabled = false;
+                showToast('権限不足のため更新できませんでした（DBに反映されませんでした）', 'error');
+                return;
+              }
+              cohortActive.filter(m => updatedIdSet.has(m.id)).forEach(m => {
+                m.member_status = 'retired';
+                m.role = 'member';
+                m.sub_roles = [];
+              });
               db._memberNameMap = null;
-              if (currentUser?.id && ids.includes(currentUser.id) && profile) {
+              let lostManagePerm = false;
+              if (currentUser?.id && updatedIdSet.has(currentUser.id) && profile) {
                 profile.member_status = 'retired';
                 profile.role = 'member';
                 profile.sub_roles = [];
+                if (typeof writeCachedApprovedProfile === 'function') writeCachedApprovedProfile(profile);
+                if (!canManageMemberRoles()) lostManagePerm = true;
               }
               bulkRetireConfirmCohort = '';
+              if (updatedIdSet.size < ids.length) {
+                showToast(`⚠️ ${ids.length}名中 ${updatedIdSet.size}名のみ引退・OBへ切り替えました（一部は権限不足で未変更）`, 'warn');
+              } else {
+                showToast(`🎓 ${pickedCohortNum}期生（${updatedIdSet.size}名）を引退・OBへ切り替えました`, 'success');
+              }
+              if (lostManagePerm) {
+                closeModal();
+                renderView();
+                showToast('ご自身が引退・OBになったため、名簿管理画面を閉じました', 'info');
+                return;
+              }
               ui.rosterStatusFilter = 'retired';
               drawRoster();
               renderView();
-              showToast(`🎓 ${pickedCohortNum}期生（${ids.length}名）を引退・OBへ切り替えました`, 'success');
             } catch (err) {
               btn.disabled = false;
               showToast(`一括更新エラー：${err?.message || err}`, 'error');
@@ -1836,25 +1877,38 @@ function openMemberRosterModal() {
               const nowIso = new Date().toISOString();
               const patch = { member_status: 'active', updated_at: nowIso };
               if (typeof markLocalWrite === 'function') markLocalWrite();
+              let updatedIdSet = new Set();
               const updQuery = sb.from('profiles').update(patch);
               if (typeof updQuery.in === 'function') {
-                const { error } = await updQuery.in('id', ids);
+                const { data: updatedRows, error } = await updQuery.in('id', ids).select('id');
                 if (error) throw error;
+                (updatedRows || []).forEach(r => { if (r?.id) updatedIdSet.add(r.id); });
               } else {
                 for (const uid of ids) {
-                  const { error } = await sb.from('profiles').update(patch).eq('id', uid);
+                  const { data: updatedRows, error } = await sb.from('profiles').update(patch).eq('id', uid).select('id');
                   if (error) throw error;
+                  if (updatedRows?.length) updatedIdSet.add(uid);
                 }
               }
-              cohortRetired.forEach(m => { m.member_status = 'active'; });
+              if (updatedIdSet.size === 0) {
+                btn.disabled = false;
+                showToast('権限不足のため更新できませんでした（DBに反映されませんでした）', 'error');
+                return;
+              }
+              cohortRetired.filter(m => updatedIdSet.has(m.id)).forEach(m => { m.member_status = 'active'; });
               db._memberNameMap = null;
-              if (currentUser?.id && ids.includes(currentUser.id) && profile) {
+              if (currentUser?.id && updatedIdSet.has(currentUser.id) && profile) {
                 profile.member_status = 'active';
+                if (typeof writeCachedApprovedProfile === 'function') writeCachedApprovedProfile(profile);
               }
               ui.rosterStatusFilter = 'active';
               drawRoster();
               renderView();
-              showToast(`🔥 ${pickedCohortNum}期生（${ids.length}名）を現役に戻しました`, 'success');
+              if (updatedIdSet.size < ids.length) {
+                showToast(`⚠️ ${ids.length}名中 ${updatedIdSet.size}名のみ現役に戻しました（一部は権限不足で未変更）`, 'warn');
+              } else {
+                showToast(`🔥 ${pickedCohortNum}期生（${updatedIdSet.size}名）を現役に戻しました`, 'success');
+              }
             } catch (err) {
               btn.disabled = false;
               showToast(`一括更新エラー：${err?.message || err}`, 'error');
@@ -2086,8 +2140,21 @@ function openMemberRosterModal() {
             showToast('誕生日は月と日を両方指定してください', 'warn');
             return;
           }
-          const nextRole = roleSel ? roleSel.value : targetMem.role;
+          if (rawBm && rawBd) {
+            const bmN = Number(rawBm);
+            const bdN = Number(rawBd);
+            const maxDays = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+            if (!Number.isInteger(bmN) || bmN < 1 || bmN > 12 || !Number.isInteger(bdN) || bdN < 1 || bdN > maxDays[bmN - 1]) {
+              showToast(`存在しない日付です（${bmN}月${bdN}日）`, 'warn');
+              return;
+            }
+          }
           const nextStatus = statusSel ? statusSel.value : (targetMem.member_status || 'active');
+          const nextRole = nextStatus === 'retired' ? 'member' : (roleSel ? roleSel.value : targetMem.role);
+          const isMe = Boolean(currentUser?.id && currentUser.id === targetId);
+          if (isMe && profile?.role === 'advisor' && (nextRole !== 'advisor' || nextStatus === 'retired')) {
+            if (!window.confirm('ご自身の顧問権限を外すと、顧問専用機能へアクセスできなくなります。よろしいですか？')) return;
+          }
           const nextSubRoles = nextStatus === 'retired'
             ? []
             : (subChecks.length ? subChecks.filter(c => c.checked).map(c => c.value) : getSubRoles(targetMem));
@@ -2121,8 +2188,17 @@ function openMemberRosterModal() {
             }
             Object.assign(targetMem, patch);
             db._memberNameMap = null;
+            let lostManagePerm = false;
             if (currentUser?.id === targetId && profile) {
               profile = { ...profile, ...patch };
+              if (typeof writeCachedApprovedProfile === 'function') writeCachedApprovedProfile(profile);
+              if (!canManageMemberRoles()) lostManagePerm = true;
+            }
+            if (lostManagePerm) {
+              closeModal();
+              renderView();
+              showToast(`✅ 設定を保存し、権限移行のため名簿管理画面を閉じました`, 'success');
+              return;
             }
             expandedMemberId = '';
             drawRoster();

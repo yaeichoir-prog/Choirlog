@@ -40,6 +40,7 @@ const VALID_REQUEST_STATUSES = new Set([
 ]);
 
 const RATE_LIMIT_PER_MIN = 60;
+const GLOBAL_RATE_LIMIT_PER_MIN = 120;
 const CLAIM_LEASE_MS = 15 * 60 * 1000; // 15分リース（スタック時は再claim可能）
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -229,9 +230,54 @@ function extractSubPath(url: URL): string {
 }
 
 function getClientIp(req: Request): string {
+  const cfIp = (req.headers.get("cf-connecting-ip") || "").trim();
+  if (cfIp) return cfIp.slice(0, 64);
+  const realIp = (req.headers.get("x-real-ip") || "").trim();
+  if (realIp) return realIp.slice(0, 64);
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0].trim().slice(0, 64);
-  return (req.headers.get("cf-connecting-ip") || "").slice(0, 64);
+  return "";
+}
+
+function runBackground(p: Promise<unknown>): void {
+  const er = (globalThis as unknown as {
+    EdgeRuntime?: { waitUntil?: (pr: Promise<unknown>) => void };
+  }).EdgeRuntime;
+  if (er && typeof er.waitUntil === "function") {
+    er.waitUntil(p);
+  } else {
+    p.catch(() => {});
+  }
+}
+
+async function rollbackCompletedRequestToPending(
+  admin: ReturnType<typeof createClient>,
+  reqId: string,
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const { error } = await admin
+    .from("muse_requests")
+    .update({
+      status: "pending",
+      claim_expires_at: null,
+      result: null,
+      processed_at: null,
+      updated_at: nowIso,
+    })
+    .eq("id", reqId)
+    .eq("status", "done");
+  if (error && String(error.message || "").includes("claim_expires_at")) {
+    await admin
+      .from("muse_requests")
+      .update({
+        status: "pending",
+        result: null,
+        processed_at: null,
+        updated_at: nowIso,
+      })
+      .eq("id", reqId)
+      .eq("status", "done");
+  }
 }
 
 function isForbiddenOperation(method: string, path: string): boolean {
@@ -328,14 +374,23 @@ Deno.serve(async (req: Request) => {
 
     const scopes = FIXED_MUSE_SCOPES;
 
-    // 低頻度（約2%）で30日超の古い監査・配信ログを非同期クリーンアップ
+    // 低頻度（約2%）で30日超の古い監査・配信ログを非同期クリーンアップ（waitUntilで完遂保証）
     if (Math.random() < 0.02) {
-      admin.rpc("cleanup_old_operational_logs").then(() => {}).catch(() => {});
+      runBackground(Promise.resolve(admin.rpc("cleanup_old_operational_logs")).catch(() => {}));
     }
 
-    // 2. レート制限（1分あたり60リクエスト / IP単位）
+    // 2. レート制限（グローバル120req/min必須評価 ＋ IP単位60req/min）
     const clientIp = getClientIp(req);
     const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const { count: globalRecentCount, error: globalRlErr } = await admin
+      .from("muse_api_logs")
+      .select("id", { count: "exact", head: true })
+      .gte("created_at", oneMinuteAgo);
+
+    if (!globalRlErr && (globalRecentCount ?? 0) >= GLOBAL_RATE_LIMIT_PER_MIN) {
+      return await respondErr(429, "rate_limited", "Global rate limit exceeded (120 requests/min).");
+    }
+
     if (clientIp) {
       const { count: recentCount, error: rlErr } = await admin
         .from("muse_api_logs")
@@ -381,8 +436,8 @@ Deno.serve(async (req: Request) => {
         .limit(limit);
 
       if (statusParam === "pending") {
-        // リース期限切れでスタックした processing 依頼も再取得・再claim可能に含める
-        reqQuery = reqQuery.or(`status.eq.pending,and(status.eq.processing,claim_expires_at.lt.${nowIso})`);
+        // リース期限切れ／期限NULLでスタックした processing 依頼も再取得・再claim可能に含める
+        reqQuery = reqQuery.or(`status.eq.pending,and(status.eq.processing,claim_expires_at.lt.${nowIso}),and(status.eq.processing,claim_expires_at.is.null)`);
       } else {
         reqQuery = reqQuery.eq("status", statusParam);
       }
@@ -468,7 +523,7 @@ Deno.serve(async (req: Request) => {
         .from("muse_requests")
         .update({ status: "processing", claim_expires_at: leaseExpIso, updated_at: nowIso })
         .eq("id", reqId)
-        .or(`status.eq.pending,and(status.eq.processing,claim_expires_at.lt.${nowIso})`)
+        .or(`status.eq.pending,and(status.eq.processing,claim_expires_at.lt.${nowIso}),and(status.eq.processing,claim_expires_at.is.null)`)
         .select("id, type, status, payload, created_at, updated_at, claim_expires_at")
         .maybeSingle();
 
@@ -859,14 +914,15 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      // 候補書込中にリース期限を延長
-      admin
+      // 候補書込中にリース期限を確実に延長（awaitで完了保証）
+      const { error: leaseExtErr } = await admin
         .from("muse_requests")
         .update({ claim_expires_at: new Date(Date.now() + CLAIM_LEASE_MS).toISOString(), updated_at: new Date().toISOString() })
         .eq("id", reqId)
-        .eq("status", "processing")
-        .then(() => {})
-        .catch(() => {});
+        .eq("status", "processing");
+      if (leaseExtErr && !String(leaseExtErr.message || "").includes("claim_expires_at")) {
+        console.warn("[muse-api] lease extend warn:", leaseExtErr.message);
+      }
 
       return await respond(200, {
         inserted: insertedRows.length,
@@ -1001,25 +1057,31 @@ Deno.serve(async (req: Request) => {
             created_by_mode: "muse",
           });
         }
+        let insertedTaskIds: string[] = [];
         if (taskRows.length > 0) {
           const { data: insTasks, error: insTasksErr } = await admin.from("tasks").insert(taskRows).select("id");
           if (insTasksErr) {
-            await admin
-              .from("muse_requests")
-              .update({ status: "processing", processed_at: null, updated_at: new Date().toISOString() })
-              .eq("id", reqId)
-              .eq("status", "done");
+            await rollbackCompletedRequestToPending(admin, reqId);
             return await respondErr(500, "internal_error", "Failed to store consolidated task drafts.");
           }
-          createdPendingTasks = (insTasks || []).length;
+          insertedTaskIds = (insTasks || []).map((t) => String(t.id));
+          createdPendingTasks = insertedTaskIds.length;
         }
         if (processedIds.size > 0) {
-          await admin
+          const { error: memoUpdErr } = await admin
             .from("memos")
             .update({ is_processed_to_task: true })
             .in("id", Array.from(processedIds).slice(0, 200))
             .neq("scope", "personal")
             .neq("scope", "advisor_only");
+          if (memoUpdErr) {
+            console.error("[muse-api] memos.update failed after task insert:", memoUpdErr.message);
+            if (insertedTaskIds.length > 0) {
+              await admin.from("tasks").delete().in("id", insertedTaskIds);
+            }
+            await rollbackCompletedRequestToPending(admin, reqId);
+            return await respondErr(500, "internal_error", "Failed to mark processed memos.");
+          }
         }
       } else if (claimedDone.type === "suggest_milestones" && resultPayload) {
         const draftEntries: Array<{ songId: string; proposals: unknown[]; summary: string }> = [];
@@ -1049,6 +1111,7 @@ Deno.serve(async (req: Request) => {
             });
           }
         }
+        const draftErrors: string[] = [];
         for (const entry of draftEntries) {
           const { error: dErr } = await admin.from("milestone_drafts").upsert(
             {
@@ -1061,7 +1124,16 @@ Deno.serve(async (req: Request) => {
             },
             { onConflict: "song_id" },
           );
-          if (!dErr) savedDraftSongs++;
+          if (dErr) {
+            draftErrors.push(`${entry.songId}: ${dErr.message}`);
+          } else {
+            savedDraftSongs++;
+          }
+        }
+        if (draftErrors.length > 0) {
+          console.error("[muse-api] milestone_drafts.upsert failed:", draftErrors.join("; "));
+          await rollbackCompletedRequestToPending(admin, reqId);
+          return await respondErr(500, "internal_error", "Failed to store milestone drafts.");
         }
       }
 

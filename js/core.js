@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.133';
+const CHOIR_APP_VERSION = '20.135';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -293,10 +293,71 @@ function createInitialUi() {
 const db = createInitialDb();
 const ui = createInitialUi();
 
+let _loadAllSeq = 0;
+
+/**
+ * localStorage / sessionStorage への安全な読み書きラッパー（プライベートモード・容量上限耐性）
+ */
+function safeStorageGet(storageType, key, fallback = null) {
+  try {
+    const st = storageType === 'session' ? window.sessionStorage : window.localStorage;
+    if (!st) return fallback;
+    const v = st.getItem(key);
+    return v === null ? fallback : v;
+  } catch (_) {
+    return fallback;
+  }
+}
+function safeStorageSet(storageType, key, value) {
+  try {
+    const st = storageType === 'session' ? window.sessionStorage : window.localStorage;
+    if (!st) return false;
+    st.setItem(key, String(value));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+function safeStorageRemove(storageType, key) {
+  try {
+    const st = storageType === 'session' ? window.sessionStorage : window.localStorage;
+    if (!st) return false;
+    st.removeItem(key);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+if (typeof window !== 'undefined') {
+  window.safeStorageGet = safeStorageGet;
+  window.safeStorageSet = safeStorageSet;
+  window.safeStorageRemove = safeStorageRemove;
+}
+
 /**
  * ログアウト・アカウント切替時に前ユーザーの編集ドラフトや録音状態をファクトリ基準で完全リセットする
  */
 function resetSessionState() {
+  _loadAllSeq++;
+  if (typeof _loadedExtraPlanWindows !== 'undefined' && _loadedExtraPlanWindows?.clear) {
+    _loadedExtraPlanWindows.clear();
+  }
+  try {
+    const printRoot = typeof document !== 'undefined' ? document.getElementById('annual-plan-print-root') : null;
+    if (printRoot) printRoot.innerHTML = '';
+  } catch (_) {}
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const rm = [];
+      for (let i = 0; i < window.sessionStorage.length; i++) {
+        const k = window.sessionStorage.key(i);
+        if (k && (k.startsWith('choirlog_adv_draft_') || k.startsWith('choirlog_abs_draft') || k.startsWith('choirlog_adv_box_'))) {
+          rm.push(k);
+        }
+      }
+      rm.forEach(k => window.sessionStorage.removeItem(k));
+    }
+  } catch (_) {}
   if (typeof teardownRealtimeSync === 'function') teardownRealtimeSync();
   if (typeof window !== 'undefined' && typeof window.resetAccountingState === 'function') window.resetAccountingState();
   if (typeof window !== 'undefined' && typeof window.resetAdvisorDocsState === 'function') window.resetAdvisorDocsState();
@@ -1154,10 +1215,13 @@ async function fetchAdminTasksSecurely(limit = 300) {
  */
 async function loadAllData(options = {}) {
   if (!sb) return;
+  const loadSeq = ++_loadAllSeq;
+  const startedAt = Date.now();
   const deltaOnly = Boolean(options && options.deltaOnly);
   const preserveHistory = Boolean((options && options.preserveHistory) || deltaOnly);
   const forceFull = Boolean(options && options.forceFull);
   const silent = Boolean(options && options.silent);
+  const isStaleLoad = () => loadSeq !== _loadAllSeq || (!forceFull && (ui.lastLocalWriteAt || 0) > startedAt);
   const setSyncIcon = icon => {
     ui.syncStatusIcon = icon;
     const syncEl = document.getElementById('hdr-sync');
@@ -1214,6 +1278,10 @@ async function loadAllData(options = {}) {
       const deltaErr = deltaResults.find(r => r && r.error)?.error;
       if (deltaErr) {
         console.warn('[ChoirLog delta sync partial warning]', deltaErr);
+      }
+      if (isStaleLoad()) {
+        if (!silent) setSyncIcon('⚡');
+        return;
       }
 
       if (!songsRes?.error && Array.isArray(songsRes?.data)) db.songs = songsRes.data;
@@ -1291,7 +1359,7 @@ async function loadAllData(options = {}) {
     // app_meta は肥大化しない設定キーのみピンポイント取得（共有シークレット drive_gas_token は取得禁止）
     let metaQuery = sb.from('app_meta').select('key, value');
     if (typeof metaQuery.in === 'function') {
-      metaQuery = metaQuery.in('key', ['cohorts', 'drive_upload_config', 'drive_gas_url', 'instagram_url', 'nightly_batch_status', 'google_sync_config']);
+      metaQuery = metaQuery.in('key', ['cohorts', 'drive_upload_config', 'drive_gas_url', 'instagram_url', 'nightly_batch_status', 'google_sync_config', 'school_email_domain']);
     }
 
     // 書庫データはローカルキャッシュの最新タイムスタンプ1行（約60B）だけ照合し、未変更なら50KB通信を完全スキップ
@@ -1349,6 +1417,10 @@ async function loadAllData(options = {}) {
     const firstErr = allFullResults.find(r => r && r.error)?.error;
     if (firstErr) {
       console.warn('[ChoirLog loadAllData partial warning]', firstErr);
+    }
+    if (isStaleLoad()) {
+      if (!silent) setSyncIcon('⚡');
+      return;
     }
 
     if (!songsRes?.error && Array.isArray(songsRes?.data)) {
@@ -1432,6 +1504,10 @@ async function loadAllData(options = {}) {
     }
 
     if (!preserveHistory || forceFull) {
+      if (typeof _loadedExtraPlanWindows !== 'undefined' && _loadedExtraPlanWindows?.clear) {
+        _loadedExtraPlanWindows.clear();
+      }
+      db.fetchedEventMemoIds = {};
       db.annualPlans = {};
       if (!calSyncRes?.error) db.calendarSyncItems = [];
       db.voiceLibrary = [];
@@ -1463,6 +1539,10 @@ async function loadAllData(options = {}) {
         ? metaMap.drive_upload_config
         : null;
       db.instagramUrl = typeof metaMap.instagram_url === 'string' ? metaMap.instagram_url : '';
+  if (typeof metaMap.school_email_domain === 'string' && metaMap.school_email_domain.trim().startsWith('@')) {
+    db.schoolEmailDomain = metaMap.school_email_domain.trim();
+    try { localStorage.setItem('choirlog_school_email_domain', db.schoolEmailDomain); } catch (_) {}
+  }
       db.nightlyBatchStatus = (metaMap.nightly_batch_status && typeof metaMap.nightly_batch_status === 'object')
         ? metaMap.nightly_batch_status
         : null;
@@ -1585,11 +1665,15 @@ async function loadLazyGroupOnce(group, force = false) {
           !isAdvisor() ? sb.rpc('get_advisor_locked_comp_event_ids').then(r => r, () => ({ data: null })) : Promise.resolve({ data: [] })
         ]);
         if (compRecordsRes?.error) throw compRecordsRes.error;
+        if (compSongsRes?.error) throw compSongsRes.error;
+        if (compJudgesRes?.error) throw compJudgesRes.error;
+        if (compNotesRes?.error) throw compNotesRes.error;
+        if (compAttsRes?.error) throw compAttsRes.error;
         if (Array.isArray(compRecordsRes?.data)) db.competitionRecords = compRecordsRes.data;
-        if (!compSongsRes?.error && Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
-        if (!compJudgesRes?.error && Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
-        if (!compNotesRes?.error && Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
-        if (!compAttsRes?.error && Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
+        if (Array.isArray(compSongsRes?.data)) db.competitionSongs = compSongsRes.data;
+        if (Array.isArray(compJudgesRes?.data)) db.competitionJudges = compJudgesRes.data;
+        if (Array.isArray(compNotesRes?.data)) db.competitionNotes = compNotesRes.data;
+        if (Array.isArray(compAttsRes?.data)) db.competitionAttachments = compAttsRes.data;
         if (Array.isArray(lockedCompRes?.data)) db.advisorLockedCompEventIds = lockedCompRes.data;
       } else if (group === 'postExtras') {
         const [postEvLinksRes, postAttsRes] = await Promise.all([
@@ -1597,21 +1681,21 @@ async function loadLazyGroupOnce(group, force = false) {
           sb.from('post_attachments').select('*').order('created_at', { ascending: true }).limit(1000)
         ]);
         if (postEvLinksRes?.error) throw postEvLinksRes.error;
+        if (postAttsRes?.error) throw postAttsRes.error;
         if (Array.isArray(postEvLinksRes?.data)) db.postEventLinks = postEvLinksRes.data;
-        if (!postAttsRes?.error && Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
+        if (Array.isArray(postAttsRes?.data)) db.postAttachments = postAttsRes.data;
       } else if (group === 'voiceCatalog') {
         const [voiceLibTableRes, catRes] = await Promise.all([
           sb.from('voice_library_items').select('*').order('updated_at', { ascending: false }),
           sb.from('exercise_catalog').select('*').order('sort_order', { ascending: true })
         ]);
         if (voiceLibTableRes?.error) throw voiceLibTableRes.error;
+        if (catRes?.error) throw catRes.error;
         if (Array.isArray(voiceLibTableRes?.data)) {
           db.voiceLibrary = voiceLibTableRes.data.map(mapVoiceLibRowToApp);
         }
-        if (!catRes?.error) {
-          db.catalogFromDb = Boolean(catRes?.data && catRes.data.length);
-          db.catalog = db.catalogFromDb ? catRes.data : DEFAULT_CATALOG.map(c => ({ ...c }));
-        }
+        db.catalogFromDb = Boolean(catRes?.data && catRes.data.length);
+        db.catalog = db.catalogFromDb ? catRes.data : DEFAULT_CATALOG.map(c => ({ ...c }));
       } else if (group === 'adminTaskTemplates') {
         const isAdv = typeof isAdvisor === 'function' && isAdvisor();
         if (isAdv) {
@@ -1914,15 +1998,15 @@ async function saveSongAttrsToSupabase(nextMap) {
       });
     }
   });
+  if (typeof markLocalWrite === 'function') markLocalWrite();
   if (rows.length) {
     const { error } = await sb.from('song_attributes').upsert(rows);
     if (error) throw error;
   }
-  const prevIds = Object.keys(db.songAttrs || {});
-  for (const pid of prevIds) {
-    if (!cleaned[pid]) {
-      await sb.from('song_attributes').delete().eq('song_id', pid);
-    }
+  const delIds = Object.keys(db.songAttrs || {}).filter(pid => !cleaned[pid]);
+  if (delIds.length) {
+    const { error: delErr } = await sb.from('song_attributes').delete().in('song_id', delIds);
+    if (delErr) throw delErr;
   }
   db.songAttrs = cleaned;
 }
@@ -1970,14 +2054,12 @@ async function saveVoiceLibraryToSupabase(nextList) {
  */
 async function mutateVoiceLibraryInSupabase(mutator) {
   if (!sb) throw new Error('データベース未接続です');
-  let baseList = Array.isArray(db.voiceLibrary) ? db.voiceLibrary : [];
-  try {
-    const { data, error } = await sb.from('voice_library_items').select('*').order('updated_at', { ascending: false });
-    if (!error && Array.isArray(data) && data.length > 0) {
-      baseList = data.map(mapVoiceLibRowToApp);
-      db.voiceLibrary = baseList;
-    }
-  } catch (_) {}
+  const { data, error } = await sb.from('voice_library_items').select('*').order('updated_at', { ascending: false });
+  if (error || !Array.isArray(data)) {
+    throw new Error(`最新の参考資料取得に失敗しました：${error?.message || '不明なエラー'}`);
+  }
+  const baseList = data.map(mapVoiceLibRowToApp);
+  db.voiceLibrary = baseList;
   const nextList = mutator([...baseList]);
   await saveVoiceLibraryToSupabase(nextList);
 }
@@ -2433,7 +2515,8 @@ function applyRealtimePayloadToLocalDb(payload) {
       return false;
     }
     case 'repertoire_items': {
-      const base = getSongDatabaseList().map(x => ({ ...x }));
+      if (!db.songDatabaseInitialized || !Array.isArray(db.songDatabase)) return false;
+      const base = db.songDatabase.map(x => ({ ...x }));
       if (evType === 'DELETE' && oldRow?.id) {
         db.songDatabase = base.filter(r => r.id !== oldRow.id);
         db.songDatabaseInitialized = true;
@@ -2763,7 +2846,7 @@ function canEditPartPlan(p = profile) {
   return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['conductor', 'partLeader'].includes(p?.role) || isPresidentOrVice(p));
 }
 function canEditExercise(p = profile) {
-  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['exercise', 'conductor'].includes(p?.role));
+  return isActiveMemberProfile(p) && (isAdvisorOrExternalStaff(p) || ['exercise', 'conductor'].includes(p?.role) || isPresidentOrVice(p));
 }
 function canManageMemberRoles(p = profile) {
   return isActiveMemberProfile(p) && (['advisor', 'conductor'].includes(p?.role) || isPresidentOrVice(p));
@@ -2874,13 +2957,24 @@ function canManageMemo(m) {
 }
 
 /**
- * @前のみのID入力時に学校ドメインを自動補完する
+ * @前のみのID入力時に学校ドメイン（設定値または既定値）を自動補完する
  */
+function getSchoolEmailDomain() {
+  if (typeof db !== 'undefined' && typeof db?.schoolEmailDomain === 'string' && db.schoolEmailDomain.trim().startsWith('@')) {
+    return db.schoolEmailDomain.trim();
+  }
+  try {
+    const saved = String(localStorage.getItem('choirlog_school_email_domain') || '').trim();
+    if (saved.startsWith('@')) return saved;
+  } catch (_) {}
+  return SCHOOL_EMAIL_DOMAIN;
+}
+
 function normalizeSchoolEmail(raw) {
   const v = String(raw || '').trim();
   if (!v) return '';
   if (v.includes('@')) return v;
-  return `${v}${SCHOOL_EMAIL_DOMAIN}`;
+  return `${v}${getSchoolEmailDomain()}`;
 }
 
 // ----------------------------------------------------------------------------
@@ -3053,7 +3147,7 @@ function parseSlotDuration(rangeStr) {
 
 function buildTimeOptions(selected) {
   const times = [];
-  for (let m = 7 * 60; m <= 20 * 60; m += 5) {
+  for (let m = 6 * 60; m <= 22 * 60; m += 5) {
     times.push(minToTime(m));
   }
   const cleanSel = /^\d{1,2}:\d{2}$/.test(String(selected || '').trim())
@@ -3068,7 +3162,7 @@ function buildTimeOptions(selected) {
 }
 
 function buildMinuteOptions(selected) {
-  const mins = [3, 5, 10, 15, 20, 25, 30, 40, 45, 60];
+  const mins = [1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30, 40, 45, 60, 90, 120];
   const target = Number(selected) || 5;
   if (!mins.includes(target)) mins.push(target);
   mins.sort((a, b) => a - b);
@@ -3123,15 +3217,20 @@ async function ensureEventMemosLoaded(eventId) {
       .eq('event_id', eventId)
       .order('created_at', { ascending: false })
       .limit(500);
-    if (error || !Array.isArray(data) || !data.length) return false;
+    if (error) {
+      delete db.fetchedEventMemoIds[eventId];
+      return false;
+    }
+    if (!Array.isArray(data) || !data.length) return false;
     const known = new Set((db.memos || []).map(m => m.id));
-    const added = data.filter(m => m && !known.has(m.id));
+    const added = data.filter(m => m && !known.has(m.id) && (typeof isMemoVisibleToCurrentUser !== 'function' || isMemoVisibleToCurrentUser(m)));
     if (!added.length) return false;
     db.memos = [...(db.memos || []), ...added].sort((a, b) =>
       String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
     );
     return true;
   } catch (_) {
+    delete db.fetchedEventMemoIds[eventId];
     return false;
   }
 }
@@ -3750,13 +3849,10 @@ window.ensurePracticeDateLoaded = ensurePracticeDateLoaded;
 
 function getNextPracticeDateISO(fromIso = getTodayISO()) {
   const baseClean = String(fromIso || getTodayISO()).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(baseClean)) return baseClean;
   if (!isEffectiveOffDay(baseClean)) return baseClean;
-  const baseDate = new Date(`${baseClean}T00:00:00`);
-  if (Number.isNaN(baseDate.getTime())) return baseClean;
   for (let i = 1; i <= 14; i++) {
-    const d = new Date(baseDate);
-    d.setDate(d.getDate() + i);
-    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const iso = offsetDateISO(i, baseClean);
     if (!isEffectiveOffDay(iso)) return iso;
   }
   return baseClean;
@@ -3980,7 +4076,8 @@ async function changeCalendarSyncItemKind(syncItemId, nextKind) {
         (dp.part_plans && Object.values(dp.part_plans).some(v => String(v || '').trim() !== ''))
       );
       if (dp && !otherPracticeExists && !hasUserEdits) {
-        await sb.from('daily_plans').delete().eq('date', dateStr);
+        const { error: delPlanErr } = await sb.from('daily_plans').delete().eq('date', dateStr);
+        if (delPlanErr) throw delPlanErr;
         delete db.dailyPlans[dateStr];
       } else if (dp && (isAutoGeneratedCalendarGoal(dateStr, dp) || String(dp.goal || '').trim() === String(target.summary || '').trim())) {
         const { error: gErr } = await sb.from('daily_plans').update({ goal: '', updated_at: nowIso }).eq('date', dateStr);
@@ -4676,6 +4773,18 @@ function closeModal(force = false) {
   }
   ui.beforeModalClose = null;
   ui.modalLockClose = false;
+  try {
+    const mBody = document.getElementById('modal-body');
+    if (mBody) {
+      mBody.querySelectorAll('audio, video').forEach(el => {
+        try { el.pause(); } catch (_) {}
+        try { el.removeAttribute('src'); el.load(); } catch (_) {}
+      });
+      mBody.querySelectorAll('iframe').forEach(el => {
+        try { el.src = 'about:blank'; } catch (_) {}
+      });
+    }
+  } catch (_) {}
   overlay.classList.add('hidden');
   overlay.classList.remove('flex', 'modal-mobile-full');
   const box = document.getElementById('modal-box');
@@ -4811,16 +4920,14 @@ function getBirthdayMembersOnDate(dateIso) {
  */
 function getUpcomingBirthdayMembers(baseDateIso, withinDays = 7) {
   const clean = String(baseDateIso || getTodayISO()).slice(0, 10);
-  const base = new Date(`${clean}T00:00:00`);
-  if (Number.isNaN(base.getTime())) return [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return [];
   const res = [];
   for (let offset = 1; offset <= withinDays; offset++) {
-    const dt = new Date(base.getTime());
-    dt.setDate(dt.getDate() + offset);
-    const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    const iso = offsetDateISO(offset, clean);
+    const parts = iso.split('-');
     const hits = getBirthdayMembersOnDate(iso);
     hits.forEach(mem => {
-      res.push({ member: mem, daysUntil: offset, md: `${dt.getMonth() + 1}/${dt.getDate()}`, iso });
+      res.push({ member: mem, daysUntil: offset, md: `${Number(parts[1])}/${Number(parts[2])}`, iso });
     });
   }
   return res;
@@ -5029,6 +5136,7 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
 
   const cleanup = () => {
     document.title = prevTitle;
+    try { printRoot.innerHTML = ''; } catch (_) {}
     try { document.getElementById('print-system-font-override')?.remove(); } catch (_) {}
     window.removeEventListener('afterprint', cleanup);
   };
@@ -5052,7 +5160,7 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
       document.head.appendChild(overrideStyle);
     } catch (_) {}
     window.print();
-    setTimeout(cleanup, 1500);
+    setTimeout(cleanup, 15000);
   };
   setTimeout(() => { triggerPrint(); }, 40);
   return true;

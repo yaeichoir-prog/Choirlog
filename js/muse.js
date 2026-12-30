@@ -111,6 +111,8 @@ function museRerender() {
 // ---- データ読み込み ----
 async function museLoadAll() {
   if (!sb || !isAdvisor()) return;
+  MUSE._loadSeq = (MUSE._loadSeq || 0) + 1;
+  const seq = MUSE._loadSeq;
   MUSE.loading = true;
   MUSE.loadError = '';
   museRerender();
@@ -150,6 +152,7 @@ async function museLoadAll() {
     if (firstErr) {
       throw firstErr;
     }
+    if (seq !== MUSE._loadSeq) return;
 
     MUSE.unclassifiedCount = unclsRes.count ?? 0;
     MUSE.suggestions = suggRes.data || [];
@@ -178,11 +181,14 @@ async function museLoadAll() {
       }
     }
 
+    if (seq !== MUSE._loadSeq) return;
     MUSE.loadedOnce = true;
   } catch (err) {
+    if (seq !== MUSE._loadSeq) return;
     console.error('[Muse load error]', err);
     MUSE.loadError = err?.message || 'Muse連携データの取得に失敗しました（マイグレーションSQL適用済みか確認してください）。';
   } finally {
+    if (seq !== MUSE._loadSeq) return;
     MUSE.loading = false;
     museRerender();
   }
@@ -287,6 +293,10 @@ async function museCreateClassifyRequest() {
 // ---- 失敗依頼の再試行（6.3） ----
 async function museRetryRequest(reqId) {
   if (!sb || !isAdvisor()) return;
+  MUSE.retryingReqIds = MUSE.retryingReqIds || new Set();
+  if (MUSE.retryingReqIds.has(reqId)) return;
+  MUSE.retryingReqIds.add(reqId);
+  museRerender();
   try {
     const { data, error } = await sb.rpc('retry_muse_request', { p_request_id: reqId });
     if (error) throw error;
@@ -298,6 +308,9 @@ async function museRetryRequest(reqId) {
     await museLoadAll();
   } catch (err) {
     showToast(`再試行に失敗しました: ${err?.message || err}`, 'error');
+  } finally {
+    MUSE.retryingReqIds.delete(reqId);
+    museRerender();
   }
 }
 
@@ -571,11 +584,13 @@ function museOpenEditModal(suggestion, forceTask = false) {
 
 // ---- トークン発行・失効（6.4） ----
 async function museIssueToken() {
-  if (!sb || !isAdvisor()) return;
+  if (!sb || !isAdvisor() || MUSE.issuingToken) return;
   const input = document.getElementById('muse-token-name');
   const expSel = document.getElementById('muse-token-exp-days');
   const name = (input?.value || '').trim() || 'Muse';
   const expDays = Math.max(1, Math.min(730, Number(expSel?.value || 180) || 180));
+  MUSE.issuingToken = true;
+  museRerender();
   try {
     let { data, error } = await sb.rpc('create_muse_token', { p_name: name, p_expires_in_days: expDays });
     if (error && String(error.message || '').includes('p_expires_in_days')) {
@@ -589,14 +604,21 @@ async function museIssueToken() {
     await museLoadAll();
   } catch (err) {
     showToast(`トークン発行に失敗しました: ${err?.message || err}`, 'error');
+  } finally {
+    MUSE.issuingToken = false;
+    museRerender();
   }
 }
 
 async function museRevokeToken(tokenId, tokenName) {
   if (!sb || !isAdvisor()) return;
+  MUSE.revokingTokenIds = MUSE.revokingTokenIds || new Set();
+  if (MUSE.revokingTokenIds.has(tokenId)) return;
   if (!window.confirm(`トークン「${tokenName || 'Muse'}」を失効しますか？\n失効するとこのトークンでのMuse連携は即座に401エラーになります（ChoirLog本体には影響しません）。`)) {
     return;
   }
+  MUSE.revokingTokenIds.add(tokenId);
+  museRerender();
   try {
     const { error } = await sb.rpc('revoke_muse_token', { p_token_id: tokenId });
     if (error) throw error;
@@ -604,6 +626,9 @@ async function museRevokeToken(tokenId, tokenName) {
     await museLoadAll();
   } catch (err) {
     showToast(`失効に失敗しました: ${err?.message || err}`, 'error');
+  } finally {
+    MUSE.revokingTokenIds.delete(tokenId);
+    museRerender();
   }
 }
 
@@ -689,8 +714,12 @@ function museParseTemplateProposal(reqRow) {
 
 async function museApplyTemplateProposal(reqId) {
   if (!sb || !isAdvisor() || !reqId) return;
+  MUSE.applyingTplIds = MUSE.applyingTplIds || new Set();
+  if (MUSE.applyingTplIds.has(reqId)) return;
   const reqRow = (MUSE.requests || []).find(r => r.id === reqId);
   if (!reqRow) return;
+  MUSE.applyingTplIds.add(reqId);
+  museRerender();
   try {
     if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
       await ensureAdminTaskTemplatesLoaded(true);
@@ -716,26 +745,58 @@ async function museApplyTemplateProposal(reqId) {
       return;
     }
     target.items = parsed.nextItems;
-    await saveAdminTaskTemplatesConfig(cfg);
+    if (typeof markLocalWrite === 'function') markLocalWrite();
 
-    const nowIso = new Date().toISOString();
-    const nextResult = {
-      ...(reqRow.result || {}),
-      review_status: 'approved',
-      reviewed_by: currentUser?.id || null,
-      reviewed_at: nowIso
-    };
-    const { error } = await sb
-      .from('muse_requests')
-      .update({ result: nextResult, updated_at: nowIso })
-      .eq('id', reqId);
-    if (error) throw error;
+    let atomicUsed = false;
+    const splitPublic = typeof splitAdminTaskTemplatesConfigForStorage === 'function'
+      ? splitAdminTaskTemplatesConfigForStorage(cfg)
+      : { publicConfig: cfg, advisorConfig: null };
+    try {
+      const rpcRes = await sb.rpc('apply_muse_template_proposal_atomic', {
+        p_request_id: reqId,
+        p_config: splitPublic.publicConfig,
+        p_advisor_only_config: splitPublic.advisorConfig || null
+      });
+      if (!rpcRes.error && rpcRes.data && rpcRes.data.ok !== false) {
+        atomicUsed = true;
+        if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
+          await ensureAdminTaskTemplatesLoaded(true);
+        }
+      } else if (rpcRes.error && !/apply_muse_template_proposal_atomic|does not exist|schema cache/i.test(String(rpcRes.error.message || ''))) {
+        throw rpcRes.error;
+      }
+    } catch (rpcErr) {
+      if (!/apply_muse_template_proposal_atomic|does not exist|schema cache/i.test(String(rpcErr?.message || ''))) {
+        throw rpcErr;
+      }
+    }
+
+    if (!atomicUsed) {
+      await saveAdminTaskTemplatesConfig(cfg);
+      const nowIso = new Date().toISOString();
+      const nextResult = {
+        ...(reqRow.result || {}),
+        review_status: 'approved',
+        reviewed_by: currentUser?.id || null,
+        reviewed_at: nowIso
+      };
+      const { error } = await sb
+        .from('muse_requests')
+        .update({ result: nextResult, updated_at: nowIso })
+        .eq('id', reqId);
+      if (error) {
+        throw new Error(`テンプレートは更新されましたが、承認状態の記録に失敗しました。再読み込みして確認してください（${error.message}）`);
+      }
+    }
 
     showToast(`✅ テンプレート「${parsed.templateLabel}」を更新しました！`, 'success');
     await museLoadAll();
   } catch (err) {
     console.error('[Muse template apply error]', err);
     showToast(`テンプレ更新に失敗しました: ${err?.message || err}`, 'error');
+  } finally {
+    MUSE.applyingTplIds.delete(reqId);
+    museRerender();
   }
 }
 
@@ -918,14 +979,14 @@ function museRenderReviewTab() {
             ` : ''}
 
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
-              <button type="button" data-muse-act="approve-task" data-sid="${esc(s.id)}"
-                class="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold">✅ 承認して課題化</button>
-              <button type="button" data-muse-act="edit" data-sid="${esc(s.id)}"
-                class="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">✏️ 編集して承認</button>
-              <button type="button" data-muse-act="approve-cat" data-sid="${esc(s.id)}"
-                class="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold">🏷️ 分類のみ承認</button>
-              <button type="button" data-muse-act="reject" data-sid="${esc(s.id)}"
-                class="py-2 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
+              <button type="button" data-muse-act="approve-task" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                class="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold disabled:opacity-50">✅ 承認して課題化</button>
+              <button type="button" data-muse-act="edit" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                class="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold disabled:opacity-50">✏️ 編集して承認</button>
+              <button type="button" data-muse-act="approve-cat" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                class="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold disabled:opacity-50">🏷️ 分類のみ承認</button>
+              <button type="button" data-muse-act="reject" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                class="py-2 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold disabled:opacity-50">✕ 却下</button>
             </div>
           </div>
         ` : ''}
@@ -1010,8 +1071,8 @@ function museRenderTokensTab() {
             <option value="180" selected>有効 180日（推奨）</option>
             <option value="365">有効 365日</option>
           </select>
-          <button type="button" id="muse-issue-token-btn"
-            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0">発行する</button>
+          <button type="button" id="muse-issue-token-btn" ${MUSE.issuingToken ? 'disabled' : ''}
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0 disabled:opacity-50">${MUSE.issuingToken ? '発行中...' : '発行する'}</button>
         </div>
       </div>
 

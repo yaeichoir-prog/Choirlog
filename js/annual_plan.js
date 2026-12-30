@@ -142,13 +142,14 @@ async function markGcalSyncItemsIgnoredForEvents(eventList) {
   if (!sb || !Array.isArray(eventList) || !eventList.length) return;
   const ids = eventList.map(e => String(e?.id || '')).filter(Boolean);
   const nowIso = new Date().toISOString();
-  try {
-    if (ids.length) {
-      await sb.from('calendar_sync_items')
-        .update({ sync_state: 'ignored', linked_event_id: '', change_summary: '本番予定から削除済（再取込しない）', updated_at: nowIso })
-        .in('linked_event_id', ids);
+  if (ids.length) {
+    const { error } = await sb.from('calendar_sync_items')
+      .update({ sync_state: 'ignored', linked_event_id: '', change_summary: '本番予定から削除済（再取込しない）', updated_at: nowIso })
+      .in('linked_event_id', ids);
+    if (error) {
+      showToast(`再取込ブロックの記録に失敗しました：${error.message}`, 'warn');
     }
-  } catch (_) {}
+  }
   const idSet = new Set(ids);
   const keySet = new Set(eventList.map(e => `${String(e?.date || '').slice(0, 10)}::${String(e?.name || '').trim().toLowerCase()}`));
   db.calendarSyncItems = (db.calendarSyncItems || []).map(it => {
@@ -805,7 +806,9 @@ async function runGoogleCalendarSync(options = {}) {
         });
       }
       if (!syncRes?.error && Array.isArray(syncRes?.data)) {
-        db.calendarSyncItems = syncRes.data;
+        const mergedCal = new Map((db.calendarSyncItems || []).map(it => [String(it.id), it]));
+        syncRes.data.forEach(it => { if (it?.id) mergedCal.set(String(it.id), it); });
+        db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
       }
     }
 
@@ -1396,7 +1399,7 @@ function openGoogleSyncSettingModal() {
         showMsg(err?.message || 'エラーが発生しました', false);
       } finally {
         btn.disabled = false;
-        btn.textContent = '🔄 保存して今すぐ予定を取込';
+        btn.textContent = isPushConfigured ? '🔄 保存して最新受信を確認' : '🔄 保存して今すぐ予定を取込';
       }
     });
   }, { wide: true });
@@ -1768,6 +1771,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       if (!sb || !targets.length) return;
       if (!confirm(`カレンダー側で削除された予定 ${targets.length}件 を一括で整理・削除しますか？\n（※現在「同期済」の必要な予定や年間指導計画、および曲・日誌・記録が入っている予定は一切消えません）`)) return;
       const btn = e.currentTarget;
+      const prevText = btn.textContent;
       btn.disabled = true;
       btn.textContent = '一括整理中...';
       try {
@@ -1778,36 +1782,49 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       } catch (err) {
         showToast(`一括削除エラー：${err?.message || err}`, 'error');
         btn.disabled = false;
+        btn.textContent = prevText;
       }
     });
 
     root.querySelectorAll('.ack-upd-btn').forEach(b => b.addEventListener('click', async () => {
       const id = b.dataset.ackId;
-      if (!sb || !id) return;
+      if (!sb || !id || b.disabled) return;
       b.disabled = true;
-      const nowIso = new Date().toISOString();
-      const { error } = await sb.from('calendar_sync_items')
-        .update({ sync_state: 'synced', change_summary: '', updated_at: nowIso })
-        .eq('id', id);
-      if (error) { showToast(error.message, 'error'); b.disabled = false; return; }
-      patchLocalSyncItem(id, { sync_state: 'synced', change_summary: '', updated_at: nowIso });
-      renderModalContent(root);
-      renderView();
+      try {
+        const nowIso = new Date().toISOString();
+        const { error } = await sb.from('calendar_sync_items')
+          .update({ sync_state: 'synced', change_summary: '', updated_at: nowIso })
+          .eq('id', id);
+        if (error) { showToast(error.message, 'error'); return; }
+        patchLocalSyncItem(id, { sync_state: 'synced', change_summary: '', updated_at: nowIso });
+        renderModalContent(root);
+        renderView();
+      } catch (err) {
+        showToast(`更新エラー：${err?.message || err}`, 'error');
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
     }));
 
     root.querySelectorAll('.keep-del-btn').forEach(b => b.addEventListener('click', async () => {
       const id = b.dataset.keepId;
-      if (!sb || !id) return;
+      if (!sb || !id || b.disabled) return;
       b.disabled = true;
-      const nowIso = new Date().toISOString();
-      const { error } = await sb.from('calendar_sync_items')
-        .update({ sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso })
-        .eq('id', id);
-      if (error) { showToast(error.message, 'error'); b.disabled = false; return; }
-      patchLocalSyncItem(id, { sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso });
-      renderModalContent(root);
-      renderView();
-      showToast('📌 ChoirLog側の予定をそのまま保持しました', 'info');
+      try {
+        const nowIso = new Date().toISOString();
+        const { error } = await sb.from('calendar_sync_items')
+          .update({ sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso })
+          .eq('id', id);
+        if (error) { showToast(error.message, 'error'); return; }
+        patchLocalSyncItem(id, { sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso });
+        renderModalContent(root);
+        renderView();
+        showToast('📌 ChoirLog側の予定をそのまま保持しました', 'info');
+      } catch (err) {
+        showToast(`更新エラー：${err?.message || err}`, 'error');
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
     }));
 
     root.querySelectorAll('.purge-del-btn').forEach(b => b.addEventListener('click', async () => {
@@ -1908,13 +1925,19 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
 
     root.querySelectorAll('.restore-item-btn').forEach(b => b.addEventListener('click', async () => {
       const id = b.dataset.restoreId;
-      if (!sb || !id) return;
-      const nowIso = new Date().toISOString();
-      const { error } = await sb.from('calendar_sync_items').update({ sync_state: 'synced', updated_at: nowIso }).eq('id', id);
-      if (!error) {
+      if (!sb || !id || b.disabled) return;
+      b.disabled = true;
+      try {
+        const nowIso = new Date().toISOString();
+        const { error } = await sb.from('calendar_sync_items').update({ sync_state: 'synced', updated_at: nowIso }).eq('id', id);
+        if (error) throw error;
         patchLocalSyncItem(id, { sync_state: 'synced', updated_at: nowIso });
         renderModalContent(root);
         renderView();
+      } catch (err) {
+        showToast(`復元エラー：${err?.message || err}`, 'error');
+      } finally {
+        if (b.isConnected) b.disabled = false;
       }
     }));
   };
@@ -1931,7 +1954,7 @@ window.openCalendarSyncReviewModal = openCalendarSyncReviewModal;
 // ----------------------------------------------------------------------------
 function buildAnnualPlanPrintHTML(fy, plan, stats) {
   const wareki = formatWarekiFiscalYear(fy);
-  const todayStr = formatJPDate(typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10));
+  const todayStr = formatJPDate(typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
   const clubName = String(plan.club_name || '合唱部').trim() || '合唱部';
   const schoolName = String(plan.school_name || '').trim();
   const advisorNames = String(plan.advisor_names || getDefaultAdvisorNames() || '未設定').trim();
@@ -2439,7 +2462,7 @@ const MONTHLY_DAY_KIND_META = {
 function getSelectedMonthlySheetMonth(fy) {
   const cur = Number(ui.annualPlanMonthlyMonth);
   if (FISCAL_MONTHS.includes(cur)) return cur;
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const todayFy = typeof getFiscalYearFromISO === 'function' ? getFiscalYearFromISO(todayIso) : getCurrentFiscalYear();
   const todayMonth = Number(todayIso.slice(5, 7)) || 4;
   const defMonth = Number(fy) === Number(todayFy) ? todayMonth : 4;
@@ -2683,7 +2706,7 @@ function buildMonthlyPlanPrintHTML(fy, month, plan, scheduleDataArg = null) {
   const data = scheduleDataArg || buildMonthlyDailyScheduleData(fy, month, plan);
   const wareki = formatWarekiFiscalYear(fy);
   const cell = getMonthlyPlanCell(plan, month);
-  const todayStr = formatJPDate(typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10));
+  const todayStr = formatJPDate(typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
   const clubName = String(plan.club_name || '合唱部').trim() || '合唱部';
   const schoolName = String(plan.school_name || '').trim();
   const advisorNames = String(plan.advisor_names || getDefaultAdvisorNames() || '未設定').trim();
@@ -3159,6 +3182,9 @@ async function saveAnnualPlanToSupabase(fy, btnEl = null) {
         if (rpcRes.data.code === 'CONFLICT' && rpcRes.data.current) {
           if (!db.annualPlans) db.annualPlans = {};
           db.annualPlans[String(fy)] = rpcRes.data.current;
+          if (ui.annualPlanDrafts?.[String(fy)]) {
+            ui.annualPlanDrafts[String(fy)].updated_at = rpcRes.data.current.updated_at || '';
+          }
         }
         showToast(rpcRes.data.error || '年間指導計画の保存に失敗しました', 'error');
         return false;
@@ -3230,6 +3256,7 @@ function copyPreviousYearAnnualPlan(targetFy) {
   ui.annualPlanDrafts[String(targetFy)] = {
     ...normalizedSrc,
     fiscal_year: Number(targetFy),
+    updated_at: db.annualPlans?.[String(targetFy)]?.updated_at || curDraft.updated_at || '',
     advisor_names: curDraft.advisor_names.trim() || normalizedSrc.advisor_names || getDefaultAdvisorNames()
   };
   markAnnualPlanDirty(targetFy, true);
@@ -3346,8 +3373,8 @@ function openAnnualPlanMonthEditModal(fy, month) {
       openMonthlyScheduleModal(fy, m, 'preview');
     });
     root.querySelector('#apm-save-btn')?.addEventListener('click', async e => {
-      await saveAnnualPlanToSupabase(fy, e.currentTarget);
-      closeModal();
+      const ok = await saveAnnualPlanToSupabase(fy, e.currentTarget);
+      if (ok) closeModal();
     });
     root.querySelector('#apm-done-btn')?.addEventListener('click', () => {
       closeModal();
@@ -3543,7 +3570,7 @@ function renderAnnualPlanView() {
               📋 取込履歴
             </button>
             ${canEdit ? `
-              <button type="button" id="rev-reclassify-promo-btn"
+              <button type="button" id="ap-reclassify-promo-btn"
                 class="px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">
                 🧹 誤練習判定を再整理
               </button>
@@ -3760,7 +3787,7 @@ function renderAnnualPlanView() {
 
                 ${mEvents.length ? `
                   <p class="text-[11px] font-extrabold text-amber-900 bg-amber-50/80 px-2 py-1 rounded-lg truncate">
-                    🎤 ${mEvents.map(ev => `${m}/${Number(ev.date.slice(8, 10))} ${ev.name}`).join(' ／ ')}
+                    🎤 ${mEvents.map(ev => `${m}/${Number(ev.date.slice(8, 10))} ${esc(ev.name)}`).join(' ／ ')}
                   </p>
                 ` : ''}
 
@@ -3804,7 +3831,25 @@ function bindAnnualPlanViewEvents() {
     const nextFy = Number(e.currentTarget.value) || getCurrentFiscalYear();
     ui.annualPlanFiscalYear = nextFy;
     await ensureAnnualPlanYearDataLoaded(nextFy);
-    renderView();
+    if (ui.tab === 'annualPlan' && Number(ui.annualPlanFiscalYear) === nextFy) renderView();
+  });
+
+  document.getElementById('ap-reclassify-promo-btn')?.addEventListener('click', async e => {
+    if (!sb || !canEditAnnualPlan()) return;
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const { data, error } = await sb.rpc('reclassify_promo_calendar_items');
+      if (error) throw error;
+      showToast(`🧹 誤練習判定を再整理しました${data?.reclassified ? `（${data.reclassified}件）` : ''}`, 'success');
+      await ensureAnnualPlanYearDataLoaded(fy, true);
+      if (ui.tab === 'annualPlan') renderView();
+    } catch (err) {
+      showToast(`再整理エラー：${err?.message || err}`, 'error');
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
   });
 
   // 入力フィールドのドラフト同期

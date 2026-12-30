@@ -868,18 +868,23 @@ function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
   const templates = includeAdvisorOnly
     ? normalizedList
     : normalizedList.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
-  // キー重複を防止
+  // キー重複を防止（連番カウンタで無限ループを根絶）
   const seenKeys = new Set();
-  const dedupedTemplates = templates.map((tpl, idx) => {
+  const dedupedTemplates = templates.map(tpl => {
     let k = tpl.key;
-    while (seenKeys.has(k)) k = `${tpl.key}_${idx + 1}`;
+    if (seenKeys.has(k)) {
+      let suffix = 2;
+      while (seenKeys.has(`${tpl.key}_${suffix}`)) suffix++;
+      k = `${tpl.key}_${suffix}`;
+    }
     seenKeys.add(k);
     return { ...tpl, key: k };
   });
-  // カスタム保存済み環境でも組み込みの顧問専用テンプレートが欠落していれば自動補完する（顧問表示時のみ）
+  // カスタム保存済み環境でも組み込みの顧問専用テンプレートが欠落していれば自動補完する（意図的削除済みキーは復活させない）
+  const deletedAdvisorKeys = new Set(Array.isArray(raw.deleted_advisor_keys) ? raw.deleted_advisor_keys.map(k => String(k || '').trim()).filter(Boolean) : []);
   if (includeAdvisorOnly) {
     for (const defTpl of fallback.templates) {
-      if (defTpl.advisor_only && !seenKeys.has(defTpl.key)) {
+      if (defTpl.advisor_only && !seenKeys.has(defTpl.key) && !deletedAdvisorKeys.has(defTpl.key)) {
         seenKeys.add(defTpl.key);
         dedupedTemplates.push(defTpl);
       }
@@ -889,6 +894,7 @@ function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
     version: 1,
     common_items: commonItems,
     templates: dedupedTemplates,
+    ...(deletedAdvisorKeys.size ? { deleted_advisor_keys: [...deletedAdvisorKeys] } : {}),
     updated_at: raw.updated_at || null,
     updated_by: raw.updated_by || null
   };
@@ -901,7 +907,7 @@ function hasCustomAdminTaskTemplates() {
 
 function getEffectiveAdminTaskTemplatesConfig() {
   const hasIsAdvisorFn = typeof isAdvisor === 'function';
-  const isAdv = hasIsAdvisorFn ? isAdvisor() : true;
+  const isAdv = hasIsAdvisorFn ? isAdvisor() : false;
   const fallback = getDefaultAdminTaskTemplatesConfig();
   const pubCustom = (typeof db !== 'undefined' && db?.adminTaskTemplatesCustom && typeof db.adminTaskTemplatesCustom === 'object')
     ? db.adminTaskTemplatesCustom
@@ -1119,7 +1125,9 @@ function formatTemplateOffsetLabel(offsetDays) {
 }
 
 function resolveTemplateRoleAssigneeIds(ownerRole, activeMembers) {
-  const list = Array.isArray(activeMembers) ? activeMembers : [];
+  const list = (Array.isArray(activeMembers) ? activeMembers : []).filter(m =>
+    m && m.is_approved !== false && String(m.member_status || 'active') !== 'retired'
+  );
   if (!ownerRole || ownerRole === 'member') return [];
   if (ownerRole === 'leader') {
     return list

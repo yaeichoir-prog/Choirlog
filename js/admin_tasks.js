@@ -479,7 +479,7 @@ function countAdminTaskUnits(tasks, { mode = 'open', uid = '', withinMonths = nu
       if (subs.length > 0) {
         const undone = subs.filter(s => !s.done && isAdminTaskDueWithinCutoff(s.due_date || t.due_date, cutoffISO)).length;
         if (undone > 0) total += undone;
-        else if (!cutoffISO || isAdminTaskDueWithinCutoff(t.due_date, cutoffISO)) total += 1;
+        else if (subs.every(s => s.done) && (!cutoffISO || isAdminTaskDueWithinCutoff(t.due_date, cutoffISO))) total += 1;
       } else if (isAdminTaskDueWithinCutoff(t.due_date, cutoffISO)) {
         total += 1;
       }
@@ -1051,10 +1051,13 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
   }
 
   const { data: liveRow } = await sb.from('admin_tasks').select('*').eq('id', payload.id).maybeSingle();
+  const isAdvSave = typeof isAdvisor === 'function' && isAdvisor();
   if (liveRow && Array.isArray(liveRow.subtasks) && Array.isArray(payload.subtasks)) {
     const liveMap = new Map(liveRow.subtasks.filter(s => s && s.id).map(s => [String(s.id), s]));
+    const keptSubIds = new Set();
     payload.subtasks = payload.subtasks.map(st => {
       const liveSub = st?.id ? liveMap.get(String(st.id)) : null;
+      if (st?.id) keptSubIds.add(String(st.id));
       if (!liveSub) return st;
       return {
         ...st,
@@ -1065,13 +1068,26 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
         submission_url: liveSub.submission_url || '',
         verified_by: liveSub.verified_by || '',
         verified_at: liveSub.verified_at || null,
-        advisor_comment: liveSub.advisor_comment || ''
+        advisor_comment: liveSub.advisor_comment || '',
+        advisor_only: isAdvSave ? Boolean(st.advisor_only) : Boolean(liveSub.advisor_only)
       };
     });
+    // 非顧問のフォールバック更新時に顧問専用サブタスクが消失しないよう温存マージ
+    if (!isAdvSave) {
+      liveRow.subtasks.forEach(ls => {
+        if (ls && ls.advisor_only && (!ls.id || !keptSubIds.has(String(ls.id)))) {
+          payload.subtasks.push(ls);
+        }
+      });
+      payload.advisor_only = Boolean(liveRow.advisor_only);
+    }
+  } else if (!isAdvSave && liveRow) {
+    payload.advisor_only = Boolean(liveRow.advisor_only);
   }
   const { data, error } = await sb.from('admin_tasks').update(payload).eq('id', payload.id).select().single();
   if (error) throw error;
-  const saved = data || payload;
+  const rawSavedFb = data || payload;
+  const saved = (typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(rawSavedFb) : rawSavedFb) || rawSavedFb;
   db.adminTasks = upsertByIdInArray(db.adminTasks, saved, 'id', true);
   return saved;
 }
@@ -1495,7 +1511,7 @@ function openAdminTaskSubmitModal(task, sub = null) {
           📌 提出の案内：${esc(promptText)}
         </div>
       ` : ''}
-      ${getAdminTaskEventIds(task).length > 0 && typeof openEventDayScheduleBuilderModal === 'function' ? `
+      ${typeof getDayScheduleButtonMetaForTaskItem === 'function' && getDayScheduleButtonMetaForTaskItem(task, sub).show && typeof openEventDayScheduleBuilderModal === 'function' ? `
         <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap">
           <span class="text-[11px] font-extrabold text-indigo-950">🗓️ アプリ上で本番の集合時刻・逆算スケジュール・経路を作れます</span>
           <button type="button" id="at-subm-open-day-builder"
@@ -1522,7 +1538,31 @@ function openAdminTaskSubmitModal(task, sub = null) {
       </button>
     </form>
   `, root => {
+    const subDraftKey = `choirlog_draft_atask_sub_${task.id}_${isSub ? sub.id : 'root'}`;
+    const noteEl = root.querySelector('#at-subm-note');
+    const urlEl = root.querySelector('#at-subm-url');
+    try {
+      const savedDraft = JSON.parse(localStorage.getItem(subDraftKey) || 'null');
+      if (savedDraft && typeof savedDraft === 'object') {
+        if (noteEl && !noteEl.value && savedDraft.note) noteEl.value = savedDraft.note;
+        if (urlEl && !urlEl.value && savedDraft.url) urlEl.value = savedDraft.url;
+      }
+    } catch (_) {}
+    const persistSubDraft = () => {
+      try {
+        const nVal = noteEl?.value || '';
+        const uVal = urlEl?.value || '';
+        if (nVal || uVal) localStorage.setItem(subDraftKey, JSON.stringify({ note: nVal, url: uVal }));
+        else localStorage.removeItem(subDraftKey);
+      } catch (_) {}
+    };
+    noteEl?.addEventListener('input', persistSubDraft);
+    urlEl?.addEventListener('input', persistSubDraft);
+    const modalToken = Symbol();
+    ui._activeModalToken = modalToken;
     root.querySelector('#at-subm-open-day-builder')?.addEventListener('click', () => {
+      const dirty = (noteEl?.value || '') !== String(target.submission_note || '') || (urlEl?.value || '') !== String(target.submission_url || '');
+      if (dirty && !window.confirm('入力中のコメント・URLを保存せず当日予定ビルダーを開きますか？')) return;
       closeModal();
       launchDayScheduleFromAdminTask(task, sub);
     });
@@ -1564,8 +1604,9 @@ function openAdminTaskSubmitModal(task, sub = null) {
           if (!isAlreadyDone) {
             museRes = await requestMuseTemplateUpdateForCompletedTask(savedTask);
           }
-          closeModal();
-          renderView();
+          try { localStorage.removeItem(subDraftKey); } catch (_) {}
+          if (ui._activeModalToken === modalToken) closeModal();
+          if (ui.tab === 'adminTasks') renderView();
           showToast(
             isAlreadyDone
               ? '💾 提出内容を更新しました'
@@ -1576,8 +1617,9 @@ function openAdminTaskSubmitModal(task, sub = null) {
           );
           return;
         }
-        closeModal();
-        renderView();
+        try { localStorage.removeItem(subDraftKey); } catch (_) {}
+        if (ui._activeModalToken === modalToken) closeModal();
+        if (ui.tab === 'adminTasks') renderView();
         showToast(isAlreadyDone ? '💾 提出内容を更新しました' : `📨「${isSub ? sub.title : task.title}」を提出・完了しました`, 'success');
       } catch (err) {
         if (btn) { btn.disabled = false; btn.textContent = isAlreadyDone ? '💾 提出内容を更新する' : '📨 提出して完了にする'; }
@@ -1908,6 +1950,7 @@ function openAdminTaskSeasonalModal() {
       if (raw) openAdminTaskEditorModal(raw, { isClone: true });
     }));
     root.querySelector('#sm-clone-all')?.addEventListener('click', async e => {
+      if (!sb) { showToast('データベース未接続です', 'error'); return; }
       const btn = e.currentTarget;
       if (!confirm(`昨年度同時期の候補 ${suggestions.length}件 を ${curFY}年度へ一括複製しますか？（担当・期限・完了状態はリセットされます）`)) return;
       btn.disabled = true;
@@ -1921,6 +1964,8 @@ function openAdminTaskSeasonalModal() {
           description: t.description,
           category: t.category,
           event_id: null,
+          event_ids: [],
+          template_key: t.template_key || null,
           fiscal_year: curFY,
           due_date: null,
           priority: t.priority,
@@ -1930,12 +1975,17 @@ function openAdminTaskSeasonalModal() {
             title: s.title,
             description: s.description || '',
             due_date: '',
+            offset_days: (s.offset_days !== undefined && s.offset_days !== null && s.offset_days !== '' && Number.isFinite(Number(s.offset_days))) ? Math.trunc(Number(s.offset_days)) : null,
             done: false,
             assignee_ids: [],
             assignee_id: '',
             require_submission: Boolean(s.require_submission),
             submission_prompt: s.submission_prompt || '',
-            advisor_only: isAdvUser ? Boolean(s.advisor_only) : false
+            advisor_only: isAdvUser ? Boolean(s.advisor_only) : false,
+            action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
+            schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
+            schedule_target_date: '',
+            schedule_target_event_id: ''
           })),
           require_submission: Boolean(t.require_submission),
           submission_prompt: t.submission_prompt || '',
@@ -2273,14 +2323,18 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
     root.querySelector('#atd-clone-btn')?.addEventListener('click', () => {
       openAdminTaskEditorModal(raw, { isClone: true });
     });
-    root.querySelector('#atd-del-btn')?.addEventListener('click', async () => {
+    root.querySelector('#atd-del-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
       if (!confirm(`事務タスク「${t.title}」を削除しますか？`)) return;
+      btn.disabled = true;
       try {
         await deleteAdminTaskRow(t.id);
         closeModal();
         renderView();
         showToast('🗑️ 事務タスクを削除しました', 'success');
       } catch (err) {
+        if (btn.isConnected) btn.disabled = false;
         showToast(`削除エラー：${err?.message || err}`, 'error');
       }
     });
@@ -2447,8 +2501,11 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
   const preferredEvId = (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all') ? ui.adminTaskEventFilter : '';
   const linkedEvObj = resolvePrimaryLinkedEventForTask(t, preferredEvId);
   const linkedEvDate = String(linkedEvObj?.date || '').slice(0, 10);
-  const hasEventDateMismatch = !isDone && !isPastMode && Boolean(linkedEvDate) && Boolean(t.due_date) && String(t.due_date).slice(0, 10) !== linkedEvDate && canManage;
-  const allSubsDoneNeedsParent = !isDone && !isPastMode && subTotal > 0 && subDone === subTotal && !(ui.dismissedParentDonePrompt && ui.dismissedParentDonePrompt[t.id]);
+  const expectedParentDue = linkedEvDate
+    ? (Number.isInteger(t.due_offset_days) ? shiftDateISOByDays(linkedEvDate, t.due_offset_days) : linkedEvDate)
+    : '';
+  const hasEventDateMismatch = !isDone && !isPastMode && Boolean(expectedParentDue) && Boolean(t.due_date) && String(t.due_date).slice(0, 10) !== expectedParentDue && canManage;
+  const allSubsDoneNeedsParent = !isDone && !isPastMode && t.subtasks.length > 0 && t.subtasks.every(s => s.done) && !(ui.dismissedParentDonePrompt && ui.dismissedParentDonePrompt[t.id]);
 
   if (!(ui.openAdminTaskGroupIds instanceof Set)) ui.openAdminTaskGroupIds = new Set();
   if (!(ui.openAdminTaskDoneSubIds instanceof Set)) ui.openAdminTaskDoneSubIds = new Set();
@@ -2610,7 +2667,16 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
     return;
   }
   const base = existingTask ? normalizeAdminTask(existingTask) : null;
-  const members = getActiveAssignableMembers();
+  const activeMembers = getActiveAssignableMembers();
+  const assignedIdSet = new Set([
+    ...((base && !isClone) ? (base.assignee_ids || []) : []),
+    ...((base && !isClone && Array.isArray(base.subtasks)) ? base.subtasks.flatMap(s => getSubtaskAssigneeIds(s)) : [])
+  ].map(x => String(x || '')).filter(Boolean));
+  const activeIdSet = new Set(activeMembers.map(m => String(m.id)));
+  const ghostMembers = (Array.isArray(db.members) ? db.members : [])
+    .filter(m => m && assignedIdSet.has(String(m.id)) && !activeIdSet.has(String(m.id)))
+    .map(m => ({ ...m, nickname: `${m.nickname || '部員'}（卒部）` }));
+  const members = [...activeMembers, ...ghostMembers];
   const events = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   const curFY = getCurrentFiscalYear();
 
@@ -2633,6 +2699,7 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         title: s.title,
         description: s.description || '',
         due_date: isClone ? '' : (s.due_date || ''),
+        offset_days: (s.offset_days !== undefined && s.offset_days !== null && s.offset_days !== '' && Number.isFinite(Number(s.offset_days))) ? Math.trunc(Number(s.offset_days)) : null,
         done: isClone ? false : Boolean(s.done),
         assignee_ids: isClone ? [] : getSubtaskAssigneeIds(s),
         assignee_id: isClone ? '' : (getSubtaskAssigneeIds(s)[0] || ''),
@@ -3207,6 +3274,7 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                 title: String(s.title || '').trim(),
                 description: String(s.description || '').trim(),
                 due_date: s.due_date ? String(s.due_date).slice(0, 10) : '',
+                offset_days: (s.offset_days !== undefined && s.offset_days !== null && s.offset_days !== '' && Number.isFinite(Number(s.offset_days))) ? Math.trunc(Number(s.offset_days)) : null,
                 done: Boolean(s.done),
                 assignee_ids: asgIds,
                 assignee_id: asgIds[0] || '',
@@ -3264,6 +3332,15 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         renderView();
         showToast(isClone ? '📋 過去タスクを今年度へ複製しました' : (isNew ? '✅ 事務タスクを作成しました' : '💾 事務タスクを更新しました'), 'success');
       } catch (err) {
+        if (err?.code === 'CONFLICT' && !isNew && base?.id) {
+          const fresh = (db.adminTasks || []).find(x => x && x.id === base.id);
+          if (fresh) {
+            base.updated_at = fresh.updated_at || base.updated_at;
+          }
+          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '最新確認の上で再保存する'; }
+          showToast('他の担当者が先にこのタスクを更新しました。内容を確認し、問題なければもう一度「保存」を押してください。', 'warn');
+          return;
+        }
         if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存する'; }
         showToast(`保存エラー：${err?.message || err}`, 'error');
       }
@@ -4845,7 +4922,7 @@ function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilte
     }
 
     if (!hasAnyVisibleUndone && t.status === 'open' && subs.every(s => s.done)) {
-      if (tab !== 'mine' || isUserAssignedToAdminTask(t, myUid)) {
+      if (tab !== 'mine' || (typeof canToggleAdminTask === 'function' ? canToggleAdminTask(t) : isUserAssignedToAdminTask(t, myUid))) {
         activeUnits.push({ kind: 'parent_finish', task: t, sub: null, dueDate: t.due_date || '', isDone: false });
       }
     }
@@ -5457,15 +5534,18 @@ function bindAdminTasksListActions(scopeEl) {
     if (raw) openAdminTaskEditorModal(raw, { isClone: true });
   }));
   scopeEl.querySelectorAll('.atask-del-btn').forEach(btn => btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
     const id = btn.dataset.ataskDel;
     const raw = (db.adminTasks || []).find(x => x.id === id);
     if (!raw) return;
     if (!confirm(`事務タスク「${raw.title}」を削除しますか？`)) return;
+    btn.disabled = true;
     try {
       await deleteAdminTaskRow(id);
       rerenderKeepScroll();
       showToast('🗑️ 事務タスクを削除しました', 'success');
     } catch (err) {
+      if (btn.isConnected) btn.disabled = false;
       showToast(`削除エラー：${err?.message || err}`, 'error');
     }
   }));

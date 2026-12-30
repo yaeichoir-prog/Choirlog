@@ -105,14 +105,35 @@ async function main() {
   let enqueuedMilestones = 0;
 
   try {
-    // 現在待機中・処理中の muse_requests を確認し重複起票を防止
-    const activeReqs = (await rest(
-      'GET',
-      'muse_requests?select=id,type,status,payload&status=in.(pending,processing)'
-    )) || [];
+    const dateTag = getJstDateISO();
+    const nowIso = new Date().toISOString();
+
+    // 現在待機中・有効リース処理中の muse_requests を確認し重複起票を防止（期限切れ/NULLリースは除外）
+    let activeReqs = [];
+    try {
+      activeReqs = (await rest(
+        'GET',
+        'muse_requests?select=id,type,status,payload,claim_expires_at&status=in.(pending,processing)'
+      )) || [];
+    } catch (e) {
+      if (String(e?.message || '').includes('claim_expires_at')) {
+        activeReqs = (await rest(
+          'GET',
+          'muse_requests?select=id,type,status,payload&status=in.(pending,processing)'
+        )) || [];
+      } else {
+        throw e;
+      }
+    }
 
     const hasActiveType = (type, pred) =>
-      activeReqs.some(r => r.type === type && (!pred || pred(r)));
+      activeReqs.some(r => {
+        if (r.type !== type) return false;
+        if (r.status === 'processing' && ('claim_expires_at' in r)) {
+          if (!r.claim_expires_at || r.claim_expires_at < nowIso) return false;
+        }
+        return !pred || pred(r);
+      });
 
     // 1. 未分類つぶやき（classify_posts）の起票（個人メモ・顧問専用メモは完全除外）
     if (!hasActiveType('classify_posts')) {
@@ -129,8 +150,11 @@ async function main() {
       const ids = unclsMemos.map(m => m.id).filter(id => id && !excludeIds.has(id)).slice(0, BATCH_LIMIT);
       if (ids.length > 0) {
         const digest = sha256Hex('classify_posts:' + [...ids].sort().join(',')).slice(0, 32);
-        const idemKey = `classify_posts:${digest}`;
-        const existing = await rest('GET', `muse_requests?select=id&idempotency_key=eq.${encodeURIComponent(idemKey)}&limit=1`);
+        const idemKey = `classify_posts:${dateTag}:${digest}`;
+        const existing = await rest(
+          'GET',
+          `muse_requests?select=id&idempotency_key=eq.${encodeURIComponent(idemKey)}&status=in.(pending,processing,done)&limit=1`
+        );
         if (!Array.isArray(existing) || existing.length === 0) {
           await rest('POST', 'muse_requests', {
             type: 'classify_posts',
@@ -152,8 +176,11 @@ async function main() {
       const postIds = unprocMemos.map(m => m.id).filter(Boolean);
       if (postIds.length > 0) {
         const digest = sha256Hex('consolidate_tasks:' + [...postIds].sort().join(',')).slice(0, 32);
-        const idemKey = `consolidate_tasks:nightly:${digest}`;
-        const existing = await rest('GET', `muse_requests?select=id&idempotency_key=eq.${encodeURIComponent(idemKey)}&limit=1`);
+        const idemKey = `consolidate_tasks:nightly:${dateTag}:${digest}`;
+        const existing = await rest(
+          'GET',
+          `muse_requests?select=id&idempotency_key=eq.${encodeURIComponent(idemKey)}&status=in.(pending,processing,done)&limit=1`
+        );
         if (!Array.isArray(existing) || existing.length === 0) {
           await rest('POST', 'muse_requests', {
             type: 'consolidate_tasks',
@@ -215,7 +242,7 @@ async function main() {
       const existingKeySet = new Set();
       if (candidateKeys.length > 0) {
         const inList = candidateKeys.map(k => `"${k.replace(/"/g, '')}"`).join(',');
-        const existingRows = (await rest('GET', `muse_requests?select=idempotency_key&idempotency_key=in.(${encodeURIComponent(inList)})`)) || [];
+        const existingRows = (await rest('GET', `muse_requests?select=idempotency_key&idempotency_key=in.(${encodeURIComponent(inList)})&status=in.(pending,processing,done)`)) || [];
         for (const r of existingRows) {
           if (r?.idempotency_key) existingKeySet.add(r.idempotency_key);
         }

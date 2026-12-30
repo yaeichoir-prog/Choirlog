@@ -20,6 +20,7 @@ function corsHeadersFor(req: Request): Record<string, string> {
 
 const MAX_UPLOAD_BYTES = 26 * 1024 * 1024;
 const GAS_TIMEOUT_MS = 45 * 1000;
+const UPLOAD_RATE_LIMIT_PER_MIN = 12;
 
 const ALLOWED_RECORDING_MIMES = new Set([
   "audio/mp4",
@@ -134,7 +135,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: prof, error: profErr } = await admin
     .from("profiles")
-    .select("id, nickname, role, member_status, is_approved")
+    .select("id, nickname, role, sub_roles, cohort, member_status, is_approved")
     .eq("id", uid)
     .maybeSingle();
 
@@ -144,6 +145,16 @@ Deno.serve(async (req: Request) => {
   if (String(prof.member_status || "active") === "retired") {
     return jsonResp({ ok: false, error: "引退・OBアカウントからはアップロードできません" }, 403);
   }
+
+  const subRoles = Array.isArray(prof.sub_roles) ? prof.sub_roles : [];
+  const canManageEvents =
+    prof.role === "advisor" ||
+    prof.role === "trainer" ||
+    prof.role === "conductor" ||
+    prof.role === "partLeader" ||
+    (prof.role === "accompanist" && prof.cohort === null) ||
+    subRoles.includes("president") ||
+    subRoles.includes("vicePresident");
 
   // app_secrets から GAS URL・共有シークレットトークンを取得（クライアントには一切返さない）
   const { data: secretRows } = await admin
@@ -177,6 +188,13 @@ Deno.serve(async (req: Request) => {
       code: "DRIVE_NOT_CONFIGURED",
       error: "Googleドライブ保存先（GAS URL）が未設定です。顧問アカウントの「📁 Drive保存先設定」をご確認ください。",
     }, 400);
+  }
+  if (gasToken.length < 16) {
+    return jsonResp({
+      ok: false,
+      code: "DRIVE_TOKEN_NOT_CONFIGURED",
+      error: "Googleドライブ保存用シークレットトークン（16文字以上）が未設定です。顧問アカウントの「📁 Drive保存先設定」から登録してください。",
+    }, 503);
   }
 
   let category: "recording" | "schedule" = "recording";
@@ -216,9 +234,12 @@ Deno.serve(async (req: Request) => {
       rawMime = String(body?.mimeType || "").trim();
       eventId = String(body?.eventId || "").trim().slice(0, 120);
       eventName = String(body?.eventName || "").trim().slice(0, 120);
-      base64Data = String(body?.base64Data || "").trim();
+      base64Data = String(body?.base64Data || "").trim().replace(/^data:[^;,]+;base64,/i, "");
       if (!base64Data) {
         return jsonResp({ ok: false, error: "ファイルデータが空です" }, 400);
+      }
+      if (!/^[A-Za-z0-9+/=\r\n]+$/.test(base64Data)) {
+        return jsonResp({ ok: false, error: "ファイルデータのBase64形式が不正です" }, 400);
       }
       byteLength = Math.floor((base64Data.length * 3) / 4);
       if (byteLength > MAX_UPLOAD_BYTES) {
@@ -229,10 +250,43 @@ Deno.serve(async (req: Request) => {
     return jsonResp({ ok: false, error: "アップロードリクエストの解析に失敗しました" }, 400);
   }
 
+  if (category === "schedule" && !canManageEvents) {
+    return jsonResp({
+      ok: false,
+      code: "FORBIDDEN_CATEGORY",
+      error: "本番予定表のアップロードは顧問・幹部・パートリーダーのみ実行できます",
+    }, 403);
+  }
+
   const safeFileName = fileName.replace(/[\\/:*?"<>|]/g, "_").slice(0, 180) || `choir_${Date.now()}`;
   const mimeType = normalizeAllowedMime(rawMime, safeFileName, category);
   if (!mimeType) {
     return jsonResp({ ok: false, error: "許可されていないファイル形式です" }, 400);
+  }
+
+  // ユーザー単位レート制限（1分12件上限）＆監査ログ記録
+  try {
+    const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const { count: recentUploads, error: rlErr } = await admin
+      .from("security_audit_logs")
+      .select("id", { count: "exact", head: true })
+      .eq("actor_id", uid)
+      .eq("action", "drive_upload")
+      .gte("created_at", oneMinuteAgo);
+    if (!rlErr && (recentUploads ?? 0) >= UPLOAD_RATE_LIMIT_PER_MIN) {
+      return jsonResp({
+        ok: false,
+        code: "RATE_LIMITED",
+        error: "アップロード回数が上限に達しました。1分ほど待ってから再試行してください。",
+      }, 429);
+    }
+    await admin.from("security_audit_logs").insert({
+      actor_id: uid,
+      action: "drive_upload",
+      meta: { category, fileName: safeFileName, mimeType, byteLength, eventId },
+    });
+  } catch (_) {
+    // 監査テーブル未整備時でも本処理を止めない
   }
 
   const ctrl = new AbortController();

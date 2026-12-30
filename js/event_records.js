@@ -298,14 +298,18 @@ function computeJudgeScoreSummary(judges) {
 
 function formatIsoShortDateTime(iso) {
   if (!iso) return '';
-  const d = String(iso).slice(0, 10);
-  const datePart = d && typeof formatShortDate === 'function' ? formatShortDate(d) : d;
+  const raw = String(iso).trim();
+  const datePart = typeof formatShortDate === 'function' ? formatShortDate(raw) : raw.slice(0, 10);
+  if (!/T\d{2}:\d{2}/.test(raw)) return datePart;
   try {
-    const dt = new Date(iso);
+    const dt = new Date(raw);
     if (!Number.isNaN(dt.getTime())) {
-      const hh = String(dt.getHours()).padStart(2, '0');
-      const mm = String(dt.getMinutes()).padStart(2, '0');
-      return `${datePart} ${hh}:${mm}`;
+      if (typeof getJstNowParts === 'function') {
+        const jp = getJstNowParts(dt.getTime());
+        return `${datePart} ${String(jp.hour).padStart(2, '0')}:${String(jp.minute).padStart(2, '0')}`;
+      }
+      const jst = new Date(dt.getTime() + 9 * 3600000);
+      return `${datePart} ${String(jst.getUTCHours()).padStart(2, '0')}:${String(jst.getUTCMinutes()).padStart(2, '0')}`;
     }
   } catch (_) {}
   return datePart;
@@ -937,8 +941,11 @@ function openCompRecordModal(eventId) {
       drawFiles();
     });
 
+    let _compRecSubmitting = false;
     root.querySelector('#comp-rec-form')?.addEventListener('submit', async e => {
       e.preventDefault();
+      if (_compRecSubmitting) return;
+      _compRecSubmitting = true;
       const btn = root.querySelector('#cr-save-btn');
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
@@ -977,19 +984,25 @@ function openCompRecordModal(eventId) {
           throw new Error(error.message);
         }
 
-        // 削除マークされた既存添付を削除
+        // 新規レコードを先にローカルキャッシュへ反映し、添付削除失敗時は通知して不整合を防ぐ
+        db.competitionRecords = upsertByIdInArray(db.competitionRecords || [], data, 'id', true);
+        let attDelWarn = '';
         for (const a of existingAtts) {
-          if (!keptAttIds.has(a.id)) await deleteCompAttachmentById(a.id);
+          if (!keptAttIds.has(a.id)) {
+            try { await deleteCompAttachmentById(a.id); } catch (eDel) { attDelWarn = eDel?.message || '添付削除失敗'; }
+          }
         }
         // 新規添付アップロード
         const { warn } = await uploadCompAttachmentsBatch(ev.id, 'record', data.id, pendingFiles);
-        db.competitionRecords = upsertByIdInArray(db.competitionRecords || [], data, 'id', true);
+        const allWarn = [attDelWarn, warn].filter(Boolean).join(' / ');
         closeModal();
         renderView();
-        showToast(warn ? `結果は保存しましたが添付エラー: ${warn}` : '🏆 大会結果を保存しました', warn ? 'warn' : 'success');
+        showToast(allWarn ? `結果は保存しましたが添付エラー: ${allWarn}` : '🏆 大会結果を保存しました', allWarn ? 'warn' : 'success');
       } catch (err) {
         if (btn) { btn.disabled = false; btn.textContent = '💾 大会結果を保存する'; }
         showToast(`保存エラー: ${err?.message || err}`, 'error');
+      } finally {
+        _compRecSubmitting = false;
       }
     });
   }, { wide: true });
@@ -1261,10 +1274,13 @@ function openCompJudgeModal(eventId, existingId = '') {
       drawFiles();
     });
 
+    let _compJudgeSubmitting = false;
     root.querySelector('#comp-judge-form')?.addEventListener('submit', async e => {
       e.preventDefault();
+      if (_compJudgeSubmitting) return;
+      _compJudgeSubmitting = true;
       const name = (root.querySelector('#cj-name')?.value || '').trim();
-      if (!name) { showToast('審査員名を入力してください', 'warn'); return; }
+      if (!name) { _compJudgeSubmitting = false; showToast('審査員名を入力してください', 'warn'); return; }
       const btn = root.querySelector('#cj-save-btn');
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
@@ -1290,17 +1306,23 @@ function openCompJudgeModal(eventId, existingId = '') {
           : await sb.from('competition_judges').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
         if (error) throw new Error(error.message);
 
+        db.competitionJudges = upsertByIdInArray(db.competitionJudges || [], data, 'id', false);
+        let attDelWarn = '';
         for (const a of existingAtts) {
-          if (!keptAttIds.has(a.id)) await deleteCompAttachmentById(a.id);
+          if (!keptAttIds.has(a.id)) {
+            try { await deleteCompAttachmentById(a.id); } catch (eDel) { attDelWarn = eDel?.message || '添付削除失敗'; }
+          }
         }
         const { warn } = await uploadCompAttachmentsBatch(ev.id, 'judge', data.id, pendingFiles);
-        db.competitionJudges = upsertByIdInArray(db.competitionJudges || [], data, 'id', false);
+        const allWarn = [attDelWarn, warn].filter(Boolean).join(' / ');
         closeModal();
         renderView();
-        showToast(warn ? `講評は保存しましたがスキャン送信エラー: ${warn}` : '👤 審査員講評を保存しました', warn ? 'warn' : 'success');
+        showToast(allWarn ? `講評は保存しましたが添付エラー: ${allWarn}` : '👤 審査員講評を保存しました', allWarn ? 'warn' : 'success');
       } catch (err) {
         if (btn) { btn.disabled = false; btn.textContent = '💾 審査員講評を保存する'; }
         showToast(`保存エラー: ${err?.message || err}`, 'error');
+      } finally {
+        _compJudgeSubmitting = false;
       }
     });
   }, { wide: true });
@@ -1949,6 +1971,7 @@ function bindEventRecordDelegatedEvents() {
       const { warn } = await uploadCompAttachmentsBatch(evId, 'note', data.id, files);
       db.competitionNotes = [data, ...(db.competitionNotes || [])];
       if (ui.evNoteDrafts) ui.evNoteDrafts[evId] = { body: '', tag: '', scope: 'all', files: [] };
+      try { localStorage.removeItem(`choirlog_draft_evnote_${evId}`); } catch (_) {}
       renderView();
       showToast(warn ? `メモは保存しましたが添付エラー: ${warn}` : (visibility === 'advisor_only' ? '🔒 顧問のみでメモを保存しました' : '✅ 大会記録メモを保存しました'), warn ? 'warn' : 'success');
     } catch (err) {

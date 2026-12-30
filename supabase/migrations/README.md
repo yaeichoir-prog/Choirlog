@@ -2,17 +2,34 @@
 
 このディレクトリは ChoirLog（本番プロジェクト `hcqthvfcmbhyrhqacqwx`）の順序付きDBマイグレーションを管理します。
 
-## 適用順序（v20.62 稼働中の本番DBへの差分適用）
+## 適用順序（番号順・冪等適用）
 
 必ずフロントエンド（GitHub Pages `git push`）および Edge Functions 再デプロイより**前**に、以下の番号順で Supabase SQL Editor（または `supabase db push`）にて実行してください。
 
-1. `20261223010000_v20_63_quick_wins.sql`（Quick Wins Phase 1〜2：平文初期合言葉除去・インデックス・RLS微調整）
+1. `20261223010000_v20_63_quick_wins.sql`（Quick Wins Phase 1〜2：合言葉検証・自己昇格防止）
 2. `20261223020000_v20_64_phase3_1_security_privacy.sql`（Phase 3-1：権限・欠席理由/メール秘匿・Drive Edge連携基盤）
 3. `20261223030000_v20_64_phase3_2_integrity_atomic.sql`（Phase 3-2：アトミックRPC・整合性・冪等化）
 4. `20261223040000_v20_64_phase3_4_member_tasks.sql`（Phase 3-4：自パート音楽課題の完了切替RPC）
 5. `20261223050000_v20_65_phase4_foundation.sql`（Phase 4：合言葉bcryptハッシュ化＆ロックアウト・`notification_reads` 分離・Museトークン有効期限＆リース・事務タスク逆算オフセット同期・楽曲完全削除の顧問限定化・運用ログ30日自動削除）
-6. `20261225010000_v20_70_sub_milestones.sql`（v20.70：親マイルストーン最大3枠＋小マイルストーン階層用の `milestones.parent_id` 自己参照FK・制約・インデックス追加）
+6. `20261225010000_v20_70_sub_milestones.sql`（v20.70：親マイルストーン最大3枠＋小マイルストーン階層用の `milestones.parent_id` 追加）
+7. `20261225020000_v20_80_schedule_roster_gcal.sql`（v20.80：カレンダー宣伝再分類・顧問専用メンバー削除RPC・当日進行チェックRPC）
+8. `20261225030000_v20_81_fix_reclassify_orphan_plans.sql`（v20.81：誤分類で孤立した自動生成 `daily_plans` 整理）
+9. `20261226010000_v20_82_fix_advisor_delete_rpc.sql`（v20.82：顧問専用メンバー削除RPCの参照修正）
+10. `20261228010000_security_phase1_anon_and_urgent_fixes.sql`（セキュリティPhase 1：`anon`遮断・緊急修正）
+11. `20261228020000_security_phase2_rls_and_storage.sql`（セキュリティPhase 2：全テーブルRLS確認・`is_advisor()`強化・`profiles`自己昇格防止・`memos`顧問専用強制・`event-schedules`非公開化）
+12. `20261228030000_security_phase3_privacy_lifecycle.sql`（セキュリティPhase 3：`retired`閲覧制限・欠席理由パージRPC）
+13. `20261230010000_v20_117_admin_task_advisor_only.sql`（v20.117：事務タスク「顧問のみ表示」列・RLS・保護トリガー・安全取得/切替RPC）
+14. `20261230020000_v20_119_admin_task_advisor_hardening.sql`（v20.119：サブタスク/コメントRPCの顧問専用ガード＆コメント通知復元）
+15. `20261230030000_v20_120_sync_admin_tasks_advisor_fix.sql`（v20.120：`sync_admin_tasks_for_event_date_atomic` 顧問専用保護）
+16. `20261230040000_add_accounting.sql`（v20.120：顧問専用マルチ会計管理テーブル＆非公開Storage `accounting_receipts`）
+17. `20261230050000_v20_121_visibility_hardening.sql`（v20.121：年間指導計画・当日予定・AI提案下書きの可視性厳格化）
+18. `20261230060000_v20_122_advisor_office_and_accounting.sql`（v20.122：顧問事務・文書作成テーブル＆会計連携拡張）
+19. `20261230070000_v20_130_lecturer_names.sql`（v20.130：講師氏名候補 `advisor_office_settings.lecturer_names` 追加）
+20. `20261230080000_v20_131_lecturer_calendar_link.sql`（v20.131：`profiles.calendar_mark`・`lecturer_profiles`・`calendar_outbox` `'lecturer'` 拡張）
+21. `20261230090000_v20_133_muse_advisor_only_guard.sql`（v20.133：`app_meta` 顧問専用テンプレート分離＆`request_muse_template_update` 保護強化）
+22. `20261231010000_v20_134_phase0_security_hardening.sql`（v20.134：Phase 0 総合セキュリティ強化・`retired`除外正本化・最後の顧問保護・`admin_tasks`サブタスク直接露出遮断・承認改ざん防止RPC/トリガー・JST既定値・`calendar_outbox`/`muse_requests`/`app_locks`補助スキーマ）
+23. `20261231020000_v20_135_phase1_integrity_and_rpcs.sql`（v20.135：Phase 1 データ整合・発声/ライブラリRLS整合・会計年度締め保護/整合トリガー・会計作成/証憑振直RPC・Museテンプレ承認RPC・`calendar_sync_items` RLS・`venues` FK `ON DELETE SET NULL` 保証）
 
 ## 構成メモ
-- `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一）。
+- `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。
 - v19.10〜v20.62 の適用済み旧単発SQLはすべて `docs/archive/` に保管されています。

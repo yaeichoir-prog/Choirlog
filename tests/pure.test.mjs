@@ -2636,7 +2636,7 @@ test('v20.129: 証憑No.採番/振り直しの予定・立替除外、出納帳�
 test('v20.131: 講師マスタ正規化・カレンダー記号自動検知・未払いまとめ＆領収書セッション生成', () => {
   const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
   const migCode = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230080000_v20_131_lecturer_calendar_link.sql'), 'utf8');
-  const ctx = { window: {}, globalThis: {} };
+  const ctx = { window: {}, globalThis: {}, isAdvisor: () => true };
   vm.runInNewContext(docsCode, ctx);
   const D = ctx.globalThis.ChoirPure;
 
@@ -2776,7 +2776,7 @@ test('v20.132: 講師書き戻しのgoogle-sync隔離・顧問専用会計/保�
 
   // 2. admin_task_templates.js に顧問専用2テンプレが存在し、カスタム設定マージ時も自動補完されること
   const tplCode = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
-  const ctx = { window: {}, globalThis: {} };
+  const ctx = { window: {}, globalThis: {}, isAdvisor: () => true };
   vm.runInNewContext(tplCode, ctx);
   const W = ctx.window;
   const defs = W.getDefaultAdminTaskTemplatesConfig().templates;
@@ -3228,4 +3228,184 @@ test('v20.133: 再点検修正（google-sync講師隔離・Muse advisor_only遮�
   assert.match(advCode, /normalRate: parseNonNegRate\(s\.default_lecturer_rate, 4500\)/);
   assert.match(advCode, /Math\.max\(0, parseInt\(e\.target\.value \|\| '0', 10\) \|\| 0\)/);
   assert.match(accCode, /status: String\(tx\.status \|\| 'confirmed'\)/);
+});
+
+test('v20.134: Phase 0 セキュリティ・XSS・機密遮断・Edge/GAS・マイグレーション検証', () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const swJs = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const annualPlanJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+  const songsEventsJs = fs.readFileSync(path.join(ROOT, 'js/songs_events.js'), 'utf8');
+  const advisorDocsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const todayPlansJs = fs.readFileSync(path.join(ROOT, 'js/today_plans.js'), 'utf8');
+  const gasCal = fs.readFileSync(path.join(ROOT, 'docs/google_classroom_calendar_gas.gs'), 'utf8');
+  const gasDrive = fs.readFileSync(path.join(ROOT, 'docs/drive_upload_gas.gs'), 'utf8');
+  const seedSql = fs.readFileSync(path.join(ROOT, 'docs/supabase_seed_data.sql'), 'utf8');
+  const baselineSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261211000000_baseline_setup.sql'), 'utf8');
+  const p0Sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231010000_v20_134_phase0_security_hardening.sql'), 'utf8');
+  const museApi = fs.readFileSync(path.join(ROOT, 'supabase/functions/muse-api/index.ts'), 'utf8');
+  const googleSync = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
+  const driveUpload = fs.readFileSync(path.join(ROOT, 'supabase/functions/drive-upload/index.ts'), 'utf8');
+  const sendPush = fs.readFileSync(path.join(ROOT, 'supabase/functions/send-push/index.ts'), 'utf8');
+  const nightly = fs.readFileSync(path.join(ROOT, 'scripts/consolidate-daily.mjs'), 'utf8');
+
+  // 1. バージョン同期（20.134以降）
+  for (const [name, txt] of [['index.html', indexHtml], ['sw.js', swJs], ['js/core.js', coreJs], ['js/app.js', appJs]]) {
+    assert.ok(!txt.includes('20.133'), `${name} に旧版 20.133 が残存しないこと`);
+  }
+  const coreVerM = coreJs.match(/const CHOIR_APP_VERSION = '([^']+)';/);
+  const swVerM = swJs.match(/const ASSET_VERSION = '([^']+)';/);
+  assert.ok(coreVerM && swVerM, 'バージョン定数が存在すること');
+  assert.equal(coreVerM[1], swVerM[1], 'CHOIR_APP_VERSION と ASSET_VERSION が一致すること');
+
+  // 2. XSS 防御（#040, #041, #402）
+  assert.match(appJs, /const safeCurUrl = typeof safeHttpUrl === 'function'/);
+  assert.match(annualPlanJs, /\$\{esc\(ev\.name\)\}/);
+  assert.match(advisorDocsJs, /\$\{esc\(m\.grade\)\}-\$\{esc\(m\.class_no \|\| '\?'\)\}-\$\{esc\(m\.seat_no \|\| '\?'\)\}/);
+  assert.match(advisorDocsJs, /\$\{esc\(e\.grade\)\}-\$\{esc\(e\.class_no \|\| '\?'\)\}-\$\{esc\(e\.seat_no \|\| '\?'\)\}/);
+
+  // 3. 機密保護・ログアウト後競合・承認RPC（#030, #031, #035, #039）
+  assert.match(songsEventsJs, /m\.scope !== 'advisor_only' \|\| canSeeAdvisorMemo/);
+  assert.match(songsEventsJs, /m\.scope !== 'personal' && m\.scope !== 'advisor_only'/);
+  assert.match(songsEventsJs, /x\.scope !== 'personal' && x\.scope !== 'advisor_only'/);
+  assert.match(songsEventsJs, /🔒 顧問のみ/);
+  const advChecks = advisorDocsJs.match(/if \(!ensureAdvisorAccessForDocs\(\)\) return;/g) || [];
+  assert.ok(advChecks.length >= 2, 'advisor_docs.js は await 後にも権限再確認すること');
+  assert.match(todayPlansJs, /review_daily_plan_atomic/);
+  assert.match(todayPlansJs, /review_exercise_atomic/);
+
+  // 4. GAS Fail-Closed & +09:00 JST パース & outbox tag（#013, #034, #038, #397）
+  assert.ok(!/if \(!expected\) return true;/.test(gasCal), 'verifyToken_ が Fail-Open でないこと');
+  assert.match(gasCal, /Utilities\.computeDigest\(Utilities\.DigestAlgorithm\.SHA_256/);
+  assert.match(gasCal, /T23:59:59\.999\+09:00/);
+  assert.match(gasCal, /T00:00:00\.000\+09:00/);
+  assert.match(gasCal, /choirlog_outbox_id/);
+  assert.ok(!gasDrive.includes('pen-kanagawa'), 'drive_upload_gas.gs コメントから実在ドメインを除去');
+
+  // 5. Seed / Baseline / マイグレーション（#136, #137, #028, #029, #030, #031, #094, #102, #250, #298, #300）
+  assert.ok(!seedSql.includes('成岡') && !seedSql.includes('弥栄'), 'seed SQL が匿名化済であること');
+  assert.ok(!baselineSql.includes("'choir2026'") && !baselineSql.includes("'advisor2026'"), 'baseline から平文合言葉が除去済であること');
+  assert.match(baselineSql, /FUNCTION public\.is_advisor_or_external_staff\(\)/);
+  for (const sym of [
+    'has_advisor_only_subtasks',
+    'merge_advisor_only_subtasks_on_date_sync',
+    'review_exercise_atomic',
+    'review_daily_plan_atomic',
+    'update_absence_note_atomic',
+    'guard_profiles_prevent_last_advisor_delete',
+    'guard_memos_author_immutable',
+    'app.choirlog_date_sync',
+    'muse_requests_active_idem_uidx'
+  ]) {
+    assert.ok(p0Sql.includes(sym), `Phase 0 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(!p0Sql.includes('hcqthvfcmbhyrhqacqwx.supabase.co'), 'push_on_notification_insert に本番URL直書きがないこと');
+  assert.ok(!p0Sql.includes("stages::text LIKE '%'"), 'delete_song_atomic に LIKE 部分一致がないこと');
+
+  // 6. Edge Functions & Nightly Batch（#013, #017, #018, #106, #139, #140, #244, #245, #246）
+  assert.match(museApi, /GLOBAL_RATE_LIMIT_PER_MIN/);
+  assert.match(museApi, /rollbackCompletedRequestToPending/);
+  assert.match(museApi, /claim_expires_at\.is\.null/);
+  assert.match(museApi, /EdgeRuntime/);
+  assert.match(googleSync, /acquireSyncLock/);
+  assert.match(googleSync, /lease_expires_at/);
+  assert.match(driveUpload, /FORBIDDEN_CATEGORY/);
+  assert.match(driveUpload, /UPLOAD_RATE_LIMIT_PER_MIN/);
+  assert.match(sendPush, /PUSH_CONCURRENCY/);
+  assert.match(sendPush, /timeout:\s*10000/);
+  assert.match(nightly, /classify_posts:\$\{dateTag\}:/);
+  assert.match(nightly, /consolidate_tasks:nightly:\$\{dateTag\}:/);
+  assert.match(nightly, /status=in\.\(pending,processing,done\)/);
+
+  // 7. GitHub Workflows permissions（#247）
+  for (const wf of ['ci.yml', 'daily-consolidate.yml', 'keep_alive.yml', 'weekly-db-backup.yml']) {
+    const txt = fs.readFileSync(path.join(ROOT, '.github/workflows', wf), 'utf8');
+    assert.match(txt, /^permissions:/m, `${wf} に permissions が指定されていること`);
+  }
+});
+
+test('v20.135: Phase 1 データ整合・楽観ロック・排他制御・権限/JST整合・SQL検証', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const swJs = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const adminTasksJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const concertJs = fs.readFileSync(path.join(ROOT, 'js/concert_sheet.js'), 'utf8');
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+  const eventRecordsJs = fs.readFileSync(path.join(ROOT, 'js/event_records.js'), 'utf8');
+  const p1Sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231020000_v20_135_phase1_integrity_and_rpcs.sql'), 'utf8');
+  const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+
+  // 1. バージョン同期（20.135）
+  assert.match(coreJs, /const CHOIR_APP_VERSION = '20\.135';/);
+  assert.match(swJs, /const ASSET_VERSION = '20\.135';/);
+  for (const [name, txt] of [['index.html', indexHtml], ['sw.js', swJs], ['js/core.js', coreJs], ['js/app.js', appJs]]) {
+    assert.ok(!txt.includes('20.134'), `${name} に旧版 20.134 が残存しないこと`);
+  }
+
+  // 2. #005 テンプレキー重複解消が無限ループしないこと & #278 fail-closed
+  const tplCtx = { window: {}, globalThis: {} };
+  vm.runInNewContext(tplJs, tplCtx);
+  const deduped = tplCtx.window.normalizeAdminTaskTemplatesConfig({
+    version: 1,
+    common_items: [],
+    templates: [
+      { key: 'a', group: 'event', label: 'A1', category: '定期演奏会', dateMode: 'event', items: [] },
+      { key: 'a_3', group: 'event', label: 'A3', category: '定期演奏会', dateMode: 'event', items: [] },
+      { key: 'a', group: 'event', label: 'A2', category: '定期演奏会', dateMode: 'event', items: [] }
+    ]
+  }, { includeAdvisorOnly: false });
+  const keys = deduped.templates.map(t => t.key);
+  assert.equal(new Set(keys).size, keys.length, '重複キーが一意に解消されること');
+  const failClosedCfg = tplCtx.window.getEffectiveAdminTaskTemplatesConfig();
+  assert.ok(!failClosedCfg.templates.some(t => t.advisor_only), 'isAdvisor未定義時はadvisor_onlyテンプレを返さないこと');
+
+  // 3. #006 offset_days 保持 & #104 曲完全削除の顧問限定化 & #141 canEditExercise 部長/副部長許可 & #147 卒部生予定表削除禁止
+  const songsEventsJs = fs.readFileSync(path.join(ROOT, 'js/songs_events.js'), 'utf8');
+  assert.match(songsEventsJs, /\(existingSong && isAdvisor\(\)\)/);
+  assert.ok(!songsEventsJs.includes('(existingSong && canEditPartPlan())'), '曲完全削除UIは顧問のみに限定されること');
+  assert.match(adminTasksJs, /offset_days:\s*\(s\.offset_days !== undefined/);
+  assert.match(coreJs, /function canEditExercise[\s\S]{0,180}isPresidentOrVice\(p\)/);
+  assert.match(eventsJs, /function canDeleteEventScheduleFile[\s\S]{0,140}!isActiveMemberProfile\(\)/);
+
+  // 4. #010 同期行 checks 保持・#011 action行/複数休憩保持・#292 氏名トークン完全一致
+  assert.match(concertJs, /savedChecksBySlot/);
+  assert.match(concertJs, /leadingActionsByPart/);
+  assert.match(concertJs, /existingBreaks\[breakCursor\+\+\]/);
+  assert.match(concertJs, /tokens\.some\(tk => tk\.replace\(\/\[\\s　\]\+\/g, ''\) === myNameNorm\)/);
+
+  // 5. #036 JST日時フォーマット（0:30 JST が前日にならない & 日付のみに09:00が付かない）
+  const erFnMatch = eventRecordsJs.match(/function formatIsoShortDateTime\(iso\) \{[\s\S]*?\n\}/);
+  assert.ok(erFnMatch, 'formatIsoShortDateTime が存在すること');
+  const erCtx = {
+    formatShortDate: s => {
+      const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m && !/T\d{2}:\d{2}/.test(String(s))) return `${Number(m[2])}/${Number(m[3])}`;
+      const d = new Date(new Date(s).getTime() + 9 * 3600000);
+      return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+    }
+  };
+  vm.runInNewContext(erFnMatch[0], erCtx);
+  assert.equal(erCtx.formatIsoShortDateTime('2026-08-15T15:30:00+00:00'), '8/16 00:30');
+  assert.equal(erCtx.formatIsoShortDateTime('2026-08-16'), '8/16');
+
+  // 6. #291 countAdminTaskUnits withinMonths 境界 & #399 UTCベース日付演算
+  assert.match(adminTasksJs, /else if \(subs\.every\(s => s\.done\) && \(!cutoffISO \|\| isAdminTaskDueWithinCutoff\(t\.due_date, cutoffISO\)\)\) total \+= 1;/);
+  assert.match(coreJs, /const iso = offsetDateISO\(i, baseClean\);/);
+  assert.match(coreJs, /const iso = offsetDateISO\(offset, clean\);/);
+
+  // 7. Phase 1 SQL マイグレーション整合 & README 記載
+  for (const sym of [
+    'guard_accounting_tx_category_integrity',
+    'create_accounting_book_with_categories',
+    'renumber_accounting_vouchers',
+    'apply_muse_template_proposal_atomic',
+    'calendar_sync_items_select_member',
+    'ON DELETE SET NULL'
+  ]) {
+    assert.ok(p1Sql.includes(sym), `Phase 1 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(migReadme.includes('20261231020000_v20_135_phase1_integrity_and_rpcs.sql'));
 });

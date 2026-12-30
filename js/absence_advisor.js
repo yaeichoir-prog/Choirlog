@@ -583,9 +583,9 @@ function bindAbsenceEvents() {
       showToast('開始日（上の日にち）と終了日を入力してください', 'warn');
       return;
     }
-    const startD = new Date(`${startStr}T00:00:00`);
-    const endD = new Date(`${endStr}T00:00:00`);
-    if (Number.isNaN(startD.getTime()) || Number.isNaN(endD.getTime()) || endD < startD) {
+    const startD = Date.UTC(Number(startStr.slice(0, 4)), Number(startStr.slice(5, 7)) - 1, Number(startStr.slice(8, 10)));
+    const endD = Date.UTC(Number(endStr.slice(0, 4)), Number(endStr.slice(5, 7)) - 1, Number(endStr.slice(8, 10)));
+    if (Number.isNaN(startD) || Number.isNaN(endD) || endD < startD) {
       showToast('終了日は開始日以降を指定してください', 'warn');
       return;
     }
@@ -596,8 +596,9 @@ function bindAbsenceEvents() {
     }
     const added = [];
     for (let i = 0; i < spanDays; i++) {
-      const d = new Date(startD.getTime() + i * 86400000);
-      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const iso = typeof offsetDateISO === 'function'
+        ? offsetDateISO(i, startStr)
+        : new Date(startD + i * 86400000).toISOString().slice(0, 10);
       if (skipOff && typeof isRegularOffDay === 'function' && isRegularOffDay(iso)) continue;
       added.push(iso);
     }
@@ -667,8 +668,36 @@ function bindAbsenceEvents() {
 
     if (btn) { btn.disabled = true; btn.textContent = '登録中...'; }
     try {
+      const existingByDate = new Map();
+      (db.absences || []).forEach(a => {
+        if (!a) return;
+        const sameMember = member_id ? String(a.member_id || '') === String(member_id) : String(a.member_name || '').trim() === member_name;
+        if (sameMember && a.target_date) existingByDate.set(String(a.target_date).slice(0, 10), a);
+      });
+      const dupDates = targetDates.filter(d => existingByDate.has(d));
+      let updateDuplicates = false;
+      if (dupDates.length > 0) {
+        updateDuplicates = window.confirm(`${dupDates.map(d => formatShortDateWithDay(d)).join('、')} は既に連絡が登録されています。\n既存の予定を新しい内容で上書き更新しますか？（キャンセルすると重複日を除いて登録します）`);
+      }
       const reporterUid = currentUser?.id || null;
-      const insertRows = targetDates.map(target_date => ({
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      let insertedCount = 0;
+      let updatedCount = 0;
+      if (updateDuplicates) {
+        for (const td of dupDates) {
+          const ex = existingByDate.get(td);
+          const { error: uErr } = await sb.from('absences').update({ absence_type, note, member_name }).eq('id', ex.id);
+          if (uErr) throw uErr;
+          Object.assign(ex, { absence_type, note, member_name });
+          updatedCount++;
+        }
+      }
+      const toInsertDates = targetDates.filter(d => !existingByDate.has(d));
+      if (toInsertDates.length === 0 && updatedCount === 0) {
+        showToast('選択された日はすでに登録済みのため追加しませんでした', 'info');
+        return;
+      }
+      const insertRows = toInsertDates.map(target_date => ({
         id: genId('abs'),
         target_date,
         member_id,
@@ -677,13 +706,17 @@ function bindAbsenceEvents() {
         note,
         reported_by: reporterUid
       }));
-      if (typeof markLocalWrite === 'function') markLocalWrite();
-      let { error } = await sb.from('absences').insert(insertRows);
-      // マイグレーション未適用時のみ reported_by なしで再試行
-      if (error && /reported_by|column|schema cache/i.test(String(error.message || ''))) {
-        const legacyRows = insertRows.map(({ reported_by: _rb, ...rest }) => rest);
-        const retry = await sb.from('absences').insert(legacyRows);
-        error = retry.error;
+      let error = null;
+      if (insertRows.length) {
+        let res = await sb.from('absences').insert(insertRows);
+        error = res.error;
+        // マイグレーション未適用時のみ reported_by なしで再試行
+        if (error && /reported_by|column|schema cache/i.test(String(error.message || ''))) {
+          const legacyRows = insertRows.map(({ reported_by: _rb, ...rest }) => rest);
+          const retry = await sb.from('absences').insert(legacyRows);
+          error = retry.error;
+        }
+        insertedCount = insertRows.length;
       }
       if (error) {
         showToast(error.message, 'error');
@@ -734,10 +767,11 @@ function bindAbsenceEvents() {
     }
   }));
 
-  document.getElementById('abs-purge-notes-btn')?.addEventListener('click', async () => {
-    if (!isAdvisor() || !sb) return;
-    const now = new Date();
-    const defaultFyEndYear = (now.getMonth() + 1) >= 4 ? now.getFullYear() : (now.getFullYear() - 1);
+  document.getElementById('abs-purge-notes-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    if (!isAdvisor() || !sb || btn.disabled) return;
+    const nowJst = new Date(Date.now() + 9 * 3600000);
+    const defaultFyEndYear = (nowJst.getUTCMonth() + 1) >= 4 ? nowJst.getUTCFullYear() : (nowJst.getUTCFullYear() - 1);
     const defaultCutoff = `${defaultFyEndYear}-03-31`;
     const inputDate = prompt(
       '【年度末プライバシー整理】\n指定日以前の「欠席・遅刻理由（自由記述）」のみを一括消去します。\n（日付・欠席区分などの出欠記録はそのまま残ります）\n\n消去する基準日（YYYY-MM-DD）を入力してください：',
@@ -750,7 +784,9 @@ function bindAbsenceEvents() {
       return;
     }
     if (!confirm(`${cleanDate} 以前の欠席理由テキストを完全に消去します。よろしいですか？（元に戻せません）`)) return;
+    btn.disabled = true;
     try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
       const { data, error } = await sb.rpc('purge_sensitive_absence_notes_before', { p_before_date: cleanDate });
       if (error) throw new Error(error.message);
       if (data && data.ok === false) throw new Error(data.error || '消去に失敗しました');
@@ -758,10 +794,12 @@ function bindAbsenceEvents() {
       (db.absences || []).forEach(a => {
         if (String(a.target_date || '').slice(0, 10) <= cleanDate) a.note = '';
       });
-      renderView();
+      if (ui.tab === 'absence') renderView();
       showToast(`🧹 ${cleanDate} 以前の欠席理由 ${cnt}件 を消去しました`, 'success');
     } catch (err) {
       showToast(`消去エラー: ${err?.message || err}`, 'error');
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
     }
   });
 
@@ -876,7 +914,14 @@ function renderAdvisorBoxView() {
   }
 
   const myMsgs = allMsgs.filter(m => m.author_id === currentUser?.id);
-  const stuDraft = ui.advStudentDraft || null;
+  const stuDraft = (() => {
+    if (ui.advStudentDraft) return ui.advStudentDraft;
+    try {
+      const raw = typeof safeStorageGet === 'function' ? safeStorageGet('session', 'choirlog_adv_box_student_draft', null) : null;
+      if (raw) { const parsed = JSON.parse(raw); if (parsed && typeof parsed === 'object') { ui.advStudentDraft = parsed; return parsed; } }
+    } catch (_) {}
+    return null;
+  })();
   const curAdvCat = stuDraft?.category || '発声・体調の相談';
   const curAdvBody = stuDraft?.body || '';
   const stuExpandedId = ui.advStuExpandedId || '';
@@ -992,6 +1037,9 @@ function bindAdvisorBoxEvents() {
       category: catEl ? catEl.value : '発声・体調の相談',
       body: bodyEl ? bodyEl.value : ''
     };
+    try {
+      if (typeof safeStorageSet === 'function') safeStorageSet('session', 'choirlog_adv_box_student_draft', JSON.stringify(ui.advStudentDraft));
+    } catch (_) {}
   };
   document.getElementById('adv-cat')?.addEventListener('change', syncAdvStudentDraftFromDOM);
   document.getElementById('adv-body')?.addEventListener('input', syncAdvStudentDraftFromDOM);
@@ -1027,6 +1075,7 @@ function bindAdvisorBoxEvents() {
       if (error) { showToast(error.message, 'error'); return; }
       db.advisorMessages.unshift(row);
       ui.advStudentDraft = null;
+      try { if (typeof safeStorageRemove === 'function') safeStorageRemove('session', 'choirlog_adv_box_student_draft'); } catch (_) {}
       renderView();
       showToast('📨 顧問へ送信しました！', 'success');
     } catch (err) {
@@ -1086,27 +1135,32 @@ function bindAdvisorBoxEvents() {
   }));
 
   document.querySelectorAll('.adv-int-btn').forEach(b => b.addEventListener('click', async () => {
-    if (!sb) return;
+    if (!sb || !isAdvisor()) return;
     const id = b.dataset.advInt;
     const card = b.closest('article');
     const memo = card?.querySelector('[data-adv-int-in]')?.value.trim() || '';
     b.disabled = true;
     b.textContent = '保存中';
     try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
       const { error } = await sb.from('advisor_internal_memos').upsert({
         message_id: id,
         memo,
         updated_at: new Date().toISOString()
       });
       if (error) { showToast(error.message, 'error'); return; }
+      db.internalMemos = db.internalMemos || {};
       db.internalMemos[id] = memo;
       if (ui.advIntDrafts) delete ui.advIntDrafts[id];
+      if (ui.tab === 'advisor') renderView();
       showToast('🔒 顧問専用メモを保存しました', 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');
     } finally {
-      b.disabled = false;
-      b.textContent = '保存';
+      if (b.isConnected) {
+        b.disabled = false;
+        b.textContent = '保存';
+      }
     }
   }));
 }

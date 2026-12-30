@@ -358,9 +358,11 @@ function openVenueFormModal(existing = null, onSaved = null) {
     showToast('📅 横浜市市民利用施設予約システムのURLをセットしました', 'info');
   });
 
+  let _venFormSaving = false;
   document.getElementById('venue-form')?.addEventListener('submit', async e => {
     e.preventDefault();
-    if (!sb) { showToast('データベース未接続です', 'error'); return; }
+    if (!sb || _venFormSaving) { if (!sb) showToast('データベース未接続です', 'error'); return; }
+    _venFormSaving = true;
     const name = document.getElementById('ven-name')?.value.trim() || '';
     if (!name) { showToast('会場名を入力してください', 'warn'); return; }
     const mapUrl = document.getElementById('ven-map-url')?.value.trim() || '';
@@ -412,6 +414,7 @@ function openVenueFormModal(existing = null, onSaved = null) {
     } catch (err) {
       showToast(`保存エラー: ${err?.message || err}`, 'error');
     } finally {
+      _venFormSaving = false;
       if (btn) { btn.disabled = false; btn.textContent = isEdit ? '更新する' : '登録する'; }
     }
   });

@@ -125,20 +125,30 @@ function togglePauseActiveRecording() {
 }
 
 function stopActiveRecording() {
-  if (!ui.isRecording) return;
+  if (!ui.isRecording && !ui.recStream && !ui.mediaRecorder) return;
   if (ui.tab === 'record') syncRecordDraftFromDOM();
   clearInterval(ui.recTimer);
   ui.recTimer = null;
   ui.isRecording = false;
   ui.isRecPaused = false;
   updateLiveRecordingDomIndicators();
+  const cleanupStream = () => {
+    if (ui.recStream) {
+      try { ui.recStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      ui.recStream = null;
+    }
+  };
   try {
     if (ui.mediaRecorder && ui.mediaRecorder.state !== 'inactive') {
       ui.mediaRecorder.stop();
-    } else if (ui.tab === 'record') {
-      renderView();
+    } else {
+      cleanupStream();
+      ui.mediaRecorder = null;
+      if (ui.tab === 'record') renderView();
     }
   } catch (_) {
+    cleanupStream();
+    ui.mediaRecorder = null;
     if (ui.tab === 'record') renderView();
   }
 }
@@ -932,14 +942,21 @@ function openMemoEventLinkModal(memoId) {
       </div>
       <div class="space-y-1.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <label for="memo-evlink-select" class="block text-[10px] font-extrabold text-slate-600">結びつける本番・大会（解除する場合は「未設定」）</label>
+          <span class="block text-[10px] font-extrabold text-slate-600">結びつける本番・大会（複数選択可）</span>
           <button type="button" id="memo-evlink-ai-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-800 text-[10px] font-extrabold transition">⚡ 候補を自動提案</button>
         </div>
         <div id="memo-evlink-ai-box" class="hidden p-2 rounded-xl bg-violet-50/60 border border-violet-200 space-y-1"></div>
-        <select id="memo-evlink-select" class="w-full px-3 py-2.5 rounded-xl bg-white border border-slate-300 text-xs font-bold">
-          <option value="">（結びつけなし・解除する）</option>
-          ${eventsList.map(ev => `<option value="${esc(ev.id)}" ${currentId === ev.id ? 'selected' : ''}>${esc(formatShortDate(ev.date))} ${esc(ev.name)}</option>`).join('')}
-        </select>
+        <div id="memo-evlink-list" class="max-h-56 overflow-y-auto space-y-1 p-2 rounded-xl bg-slate-50 border border-slate-200">
+          ${eventsList.map(ev => {
+            const checked = currentIds.includes(String(ev.id));
+            return `
+              <label class="flex items-center gap-2 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold cursor-pointer">
+                <input type="checkbox" class="memo-evlink-chk" value="${esc(ev.id)}" ${checked ? 'checked' : ''}>
+                <span class="truncate">${esc(formatShortDate(ev.date))} ${esc(ev.name)}</span>
+              </label>
+            `;
+          }).join('') || '<p class="text-[11px] text-slate-400">本番・大会がありません</p>'}
+        </div>
       </div>
       <div class="flex gap-2">
         ${currentIds.length ? `<button type="button" id="memo-evlink-clear" class="px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">連携解除</button>` : ''}
@@ -950,7 +967,6 @@ function openMemoEventLinkModal(memoId) {
   `, root => {
     const aiBtn = root.querySelector('#memo-evlink-ai-btn');
     const aiBox = root.querySelector('#memo-evlink-ai-box');
-    const evSel = root.querySelector('#memo-evlink-select');
     aiBtn?.addEventListener('click', async () => {
       aiBtn.disabled = true;
       aiBtn.textContent = '提案中…';
@@ -982,55 +998,62 @@ function openMemoEventLinkModal(memoId) {
           `;
           aiBox.classList.remove('hidden');
           aiBox.querySelectorAll('[data-pick-ai-ev]').forEach(b => b.addEventListener('click', () => {
-            if (evSel) evSel.value = b.dataset.pickAiEv;
-            showToast('選択欄に反映しました。「保存する」で確定してください', 'info');
+            const pickId = String(b.dataset.pickAiEv || '');
+            root.querySelectorAll('.memo-evlink-chk').forEach(chk => {
+              if (String(chk.value) === pickId) chk.checked = true;
+            });
+            showToast('選択欄に追加しました。「保存する」で確定してください', 'info');
           }));
         }
       } finally {
         aiBtn.disabled = false;
-        aiBtn.textContent = '🤖 AI候補を提案';
+        aiBtn.textContent = '⚡ 候補を自動提案';
       }
     });
-    const applyLinkChange = async nextEventId => {
+    const applyLinkChange = async nextEventIds => {
+      const normalizedIds = [...new Set((Array.isArray(nextEventIds) ? nextEventIds : (nextEventIds ? [nextEventIds] : [])).map(x => String(x || '').trim()).filter(Boolean))];
+      const primaryId = normalizedIds[0] || '';
       const saveBtn = root.querySelector('#memo-evlink-save');
       const clearBtn = root.querySelector('#memo-evlink-clear');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中…'; }
       if (clearBtn) clearBtn.disabled = true;
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        // 既存リンクを削除してから必要なら新規登録（付け替え・解除を安全に反映）
-        const { error: delErr } = await sb.from('post_event_links').delete().eq('memo_id', m.id);
-        if (delErr) throw new Error(delErr.message);
-
-        let insertedLink = null;
-        if (nextEventId) {
+        // 先に新規リンクを upsert し、成功後に不要な旧リンクのみ削除する（失敗時の全消失防止）
+        let upsertedLinks = [];
+        if (normalizedIds.length) {
+          const payloads = normalizedIds.map(eid => ({
+            memo_id: m.id,
+            event_id: eid,
+            linked_by: currentUser?.id || null
+          }));
           const { data: insData, error: insErr } = await sb
             .from('post_event_links')
-            .insert({
-              memo_id: m.id,
-              event_id: nextEventId,
-              linked_by: currentUser?.id || null
-            })
-            .select('*')
-            .single();
+            .upsert(payloads, { onConflict: 'memo_id,event_id' })
+            .select('*');
           if (insErr) throw new Error(insErr.message);
-          insertedLink = insData;
+          upsertedLinks = Array.isArray(insData) ? insData : [];
+        }
+        const removeIds = currentIds.filter(eid => !normalizedIds.includes(String(eid)));
+        if (removeIds.length) {
+          const { error: delErr } = await sb.from('post_event_links').delete().eq('memo_id', m.id).in('event_id', removeIds);
+          if (delErr) throw new Error(delErr.message);
         }
 
-        // 後方互換: memos.event_id が存在すれば同期（失敗しても post_event_links が正のため継続）
+        // 後方互換: memos.event_id が存在すれば同期
         if (Object.prototype.hasOwnProperty.call(m, 'event_id')) {
           try {
-            await sb.from('memos').update({ event_id: nextEventId || null }).eq('id', m.id);
-            m.event_id = nextEventId || null;
+            await sb.from('memos').update({ event_id: primaryId || null }).eq('id', m.id);
+            m.event_id = primaryId || null;
           } catch (_) {}
         }
 
         db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== m.id);
-        if (insertedLink) db.postEventLinks = [insertedLink, ...db.postEventLinks];
+        if (upsertedLinks.length) db.postEventLinks = [...upsertedLinks, ...db.postEventLinks];
 
         closeModal();
         renderView();
-        showToast(nextEventId ? '🔗 関連本番を更新しました' : '🔗 本番との連携を解除しました', 'success');
+        showToast(normalizedIds.length ? `🔗 関連本番（${normalizedIds.length}件）を更新しました` : '🔗 本番との連携を解除しました', 'success');
       } catch (err) {
         if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存する'; }
         if (clearBtn) clearBtn.disabled = false;
@@ -1038,11 +1061,11 @@ function openMemoEventLinkModal(memoId) {
       }
     };
 
-    root.querySelector('#memo-evlink-clear')?.addEventListener('click', () => applyLinkChange(''));
+    root.querySelector('#memo-evlink-clear')?.addEventListener('click', () => applyLinkChange([]));
     root.querySelector('#memo-evlink-form')?.addEventListener('submit', e => {
       e.preventDefault();
-      const val = root.querySelector('#memo-evlink-select')?.value || '';
-      applyLinkChange(val);
+      const pickedIds = Array.from(root.querySelectorAll('.memo-evlink-chk:checked')).map(chk => chk.value);
+      applyLinkChange(pickedIds);
     });
   });
 }
@@ -1220,6 +1243,7 @@ function resolveAutoCurrentSlotTargetForRecord(practiceDate, activeSongs = []) {
 /**
  * 再描画（曲タグ選択・公開範囲切替・録音開始/停止・ファイル選択）の前に入力中のテキストを保護する
  */
+let _recDraftSaveTimer = null;
 function syncRecordDraftFromDOM() {
   const rawEl = document.getElementById('rec-raw');
   const secEl = document.getElementById('rec-section');
@@ -1235,6 +1259,22 @@ function syncRecordDraftFromDOM() {
   if (evSelEl) ui.recLinkedEventId = evSelEl.value;
   if (venSelEl) ui.recVenueId = venSelEl.value;
   if (pDateEl && /^\d{4}-\d{2}-\d{2}$/.test(pDateEl.value)) ui.recPracticeDate = pDateEl.value;
+  clearTimeout(_recDraftSaveTimer);
+  _recDraftSaveTimer = setTimeout(() => {
+    try {
+      const payload = {
+        recDraftRaw: ui.recDraftRaw || '',
+        recDraftSection: ui.recDraftSection || '',
+        recDraftDriveUrl: ui.recDraftDriveUrl || '',
+        recPracticeDate: ui.recPracticeDate || ''
+      };
+      if (payload.recDraftRaw || payload.recDraftSection || payload.recDraftDriveUrl) {
+        localStorage.setItem('choirlog_draft_record_text', JSON.stringify(payload));
+      } else {
+        localStorage.removeItem('choirlog_draft_record_text');
+      }
+    } catch (_) {}
+  }, 400);
 }
 
 function revokeRecPreviewUrl() {
@@ -1245,6 +1285,18 @@ function revokeRecPreviewUrl() {
 }
 
 function renderRecordView() {
+  if (!ui._recTextDraftRestored) {
+    ui._recTextDraftRestored = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem('choirlog_draft_record_text') || 'null');
+      if (saved && typeof saved === 'object') {
+        if (!ui.recDraftRaw && saved.recDraftRaw) ui.recDraftRaw = saved.recDraftRaw;
+        if (!ui.recDraftSection && saved.recDraftSection) ui.recDraftSection = saved.recDraftSection;
+        if (!ui.recDraftDriveUrl && saved.recDraftDriveUrl) ui.recDraftDriveUrl = saved.recDraftDriveUrl;
+        if (!ui.recPracticeDate && /^\d{4}-\d{2}-\d{2}$/.test(saved.recPracticeDate || '')) ui.recPracticeDate = saved.recPracticeDate;
+      }
+    } catch (_) {}
+  }
   const songs = getActiveSongs();
   const todayIso = getTodayISO();
   const practiceDate = getEffectiveRecPracticeDate();
@@ -2352,7 +2404,9 @@ function bindRecordEvents() {
             .from('post_event_links')
             .upsert(linkPayloads, { onConflict: 'memo_id,event_id' })
             .select('*');
-          if (!linkErr && Array.isArray(linkedRows)) {
+          if (linkErr) {
+            attachWarn = attachWarn ? `${attachWarn} / 本番連携エラー: ${linkErr.message}` : `本番連携エラー: ${linkErr.message}`;
+          } else if (Array.isArray(linkedRows)) {
             db.postEventLinks = [...linkedRows, ...(db.postEventLinks || [])];
           }
         }
@@ -2410,8 +2464,10 @@ function bindRecordEvents() {
       ui.recEventScope = 'all';
       ui.recLinkedEventId = '';
       ui.recIsDedicatedEventMemo = false;
+      ui.recordTargets = (ui.recordTargets || []).filter(t => !String(t).startsWith('__event__'));
       ui.recPendingFiles = [];
       ui.recAiEventSuggestions = [];
+      try { localStorage.removeItem('choirlog_draft_record_text'); } catch (_) {}
       const sentBackupId = ui.recBackupSessionId;
       ui.recBlob = null;
       ui.recMime = '';
@@ -2423,7 +2479,7 @@ function bindRecordEvents() {
         await clearPendingRecordingBackup(sentBackupId);
       }
       ui.isSubmittingRec = false;
-      renderView();
+      if (ui.tab === 'record') renderView();
       if (attachWarn) {
         showToast(`記録は保存しましたが添付で一部エラー: ${attachWarn}`, 'warn');
       } else {
@@ -2436,7 +2492,7 @@ function bindRecordEvents() {
       const curBtn = document.getElementById('rec-submit-btn');
       if (curBtn && !ui.isRecording) {
         curBtn.disabled = false;
-        curBtn.textContent = '✨ つぶやきを記録する';
+        curBtn.textContent = ui.recIsDedicatedEventMemo ? '🎤 大会記録メモを保存する' : '✨ つぶやきを記録する';
       }
     }
   });
@@ -2611,6 +2667,14 @@ function openVoiceMemoDetailModal(memoId) {
         }
       });
       bindDeleteMemoButtons(root, () => closeModal());
+    }, () => {
+      try {
+        const mBody = document.getElementById('modal-body');
+        mBody?.querySelectorAll('audio, video').forEach(el => { try { el.pause(); el.removeAttribute('src'); el.load(); } catch (_) {} });
+        mBody?.querySelectorAll('iframe').forEach(el => { try { el.src = 'about:blank'; } catch (_) {} });
+      } catch (_) {}
+      ui.playingMemoId = '';
+      return true;
     });
   };
 
@@ -2693,7 +2757,7 @@ function renderVoicesView() {
     return evId ? set.has(String(evId)) : true;
   };
 
-  const allList = memos.filter(m => m.kind !== 'exercise' && m.scope === 'all');
+  const allList = memos.filter(m => m.kind !== 'exercise' && (m.scope === 'all' || (m.scope === 'advisor_only' && isAdvisor())));
   const partList = memos.filter(m => {
     if (m.kind === 'exercise' || m.scope !== 'part') return false;
     if (isNonSingingStaffProfile()) return true;
@@ -3268,9 +3332,9 @@ function renderDiaryAndSearchView() {
               <button type="button" id="diary-next-btn" class="px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700" title="1日後">翌日 ›</button>
             </div>
             <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
-              <button type="button" id="diary-prev-practice-btn" data-jump-pdate="${esc(prevPracticeDate)}" ${prevPracticeDate ? '' : 'disabled'}
-                class="flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${prevPracticeDate ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900' : 'bg-slate-50 border-slate-100 text-slate-300 cursor-not-allowed'}">
-                ◀ 前の練習日${prevPracticeDate ? ` (${esc(formatShortDate(prevPracticeDate))})` : ''}
+              <button type="button" id="diary-prev-practice-btn" data-jump-pdate="${esc(prevPracticeDate)}"
+                class="flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900">
+                ◀ 前の練習日${prevPracticeDate ? ` (${esc(formatShortDate(prevPracticeDate))})` : '（過去検索）'}
               </button>
               <button type="button" id="diary-next-practice-btn" data-jump-pdate="${esc(nextPracticeDate)}" ${nextPracticeDate ? '' : 'disabled'}
                 class="flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${nextPracticeDate ? 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-900' : 'bg-slate-50 border-slate-100 text-slate-300 cursor-not-allowed'}">
@@ -3397,7 +3461,7 @@ function renderDiaryAndSearchView() {
                 </div>
                 <div class="flex items-end gap-1.5">
                   <textarea id="diary-quick-append-in" rows="2" maxlength="500" placeholder="例：通し練習で後半のテンポが走ったので次回メトロノーム確認したい"
-                    class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400"></textarea>
+                    class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400">${esc((() => { if (ui.diaryAppendDrafts && Object.prototype.hasOwnProperty.call(ui.diaryAppendDrafts, targetDate)) return ui.diaryAppendDrafts[targetDate]; try { return localStorage.getItem(`choirlog_draft_diary_append_${targetDate}`) || ''; } catch (_) { return ''; } })())}</textarea>
                   <button type="button" id="append-diary-log-btn" class="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0 shadow-sm transition">＋ 追記</button>
                 </div>
               </div>
@@ -3644,13 +3708,43 @@ function bindDiaryAndSearchEvents() {
     renderView();
   });
 
-  ['diary-prev-practice-btn', 'diary-next-practice-btn'].forEach(btnId => {
-    document.getElementById(btnId)?.addEventListener('click', e => {
-      const nextD = String(e.currentTarget?.dataset?.jumpPdate || '').slice(0, 10);
-      if (!nextD) return;
+  document.getElementById('diary-prev-practice-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    const nextD = String(btn?.dataset?.jumpPdate || '').slice(0, 10);
+    if (nextD) {
       ui.diaryDate = nextD;
       renderView();
-    });
+      return;
+    }
+    if (!sb) return;
+    const curDate = ui.diaryDate || getTodayISO();
+    btn.disabled = true;
+    try {
+      const [pRes, mRes] = await Promise.all([
+        sb.from('daily_plans').select('date').lt('date', curDate).order('date', { ascending: false }).limit(1),
+        sb.from('memos').select('practice_date').lt('practice_date', curDate).order('practice_date', { ascending: false }).limit(1)
+      ]);
+      const cands = [
+        pRes?.data?.[0]?.date ? String(pRes.data[0].date).slice(0, 10) : '',
+        mRes?.data?.[0]?.practice_date ? String(mRes.data[0].practice_date).slice(0, 10) : ''
+      ].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      if (cands.length) {
+        ui.diaryDate = cands[cands.length - 1];
+        if (ui.tab === 'diary') renderView();
+      } else {
+        showToast('これより前の練習記録はありません', 'info');
+      }
+    } catch (err) {
+      showToast(`過去日の検索に失敗しました：${err?.message || err}`, 'error');
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
+  });
+  document.getElementById('diary-next-practice-btn')?.addEventListener('click', e => {
+    const nextD = String(e.currentTarget?.dataset?.jumpPdate || '').slice(0, 10);
+    if (!nextD) return;
+    ui.diaryDate = nextD;
+    renderView();
   });
 
   document.getElementById('arch-toggle-filter-btn')?.addEventListener('click', () => {
@@ -3669,6 +3763,16 @@ function bindDiaryAndSearchEvents() {
   document.getElementById('toggle-diary-full-edit-btn')?.addEventListener('click', () => {
     ui.diaryFullEditOpen = !ui.diaryFullEditOpen;
     renderView();
+  });
+
+  document.getElementById('diary-quick-append-in')?.addEventListener('input', e => {
+    const d = ui.diaryDate || getTodayISO();
+    ui.diaryAppendDrafts = ui.diaryAppendDrafts || {};
+    ui.diaryAppendDrafts[d] = e.target.value;
+    try {
+      if (e.target.value) localStorage.setItem(`choirlog_draft_diary_append_${d}`, e.target.value);
+      else localStorage.removeItem(`choirlog_draft_diary_append_${d}`);
+    } catch (_) {}
   });
 
   document.getElementById('diary-actual-in')?.addEventListener('input', e => {
@@ -3723,11 +3827,13 @@ function bindDiaryAndSearchEvents() {
         db.dailyPlans[d] = { ...(db.dailyPlans[d] || {}), ...rpcRow };
       }
       if (inp) inp.value = '';
+      if (ui.diaryAppendDrafts) delete ui.diaryAppendDrafts[d];
+      try { localStorage.removeItem(`choirlog_draft_diary_append_${d}`); } catch (_) {}
       if (ui.diaryActualDrafts) delete ui.diaryActualDrafts[d];
       if (ui.diaryEventDrafts) delete ui.diaryEventDrafts[d];
       ui.diaryLoadedBase = ui.diaryLoadedBase || {};
       ui.diaryLoadedBase[d] = { updated_at: db.dailyPlans[d]?.updated_at || null, actual_log: db.dailyPlans[d]?.actual_log ?? '' };
-      renderView();
+      if (ui.tab === 'diary') renderView();
       showToast('✍️ 日誌に追記しました', 'success');
     } catch (err) {
       showToast(`追記エラー：${err?.message || err}`, 'error');
@@ -3795,7 +3901,7 @@ function bindDiaryAndSearchEvents() {
       if (ui.diaryEventDrafts) delete ui.diaryEventDrafts[d];
       ui.diaryLoadedBase = ui.diaryLoadedBase || {};
       ui.diaryLoadedBase[d] = { updated_at: db.dailyPlans[d]?.updated_at || null, actual_log: db.dailyPlans[d]?.actual_log ?? '' };
-      renderView();
+      if (ui.tab === 'diary') renderView();
       showToast('💾 日誌メモを保存しました', 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');

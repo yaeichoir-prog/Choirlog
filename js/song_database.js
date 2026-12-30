@@ -468,6 +468,8 @@ function inferRepertoireVoicingFromSong(parts, accompaniment) {
 async function upsertOrLinkSongToRepertoire(payload = {}) {
   const rawTitle = String(payload.title || '').trim();
   if (!rawTitle) return null;
+  let mode = 'linked';
+  let resolvedItem = null;
   const composer = String(payload.composer || '').trim();
   const cleanComposer = composer === '未設定' ? '' : composer;
   const lyricist = String(payload.lyricist || '').trim();
@@ -1611,7 +1613,7 @@ function openRepertoireFormModal(existingItem) {
           } else {
             await mutateSongDatabaseInSupabase(list => list.filter(x => x.id !== existingItem.id));
           }
-          if (ui.playingRepId === existingItem.id) ui.playingRepId = '';
+          if (ui.playingRepId === existingItem.id || String(ui.playingRepId || '').startsWith(`${existingItem.id}__`)) ui.playingRepId = '';
           closeModal();
           renderView();
           showToast(`🗑️『${existingItem.title}』を書庫から削除しました`, 'info');
@@ -1964,8 +1966,13 @@ function openRepertoireImportModal() {
       reader.onload = () => {
         const decoded = decodeCsvArrayBufferAuto(reader.result);
         if (textIn) textIn.value = decoded;
+        fileIn.value = '';
         resetPreviewConfirmation();
         showToast(`📂 ${file.name} を読み込みました（差分プレビューを確認して確定してください）`, 'info');
+      };
+      reader.onerror = () => {
+        fileIn.value = '';
+        showToast('ファイルの読み込みに失敗しました', 'error');
       };
       reader.readAsArrayBuffer(file);
     });
@@ -2112,7 +2119,7 @@ function exportRepertoireToCSV(opts = {}) {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 1000);
   showToast(`📤 楽曲リスト（${targetList.length}曲）をCSV出力しました`, 'success');
 }
 

@@ -356,6 +356,38 @@ AS $function$
   );
 $function$;
 
+CREATE OR REPLACE FUNCTION public.is_active_approved_member()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = (SELECT auth.uid())
+      AND is_approved = TRUE
+      AND COALESCE(member_status, 'active'::text) <> 'retired'::text
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION public.is_advisor_or_external_staff()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles
+    WHERE id = (SELECT auth.uid())
+      AND is_approved = TRUE
+      AND COALESCE(member_status, 'active'::text) <> 'retired'::text
+      AND (
+        role IN ('advisor'::text, 'trainer'::text)
+        OR (role = 'accompanist'::text AND cohort IS NULL)
+      )
+  );
+$function$;
+
 CREATE OR REPLACE FUNCTION public.can_manage_admin_tasks()
  RETURNS boolean
  LANGUAGE sql
@@ -1093,11 +1125,15 @@ END $$;
 --    「🔑 合言葉管理」モーダルから必ず変更してください。
 -- ============================================================================
 
-INSERT INTO public.app_secrets (key, value) VALUES
-  ('member_passcode',  'choir2026'),
-  ('staff_passcode',   'staff2026'),
-  ('advisor_passcode', 'advisor2026')
-ON CONFLICT (key) DO NOTHING;
+-- ⚠️ 初期合言葉（member_passcode / staff_passcode / advisor_passcode）はセキュリティのため
+--    本ファイルには含めていません。初期構築後にリポジトリ外の手動SQLまたは顧問登録後の
+--    「🔑 合言葉管理」モーダル（manage_passcodes_for_advisor）から必ず設定してください。
+-- 例（任意の強固な値へ置換して手動実行）:
+-- INSERT INTO public.app_secrets (key, value) VALUES
+--   ('member_passcode',  '<CHANGE_ME_MEMBER>'),
+--   ('staff_passcode',   '<CHANGE_ME_STAFF>'),
+--   ('advisor_passcode', '<CHANGE_ME_ADVISOR>')
+-- ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO public.app_meta (key, value) VALUES
   ('cohorts', '[7, 8, 9, 10]'::jsonb),
@@ -1183,19 +1219,6 @@ AS $function$
     SELECT 1 FROM public.profiles
     WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
       AND jsonb_typeof(sub_roles) = 'array' AND sub_roles ?| target_sub_roles
-  );
-$function$;
-
-CREATE OR REPLACE FUNCTION public.can_manage_admin_tasks()
- RETURNS boolean
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-  SELECT EXISTS (
-    SELECT 1 FROM public.profiles
-    WHERE id = (SELECT auth.uid()) AND is_approved = TRUE
-      AND (role IN ('advisor', 'trainer', 'accompanist') OR (jsonb_typeof(sub_roles) = 'array' AND sub_roles ?| ARRAY['president', 'vicePresident']))
   );
 $function$;
 

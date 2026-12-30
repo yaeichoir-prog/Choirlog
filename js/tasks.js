@@ -838,9 +838,13 @@ function tkOpenTaskDetailModal(taskId) {
       }
 
       if (srcIds.length) {
+        const listInit = root.querySelector('#tkd-src-list');
+        if (listInit) listInit.dataset.taskId = String(t.id);
         tkEnsureMemos(srcIds).then(() => {
           const listEl = root.querySelector('#tkd-src-list');
-          if (listEl) listEl.innerHTML = tkSourceListItemsHtml(srcIds);
+          if (listEl && listEl.isConnected && listEl.dataset.taskId === String(t.id)) {
+            listEl.innerHTML = tkSourceListItemsHtml(srcIds);
+          }
         });
       }
       root.querySelector('#tkd-edit-open')?.addEventListener('click', () => {
@@ -943,15 +947,21 @@ function renderTasksView() {
 
 // ---- 書き込み処理 ----
 async function tkToggleTaskDone(id, nextDone) {
-  if (typeof toggleMusicalTaskStatusInSupabase === 'function') {
-    const r = await toggleMusicalTaskStatusInSupabase(id, nextDone);
-    if (!r.ok) {
-      showToast(r.error || '課題の更新に失敗しました', 'error');
-      return false;
+  if (!sb) return false;
+  try {
+    if (typeof toggleMusicalTaskStatusInSupabase === 'function') {
+      const r = await toggleMusicalTaskStatusInSupabase(id, nextDone);
+      if (!r.ok) {
+        showToast(r.error || '課題の更新に失敗しました', 'error');
+        return false;
+      }
+      return true;
     }
-    return true;
+    return await tkUpdateTask(id, { status: nextDone ? 'done' : 'open' });
+  } catch (err) {
+    showToast(formatErrorJP(err), 'error');
+    return false;
   }
-  return tkUpdateTask(id, { status: nextDone ? 'done' : 'open' });
 }
 
 async function tkRejectPendingTask(id) {
@@ -959,36 +969,41 @@ async function tkRejectPendingTask(id) {
   const target = (db.tasks || []).find(x => x.id === id);
   if (!target) return false;
   const snapshot = JSON.parse(JSON.stringify(target));
-  if (typeof markLocalWrite === 'function') markLocalWrite();
-  const rpcRes = await sb.rpc('reject_ai_task_candidate_atomic', { p_task_id: id });
-  let usedLegacyDelete = false;
-  if (!rpcRes.error && rpcRes.data) {
-    if (rpcRes.data.ok === false) {
-      showToast(rpcRes.data.error || '却下に失敗しました', 'error');
-      return false;
+  try {
+    if (typeof markLocalWrite === 'function') markLocalWrite();
+    const rpcRes = await sb.rpc('reject_ai_task_candidate_atomic', { p_task_id: id });
+    let usedLegacyDelete = false;
+    if (!rpcRes.error && rpcRes.data) {
+      if (rpcRes.data.ok === false) {
+        showToast(rpcRes.data.error || '却下に失敗しました', 'error');
+        return false;
+      }
+    } else {
+      const errText = String(rpcRes.error?.message || rpcRes.error?.code || '');
+      if (rpcRes.error && !/reject_ai_task_candidate_atomic|PGRST202|42883|schema cache/i.test(errText)) {
+        showToast(rpcRes.error.message, 'error');
+        return false;
+      }
+      usedLegacyDelete = true;
+      const { error } = await sb.from('tasks').delete().eq('id', id);
+      if (error) {
+        showToast(error.message, 'error');
+        return false;
+      }
     }
-  } else {
-    const errText = String(rpcRes.error?.message || rpcRes.error?.code || '');
-    if (rpcRes.error && !/reject_ai_task_candidate_atomic|PGRST202|42883|schema cache/i.test(errText)) {
-      showToast(rpcRes.error.message, 'error');
-      return false;
-    }
-    usedLegacyDelete = true;
-    const { error } = await sb.from('tasks').delete().eq('id', id);
-    if (error) {
-      showToast(error.message, 'error');
-      return false;
-    }
+    db.tasks = (db.tasks || []).filter(x => x.id !== id);
+    TK.lastUndo = {
+      kind: 'task_reject',
+      label: `「${String(snapshot.title || '').slice(0, 26)}」を却下しました`,
+      task: snapshot,
+      usedLegacyDelete
+    };
+    showToast('✕ AI課題候補を却下しました（画面上部から取り消せます）', 'info');
+    return true;
+  } catch (err) {
+    showToast(formatErrorJP(err), 'error');
+    return false;
   }
-  db.tasks = (db.tasks || []).filter(x => x.id !== id);
-  TK.lastUndo = {
-    kind: 'task_reject',
-    label: `「${String(snapshot.title || '').slice(0, 26)}」を却下しました`,
-    task: snapshot,
-    usedLegacyDelete
-  };
-  showToast('✕ AI課題候補を却下しました（画面上部から取り消せます）', 'info');
-  return true;
 }
 
 async function tkDeleteTask(id) {
@@ -996,22 +1011,27 @@ async function tkDeleteTask(id) {
   const target = (db.tasks || []).find(x => x.id === id);
   if (!target) return false;
   const snapshot = JSON.parse(JSON.stringify(target));
-  if (typeof markLocalWrite === 'function') markLocalWrite();
-  const { error } = await sb.from('tasks').delete().eq('id', id);
-  if (error) {
-    showToast(formatErrorJP(error), 'error');
+  try {
+    if (typeof markLocalWrite === 'function') markLocalWrite();
+    const { error } = await sb.from('tasks').delete().eq('id', id);
+    if (error) {
+      showToast(formatErrorJP(error), 'error');
+      return false;
+    }
+    db.tasks = (db.tasks || []).filter(x => x.id !== id);
+    TK.selected.delete(id);
+    rebuildSongMilestones();
+    TK.lastUndo = {
+      kind: 'task_delete',
+      label: `「${String(snapshot.title || '').slice(0, 26)}」を削除しました`,
+      task: snapshot
+    };
+    showToast('🗑️ 課題を削除しました（画面上部から取り消せます）', 'info');
+    return true;
+  } catch (err) {
+    showToast(formatErrorJP(err), 'error');
     return false;
   }
-  db.tasks = (db.tasks || []).filter(x => x.id !== id);
-  TK.selected.delete(id);
-  rebuildSongMilestones();
-  TK.lastUndo = {
-    kind: 'task_delete',
-    label: `「${String(snapshot.title || '').slice(0, 26)}」を削除しました`,
-    task: snapshot
-  };
-  showToast('🗑️ 課題を削除しました（画面上部から取り消せます）', 'info');
-  return true;
 }
 
 async function tkPerformLastUndo() {
@@ -1114,21 +1134,33 @@ async function tkPerformLastUndo() {
 }
 
 async function tkUpdateTask(id, patch) {
+  if (!sb) return false;
   const t = (db.tasks || []).find(x => x.id === id);
   if (!t) return false;
-  const full = { ...patch, updated_at: new Date().toISOString() };
-  const { error } = await sb.from('tasks').update(full).eq('id', id);
-  if (error) { showToast(formatErrorJP(error), 'error'); return false; }
-  Object.assign(t, full);
-  return true;
+  try {
+    const full = { ...patch, updated_at: new Date().toISOString() };
+    const { error } = await sb.from('tasks').update(full).eq('id', id);
+    if (error) { showToast(formatErrorJP(error), 'error'); return false; }
+    Object.assign(t, full);
+    return true;
+  } catch (err) {
+    showToast(formatErrorJP(err), 'error');
+    return false;
+  }
 }
 
 async function tkAssign(taskIds, milestoneId) {
-  const stamp = new Date().toISOString();
-  const { error } = await sb.from('tasks').update({ milestone_id: milestoneId, updated_at: stamp }).in('id', taskIds);
-  if (error) { showToast(formatErrorJP(error), 'error'); return false; }
-  (db.tasks || []).forEach(t => { if (taskIds.includes(t.id)) { t.milestone_id = milestoneId; t.updated_at = stamp; } });
-  return true;
+  if (!sb || !Array.isArray(taskIds) || !taskIds.length) return false;
+  try {
+    const stamp = new Date().toISOString();
+    const { error } = await sb.from('tasks').update({ milestone_id: milestoneId, updated_at: stamp }).in('id', taskIds);
+    if (error) { showToast(formatErrorJP(error), 'error'); return false; }
+    (db.tasks || []).forEach(t => { if (taskIds.includes(t.id)) { t.milestone_id = milestoneId; t.updated_at = stamp; } });
+    return true;
+  } catch (err) {
+    showToast(formatErrorJP(err), 'error');
+    return false;
+  }
 }
 
 // ---- マイルストーン類似判定・最大3枠＋小マイルストーン階層統合 ----
@@ -2524,18 +2556,25 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
       </div>
       ${opts.draft?.progress_summary ? `<p class="text-[11px] text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-xl px-2.5 py-2">${esc(opts.draft.progress_summary)}</p>` : ''}
       <p class="text-[11px] text-slate-500">親マイルストーン最大${TK_MAX_PARENTS}枠ルールで整理します（類似目標は既存へ統合、個別目標は小マイルストーンへ収納）。${esc(dueHint)}</p>
-      ${proposals.map((p, i) => {
-        const placement = tkResolveMilestonePlacement(song.id, p.title, p.task_ids, p.parent_id || '');
-        const preDue = placement.mode === 'merge' && placement.target?.due_date
-          ? String(placement.target.due_date).slice(0, 10)
-          : (placement.mode === 'sub' && placement.parent?.due_date ? String(placement.parent.due_date).slice(0, 10) : '');
-        return `
+      ${(() => {
+        let previewRootCount = (db.milestones || []).filter(m => m && m.song_id === song.id && m.status !== 'archived' && !m.parent_id).length;
+        return proposals.map((p, i) => {
+          const placement = tkResolveMilestonePlacement(song.id, p.title, p.task_ids, p.parent_id || '');
+          let effectiveMode = placement.mode;
+          if (effectiveMode === 'root') {
+            if (previewRootCount >= TK_MAX_PARENTS) effectiveMode = 'sub';
+            else previewRootCount++;
+          }
+          const preDue = effectiveMode === 'merge' && placement.target?.due_date
+            ? String(placement.target.due_date).slice(0, 10)
+            : (effectiveMode === 'sub' && placement.parent?.due_date ? String(placement.parent.due_date).slice(0, 10) : '');
+          return `
         <div class="p-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 space-y-1.5" data-prop="${i}">
           <label class="flex items-center gap-2"><input type="checkbox" class="tk-p-chk w-4 h-4" checked>
             <input type="text" class="tk-p-title flex-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-extrabold" value="${esc(p.title)}"></label>
-          ${placement.mode === 'merge' && placement.target ? `<p class="text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">🔗 新規作成せず既存の「${esc(placement.target.title)}」へ自動統合されます</p>` : ''}
-          ${placement.mode === 'sub' && placement.parent ? `<p class="text-[10px] font-extrabold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1">↳ 親目標「${esc(placement.parent.title)}」の小マイルストーンとして追加されます</p>` : ''}
-          ${placement.mode === 'root' ? `<p class="text-[10px] font-extrabold text-emerald-800 bg-white border border-emerald-200 rounded-lg px-2 py-1">🚩 親マイルストーンとして新規作成（最大${TK_MAX_PARENTS}枠）</p>` : ''}
+          ${effectiveMode === 'merge' && placement.target ? `<p class="text-[10px] font-extrabold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">🔗 新規作成せず既存の「${esc(placement.target.title)}」へ自動統合されます</p>` : ''}
+          ${effectiveMode === 'sub' ? `<p class="text-[10px] font-extrabold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2 py-1">↳ ${placement.parent ? `親目標「${esc(placement.parent.title)}」の` : ''}小マイルストーンとして追加されます</p>` : ''}
+          ${effectiveMode === 'root' ? `<p class="text-[10px] font-extrabold text-emerald-800 bg-white border border-emerald-200 rounded-lg px-2 py-1">🚩 親マイルストーンとして新規作成（最大${TK_MAX_PARENTS}枠）</p>` : ''}
           <p class="text-[11px] text-slate-700">${esc(p.description)}</p>
           <p class="text-[10px] text-slate-500">💡 ${esc(p.rationale)}</p>
           <input type="date" class="tk-p-due w-full px-2 py-1.5 rounded-lg border border-slate-200 text-[11px]" value="${esc(preDue)}">
@@ -2546,7 +2585,8 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
             return `<li>${esc((t.measure ? t.measure + '小節 ' : '') + t.title)}${curMs ? ` <span class="text-[10px] text-amber-700 font-bold">（現: ${esc(curMs)}）</span>` : ''}</li>`;
           }).join('')}</ul>
         </div>`;
-      }).join('')}
+        }).join('');
+      })()}
       <button type="button" id="tk-p-submit" class="w-full py-2.5 rounded-2xl bg-emerald-600 text-white text-xs font-extrabold">この案でマイルストーンを反映</button>
       <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
     </div>`, root => {
@@ -2661,8 +2701,8 @@ function bindTasksView() {
     const act = el.dataset.tk, id = el.dataset.id, val = el.dataset.val;
     if (act === 'view') { TK.view = val; TK.msId = ''; tkRerender(); }
     else if (act === 'sort') { TK.sort = val; tkRerender(); }
-    else if (act === 'assign') { TK.assign = val; tkRerender(); }
-    else if (act === 'status') { TK.status = val; tkRerender(); }
+    else if (act === 'assign') { TK.assign = val; TK.selected.clear(); tkRerender(); }
+    else if (act === 'status') { TK.status = val; TK.selected.clear(); tkRerender(); }
     else if (act === 'clearsel') { TK.selected.clear(); tkRerender(); }
     else if (act === 'msopen') { TK.msId = id; tkRerender(); }
     else if (act === 'msfold') {
@@ -2694,7 +2734,15 @@ function bindTasksView() {
       if (song && draft) tkOpenProposalModal(song, draft.proposals, { draft });
     }
     else if (act === 'draftdismiss') {
-      if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('提案を見送りました（上部バーから取り消せます）', 'info'); }
+      if (!tkCanEdit() || !sb || el.disabled) return;
+      el.disabled = true;
+      try {
+        if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('提案を見送りました（上部バーから取り消せます）', 'info'); }
+      } catch (err) {
+        showToast(formatErrorJP(err), 'error');
+      } finally {
+        if (el.isConnected) el.disabled = false;
+      }
     }
     else if (act === 'undo') {
       el.disabled = true;
@@ -2747,16 +2795,32 @@ function bindTasksView() {
       if (await tkRejectPendingTask(id)) tkRerender(); else el.disabled = false;
     }
     else if (act === 'unlink') {
-      if (await tkAssign([id], null)) { tkRerender(); showToast('紐づけを解除しました', 'info'); }
+      if (!tkCanEdit() || !sb || el.disabled) return;
+      el.disabled = true;
+      try {
+        if (await tkAssign([id], null)) { tkRerender(); showToast('紐づけを解除しました', 'info'); }
+      } catch (err) {
+        showToast(formatErrorJP(err), 'error');
+      } finally {
+        if (el.isConnected) el.disabled = false;
+      }
     }
     else if (act === 'mscomplete') {
+      if (!tkCanEdit() || !sb || el.disabled) return;
       const ms = (db.milestones || []).find(m => m.id === id);
       if (!ms) return;
-      const done = ms.status !== 'completed';
-      const patch = { status: done ? 'completed' : 'active', completed_at: done ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
-      const { error } = await sb.from('milestones').update(patch).eq('id', id);
-      if (error) { showToast(formatErrorJP(error), 'error'); return; }
-      Object.assign(ms, patch); rebuildSongMilestones(); tkRerender();
+      el.disabled = true;
+      try {
+        const done = ms.status !== 'completed';
+        const patch = { status: done ? 'completed' : 'active', completed_at: done ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
+        const { error } = await sb.from('milestones').update(patch).eq('id', id);
+        if (error) { showToast(formatErrorJP(error), 'error'); return; }
+        Object.assign(ms, patch); rebuildSongMilestones(); tkRerender();
+      } catch (err) {
+        showToast(formatErrorJP(err), 'error');
+      } finally {
+        if (el.isConnected) el.disabled = false;
+      }
     }
   });
 

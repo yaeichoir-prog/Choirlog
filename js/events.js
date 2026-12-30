@@ -119,8 +119,8 @@ function isScheduleImageFile(f) {
 }
 
 function canDeleteEventScheduleFile(f) {
-  if (!f || !profile?.is_approved) return false;
-  if (canManageEvents() || (typeof isPresidentOrVice === 'function' && isPresidentOrVice())) return true;
+  if (!f || !profile?.is_approved || !isActiveMemberProfile()) return false;
+  if (canManageEvents()) return true;
   if (f.uploadedByUid && currentUser?.id) return f.uploadedByUid === currentUser.id;
   if (!f.uploadedByUid && profile?.nickname && f.uploadedBy) return f.uploadedBy === profile.nickname;
   return false;
@@ -806,29 +806,9 @@ function bindEventsEvents() {
     });
   }));
 
-  document.querySelectorAll('.ev-open-day-builder-btn').forEach(b => b.addEventListener('click', () => {
-    const eid = b.dataset.evOpenDayBuilder;
-    if (eid && typeof openEventDayScheduleBuilderModal === 'function') {
-      openEventDayScheduleBuilderModal(eid);
-    }
-  }));
-
-  document.querySelectorAll('.ev-print-day-btn').forEach(b => b.addEventListener('click', () => {
-    const eid = b.dataset.evPrintDay;
-    const targetEv = getEventsList().find(x => String(x.id) === String(eid));
-    if (targetEv && typeof printEventDayScheduleSheet === 'function') {
-      printEventDayScheduleSheet(targetEv);
-    }
-  }));
-
-  document.querySelectorAll('.ev-toggle-tl-btn').forEach(b => b.addEventListener('click', () => {
-    const eid = b.dataset.evToggleTl;
-    if (!eid) return;
-    if (!ui.openEventTimelineIds) ui.openEventTimelineIds = {};
-    const cur = Boolean(ui.openEventTimelineIds[eid]);
-    ui.openEventTimelineIds[eid] = !cur;
-    renderView();
-  }));
+  if (typeof window.bindEventDayScheduleActions === 'function') {
+    window.bindEventDayScheduleActions(document);
+  }
 
   document.querySelectorAll('.ev-toggle-records-btn').forEach(b => b.addEventListener('click', () => {
     const eid = b.dataset.evToggleRecords;
@@ -1146,18 +1126,25 @@ function renderManageEventsView() {
             </div>
             ${Array.isArray(draft.scheduleFiles) && draft.scheduleFiles.length ? `
               <div class="space-y-1.5">
-                ${draft.scheduleFiles.map((f, idx) => `
+                ${draft.scheduleFiles.map((f, idx) => {
+                  const sRef = typeof extractSupabaseStorageRef === 'function' ? extractSupabaseStorageRef(f) : null;
+                  const directHref = sRef ? '' : (safeHttpUrl(f.url) || '#');
+                  const thumbSrc = sRef ? '' : safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 300) : f.url);
+                  return `
                   <div class="p-2 rounded-xl bg-white border border-sky-200 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0 flex-1">
-                      ${isScheduleImageFile(f) ? `<img src="${esc(safeHttpUrl(typeof getScheduleImagePreviewUrl === 'function' ? getScheduleImagePreviewUrl(f, 300) : f.url))}" alt="" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0">` : '<span class="w-9 h-9 rounded-lg bg-sky-100 text-sky-800 flex items-center justify-center text-sm shrink-0">📄</span>'}
+                      ${isScheduleImageFile(f) ? (sRef ? `<img data-sch-signed-bucket="${esc(sRef.bucket)}" data-sch-signed-path="${esc(sRef.path)}" alt="" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0 bg-slate-100">` : `<img src="${esc(thumbSrc)}" alt="" class="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0">`) : '<span class="w-9 h-9 rounded-lg bg-sky-100 text-sky-800 flex items-center justify-center text-sm shrink-0">📄</span>'}
                       <div class="min-w-0">
-                        <a href="${esc(safeHttpUrl(f.url) || '#')}" target="_blank" rel="noopener noreferrer" class="text-xs font-extrabold text-slate-900 hover:text-indigo-700 truncate block">${esc(f.name || '予定表ファイル')}</a>
+                        ${sRef
+                          ? `<button type="button" data-open-signed-sch-bucket="${esc(sRef.bucket)}" data-open-signed-sch-path="${esc(sRef.path)}" class="ev-open-signed-sch-btn text-xs font-extrabold text-slate-900 hover:text-indigo-700 truncate block text-left">${esc(f.name || '予定表ファイル')}</button>`
+                          : `<a href="${esc(directHref)}" target="_blank" rel="noopener noreferrer" class="text-xs font-extrabold text-slate-900 hover:text-indigo-700 truncate block">${esc(f.name || '予定表ファイル')}</a>`}
                         ${f.uploadedBy ? `<p class="text-[10px] text-slate-500">提出: ${esc(f.uploadedBy)}</p>` : ''}
                       </div>
                     </div>
                     <button type="button" data-ev-rm-sch="${idx}" class="ev-rm-sch-btn w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-xs font-extrabold shrink-0">×</button>
                   </div>
-                `).join('')}
+                `;
+                }).join('')}
               </div>
             ` : '<p class="text-[10px] text-slate-500">まだ予定表ファイルは添付されていません</p>'}
             <input id="ev-schedule-url" type="url" value="${esc(draft.scheduleUrl || '')}" placeholder="外部リンクURL（Googleドライブ / スプレッドシート等・任意）"
@@ -1609,6 +1596,28 @@ function bindManageEventsEvents() {
     } catch (err) {
       showToast(`アップロードエラー: ${err?.message || err}`, 'error');
     }
+  });
+  document.querySelectorAll('.ev-open-signed-sch-btn').forEach(btn => btn.addEventListener('click', async () => {
+    if (btn.disabled) return;
+    const bucket = btn.dataset.openSignedSchBucket || '';
+    const path = btn.dataset.openSignedSchPath || '';
+    if (!bucket || !path || typeof resolveScheduleFileSignedUrl !== 'function') return;
+    btn.disabled = true;
+    try {
+      const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
+      if (!signed) { showToast('ファイルURLの取得に失敗しました', 'error'); return; }
+      window.open(signed, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      showToast(`表示エラー: ${err?.message || err}`, 'error');
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
+  }));
+  document.querySelectorAll('img[data-sch-signed-bucket][data-sch-signed-path]').forEach(img => {
+    if (typeof resolveScheduleFileSignedUrl !== 'function') return;
+    resolveScheduleFileSignedUrl({ storage: 'supabase', bucket: img.dataset.schSignedBucket, path: img.dataset.schSignedPath }, 180)
+      .then(signed => { if (signed && img.isConnected) img.src = signed; })
+      .catch(() => {});
   });
   document.querySelectorAll('.ev-rm-sch-btn').forEach(b => b.addEventListener('click', () => {
     const draft = syncEventDraftInputs();
@@ -2062,6 +2071,12 @@ function bindManageEventsEvents() {
         showToast(isEdit ? `✅ 本番「${name}」の構成を更新しました` : `🎤 本番「${name}」を登録しました`, 'success');
       }
     } catch (err) {
+      if (err?.code === 'CONFLICT' && isEdit) {
+        const fresh = (db.events || []).find(x => x && String(x.id) === String(targetId));
+        if (fresh?.updatedAt) draft.baseUpdatedAt = String(fresh.updatedAt);
+        showToast('他の担当者が先にこの本番を更新しました。内容を確認し、問題なければもう一度「保存」を押してください。', 'warn');
+        return;
+      }
       showToast(`保存エラー: ${err?.message || err}`, 'error');
     } finally {
       if (submitBtn) {

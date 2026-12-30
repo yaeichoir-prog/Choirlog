@@ -949,11 +949,17 @@ function buildCollectionPrintHTML(col = {}, settings = {}) {
 // 2. Supabase CRUD（すべて is_advisor() RLS 保護）
 // ----------------------------------------------------------------------------
 
+let _advLoadSeq = 0;
+function advTodayIso() {
+  return typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+}
+
 async function loadAdvisorDocsData(force = false) {
   if (!ensureAdvisorAccessForDocs() || !sb) return;
-  if (ADV_STATE.loading) return;
+  if (ADV_STATE.loading && !force) return;
   if (ADV_STATE.loaded && !force) return;
 
+  const seq = ++_advLoadSeq;
   ADV_STATE.loading = true;
   ADV_STATE.error = '';
   try {
@@ -975,6 +981,7 @@ async function loadAdvisorDocsData(force = false) {
       sb.from('calendar_sync_items').select('id, target_date, summary, description, sync_state, start_time, end_time').gte('target_date', fyStart).lte('target_date', fyEnd).order('target_date', { ascending: true }).limit(1200).then(r => r, () => ({ data: [], error: null })),
       sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true }).then(r => r, () => ({ data: [], error: null }))
     ]);
+    if (!ensureAdvisorAccessForDocs() || seq !== _advLoadSeq) return;
     if (setRes.error) throw setRes.error;
     if (rosRes.error) throw rosRes.error;
     if (colRes.error) throw colRes.error;
@@ -1011,6 +1018,7 @@ async function loadAdvisorDocsData(force = false) {
         sb.from('accounting_categories').select('id, type, name').eq('book_id', mainBook.id).then(r => r, () => ({ data: [] })),
         sb.from('accounting_transactions').select('id, book_id, category_id, transaction_date, type, status, entry_kind, amount, summary, counterparty, memo').eq('book_id', mainBook.id).eq('type', 'expense').eq('entry_kind', 'normal').order('transaction_date', { ascending: true }).then(r => r, () => ({ data: [] }))
       ]);
+      if (!ensureAdvisorAccessForDocs()) return;
       const shareiIds = new Set((catRes?.data || []).filter(c => /謝礼/.test(String(c.name || ''))).map(c => String(c.id)));
       const lecTxs = (txRes?.data || []).filter(t => shareiIds.has(String(t.category_id)) || /謝礼|講師/.test(String(t.summary || '')));
       ADV_STATE.lecturerAccTxs = lecTxs;
@@ -1036,7 +1044,7 @@ function applyAdvisorDocPrefillIfAny() {
   if (pf.subTab === 'lecturer') {
     ADV_STATE.subTab = 'lecturer';
     ADV_STATE.lecturerDocId = '';
-    const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+    const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
     const lecProfiles = normalizeLecturerProfiles(s, allMembers);
     const cpTrim = String(pf.counterparty || '').trim();
@@ -1080,7 +1088,7 @@ function applyAdvisorDocPrefillIfAny() {
 }
 
 function createDefaultParentDraft(s = {}) {
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   return {
     docDate: todayIso,
     dateText: toWarekiDateText(todayIso),
@@ -1107,7 +1115,7 @@ function createDefaultParentDraft(s = {}) {
 }
 
 function createDefaultLecturerDraft(s = {}) {
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   return {
     title: '特別講師 出勤簿兼領収書',
     docDate: todayIso,
@@ -1125,7 +1133,7 @@ function createDefaultLecturerDraft(s = {}) {
 }
 
 function createDefaultKianDraft(s = {}) {
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   return {
     docDate: todayIso,
     kianDateText: toWarekiDateText(todayIso),
@@ -1367,13 +1375,24 @@ function openAdvisorOfficeSettingsModal() {
           }
         }
 
-        ADV_STATE.parentDraft = null;
-        ADV_STATE.lecturerDraft = null;
-        ADV_STATE.kianDraft = null;
-        ADV_STATE.circDraft = null;
+        // ドラフトを全破棄せず、設定由来フィールドのみ既存ドラフトへマージ更新する（保存済みDocIdとの不整合防止）
+        const nextSchool = String(payload.school_name || '').trim();
+        const nextClub = String(payload.club_name || '合唱部').trim();
+        const nextPrincipal = String(payload.principal_name || '').trim();
+        const nextAdvisor = String(payload.advisor_name || '').trim();
+        if (ADV_STATE.parentDraft) {
+          ADV_STATE.parentDraft.schoolName = nextSchool;
+          ADV_STATE.parentDraft.clubName = nextClub;
+          ADV_STATE.parentDraft.principalName = nextPrincipal;
+          ADV_STATE.parentDraft.advisorName = nextAdvisor;
+        }
+        if (ADV_STATE.kianDraft) {
+          ADV_STATE.kianDraft.schoolName = nextSchool;
+          ADV_STATE.kianDraft.advisorName = nextAdvisor;
+        }
         closeModal(true);
         await loadAdvisorDocsData(true);
-        renderView();
+        if (ui.tab === 'advisorDocs') renderView();
         if (syncErrs.length) {
           showToast(`基本設定は保存しましたが、一部カレンダー記号の同期に失敗しました：${syncErrs[0]}`, 'warn');
         } else {
@@ -1479,7 +1498,7 @@ function openQuickLecturerVisitModal(s) {
   if (!ensureAdvisorAccessForDocs()) return;
   const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
   const profiles = normalizeLecturerProfiles(s, allMembers);
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const first = profiles[0] || { name: '', calendarMark: '', normalRate: parseNonNegRate(s?.default_lecturer_rate, 4500), concertRate: parseNonNegRate(s?.default_concert_rate, 10000) };
 
   openModal(`
@@ -1617,10 +1636,12 @@ function openQuickLecturerVisitModal(s) {
           });
           calMsg = calRes.queued ? ' ＋ カレンダー登録キュー済' : '（※カレンダーキュー登録は未連携のためスキップ）';
         }
+        const switchedFy = fy !== ADV_STATE.selectedYear;
+        if (switchedFy) ADV_STATE.selectedYear = fy;
         closeModal(true);
         await loadAdvisorDocsData(true);
-        renderView();
-        showToast(`未払い予定へ蓄積しました（${lecturerName} ¥${advFmtYen(amount)}）${calMsg}`, 'success');
+        if (ui.tab === 'advisorDocs') renderView();
+        showToast(`未払い予定へ蓄積しました（${lecturerName} ¥${advFmtYen(amount)}${switchedFy ? ` / ${fy}年度へ切替済` : ''}）${calMsg}`, 'success');
       } catch (err) {
         if (saveBtn) saveBtn.disabled = false;
         showToast(`登録失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
@@ -1679,7 +1700,7 @@ function openAdvisorRosterModal() {
         ${list.length === 0 ? '<div class="p-4 text-center text-xs text-slate-400">名簿がまだ登録されていません</div>' : list.map(m => `
           <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2 min-w-0">
-              <span class="font-mono text-slate-500 whitespace-nowrap">${m.grade ? `${m.grade}-${m.class_no || '?'}-${m.seat_no || '?'}` : (m.member_group === 'teacher' ? '教員' : '外部')}</span>
+              <span class="font-mono text-slate-500 whitespace-nowrap">${m.grade ? `${esc(m.grade)}-${esc(m.class_no || '?')}-${esc(m.seat_no || '?')}` : (m.member_group === 'teacher' ? '教員' : '外部')}</span>
               <span class="font-extrabold text-slate-900 truncate">${esc(m.full_name)}</span>
               ${m.part ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">${esc(m.part)}</span>` : ''}
               ${m.member_group === 'helper' ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">助っ人</span>' : ''}
@@ -1692,8 +1713,11 @@ function openAdvisorRosterModal() {
   `, root => {
     root.querySelector('#adv-ros-add')?.addEventListener('submit', async e => {
       e.preventDefault();
+      const addBtn = e.currentTarget.querySelector('button[type="submit"]');
+      if (addBtn?.disabled) return;
       const name = String(root.querySelector('#adv-r-name')?.value || '').trim();
       if (!name) return;
+      if (addBtn) addBtn.disabled = true;
       try {
         const g = parseInt(root.querySelector('#adv-r-grade')?.value || '', 10);
         const c = parseInt(root.querySelector('#adv-r-cls')?.value || '', 10);
@@ -1708,14 +1732,20 @@ function openAdvisorRosterModal() {
         });
         if (error) throw error;
         await loadAdvisorDocsData(true);
-        openAdvisorRosterModal();
-        renderView();
+        if (ui.tab === 'advisorDocs') {
+          openAdvisorRosterModal();
+          renderView();
+        }
       } catch (err) {
         showToast(`追加失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (addBtn && addBtn.isConnected) addBtn.disabled = false;
       }
     });
 
-    root.querySelector('#adv-ros-paste-btn')?.addEventListener('click', async () => {
+    root.querySelector('#adv-ros-paste-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
       const text = String(root.querySelector('#adv-ros-paste')?.value || '').trim();
       if (!text) return;
       const rows = [];
@@ -1738,29 +1768,41 @@ function openAdvisorRosterModal() {
         });
       }
       if (!rows.length) { showToast('取り込める行がありません', 'warn'); return; }
+      btn.disabled = true;
       try {
         const { error } = await sb.from('advisor_roster').insert(rows);
         if (error) throw error;
         await loadAdvisorDocsData(true);
-        openAdvisorRosterModal();
-        renderView();
+        if (ui.tab === 'advisorDocs') {
+          openAdvisorRosterModal();
+          renderView();
+        }
         showToast(`${rows.length}名を名簿登録しました`, 'success');
       } catch (err) {
         showToast(`一括登録失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
       }
     });
 
     root.querySelectorAll('.adv-ros-del').forEach(btn => {
       btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
         if (!confirm('名簿から削除しますか？')) return;
-        const { error } = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos);
-        if (error) {
-          showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
-          return;
+        btn.disabled = true;
+        try {
+          const { error } = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos);
+          if (error) throw error;
+          await loadAdvisorDocsData(true);
+          if (ui.tab === 'advisorDocs') {
+            openAdvisorRosterModal();
+            renderView();
+          }
+        } catch (err) {
+          showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
         }
-        await loadAdvisorDocsData(true);
-        openAdvisorRosterModal();
-        renderView();
       });
     });
   }, { wide: true });
@@ -1768,7 +1810,7 @@ function openAdvisorRosterModal() {
 
 function openNewCollectionModal() {
   if (!ensureAdvisorAccessForDocs()) return;
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   openModal(`
     <form id="adv-col-new-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
@@ -1819,7 +1861,11 @@ function openNewCollectionModal() {
   `, root => {
     root.querySelector('#adv-col-new-form')?.addEventListener('submit', async e => {
       e.preventDefault();
+      const subBtn = e.currentTarget.querySelector('button[type="submit"]');
+      if (subBtn?.disabled) return;
       const title = String(root.querySelector('#adv-cn-title')?.value || '').trim();
+      if (!title) return;
+      if (subBtn) subBtn.disabled = true;
       const kind = root.querySelector('#adv-cn-kind')?.value || 'collection';
       const unit_amount = Math.max(0, parseInt(root.querySelector('#adv-cn-unit')?.value || '0', 10) || 0);
       const scope = root.querySelector('#adv-cn-scope')?.value || 'active_members';
@@ -1827,9 +1873,9 @@ function openNewCollectionModal() {
       const roster = (ADV_STATE.roster || []).filter(m => {
         if (scope === 'active_members') return m.member_group === 'member' && m.is_active !== false;
         if (scope === 'all_with_helpers') return (m.member_group === 'member' || m.member_group === 'helper') && m.is_active !== false;
-        if (scope === 'grade1') return m.member_group === 'member' && Number(m.grade) === 1;
-        if (scope === 'grade12') return m.member_group === 'member' && (Number(m.grade) === 1 || Number(m.grade) === 2);
-        if (scope === 'grade3') return m.member_group === 'member' && Number(m.grade) === 3;
+        if (scope === 'grade1') return m.member_group === 'member' && m.is_active !== false && Number(m.grade) === 1;
+        if (scope === 'grade12') return m.member_group === 'member' && m.is_active !== false && (Number(m.grade) === 1 || Number(m.grade) === 2);
+        if (scope === 'grade3') return m.member_group === 'member' && m.is_active !== false && Number(m.grade) === 3;
         return true;
       });
       const columns_config = kind === 'collection'
@@ -1871,9 +1917,10 @@ function openNewCollectionModal() {
         ADV_STATE.selectedCollectionId = data.id;
         closeModal(true);
         await loadAdvisorDocsData(true);
-        renderView();
+        if (ui.tab === 'advisorDocs') renderView();
         showToast('シートを作成しました', 'success');
       } catch (err) {
+        if (subBtn && subBtn.isConnected) subBtn.disabled = false;
         showToast(`作成失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
     });
@@ -2008,7 +2055,7 @@ function renderCollectionsSubTab() {
             <tbody class="divide-y divide-slate-100">
               ${entries.map((e, idx) => `
                 <tr class="${e.paid ? 'bg-emerald-50/40' : ''}">
-                  <td class="p-2 font-mono text-slate-500 whitespace-nowrap">${e.grade ? `${e.grade}-${e.class_no || '?'}-${e.seat_no || '?'}` : '—'}</td>
+                  <td class="p-2 font-mono text-slate-500 whitespace-nowrap">${e.grade ? `${esc(e.grade)}-${esc(e.class_no || '?')}-${esc(e.seat_no || '?')}` : '—'}</td>
                   <td class="p-2 font-extrabold text-slate-900 whitespace-nowrap">${esc(e.full_name || '')}</td>
                   ${columns.map(c => {
                     if (c.type === 'bool') {
@@ -2439,14 +2486,31 @@ function bindAdvisorDocsView() {
 
   const curCol = (ADV_STATE.collections || []).find(c => c.id === ADV_STATE.selectedCollectionId) || ADV_STATE.collections[0] || null;
   if (curCol && ADV_STATE.subTab === 'collections') {
-    const persistEntries = async () => {
-      const { error } = await sb.from('advisor_collections').update({ entries: curCol.entries }).eq('id', curCol.id);
-      if (error) {
-        showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
-        return false;
-      }
-      return true;
-    };
+    const persistEntries = (() => {
+      let saving = false;
+      let dirty = false;
+      return async () => {
+        if (saving) { dirty = true; return true; }
+        saving = true;
+        try {
+          do {
+            dirty = false;
+            const snapshot = JSON.parse(JSON.stringify(curCol.entries));
+            const { error } = await sb.from('advisor_collections').update({ entries: snapshot }).eq('id', curCol.id);
+            if (error) {
+              showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
+              return false;
+            }
+          } while (dirty);
+          return true;
+        } catch (err) {
+          showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+          return false;
+        } finally {
+          saving = false;
+        }
+      };
+    })();
     const updateCollectionStatsUI = () => {
       const statsBox = document.getElementById('adv-col-stats-summary');
       if (!statsBox) return;
@@ -2500,16 +2564,22 @@ function bindAdvisorDocsView() {
       if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, curCol.title);
       else window.print();
     });
-    document.getElementById('adv-col-del-btn')?.addEventListener('click', async () => {
+    document.getElementById('adv-col-del-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
       if (!confirm(`シート「${curCol.title}」を削除しますか？`)) return;
-      const { error } = await sb.from('advisor_collections').delete().eq('id', curCol.id);
-      if (error) {
-        showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
-        return;
+      btn.disabled = true;
+      try {
+        const { error } = await sb.from('advisor_collections').delete().eq('id', curCol.id);
+        if (error) throw error;
+        await loadAdvisorDocsData(true);
+        if (ui.tab === 'advisorDocs') renderView();
+        showToast('シートを削除しました', 'success');
+      } catch (err) {
+        showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
       }
-      await loadAdvisorDocsData(true);
-      renderView();
-      showToast('シートを削除しました', 'success');
     });
     document.getElementById('adv-col-to-acc-btn')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
@@ -2649,7 +2719,7 @@ function bindAdvisorDocsView() {
       const btn = e.currentTarget;
       if (btn) btn.disabled = true;
       try {
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         const rec = {
           fiscal_year: ADV_STATE.selectedYear,
           doc_type: ADV_STATE.parentDocType,
@@ -2789,7 +2859,7 @@ function bindAdvisorDocsView() {
         const defC = parseNonNegRate(s.default_concert_rate, 10000);
         const nRate = parseNonNegRate(lp?.normalRate, defN);
         const cRate = parseNonNegRate(lp?.concertRate, defC);
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         ADV_STATE.lecturerDocId = '';
         ADV_STATE.lecturerDraft = Object.assign(createDefaultLecturerDraft(s), {
           docDate: todayIso,
@@ -2890,7 +2960,7 @@ function bindAdvisorDocsView() {
       if (btn) btn.disabled = true;
       try {
         const calc = computeLecturerReceiptSummary(d);
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         const rec = {
           fiscal_year: ADV_STATE.selectedYear,
           doc_type: 'lecturer_receipt',
@@ -2941,17 +3011,28 @@ function bindAdvisorDocsView() {
         let cleanupErr = null;
         if (srcIds.length) {
           try {
-            if (typeof window.deletePlannedAccountingTransactionsForAdvisorDocs === 'function') {
-              await window.deletePlannedAccountingTransactionsForAdvisorDocs(srcIds);
+            // 1つのsourceTxIdに複数日が合算されている場合、未精算セッションが残る可能性があれば自動削除せず警告
+            const otherDocsUsingSrc = (ADV_STATE.documents || []).filter(doc =>
+              doc && doc.doc_type === 'lecturer' && doc.id !== ADV_STATE.lecturerDocId && doc.payload?.sourcePlannedTxIds
+            );
+            const allSessCount = Array.isArray(d.sessions) ? d.sessions.length : 0;
+            const linkedSessCount = Array.isArray(d.sessions) ? d.sessions.filter(s => s?.sourceTxId).length : 0;
+            const partialMultiDay = srcIds.length === 1 && allSessCount > 0 && linkedSessCount > 0 && (ADV_STATE.lecturerDraft?._hasPartialSourceTx || otherDocsUsingSrc.some(doc => (doc.payload.sourcePlannedTxIds || []).includes(srcIds[0])));
+            if (partialMultiDay) {
+              cleanupErr = new Error('複数日合算の未払い予定が一部のみ精算されたため、未精算分の保護として自動削除をスキップしました。会計画面で残額をご確認ください。');
             } else {
-              const { error: delErr } = await sb.from('accounting_transactions').delete().in('id', srcIds).eq('status', 'planned');
-              if (delErr) throw delErr;
-            }
-            d.sourcePlannedTxIds = [];
-            d.sourceLecturerName = '';
-            d.sourceSessionLinked = false;
-            if (Array.isArray(d.sessions)) {
-              d.sessions.forEach(sess => { if (sess && 'sourceTxId' in sess) delete sess.sourceTxId; });
+              if (typeof window.deletePlannedAccountingTransactionsForAdvisorDocs === 'function') {
+                await window.deletePlannedAccountingTransactionsForAdvisorDocs(srcIds);
+              } else {
+                const { error: delErr } = await sb.from('accounting_transactions').delete().in('id', srcIds).eq('status', 'planned');
+                if (delErr) throw delErr;
+              }
+              d.sourcePlannedTxIds = [];
+              d.sourceLecturerName = '';
+              d.sourceSessionLinked = false;
+              if (Array.isArray(d.sessions)) {
+                d.sessions.forEach(sess => { if (sess && 'sourceTxId' in sess) delete sess.sourceTxId; });
+              }
             }
           } catch (delErr) {
             cleanupErr = delErr;
@@ -3082,13 +3163,15 @@ function bindAdvisorDocsView() {
       try {
         const isKian = ADV_STATE.kianMode === 'kian';
         const activeId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const existingDoc = activeId ? (ADV_STATE.documents || []).find(doc => doc.id === activeId) : null;
+        const draftObj = isKian ? ADV_STATE.kianDraft : ADV_STATE.circDraft;
+        const docDate = (existingDoc?.doc_date) || draftObj?.docDate || advTodayIso();
         const rec = {
           fiscal_year: ADV_STATE.selectedYear,
           doc_type: isKian ? 'kian' : 'circulation',
           title: isKian ? (ADV_STATE.kianDraft.subject || '校内起案') : (ADV_STATE.circDraft.title || '顧問回覧表'),
-          doc_date: todayIso,
-          payload: isKian ? ADV_STATE.kianDraft : ADV_STATE.circDraft
+          doc_date: docDate,
+          payload: draftObj
         };
         if (activeId) {
           const { error } = await sb.from('advisor_documents').update(rec).eq('id', activeId);

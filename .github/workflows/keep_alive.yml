@@ -7,6 +7,8 @@ on:
   # GitHubの「Actions」タブから手動でいつでも動作テスト可能
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   ping-supabase:
     runs-on: ubuntu-latest

@@ -253,14 +253,16 @@ function renderSongsView() {
     .filter(t => songTaskStatus === 'all' ? true : t.status === songTaskStatus)
     .sort((a, b) => (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
 
-  // 他の部員の個人メモ（scope === 'personal'）は全体共有の曲ページには混在させない（画面共有時のプライバシー保護）
+  // 他の部員の個人メモ（scope === 'personal'）および顧問専用メモ（advisor_only）は非対象者へ混在させない
   const issueSortMode = ui.songIssueSort || 'measure';
   const issueStatusMode = ui.songIssueStatus || 'all';
+  const canSeeAdvisorMemo = typeof isAdvisor === 'function' && isAdvisor();
   const allIssues = (db.memos || [])
-    .filter(m => m.kind !== 'exercise' && m.song_id === song.id && (m.scope !== 'personal' || m.author_id === currentUser?.id));
+    .filter(m => m.kind !== 'exercise' && m.song_id === song.id && (m.scope !== 'personal' || m.author_id === currentUser?.id) && (m.scope !== 'advisor_only' || canSeeAdvisorMemo));
 
   const partFilteredIssues = allIssues.filter(m => {
     if (ui.songIssueFilter === 'all_view') return true;
+    if (m.scope === 'advisor_only') return false;
     if (ui.songIssueFilter === '__all__') return m.scope === 'all';
     return m.scope === 'part' && resolvePartGroupName(m.target_part) === ui.songIssueFilter;
   });
@@ -969,10 +971,13 @@ function renderSongsView() {
             ${shownIssues.length ? shownIssues.map(m => {
               const isCleared = m.status === 'cleared';
               const isPersonalMemo = m.scope === 'personal';
-              const scopeBadgeCls = isPersonalMemo
-                ? 'bg-slate-200 text-slate-700'
-                : (m.scope === 'all' ? 'bg-indigo-50 text-indigo-800' : 'bg-violet-50 text-violet-800');
-              const scopeBadgeText = isPersonalMemo ? '👤 個人' : (m.target_part || '全体');
+              const isAdvisorOnlyMemo = m.scope === 'advisor_only';
+              const scopeBadgeCls = isAdvisorOnlyMemo
+                ? 'bg-rose-100 text-rose-900 border border-rose-300'
+                : (isPersonalMemo
+                  ? 'bg-slate-200 text-slate-700'
+                  : (m.scope === 'all' ? 'bg-indigo-50 text-indigo-800' : 'bg-violet-50 text-violet-800'));
+              const scopeBadgeText = isAdvisorOnlyMemo ? '🔒 顧問のみ' : (isPersonalMemo ? '👤 個人' : (m.target_part || '全体'));
               const keepReadable = isArchivedSong || issueStatusMode === 'cleared';
               const pracIso = String(m.practice_date || '').slice(0, 10);
               const hasAudio = Boolean(m.audio_url);
@@ -1647,20 +1652,20 @@ function openPartRosterModal(song) {
               <span class="text-slate-700">${sortMembers(legacyPartMembers).map(m => {
                 const retired = typeof isRetiredMember === 'function' ? isRetiredMember(m) : m.member_status === 'retired';
                 const sp = (m.song_parts || {})[song.id] || '';
-                return `${m.cohort ? `${m.cohort}期${retired ? '卒' : ''} ` : ''}${esc(m.nickname)}（${esc(sp)}）`;
+                return `${m.cohort ? `${esc(m.cohort)}期${retired ? '卒' : ''} ` : ''}${esc(m.nickname)}（${esc(sp)}）`;
               }).join('、')}</span>
             </div>
           ` : ''}
           ${undecidedMembers.length ? `
             <div>
               <span class="font-extrabold text-amber-900">⏳ 未選択（${undecidedMembers.length}名）：</span>
-              <span class="text-slate-700">${sortMembers(undecidedMembers).map(m => `${m.cohort ? `${m.cohort}期 ` : ''}${esc(m.nickname)}`).join('、')}</span>
+              <span class="text-slate-700">${sortMembers(undecidedMembers).map(m => `${m.cohort ? `${esc(m.cohort)}期 ` : ''}${esc(m.nickname)}`).join('、')}</span>
             </div>
           ` : ''}
           ${noneMembers.length ? `
             <div>
               <span class="font-extrabold text-slate-600">🚫 不参加（${noneMembers.length}名）：</span>
-              <span class="text-slate-500">${sortMembers(noneMembers).map(m => `${m.cohort ? `${m.cohort}期 ` : ''}${esc(m.nickname)}`).join('、')}</span>
+              <span class="text-slate-500">${sortMembers(noneMembers).map(m => `${m.cohort ? `${esc(m.cohort)}期 ` : ''}${esc(m.nickname)}`).join('、')}</span>
             </div>
           ` : ''}
         </div>
@@ -1686,7 +1691,7 @@ function openAddMilestoneModal(song, opts = {}) {
     : (capReached && activeParents[0] ? activeParents[0].id : '');
 
   const activeIssues = (db.memos || [])
-    .filter(m => m.kind !== 'exercise' && m.scope !== 'personal' && m.song_id === song.id && m.status !== 'cleared')
+    .filter(m => m.kind !== 'exercise' && m.scope !== 'personal' && m.scope !== 'advisor_only' && m.song_id === song.id && m.status !== 'cleared')
     .sort((a, b) => (a.measure_num ?? 9999) - (b.measure_num ?? 9999))
     .slice(0, 12);
   const nextEv = typeof getNextEventForSong === 'function' ? getNextEventForSong(song.id) : null;
@@ -1741,13 +1746,15 @@ function openAddMilestoneModal(song, opts = {}) {
       </form>
     </div>
   `, root => {
+    let _msAddSaving = false;
     root.querySelector('#ms-add-form').addEventListener('submit', async e => {
       e.preventDefault();
-      if (!sb) return;
+      if (!sb || _msAddSaving) return;
+      _msAddSaving = true;
       const rawDue = root.querySelector('#ms-due').value;
       const due = rawDue || (typeof getDefaultMilestoneDueDate === 'function' ? getDefaultMilestoneDueDate(song.id) : '') || null;
       const label = root.querySelector('#ms-label').value.trim();
-      if (!label) return;
+      if (!label) { _msAddSaving = false; return; }
       const chosenParentId = root.querySelector('#ms-parent-id')?.value || '';
 
       const submitBtn = root.querySelector('#ms-submit-btn');
@@ -1755,13 +1762,14 @@ function openAddMilestoneModal(song, opts = {}) {
 
       const checkedIds = Array.from(root.querySelectorAll('.ms-issue-chk:checked')).map(el => el.value);
       const linkedIssues = checkedIds.map(id => {
-        const m = (db.memos || []).find(x => x.id === id && x.scope !== 'personal');
+        const m = (db.memos || []).find(x => x.id === id && x.scope !== 'personal' && x.scope !== 'advisor_only');
         if (!m) return null;
         const mi = parseMeasureInfo(m.section);
         return { memoId: m.id, measureNum: mi.num, badge: mi.badge, summary: m.summary || m.raw_text };
       }).filter(Boolean);
 
       try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
         const row = {
           song_id: song.id, title: label, due_date: due, status: 'active', linked_issues: linkedIssues
         };
@@ -1776,6 +1784,7 @@ function openAddMilestoneModal(song, opts = {}) {
       } catch (err) {
         showToast(`保存エラー：${formatErrorJP(err)}`, 'error');
       } finally {
+        _msAddSaving = false;
         if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '🚩 この目標を追加する'; }
       }
     });
@@ -1854,6 +1863,7 @@ function openEditMilestoneModal(msId, onSaved) {
     });
     root.querySelector('#ms-edit-delete')?.addEventListener('click', async e => {
       const delBtn = e.currentTarget;
+      if (delBtn.disabled) return;
       if (delBtn.dataset.confirmStep !== '1') {
         delBtn.dataset.confirmStep = '1';
         delBtn.textContent = '⚠️ 本当に削除しますか？（もう一度タップで削除）';
@@ -1861,24 +1871,33 @@ function openEditMilestoneModal(msId, onSaved) {
         return;
       }
       delBtn.disabled = true;
-      const { error } = await sb.from('milestones').delete().eq('id', ms.id);
-      if (error) {
-        showToast(formatErrorJP(error), 'error');
-        delBtn.disabled = false;
-        return;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { error } = await sb.from('milestones').delete().eq('id', ms.id);
+        if (error) {
+          showToast(formatErrorJP(error), 'error');
+          delBtn.disabled = false;
+          return;
+        }
+        db.milestones = (db.milestones || []).filter(m => m.id !== ms.id);
+        db.milestones.forEach(m => { if (m.parent_id === ms.id) m.parent_id = null; });
+        (db.tasks || []).forEach(t => { if (t.milestone_id === ms.id) t.milestone_id = null; });
+        rebuildSongMilestones();
+        closeModal();
+        if (typeof onSaved === 'function') onSaved(); else renderView();
+        showToast('目標を削除しました', 'info');
+      } catch (err) {
+        if (delBtn.isConnected) delBtn.disabled = false;
+        showToast(`削除エラー：${formatErrorJP(err)}`, 'error');
       }
-      db.milestones = (db.milestones || []).filter(m => m.id !== ms.id);
-      db.milestones.forEach(m => { if (m.parent_id === ms.id) m.parent_id = null; });
-      (db.tasks || []).forEach(t => { if (t.milestone_id === ms.id) t.milestone_id = null; });
-      rebuildSongMilestones();
-      closeModal();
-      if (typeof onSaved === 'function') onSaved(); else renderView();
-      showToast('目標を削除しました', 'info');
     });
+    let _msEditSaving = false;
     root.querySelector('#ms-edit-form').addEventListener('submit', async e => {
       e.preventDefault();
+      if (_msEditSaving) return;
       const title = root.querySelector('#ms-edit-title').value.trim();
       if (!title) return;
+      _msEditSaving = true;
       const rawDue = dueEl.value;
       const finalDue = rawDue
         ? rawDue
@@ -1889,6 +1908,7 @@ function openEditMilestoneModal(msId, onSaved) {
       const btn = root.querySelector('#ms-edit-submit');
       btn.disabled = true;
       try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
         const stamp = new Date().toISOString();
         const patch = { title, due_date: finalDue, description, updated_at: stamp };
         if (parentSelect && (ms.parent_id || null) !== nextParentId) {
@@ -1902,13 +1922,18 @@ function openEditMilestoneModal(msId, onSaved) {
           const { error: chErr } = await sb.from('milestones').update({ parent_id: nextParentId, updated_at: stamp }).in('id', childIds);
           if (!chErr) {
             (db.milestones || []).forEach(c => { if (childIds.includes(c.id)) { c.parent_id = nextParentId; c.updated_at = stamp; } });
+          } else {
+            showToast('小目標の移動に一部失敗しました。再読み込みして確認してください', 'warn');
           }
         }
         rebuildSongMilestones();
         closeModal();
         if (typeof onSaved === 'function') onSaved(); else renderView();
         showToast('🚩 マイルストーンを更新しました', 'success');
+      } catch (err) {
+        showToast(`更新エラー：${formatErrorJP(err)}`, 'error');
       } finally {
+        _msEditSaving = false;
         btn.disabled = false;
       }
     });
@@ -2184,13 +2209,13 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
         ` : ''}
 
         <div class="flex items-center gap-2 pt-1">
-          ${(existingSong && canEditPartPlan()) ? `<button type="button" id="sf-del-song-btn" class="px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0 transition">🗑️ 削除</button>` : ''}
+          ${(existingSong && isAdvisor()) ? `<button type="button" id="sf-del-song-btn" class="px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0 transition">🗑️ 削除</button>` : ''}
           <button type="submit" id="sf-submit-btn" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md transition">
             ${existingSong ? '✅ 曲の変更を保存する' : '🎼 この曲を登録する'}
           </button>
         </div>
 
-        ${(existingSong && canEditPartPlan()) ? `
+        ${(existingSong && isAdvisor()) ? `
           <div id="sf-del-confirm-box" class="hidden p-3 rounded-2xl bg-rose-50 border border-rose-300 space-y-2">
             <p class="text-[11px] font-extrabold text-rose-900 break-words">⚠️『${esc(existingSong.title)}』を完全に削除しますか？</p>
             <p class="text-[10px] text-rose-700 leading-relaxed">間違えて追加した曲や不要なデモ曲を完全に消去します（※歌い終わった曲を残したまま隠したい場合は、上のチェックを外して保存してください）。</p>
@@ -2595,10 +2620,9 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
 
     if (hasRepModule && !db.songDatabaseInitialized && typeof fetchAndCacheRepertoireFromSupabase === 'function') {
       fetchAndCacheRepertoireFromSupabase().then(updated => {
-        if (updated) {
-          renderRepSection();
-          renderAutoMatchHint();
-        }
+        if (!updated || !root.isConnected) return;
+        renderRepSection();
+        renderAutoMatchHint();
       });
     }
 

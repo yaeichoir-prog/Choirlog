@@ -262,10 +262,22 @@ function bindPracticeDateSelectorEvents() {
     ui.exDraft = ui.exDraftsByDate[clean] || null;
     renderView();
     if (typeof ensurePracticeDateLoaded === 'function') {
+      const hadPlanRowBefore = Boolean(db.dailyPlans?.[clean]);
+      const hadExRowBefore = Boolean(db.exercises?.[clean]);
       const loaded = await ensurePracticeDateLoaded(clean);
       if (loaded && ui.selectedPlanDate === clean) {
-        if (!ui.planDraftsByDate?.[clean]) ui.planDraft = null;
-        if (!ui.exDraftsByDate?.[clean]) ui.exDraft = null;
+        if (!hadPlanRowBefore && db.dailyPlans?.[clean] && !ui.planDraftsByDate?.[clean]?._dirty) {
+          delete ui.planDraftsByDate[clean];
+          ui.planDraft = null;
+        } else if (!ui.planDraftsByDate?.[clean]) {
+          ui.planDraft = null;
+        }
+        if (!hadExRowBefore && db.exercises?.[clean] && !ui.exDraftsByDate?.[clean]?._dirty) {
+          delete ui.exDraftsByDate[clean];
+          ui.exDraft = null;
+        } else if (!ui.exDraftsByDate?.[clean]) {
+          ui.exDraft = null;
+        }
         renderView();
       }
     }
@@ -1337,6 +1349,10 @@ function bindTodayEvents() {
   });
 
   document.getElementById('today-ex-feedback-btn')?.addEventListener('click', () => {
+    const selDate = getSelectedPlanDate();
+    ui.recPracticeDate = selDate;
+    ui.recAutoSlotResolvedDate = selDate;
+    ui.recAutoSlotTarget = '';
     ui.recordTargets = ['__exercise__'];
     ui.tab = 'record';
     renderView();
@@ -1353,25 +1369,49 @@ function bindTodayEvents() {
 
     planApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
-      const { data: latest } = await sb.from('daily_plans').select('*').eq('date', today).maybeSingle();
-      const base = latest || cur;
+      const nextComment = commentIn ? commentIn.value.trim() : (cur.advisor_comment || '');
       const nowIso = new Date().toISOString();
-      const nextComment = commentIn ? commentIn.value.trim() : (base.advisor_comment || '');
-      const mergedRow = {
-        ...base,
-        date: today,
-        status: nextStatus,
-        advisor_comment: nextComment,
-        updated_at: nowIso
-      };
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      // 既存行がある場合は status / advisor_comment のみ部分UPDATEし、パーリーの同時編集（part_plans）を上書きしない
-      const { error } = latest
-        ? await sb.from('daily_plans').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today)
-        : await sb.from('daily_plans').upsert(mergedRow);
-      if (error) { showToast(error.message, 'error'); return; }
-      db.dailyPlans[today] = mergedRow;
+      let savedPlan = null;
+      let rpcFallback = false;
+      const { data: rpcData, error: rpcErr } = await sb.rpc('review_daily_plan_atomic', {
+        p_date: today,
+        p_status: nextStatus,
+        p_advisor_comment: nextComment
+      });
+      if (rpcErr) {
+        if (/PGRST202|Could not find the function|does not exist/i.test(`${rpcErr.code || ''} ${rpcErr.message || ''}`)) {
+          rpcFallback = true;
+        } else {
+          showToast(rpcErr.message, 'error');
+          return;
+        }
+      } else if (rpcData && rpcData.ok === false) {
+        showToast(rpcData.error || '更新に失敗しました', 'error');
+        return;
+      } else if (rpcData?.plan) {
+        savedPlan = rpcData.plan;
+      }
+      if (rpcFallback) {
+        const { data: latest } = await sb.from('daily_plans').select('*').eq('date', today).maybeSingle();
+        const base = latest || cur;
+        const mergedRow = {
+          ...base,
+          date: today,
+          status: nextStatus,
+          advisor_comment: nextComment,
+          updated_at: nowIso
+        };
+        const { error } = latest
+          ? await sb.from('daily_plans').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today)
+          : await sb.from('daily_plans').upsert(mergedRow);
+        if (error) { showToast(error.message, 'error'); return; }
+        savedPlan = mergedRow;
+      }
+      db.dailyPlans[today] = savedPlan || { ...cur, date: today, status: nextStatus, advisor_comment: nextComment, updated_at: nowIso };
+      if (ui.planDraftsByDate) delete ui.planDraftsByDate[today];
       if (ui.planDraft && ui.planDraft.date === today) ui.planDraft = null;
+      try { localStorage.removeItem(`choirlog_draft_plan_${today}`); } catch (_) {}
       renderView();
       showToast(nextStatus === 'approved' ? '✅ 今日の全体予定を承認・公開しました！' : '↩️ 全体予定を修正依頼に戻しました', 'success');
     } catch (err) {
@@ -1391,24 +1431,49 @@ function bindTodayEvents() {
 
     exApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
-      const { data: latest } = await sb.from('exercises').select('*').eq('date', today).maybeSingle();
-      const base = latest || cur;
+      const nextComment = commentIn ? commentIn.value.trim() : (cur.advisor_comment || '');
       const nowIso = new Date().toISOString();
-      const nextComment = commentIn ? commentIn.value.trim() : (base.advisor_comment || '');
-      const mergedRow = {
-        ...base,
-        date: today,
-        status: nextStatus,
-        advisor_comment: nextComment,
-        updated_at: nowIso
-      };
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { error } = latest
-        ? await sb.from('exercises').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today)
-        : await sb.from('exercises').upsert(mergedRow);
-      if (error) { showToast(error.message, 'error'); return; }
-      db.exercises[today] = mergedRow;
+      let savedEx = null;
+      let rpcFallback = false;
+      const { data: rpcData, error: rpcErr } = await sb.rpc('review_exercise_atomic', {
+        p_date: today,
+        p_status: nextStatus,
+        p_advisor_comment: nextComment
+      });
+      if (rpcErr) {
+        if (/PGRST202|Could not find the function|does not exist/i.test(`${rpcErr.code || ''} ${rpcErr.message || ''}`)) {
+          rpcFallback = true;
+        } else {
+          showToast(rpcErr.message, 'error');
+          return;
+        }
+      } else if (rpcData && rpcData.ok === false) {
+        showToast(rpcData.error || '更新に失敗しました', 'error');
+        return;
+      } else if (rpcData?.exercise) {
+        savedEx = rpcData.exercise;
+      }
+      if (rpcFallback) {
+        const { data: latest } = await sb.from('exercises').select('*').eq('date', today).maybeSingle();
+        const base = latest || cur;
+        const mergedRow = {
+          ...base,
+          date: today,
+          status: nextStatus,
+          advisor_comment: nextComment,
+          updated_at: nowIso
+        };
+        const { error } = latest
+          ? await sb.from('exercises').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today)
+          : await sb.from('exercises').upsert(mergedRow);
+        if (error) { showToast(error.message, 'error'); return; }
+        savedEx = mergedRow;
+      }
+      db.exercises[today] = savedEx || { ...cur, date: today, status: nextStatus, advisor_comment: nextComment, updated_at: nowIso };
+      if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
       if (ui.exDraft && ui.exDraft.date === today) ui.exDraft = null;
+      try { localStorage.removeItem(`choirlog_draft_ex_${today}`); } catch (_) {}
       renderView();
       showToast(nextStatus === 'approved' ? '✅ 発声・体操メニューを承認・公開しました！' : '↩️ 発声メニューを修正依頼に戻しました', 'success');
     } catch (err) {
@@ -1498,6 +1563,20 @@ function ensurePlanDraft() {
       return ui.planDraft;
     }
     const dp = getPlanByDate(today);
+    try {
+      const savedRaw = localStorage.getItem(`choirlog_draft_plan_${today}`);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (parsed && parsed.date === today && Array.isArray(parsed.timetable)) {
+          const dbUpd = String(dp?.updated_at || '');
+          if (!parsed.baseUpdatedAt || !dbUpd || parsed.baseUpdatedAt === dbUpd) {
+            ui.planDraft = { ...parsed, _dirty: true };
+            ui.planDraftsByDate[today] = ui.planDraft;
+            return ui.planDraft;
+          }
+        }
+      }
+    } catch (_) {}
     const defWin = typeof getDefaultPracticeWindow === 'function'
       ? getDefaultPracticeWindow(today)
       : { start: '15:35', end: '17:00' };
@@ -1522,6 +1601,8 @@ function ensurePlanDraft() {
     const defaultEventId = String(dp.event_id || (sameDayEvents[0]?.id || ''));
     ui.planDraft = {
       date: today,
+      baseUpdatedAt: String(dp.updated_at || ''),
+      _dirty: false,
       isOffMode: Boolean(explicitOff),
       practice_start: pStart,
       practice_end: pEnd,
@@ -1537,6 +1618,18 @@ function ensurePlanDraft() {
   }
   ui.planDraftsByDate[today] = ui.planDraft;
   return ui.planDraft;
+}
+
+let _planDraftSaveTimer = null;
+function scheduleSavePlanDraft(draft) {
+  if (!draft || !draft.date) return;
+  draft._dirty = true;
+  clearTimeout(_planDraftSaveTimer);
+  _planDraftSaveTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(`choirlog_draft_plan_${draft.date}`, JSON.stringify(draft));
+    } catch (_) {}
+  }, 450);
 }
 
 function syncPlanDraftFromDOM() {
@@ -1607,7 +1700,7 @@ function packTimetableSlotsSequentially(slots, practiceStartStr = '15:35', pract
   const startBase = timeToMin(practiceStartStr) || (15 * 60 + 35);
   const firstStart = timeToMin(list[0]?.startTime);
   let cursor = firstStart > 0 ? firstStart : startBase;
-  const MAX_MIN = 20 * 60;
+  const MAX_MIN = Math.max(20 * 60, timeToMin(practiceEndStr) || (23 * 60 + 59));
   return list.map(slot => {
     const prevS = timeToMin(slot?.startTime);
     const prevE = timeToMin(slot?.endTime);
@@ -1627,7 +1720,7 @@ function applySlotDurationMinutes(slot, minutes) {
   if (!slot || typeof slot !== 'object') return slot;
   const mins = Math.max(5, Number(minutes) || 20);
   const sMin = timeToMin(slot.startTime) || (15 * 60 + 35);
-  const MAX_MIN = 20 * 60;
+  const MAX_MIN = 23 * 60 + 59;
   const eMin = Math.min(MAX_MIN, Math.max(sMin + 5, sMin + mins));
   return {
     ...slot,
@@ -2269,6 +2362,8 @@ function bindCreatePlanEvents() {
       .find(isValidPlanSource) || null;
 
     if (!prev && sb) {
+      const reqDate = targetDate;
+      const reqTab = ui.tab;
       btn.disabled = true;
       try {
         const { data } = await sb
@@ -2284,6 +2379,7 @@ function bindCreatePlanEvents() {
       } catch (_) {} finally {
         btn.disabled = false;
       }
+      if (ui.tab !== reqTab || getSelectedPlanDate() !== reqDate) return;
     }
     if (!prev) {
       showToast('コピーできる過去の練習予定が見つかりませんでした', 'warn');
@@ -2533,10 +2629,10 @@ function bindCreatePlanEvents() {
         const typeId = btn.dataset.cpQuickAddType || 'all';
         const mins = Number(btn.dataset.cpQuickAddMin) || 20;
         const last = draft.timetable[draft.timetable.length - 1];
-        const MAX_MIN = 20 * 60;
+        const practiceEndMin = timeToMin(draft.practice_end || '17:00') || (17 * 60);
+        const MAX_MIN = Math.max(20 * 60, practiceEndMin, 23 * 60 + 59);
         const rawStartMin = timeToMin(last?.endTime || draft.practice_start || '15:35') || (15 * 60 + 35);
         const safeStartMin = Math.min(MAX_MIN - 10, rawStartMin);
-        const practiceEndMin = timeToMin(draft.practice_end || '17:00') || (17 * 60);
         const desiredEnd = safeStartMin + mins;
         const candidateEndMin = (practiceEndMin > safeStartMin + 5 && desiredEnd > practiceEndMin)
           ? practiceEndMin
@@ -2745,6 +2841,16 @@ function bindCreatePlanEvents() {
     });
   }
 
+  const planFormEl = document.getElementById('cplan-form');
+  if (planFormEl) {
+    planFormEl.addEventListener('input', () => {
+      try { scheduleSavePlanDraft(syncPlanDraftFromDOM()); } catch (_) {}
+    });
+    planFormEl.addEventListener('change', () => {
+      try { scheduleSavePlanDraft(syncPlanDraftFromDOM()); } catch (_) {}
+    });
+  }
+
   let saveMode = 'draft';
   document.querySelectorAll('.cp-sub-btn').forEach(b => b.addEventListener('click', () => {
     saveMode = b.dataset.cpmode || 'draft';
@@ -2778,8 +2884,9 @@ function bindCreatePlanEvents() {
     const btns = document.querySelectorAll('.cp-sub-btn');
     btns.forEach(b => { b.disabled = true; });
     try {
-      const { data: latest } = await sb.from('daily_plans').select('*').eq('date', today).maybeSingle();
-      const existing = latest || db.dailyPlans[today] || getPlanByDate(today);
+      const existing = db.dailyPlans[today] || getPlanByDate(today);
+      // 楽観ロックの基準時刻はドラフト生成時の baseUpdatedAt を厳守（直前の再取得で上書きしない）
+      const baseUpdatedAt = String(draft.baseUpdatedAt !== undefined ? draft.baseUpdatedAt : (db.dailyPlans[today]?.updated_at || ''));
 
       const timetable = isOffSave ? [] : draft.timetable.map(s => {
         const cleanBranches = Array.isArray(s.branches) && s.branches.length > 0
@@ -2838,7 +2945,6 @@ function bindCreatePlanEvents() {
       const partSlots = timetable.filter(s => slotMatchesType(s, 'part'));
 
       // part_plans / actual_log / advisor_comment は他メンバーの同時編集を潰さないよう RPC ペイロードに含めない
-      const baseUpdatedAt = latest?.updated_at || db.dailyPlans[today]?.updated_at || '';
       const rpcPlan = {
         date: today,
         status: mode,
@@ -2863,11 +2969,26 @@ function bindCreatePlanEvents() {
 
       if (typeof markLocalWrite === 'function') markLocalWrite();
       const { data: savedRow, error } = await sb.rpc('save_daily_plan_atomic', { p_plan: rpcPlan });
-      if (error) { showToast(error.message, 'error'); return; }
+      if (error) {
+        if (/CONFLICT|他の担当者|先に.*保存/i.test(String(error.message || ''))) {
+          try {
+            const { data: latestRow } = await sb.from('daily_plans').select('*').eq('date', today).maybeSingle();
+            if (latestRow?.date) {
+              db.dailyPlans[today] = latestRow;
+              draft.baseUpdatedAt = String(latestRow.updated_at || '');
+            }
+          } catch (_) {}
+          showToast('他の担当者が先にこの日の予定を更新しました。内容を確認し、問題なければもう一度「保存」を押してください。', 'warn');
+          return;
+        }
+        showToast(error.message, 'error');
+        return;
+      }
       const effectiveSaved = (savedRow && typeof savedRow === 'object' && savedRow.date) ? savedRow : row;
       db.dailyPlans[today] = effectiveSaved;
       if (ui.planDraftsByDate) delete ui.planDraftsByDate[today];
       ui.planDraft = null;
+      try { localStorage.removeItem(`choirlog_draft_plan_${today}`); } catch (_) {}
       renderView();
       const finalStatus = String(effectiveSaved.status || mode);
       showToast(

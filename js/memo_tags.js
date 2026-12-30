@@ -161,13 +161,18 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
         card.querySelector('[data-f="song_id"]')?.addEventListener('change', e => { state[i].song_id = e.target.value; });
       });
       wrap.querySelectorAll('[data-mtag-toggle]').forEach(b => b.addEventListener('click', () => {
+        if (isSaving) return;
         const [i, t] = b.dataset.mtagToggle.split(':');
         const tags = state[Number(i)].tags;
         const at = tags.indexOf(t);
         if (at >= 0) tags.splice(at, 1); else tags.push(t);
         draw();
       }));
-      wrap.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => { state.splice(Number(b.dataset.del), 1); draw(); }));
+      wrap.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+        if (isSaving) return;
+        state.splice(Number(b.dataset.del), 1);
+        draw();
+      }));
       wrap.querySelector('#mem-save').addEventListener('click', async () => {
         if (isSaving) return;
         const out = state.filter(it => it.content.trim()).map(it => ({ ...it, content: it.content.trim() }));
@@ -176,29 +181,35 @@ function openMemoEditorModal({ title, items, allowDelete, mode, noMeasure, withP
           isSaving = true;
           const saveBtn = wrap.querySelector('#mem-save');
           const cancelBtn = wrap.querySelector('#mem-cancel');
+          const rawBtn = wrap.querySelector('#mem-raw');
           const origLabel = saveBtn ? saveBtn.textContent : '保存';
-          if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
-          if (cancelBtn) cancelBtn.disabled = true;
+          const setControlsDisabled = dis => {
+            wrap.querySelectorAll('[data-mtag-toggle], [data-del], [data-f], #mem-save, #mem-cancel, #mem-raw').forEach(el => {
+              el.disabled = dis;
+            });
+          };
+          setControlsDisabled(true);
+          if (saveBtn) saveBtn.textContent = '保存中...';
           try {
             const ok = await onSave(out);
             if (ok === false) {
               isSaving = false;
-              if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = origLabel; }
-              if (cancelBtn) cancelBtn.disabled = false;
+              setControlsDisabled(false);
+              if (saveBtn) saveBtn.textContent = origLabel;
               return;
             }
           } catch (err) {
             isSaving = false;
-            if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = origLabel; }
-            if (cancelBtn) cancelBtn.disabled = false;
+            setControlsDisabled(false);
+            if (saveBtn) saveBtn.textContent = origLabel;
             showToast(`保存エラー：${err?.message || err}`, 'error');
             return;
           }
         }
         close({ action: 'save', items: out });
       });
-      wrap.querySelector('#mem-raw')?.addEventListener('click', () => close({ action: 'raw' }));
-      wrap.querySelector('#mem-cancel').addEventListener('click', () => close({ action: 'cancel' }));
+      wrap.querySelector('#mem-raw')?.addEventListener('click', () => { if (isSaving) return; close({ action: 'raw' }); });
+      wrap.querySelector('#mem-cancel').addEventListener('click', () => { if (isSaving) return; close({ action: 'cancel' }); });
     };
     draw();
   });
@@ -238,9 +249,13 @@ async function openMemoEditModal(id) {
         patch.target_part = it.part || '全体';
       }
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { error } = await sb.from('memos').update(patch).eq('id', id);
+      const { data: updatedRows, error } = await sb.from('memos').update(patch).eq('id', id).select('id');
       if (error) {
         showToast(`保存エラー：${error.message}`, 'error');
+        return false;
+      }
+      if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+        showToast('権限不足または対象が見つからないため保存できませんでした', 'error');
         return false;
       }
       appliedPatch = patch;

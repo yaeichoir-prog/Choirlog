@@ -248,11 +248,22 @@ function openNotifPanel() {
   wrap.addEventListener('click', e => { if (e.target === wrap) closeNotifPanel(); });
   document.getElementById('notif-close').addEventListener('click', closeNotifPanel);
   renderPushRow();
-  document.getElementById('notif-readall').addEventListener('click', async () => {
-    const unreadList = notifItems.filter(x => notifVisible(x) && !notifIsRead(x));
-    await markNotificationsReadBatch(unreadList);
-    openNotifPanel();
-  });
+  const readAllBtn = document.getElementById('notif-readall');
+  if (readAllBtn) {
+    readAllBtn.addEventListener('click', async () => {
+      if (readAllBtn.disabled) return;
+      readAllBtn.disabled = true;
+      try {
+        const unreadList = notifItems.filter(x => notifVisible(x) && !notifIsRead(x));
+        await markNotificationsReadBatch(unreadList);
+        if (wrap.isConnected) openNotifPanel();
+      } catch (err) {
+        if (typeof showToast === 'function') showToast(`既読処理に失敗しました：${err?.message || err}`, 'error');
+      } finally {
+        if (readAllBtn.isConnected) readAllBtn.disabled = false;
+      }
+    });
+  }
   wrap.querySelectorAll('[data-nid]').forEach(b => b.addEventListener('click', async () => {
     const n = notifItems.find(x => x.id === b.dataset.nid);
     if (!n) return;
@@ -557,10 +568,17 @@ function renderPushStatusBanner(state) {
   if (!existing) main.parentNode.insertBefore(bar, main);
   bar.querySelector('#push-banner-guide')?.addEventListener('click', () => openPushGuideModal('denied'));
   bar.querySelector('#push-banner-ios')?.addEventListener('click', () => openPushGuideModal('ios_pwa'));
-  bar.querySelector('#push-banner-allow')?.addEventListener('click', async () => {
-    const ok = await enablePush();
-    if (!ok && pushSupported() && Notification.permission === 'denied') {
-      openPushGuideModal('denied');
+  bar.querySelector('#push-banner-allow')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const ok = await enablePush();
+      if (!ok && pushSupported() && Notification.permission === 'denied') {
+        openPushGuideModal('denied');
+      }
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
     }
   });
 }
@@ -664,14 +682,30 @@ async function renderPushRow() {
   row.innerHTML = state === 'enabled'
     ? '<div class="flex items-center justify-between"><span class="text-[10px] font-bold text-emerald-700">✅ プッシュ通知・アプリアイコンバッジはオン</span><button type="button" id="push-off" class="text-[10px] font-bold text-slate-500 underline">オフにする</button></div>'
     : '<button type="button" id="push-on" class="w-full py-2 rounded-xl bg-indigo-600 text-white text-[11px] font-extrabold">🔔 プッシュ通知・ホーム画面バッジを有効にする</button>';
-  document.getElementById('push-on')?.addEventListener('click', async () => {
-    const ok = await enablePush();
-    if (!ok && pushSupported() && Notification.permission === 'denied') {
-      closeNotifPanel();
-      openPushGuideModal('denied');
+  const pushOnBtn = document.getElementById('push-on');
+  pushOnBtn?.addEventListener('click', async () => {
+    if (pushOnBtn.disabled) return;
+    pushOnBtn.disabled = true;
+    try {
+      const ok = await enablePush();
+      if (!ok && pushSupported() && Notification.permission === 'denied') {
+        closeNotifPanel();
+        openPushGuideModal('denied');
+      }
+    } finally {
+      if (pushOnBtn.isConnected) pushOnBtn.disabled = false;
     }
   });
-  document.getElementById('push-off')?.addEventListener('click', disablePush);
+  const pushOffBtn = document.getElementById('push-off');
+  pushOffBtn?.addEventListener('click', async () => {
+    if (pushOffBtn.disabled) return;
+    pushOffBtn.disabled = true;
+    try {
+      await disablePush();
+    } finally {
+      if (pushOffBtn.isConnected) pushOffBtn.disabled = false;
+    }
+  });
 }
 
 async function enablePush() {

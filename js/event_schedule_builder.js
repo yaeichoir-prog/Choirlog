@@ -139,6 +139,9 @@ function renderDayTimelineChecksListHTML(checks, { targetType, targetId, rowId, 
   `;
 }
 
+const __dsbCheckSeqMap = new Map();
+const __dsbCheckInFlightKeys = new Set();
+
 async function toggleDayScheduleCheckRemote({ targetType, targetId, rowId, branchId = '', checkId, done }) {
   if (!sb || !profile?.is_approved || !isActiveMemberProfile()) {
     showToast('現役の承認済みメンバーのみチェックできます', 'warn');
@@ -150,6 +153,12 @@ async function toggleDayScheduleCheckRemote({ targetType, targetId, rowId, branc
   const cleanBid = String(branchId || '').trim();
   const cleanCid = String(checkId || '').trim();
   if (!cleanTid || !cleanRid || !cleanCid) return;
+  const checkLockKey = `${cleanType}:${cleanTid}:${cleanRid}:${cleanBid}:${cleanCid}`;
+  if (__dsbCheckInFlightKeys.has(checkLockKey)) return;
+  const targetSeqKey = `${cleanType}:${cleanTid}`;
+  const reqSeq = (__dsbCheckSeqMap.get(targetSeqKey) || 0) + 1;
+  __dsbCheckSeqMap.set(targetSeqKey, reqSeq);
+  __dsbCheckInFlightKeys.add(checkLockKey);
 
   const myName = String(profile?.nickname || '部員').trim();
   const nowJst = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
@@ -203,16 +212,18 @@ async function toggleDayScheduleCheckRemote({ targetType, targetId, rowId, branc
     if (error) throw new Error(error.message);
     if (!data?.ok) throw new Error(data?.error || 'チェックの保存に失敗しました');
 
-    if (cleanType === 'event' && targetHolder && data.daySchedule) {
-      targetHolder.daySchedule = data.daySchedule;
-      if (data.updatedAt) targetHolder.updatedAt = String(data.updatedAt);
-    } else if (cleanType === 'plan' && targetHolder && data.daySchedule) {
-      targetHolder.day_schedule = data.daySchedule;
-      if (data.updatedAt) targetHolder.updated_at = String(data.updatedAt);
+    if (reqSeq === __dsbCheckSeqMap.get(targetSeqKey)) {
+      if (cleanType === 'event' && targetHolder && data.daySchedule) {
+        targetHolder.daySchedule = data.daySchedule;
+        if (data.updatedAt) targetHolder.updatedAt = String(data.updatedAt);
+      } else if (cleanType === 'plan' && targetHolder && data.daySchedule) {
+        targetHolder.day_schedule = data.daySchedule;
+        if (data.updatedAt) targetHolder.updated_at = String(data.updatedAt);
+      }
+      const y2 = window.scrollY;
+      renderView();
+      window.scrollTo(0, y2);
     }
-    const y2 = window.scrollY;
-    renderView();
-    window.scrollTo(0, y2);
   } catch (err) {
     if (cleanType === 'event' && targetHolder?.daySchedule) applyLocalToggle(targetHolder.daySchedule, !done);
     if (cleanType === 'plan' && targetHolder?.day_schedule) applyLocalToggle(targetHolder.day_schedule, !done);
@@ -225,6 +236,8 @@ async function toggleDayScheduleCheckRemote({ targetType, targetId, rowId, branc
     } else {
       showToast(`チェック更新エラー：${msg}`, 'error');
     }
+  } finally {
+    __dsbCheckInFlightKeys.delete(checkLockKey);
   }
 }
 
@@ -2694,16 +2707,14 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
   const handleSave = async (root, btn) => {
     if (!sb) return;
     syncDomToDraft(root);
-    if (draft.timeline.length) {
-      const kt = deriveDayKeyTimes(draft.timeline);
-      if (kt.gatherTime) draft.gatherTime = kt.gatherTime;
-      if (kt.gatherPlace) draft.gatherPlace = kt.gatherPlace;
-      if (kt.mustArriveTime) draft.mustArriveTime = kt.mustArriveTime;
-      if (kt.mustArrivePlace) draft.mustArrivePlace = kt.mustArrivePlace;
-      if (kt.stageTime) draft.stageTime = kt.stageTime;
-      if (kt.dismissTime) draft.dismissTime = kt.dismissTime;
-      if (kt.dismissPlace) draft.dismissPlace = kt.dismissPlace;
-    }
+    const kt = deriveDayKeyTimes(draft.timeline);
+    draft.gatherTime = kt.gatherTime || '';
+    draft.gatherPlace = kt.gatherPlace || '';
+    draft.mustArriveTime = kt.mustArriveTime || '';
+    draft.mustArrivePlace = kt.mustArrivePlace || '';
+    draft.stageTime = kt.stageTime || '';
+    draft.dismissTime = kt.dismissTime || '';
+    draft.dismissPlace = kt.dismissPlace || '';
     const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
     const mode = btn.dataset.dsbSave || (canPublish ? 'published' : 'draft');
     const wantPublish = canPublish && mode !== 'draft';
@@ -2864,39 +2875,48 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       if (id === 'dsb-precautions') { draft.precautions = t.value.trim(); return; }
 
       const rowEl = t.closest('.dsb-tl-row');
-      if (rowEl) {
+      if (rowEl && !t.classList.contains('dsb-tl-time') && !t.classList.contains('dsb-tl-end') && !t.classList.contains('dsb-tl-kind')) {
         syncSingleRowDomToDraft(rowEl);
       }
     });
 
     // 時刻・種別・チェックボックス・資料アップロードの change 委譲
+    let _dsbUploadingFiles = false;
     root.addEventListener('change', async e => {
       const t = e.target;
       if (!t) return;
 
       if (t.id === 'dsb-upload-inp') {
+        if (_dsbUploadingFiles) { t.value = ''; return; }
         const curEv = getCurrentEvent();
         const uploadFiles = Array.from(t.files || []);
         t.value = '';
         if (!uploadFiles.length || !sb || !curEv) return;
+        _dsbUploadingFiles = true;
+        t.disabled = true;
         showToast(`📤 資料（${uploadFiles.length}件）をアップロード中…`, 'info');
+        let latestList = null;
         try {
-          let latestList = null;
           for (const file of uploadFiles) {
             const meta = await uploadEventScheduleFile(curEv.id, file, curEv.name || '');
             const { data, error } = await sb.rpc('append_event_schedule_file', { p_event_id: curEv.id, p_file: meta });
             if (error) throw new Error(error.message);
-            latestList = Array.isArray(data) ? data : null;
+            latestList = Array.isArray(data) ? data : latestList;
           }
+          showToast(`📎 資料（${uploadFiles.length}件）を添付しました`, 'success');
+        } catch (err) {
+          showToast(`アップロードエラー: ${err?.message || err}`, 'error');
+        } finally {
+          _dsbUploadingFiles = false;
+          if (t.isConnected) t.disabled = false;
           if (latestList) {
             const target = (db.events || []).find(x => String(x.id) === String(curEv.id));
             if (target) target.scheduleFiles = latestList;
           }
-          const box = root.querySelector('#dsb-attachments-box');
-          if (box) box.innerHTML = renderAttachmentsBoxHTML();
-          showToast(`📎 資料（${uploadFiles.length}件）を添付しました`, 'success');
-        } catch (err) {
-          showToast(`アップロードエラー: ${err?.message || err}`, 'error');
+          if (root.isConnected) {
+            const box = root.querySelector('#dsb-attachments-box');
+            if (box) box.innerHTML = renderAttachmentsBoxHTML();
+          }
         }
         return;
       }
@@ -3212,12 +3232,16 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         return;
       }
       if (btn.classList.contains('dsb-del-file-btn')) {
+        if (btn.disabled) return;
         const curEv = getCurrentEvent();
         if (!curEv) return;
         const fid = btn.dataset.dsbDelFid || '';
         const furl = btn.dataset.dsbDelUrl || '';
         if (!confirm('この添付資料を削除しますか？')) return;
+        btn.disabled = true;
         try {
+          const prevFiles = Array.isArray(curEv.scheduleFiles) ? curEv.scheduleFiles : [];
+          const removedFile = prevFiles.find(x => (fid && String(x.id || '') === fid) || (furl && String(x.url || '') === furl)) || null;
           const { data, error } = await sb.rpc('remove_event_schedule_file', {
             p_event_id: curEv.id,
             p_file_id: fid,
@@ -3226,10 +3250,17 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
           if (error) throw new Error(error.message);
           const target = (db.events || []).find(x => String(x.id) === String(curEv.id));
           if (target && Array.isArray(data)) target.scheduleFiles = data;
-          const box = root.querySelector('#dsb-attachments-box');
-          if (box) box.innerHTML = renderAttachmentsBoxHTML();
+          const sRef = removedFile && typeof extractSupabaseStorageRef === 'function' ? extractSupabaseStorageRef(removedFile) : null;
+          if (sRef && sb?.storage) {
+            try { await sb.storage.from(sRef.bucket).remove([sRef.path]); } catch (_) {}
+          }
+          if (root.isConnected) {
+            const box = root.querySelector('#dsb-attachments-box');
+            if (box) box.innerHTML = renderAttachmentsBoxHTML();
+          }
           showToast('🗑️ 添付資料を削除しました', 'info');
         } catch (err) {
+          if (btn.isConnected) btn.disabled = false;
           showToast(`削除エラー: ${err?.message || err}`, 'error');
         }
       }

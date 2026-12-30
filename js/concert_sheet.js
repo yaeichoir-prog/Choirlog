@@ -588,10 +588,31 @@ function hasDuplicateConcertTimelineRows(timeline) {
  */
 function mergeProgramIntoConcertTimeline(existingTimeline, program, venueName = '') {
   const generated = buildConcertTimelineRowsFromProgram(program, venueName);
+  const existingArr = Array.isArray(existingTimeline) ? existingTimeline : [];
+  // 再反映時に置換される同期行の当日チェック(checks)をスロットキー単位で退避して引き継ぐ
+  const savedChecksBySlot = new Map();
+  existingArr.forEach(r => {
+    if (!isProgramSyncedTimelineRow(r)) return;
+    if (!Array.isArray(r.checks) || !r.checks.length) return;
+    const sk = getUniqueProgramTimelineSlotKey(r) || `pslot::title::${String(r.title || '').trim()}`;
+    const prev = savedChecksBySlot.get(sk) || [];
+    savedChecksBySlot.set(sk, [...prev, ...r.checks.map(c => ({ ...c }))]);
+  });
+  const mergedGenerated = generated.map(r => {
+    const sk = getUniqueProgramTimelineSlotKey(r) || `pslot::title::${String(r.title || '').trim()}`;
+    const preserved = savedChecksBySlot.get(sk);
+    if (!preserved || !preserved.length) return r;
+    const existingChkIds = new Set((Array.isArray(r.checks) ? r.checks : []).map(c => String(c?.id || '')));
+    const mergedChecks = [...(Array.isArray(r.checks) ? r.checks : [])];
+    preserved.forEach(c => {
+      if (!c?.id || !existingChkIds.has(String(c.id))) mergedChecks.push(c);
+    });
+    return { ...r, checks: mergedChecks };
+  });
   const manualKept = dedupeConcertTimelineRows(
-    (Array.isArray(existingTimeline) ? existingTimeline : []).filter(r => !isProgramSyncedTimelineRow(r))
+    existingArr.filter(r => !isProgramSyncedTimelineRow(r))
   );
-  const combined = [...manualKept, ...generated].map((r, idx) => ({ r, idx }));
+  const combined = [...manualKept, ...mergedGenerated].map((r, idx) => ({ r, idx }));
   combined.sort((a, b) => {
     const sa = parseConcertHmToSec(a.r.time) ?? 999999;
     const sb = parseConcertHmToSec(b.r.time) ?? 999999;
@@ -1574,10 +1595,10 @@ function buildConcertMemberTimetableEntries(ds, memberKeyOrObj, selectableMember
     const m = matchAssigneeToConcertRoles(rawText, normRoles);
     const mine = m.matchedRoleNames.filter(rn => myRoleSet.has(rn));
     const tNorm = rawText.replace(/[\s　]+/g, '');
-    const directByName = Boolean(myNameNorm && tNorm && tNorm.includes(myNameNorm));
+    const tokens = rawText ? rawText.split(/[・、,\/＆&\s　＋+]+/).map(s => s.trim()).filter(Boolean) : [];
+    const directByName = Boolean(myNameNorm && tNorm && tokens.some(tk => tk.replace(/[\s　]+/g, '') === myNameNorm));
     let directByGen = false;
     if (myGenNum && rawText) {
-      const tokens = rawText.split(/[・、,\/＆&\s　＋+]+/).map(s => s.trim()).filter(Boolean);
       directByGen = tokens.some(tk => {
         const gm = tk.match(/^(\d+)期(?:生)?$/);
         return Boolean(gm && gm[1] === myGenNum);
@@ -2159,31 +2180,84 @@ function mergeImportedSongsIntoProgram(existingItems, importedItems, mode = 'syn
     return out;
   }
 
-  // 'sync_preserve': 本番の部・曲順をベースにしつつ、同名曲の入力済み時間・指揮・伴奏・転換・設営を引き継ぐ
-  return imp.map(it => {
-    if (it.rowType !== 'item') {
-      const existingBreak = it.rowType === 'break' ? cur.find(x => x.rowType === 'break') : null;
-      if (existingBreak) {
-        return { ...it, durationSec: existingBreak.durationSec || it.durationSec, title: existingBreak.title || it.title };
-      }
-      return { ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) };
+  // 'sync_preserve': 本番の部・曲順をベースにしつつ、同名曲の入力済み情報・複数休憩・細かい進行行（action）を保持
+  const existingBreaks = cur.filter(x => x && x.rowType === 'break');
+  let breakCursor = 0;
+  const leadingActionsByPart = new Map();
+  const trailingActionsBySongKey = new Map();
+  const trailingActionsByPart = new Map();
+  let lastSongKey = '';
+  let lastPart = '';
+  cur.forEach(it => {
+    if (!it) return;
+    if (it.rowType === 'item') {
+      lastSongKey = normKey(it.title);
+      lastPart = String(it.part || '');
+      return;
     }
-    const bucket = curSongBuckets.get(normKey(it.title));
-    const prev = bucket && bucket.length ? bucket.shift() : null;
-    if (!prev) return { ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) };
-    return {
-      ...prev,
-      part: it.part || prev.part,
-      title: it.title || prev.title,
-      composer: prev.composer || it.composer,
-      conductor: prev.conductor || it.conductor,
-      accompanist: prev.accompanist || it.accompanist,
-      durationSec: prev.durationSec > 0 ? prev.durationSec : it.durationSec,
-      changeoverSec: Number.isFinite(prev.changeoverSec) ? prev.changeoverSec : it.changeoverSec,
-      changeoverMemo: prev.changeoverMemo || it.changeoverMemo || '',
-      stageSetup: cloneConcertStageSetup(prev.stageSetup)
-    };
+    if (it.rowType === 'action') {
+      const copy = { ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) };
+      if (lastSongKey) {
+        if (!trailingActionsBySongKey.has(lastSongKey)) trailingActionsBySongKey.set(lastSongKey, []);
+        trailingActionsBySongKey.get(lastSongKey).push(copy);
+      } else if (it.part || lastPart) {
+        const pk = String(it.part || lastPart);
+        if (!leadingActionsByPart.has(pk)) leadingActionsByPart.set(pk, []);
+        leadingActionsByPart.get(pk).push(copy);
+      } else {
+        const pk = '__global__';
+        if (!trailingActionsByPart.has(pk)) trailingActionsByPart.set(pk, []);
+        trailingActionsByPart.get(pk).push(copy);
+      }
+    }
   });
+  const insertedLeadParts = new Set();
+  const out = [];
+  imp.forEach(it => {
+    if (it.rowType !== 'item') {
+      if (it.rowType === 'break') {
+        const existingBreak = existingBreaks[breakCursor++] || null;
+        if (existingBreak) {
+          out.push({ ...it, durationSec: existingBreak.durationSec || it.durationSec, title: existingBreak.title || it.title });
+          return;
+        }
+      }
+      out.push({ ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) });
+      return;
+    }
+    const pk = String(it.part || '');
+    if (pk && !insertedLeadParts.has(pk) && leadingActionsByPart.has(pk)) {
+      insertedLeadParts.add(pk);
+      out.push(...leadingActionsByPart.get(pk));
+    }
+    const sk = normKey(it.title);
+    const bucket = curSongBuckets.get(sk);
+    const prev = bucket && bucket.length ? bucket.shift() : null;
+    if (!prev) {
+      out.push({ ...it, stageSetup: cloneConcertStageSetup(it.stageSetup) });
+    } else {
+      out.push({
+        ...prev,
+        part: it.part || prev.part,
+        title: it.title || prev.title,
+        composer: prev.composer || it.composer,
+        conductor: prev.conductor || it.conductor,
+        accompanist: prev.accompanist || it.accompanist,
+        durationSec: prev.durationSec > 0 ? prev.durationSec : it.durationSec,
+        changeoverSec: Number.isFinite(prev.changeoverSec) ? prev.changeoverSec : it.changeoverSec,
+        changeoverMemo: prev.changeoverMemo || it.changeoverMemo || '',
+        stageSetup: cloneConcertStageSetup(prev.stageSetup)
+      });
+    }
+    if (sk && trailingActionsBySongKey.has(sk)) {
+      out.push(...trailingActionsBySongKey.get(sk));
+      trailingActionsBySongKey.delete(sk);
+    }
+  });
+  trailingActionsBySongKey.forEach(arr => out.push(...arr));
+  leadingActionsByPart.forEach((arr, pk) => { if (!insertedLeadParts.has(pk)) out.push(...arr); });
+  trailingActionsByPart.forEach(arr => out.push(...arr));
+  return out;
 }
 
 function buildDefaultConcertRolesTemplate(mode = 'standard_6') {
@@ -2341,6 +2415,14 @@ function getConcertSelectableMembers() {
 // 4. タブUI描画：プログラム進行表 / 係分担表 / 積込リスト / 印刷・PDF
 // ----------------------------------------------------------------------------
 function renderConcertProgramTabHTML(draft, ev) {
+  const curEvId = String(ev?.id || '');
+  if (CS_UI_STATE._eventId !== curEvId) {
+    CS_UI_STATE._eventId = curEvId;
+    CS_UI_STATE.showImportPanel = false;
+    CS_UI_STATE.showTplPanel = false;
+    CS_UI_STATE.showRoleTplPanel = false;
+    CS_UI_STATE.showActions = true;
+  }
   const calc = computeConcertProgramSchedule(draft.program);
   const rows = calc.rows;
   const actionCount = rows.filter(r => r.rowType === 'action').length;
@@ -2911,21 +2993,35 @@ function renderConcertRolesTabHTML(draft) {
                           `).join('')}
                         </div>
                       ` : ''}
-                      ${members.length ? `
-                        <div class="flex flex-wrap gap-1 max-h-36 overflow-y-auto">
-                          ${members.map(m => {
-                            const on = selectedSet.has(m.id);
-                            return `
-                              <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
-                                <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(m.id)}" data-member-name="${esc(m.name)}" data-member-gen="${esc(m.gen)}" ${on ? 'checked' : ''}>
-                                <span>${esc(m.name)}</span>
-                                ${m.gen ? `<span class="text-[9px] opacity-75">${esc(m.gen)}</span>` : ''}
-                                ${m.part ? `<span class="text-[9px] opacity-75">${esc(m.part)}</span>` : ''}
-                              </label>
-                            `;
-                          }).join('')}
-                        </div>
-                      ` : '<p class="text-[10px] text-slate-400">現役の承認済み部員がまだいません</p>'}
+                      ${(() => {
+                        const activeIdSet = new Set(members.map(m => m.id));
+                        const archivedSelected = resolved.memberIds.filter(id => !activeIdSet.has(id)).map(id => {
+                          const raw = (typeof db !== 'undefined' && Array.isArray(db?.members)) ? db.members.find(x => String(x?.id || '') === String(id)) : null;
+                          const name = String(raw?.nickname || raw?.name || id).trim();
+                          return { id: String(id), name };
+                        });
+                        const archivedHtml = archivedSelected.map(am => `
+                          <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition bg-slate-600 text-white border-slate-600" data-archived-member="1">
+                            <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(am.id)}" data-member-name="${esc(am.name)}" data-archived-member="1" checked>
+                            <span>${esc(am.name)}</span>
+                            <span class="text-[9px] opacity-80">卒部/退部</span>
+                          </label>
+                        `).join('');
+                        const activeHtml = members.map(m => {
+                          const on = selectedSet.has(m.id);
+                          return `
+                            <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
+                              <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(m.id)}" data-member-name="${esc(m.name)}" data-member-gen="${esc(m.gen)}" ${on ? 'checked' : ''}>
+                              <span>${esc(m.name)}</span>
+                              ${m.gen ? `<span class="text-[9px] opacity-75">${esc(m.gen)}</span>` : ''}
+                              ${m.part ? `<span class="text-[9px] opacity-75">${esc(m.part)}</span>` : ''}
+                            </label>
+                          `;
+                        }).join('');
+                        return (members.length || archivedSelected.length)
+                          ? `<div class="flex flex-wrap gap-1 max-h-36 overflow-y-auto">${archivedHtml}${activeHtml}</div>`
+                          : '<p class="text-[10px] text-slate-400">現役の承認済み部員がまだいません</p>';
+                      })()}
                     </div>
                   </div>
                 `;
@@ -3196,7 +3292,21 @@ function syncConcertTabsToDraft(root, draft) {
       const r = draft.roles.find(x => String(x.id) === String(cardEl.dataset.crId));
       if (!r) return;
       const q = s => cardEl.querySelector(s);
-      if (q('.cs-cr-name')) r.name = q('.cs-cr-name').value.trim();
+      const prevRoleName = String(r.name || '').trim();
+      const nextRoleName = q('.cs-cr-name') ? q('.cs-cr-name').value.trim() : prevRoleName;
+      if (q('.cs-cr-name')) r.name = nextRoleName;
+      if (prevRoleName && nextRoleName && prevRoleName !== nextRoleName && Array.isArray(draft.timeline)) {
+        const swapToken = str => String(str || '').split(/([・、,\/＆&\s　＋+]+)/).map(tk => tk === prevRoleName ? nextRoleName : tk).join('');
+        draft.timeline.forEach(tr => {
+          if (!tr) return;
+          if (tr.staff) tr.staff = swapToken(tr.staff);
+          if (Array.isArray(tr.checks)) tr.checks.forEach(c => { if (c?.assignee) c.assignee = swapToken(c.assignee); });
+          if (Array.isArray(tr.branches)) tr.branches.forEach(br => {
+            if (br?.groupLabel) br.groupLabel = swapToken(br.groupLabel);
+            if (Array.isArray(br?.checks)) br.checks.forEach(c => { if (c?.assignee) c.assignee = swapToken(c.assignee); });
+          });
+        });
+      }
       if (q('.cs-cr-teacher')) r.teacher = q('.cs-cr-teacher').value.trim();
       if (q('.cs-cr-gtime')) r.gatherTime = q('.cs-cr-gtime').value.trim();
       if (q('.cs-cr-gplace')) r.gatherPlace = q('.cs-cr-gplace').value.trim();
@@ -3267,16 +3377,22 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
 
   // --- 舞台図・立ち位置図 ---
   if (!Array.isArray(draft.stageMaps)) draft.stageMaps = [];
+  let _smapUploading = false;
   root.querySelector('#cs-smap-upload')?.addEventListener('change', async e => {
+    if (_smapUploading) { e.target.value = ''; return; }
     syncConcertTabsToDraft(root, draft);
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
+    const inpEl = e.target;
+    const files = Array.from(inpEl.files || []);
+    inpEl.value = '';
     if (!files.length) return;
     if (typeof uploadEventScheduleFile !== 'function') {
       showToast('アップロード機能が利用できません', 'error');
       return;
     }
+    _smapUploading = true;
+    inpEl.disabled = true;
     showToast(`📤 舞台図（${files.length}件）をアップロード中…`, 'info');
+    let addedCount = 0;
     try {
       for (const file of files) {
         const meta = await uploadEventScheduleFile(ev?.id || 'draft', file, `${ev?.name || '本番'}_舞台図`);
@@ -3293,11 +3409,22 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
           note: '',
           storage: String(meta?.storage || '')
         });
+        addedCount++;
       }
-      onRerender();
-      showToast(`📐 舞台図（${files.length}件）を追加しました（下の保存ボタンで確定してください）`, 'success');
+      if (root.isConnected) {
+        syncConcertTabsToDraft(root, draft);
+        onRerender();
+      }
+      showToast(`📐 舞台図（${addedCount}件）を追加しました（下の保存ボタンで確定してください）`, 'success');
     } catch (err) {
+      if (addedCount > 0 && root.isConnected) {
+        syncConcertTabsToDraft(root, draft);
+        onRerender();
+      }
       showToast(`舞台図アップロードエラー: ${err?.message || err}`, 'error');
+    } finally {
+      _smapUploading = false;
+      if (inpEl.isConnected) inpEl.disabled = false;
     }
   });
 
@@ -4895,14 +5022,20 @@ function paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode = 
 
             let addedRealRows = 0;
             let lastAddedIsBanner = false;
+            let breakPageAfter = false;
             while (idx < rows.length) {
               const rH = rowHeights[idx];
               if (addedRealRows > 0 && curH + chunkH + rH > A4_MAX_H) break;
               chunkRows.push(rows[idx].html);
               chunkH += rH;
               lastAddedIsBanner = Boolean(rows[idx].isBanner);
+              const curRowBreak = Boolean(blk.groupBySongAndBreak && rows[idx].breakAfterPage);
               addedRealRows += 1;
               idx += 1;
+              if (curRowBreak) {
+                breakPageAfter = true;
+                break;
+              }
             }
 
             // ページ末尾に部見出し帯だけが孤立した場合は次ページ先頭へ送る
@@ -4918,7 +5051,7 @@ function paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode = 
             hasBodyOnPage = true;
             isFirstChunk = false;
 
-            if (idx < rows.length) {
+            if (idx < rows.length || breakPageAfter) {
               flush(true);
             }
           }

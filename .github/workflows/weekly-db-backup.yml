@@ -37,7 +37,11 @@ jobs:
         if: steps.check_secrets.outputs.configured == 'true'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client gnupg
+          sudo apt-get install -y -qq curl ca-certificates gnupg postgresql-common
+          if [ -x /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh ]; then
+            sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          fi
+          sudo apt-get install -y -qq postgresql-client-17 || sudo apt-get install -y -qq postgresql-client
 
       - name: Dump, compress, and encrypt public schema (AES-256)
         if: steps.check_secrets.outputs.configured == 'true'
@@ -59,6 +63,7 @@ jobs:
             | gpg --batch --yes --pinentry-mode loopback \
                 --passphrase-fd 3 \
                 --symmetric --cipher-algo AES256 \
+                --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
                 -o "$ENC_FILE" 3<<<"$BACKUP_PASSPHRASE"
 
           if [ ! -s "$ENC_FILE" ]; then

@@ -1351,11 +1351,24 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
       if (!isEdit && periodIn) periodIn.value = getDefaultReportPeriodText(fyIn.value);
     });
 
-    root.querySelector('#acc-bk-del-btn')?.addEventListener('click', async () => {
+    root.querySelector('#acc-bk-del-btn')?.addEventListener('click', async e => {
+      const delBtn = e.currentTarget;
+      if (delBtn.disabled) return;
+      if (existingBook.is_closed) {
+        showToast('年度締めロック中のため削除できません。先にロックを解除してください', 'warn');
+        return;
+      }
       if (!confirm(`「${existingBook.name}（${existingBook.fiscal_year}年度）」を削除しますか？\n含まれる科目・明細もすべて削除されます。`)) return;
+      delBtn.disabled = true;
       try {
+        const receiptPaths = getTransactionsForBook(existingBook.id).map(t => t?.receipt_path).filter(Boolean);
         const { error } = await sb.from('accounting_books').delete().eq('id', existingBook.id);
         if (error) throw error;
+        if (receiptPaths.length && sb?.storage) {
+          for (let i = 0; i < receiptPaths.length; i += 100) {
+            try { await sb.storage.from('accounting_receipts').remove(receiptPaths.slice(i, i + 100)); } catch (_) {}
+          }
+        }
         showToast('会計ブックを削除しました', 'success');
         ACC_STATE.filterMonth = 'all';
         ACC_STATE.filterCategoryId = 'all';
@@ -1363,8 +1376,9 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         ACC_STATE.filterKeyword = '';
         closeModal(true);
         await loadAccountingData(true);
-        renderView();
+        if (ui.tab === 'accounting') renderView();
       } catch (err) {
+        if (delBtn.isConnected) delBtn.disabled = false;
         showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
     });
@@ -1403,7 +1417,7 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
           const { data: created, error } = await sb.from('accounting_books').insert(payload).select().single();
           if (error) throw error;
 
-          // 初期科目を自動生成（繰越時は元ブックの科目をコピー、新規時はテンプレートから生成）
+          // 初期科目を自動生成（繰越時は元ブックの科目・備考をコピー、新規時はテンプレートから生成）
           const catRows = [];
           if (carryoverFrom) {
             const srcCats = getCategoriesForBook(carryoverFrom.id).filter(c => !c.is_archived);
@@ -1413,7 +1427,8 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
                 type: c.type,
                 name: c.name,
                 budget_amount: c.budget_amount ?? null,
-                sort_order: Number(c.sort_order) || (idx + 1) * 10
+                sort_order: Number(c.sort_order) || (idx + 1) * 10,
+                note: c.note ?? null
               });
             });
           } else {
@@ -1425,7 +1440,11 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
           }
           if (catRows.length > 0) {
             const { error: catErr } = await sb.from('accounting_categories').insert(catRows);
-            if (catErr) throw catErr;
+            if (catErr) {
+              // 科目作成失敗時は直前作成ブックをロールバック削除（二重作成防止）
+              try { await sb.from('accounting_books').delete().eq('id', created.id); } catch (_) {}
+              throw catErr;
+            }
           }
           ACC_STATE.selectedYear = created.fiscal_year;
           ACC_STATE.selectedBookId = created.id;
@@ -1433,7 +1452,7 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         }
         closeModal(true);
         await loadAccountingData(true);
-        renderView();
+        if (ui.tab === 'accounting') renderView();
       } catch (err) {
         if (saveBtn) saveBtn.disabled = false;
         showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
@@ -1444,6 +1463,7 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
 
 function openAccountingCategoriesModal(book) {
   if (!ensureAdvisorAccessForAccounting() || !book) return;
+  const isClosed = Boolean(book.is_closed);
   const renderList = () => {
     const cats = getCategoriesForBook(book.id);
     const renderGroup = (type, label) => {
@@ -1454,15 +1474,15 @@ function openAccountingCategoriesModal(book) {
           ${list.length === 0 ? '<div class="text-xs text-slate-400">科目がありません</div>' : list.map(c => `
             <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5" data-cat-row="${esc(c.id)}">
               <div class="flex flex-wrap items-center gap-1.5">
-                <input type="text" class="acc-cat-name flex-1 min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(c.name)}">
-                <input type="number" class="acc-cat-budget w-24 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-right" placeholder="予算額" value="${c.budget_amount ?? ''}">
-                <input type="number" class="acc-cat-sort w-14 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-center" title="並び順" value="${Number(c.sort_order) || 0}">
+                <input type="text" ${isClosed ? 'disabled' : ''} class="acc-cat-name flex-1 min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(c.name)}">
+                <input type="number" ${isClosed ? 'disabled' : ''} class="acc-cat-budget w-24 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-right" placeholder="予算額" value="${c.budget_amount ?? ''}">
+                <input type="number" ${isClosed ? 'disabled' : ''} class="acc-cat-sort w-14 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-center" title="並び順" value="${Number(c.sort_order) || 0}">
                 <label class="inline-flex items-center gap-1 text-xs text-slate-600">
-                  <input type="checkbox" class="acc-cat-arch" ${c.is_archived ? 'checked' : ''}>非表示
+                  <input type="checkbox" ${isClosed ? 'disabled' : ''} class="acc-cat-arch" ${c.is_archived ? 'checked' : ''}>非表示
                 </label>
-                <button type="button" class="acc-cat-save px-2 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">保存</button>
+                ${isClosed ? '' : '<button type="button" class="acc-cat-save px-2 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">保存</button>'}
               </div>
-              <input type="text" class="acc-cat-note w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs" placeholder="備考（決算書・予算書に印字：例 ホール代、施設設備使用料）" value="${esc(c.note || '')}">
+              <input type="text" ${isClosed ? 'disabled' : ''} class="acc-cat-note w-full px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs" placeholder="備考（決算書・予算書に印字：例 ホール代、施設設備使用料）" value="${esc(c.note || '')}">
             </div>
           `).join('')}
         </div>
@@ -1474,7 +1494,9 @@ function openAccountingCategoriesModal(book) {
           <h2 class="text-sm font-extrabold text-slate-900">📂 科目・予算設定（${esc(book.name)}）</h2>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
         </div>
-        <form id="acc-cat-add-form" class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center gap-2">
+        ${isClosed
+          ? '<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950">🔒 年度締めロック中のため閲覧専用です（編集するにはブック設定でロックを解除してください）。</div>'
+          : `<form id="acc-cat-add-form" class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center gap-2">
           <select id="acc-cat-new-type" class="px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
             <option value="expense">支出科目</option>
             <option value="income">収入科目</option>
@@ -1483,8 +1505,8 @@ function openAccountingCategoriesModal(book) {
             class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
           <input id="acc-cat-new-budget" type="number" placeholder="予算額(任意)"
             class="w-28 px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs text-right">
-          <button type="submit" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">＋ 追加</button>
-        </form>
+          <button type="submit" id="acc-cat-add-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">＋ 追加</button>
+        </form>`}
         ${renderGroup('income', '💰 収入科目')}
         ${renderGroup('expense', '💸 支出科目')}
       </div>
@@ -1494,11 +1516,15 @@ function openAccountingCategoriesModal(book) {
   openModal(renderList(), root => {
     root.querySelector('#acc-cat-add-form')?.addEventListener('submit', async e => {
       e.preventDefault();
+      if (isClosed) return;
+      const addBtn = root.querySelector('#acc-cat-add-btn');
+      if (addBtn?.disabled) return;
       const type = root.querySelector('#acc-cat-new-type').value;
       const name = String(root.querySelector('#acc-cat-new-name').value || '').trim();
       const rawB = root.querySelector('#acc-cat-new-budget').value;
       const budget_amount = rawB === '' ? null : (parseInt(rawB, 10) || 0);
       if (!name) return;
+      if (addBtn) addBtn.disabled = true;
       try {
         const existing = getCategoriesForBook(book.id).filter(c => c.type === type);
         const sort_order = (existing.length + 1) * 10;
@@ -1506,10 +1532,12 @@ function openAccountingCategoriesModal(book) {
         if (error) throw error;
         await loadAccountingData(true);
         openAccountingCategoriesModal(book);
-        renderView();
+        if (ui.tab === 'accounting') renderView();
         showToast('科目を追加しました', 'success');
       } catch (err) {
         showToast(`追加失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (addBtn && addBtn.isConnected) addBtn.disabled = false;
       }
     });
 
@@ -1738,8 +1766,11 @@ function openAccountingTransactionModal(book, existingTx = null) {
     syncTypeByKind(false);
     pmSel?.addEventListener('change', syncReimbVisibility);
 
-    root.querySelector('#acc-tx-del-btn')?.addEventListener('click', async () => {
+    root.querySelector('#acc-tx-del-btn')?.addEventListener('click', async e => {
+      const delBtn = e.currentTarget;
+      if (delBtn.disabled) return;
       if (!confirm('この明細を削除しますか？')) return;
+      delBtn.disabled = true;
       try {
         const { error } = await sb.from('accounting_transactions').delete().eq('id', existingTx.id);
         if (error) throw error;
@@ -1747,8 +1778,9 @@ function openAccountingTransactionModal(book, existingTx = null) {
         showToast('明細を削除しました', 'success');
         closeModal(true);
         await loadAccountingData(true);
-        renderView();
+        if (ui.tab === 'accounting') renderView();
       } catch (err) {
+        if (delBtn.isConnected) delBtn.disabled = false;
         showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
     });
@@ -1758,21 +1790,25 @@ function openAccountingTransactionModal(book, existingTx = null) {
       const saveBtn = root.querySelector('#acc-tx-save-btn');
       const catId = catSel?.value || '';
       if (!catId) { showToast('科目を選択してください', 'warn'); return; }
+      if (saveBtn?.disabled) return;
       if (saveBtn) saveBtn.disabled = true;
 
+      let uploadedNewPath = null;
       try {
-        let receipt_path = existingTx?.receipt_path || null;
+        const oldReceiptPath = existingTx?.receipt_path || null;
+        let receipt_path = oldReceiptPath;
         const delFile = Boolean(root.querySelector('#acc-tx-del-file')?.checked);
         const fileIn = root.querySelector('#acc-tx-file');
         const pickedFile = fileIn?.files?.[0] || null;
+        let shouldDeleteOldAfterDb = false;
 
         if (pickedFile) {
-          const newPath = await uploadAccountingReceipt(book.id, pickedFile);
-          if (receipt_path) await deleteAccountingReceiptFile(receipt_path);
-          receipt_path = newPath;
-        } else if (delFile && receipt_path) {
-          await deleteAccountingReceiptFile(receipt_path);
+          uploadedNewPath = await uploadAccountingReceipt(book.id, pickedFile);
+          receipt_path = uploadedNewPath;
+          if (oldReceiptPath) shouldDeleteOldAfterDb = true;
+        } else if (delFile && oldReceiptPath) {
           receipt_path = null;
+          shouldDeleteOldAfterDb = true;
         }
 
         const status = root.querySelector('#acc-tx-status')?.value || 'confirmed';
@@ -1784,7 +1820,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
         const pm = pmSel.value || 'cash';
         const isNormalExpenseAdv = pm === 'advisor_advance' && entry_kind === 'normal' && normalizedType === 'expense';
         const reimbStatus = isNormalExpenseAdv ? (reimbSel?.value || 'pending') : 'none';
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         const reimbursed_at = reimbStatus === 'settled' ? (existingTx?.reimbursed_at || todayIso) : null;
 
         const payload = {
@@ -1814,10 +1850,17 @@ function openAccountingTransactionModal(book, existingTx = null) {
           if (error) throw error;
           showToast('明細を登録しました', 'success');
         }
+        // 旧領収書の削除はDB更新成功後に行う（DB失敗時の永久消失防止）
+        if (shouldDeleteOldAfterDb && oldReceiptPath) {
+          try { await deleteAccountingReceiptFile(oldReceiptPath); } catch (_) {}
+        }
         closeModal(true);
         await loadAccountingData(true);
-        renderView();
+        if (ui.tab === 'accounting') renderView();
       } catch (err) {
+        if (uploadedNewPath) {
+          try { await deleteAccountingReceiptFile(uploadedNewPath); } catch (_) {}
+        }
         if (saveBtn) saveBtn.disabled = false;
         showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
@@ -2328,19 +2371,30 @@ function bindAccountingView() {
     if (!changed.length) { showToast('すでに取引日順の連番になっています', 'info'); return; }
     if (!confirm(`全 ${plan.length} 件の明細を取引日順に並べ替え、証憑No.を 001 から振り直します（変更 ${changed.length} 件）。よろしいですか？`)) return;
     const btn = e.currentTarget;
+    if (btn.disabled) return;
     btn.disabled = true;
     try {
-      for (const item of changed) {
-        const { error } = await sb.from('accounting_transactions').update({ voucher_no: item.newVoucherNo }).eq('id', item.id);
-        if (error) throw error;
+      const pairs = changed.map(item => ({ id: item.id, voucher_no: item.newVoucherNo }));
+      const rpcRes = await sb.rpc('renumber_accounting_vouchers', { p_book_id: book.id, p_pairs: pairs });
+      if (rpcRes.error && /renumber_accounting_vouchers|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+        for (const item of changed) {
+          const { error } = await sb.from('accounting_transactions').update({ voucher_no: item.newVoucherNo }).eq('id', item.id);
+          if (error) throw error;
+        }
+      } else if (rpcRes.error) {
+        throw rpcRes.error;
+      } else if (rpcRes.data && rpcRes.data.ok === false) {
+        throw new Error(rpcRes.data.error || '振り直しに失敗しました');
       }
       await loadAccountingData(true);
-      renderView();
+      if (ui.tab === 'accounting') renderView();
       showToast(`証憑No.を ${changed.length} 件振り直しました`, 'success');
     } catch (err) {
+      await loadAccountingData(true).catch(() => {});
+      if (ui.tab === 'accounting') renderView();
       showToast(`振り直し失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
     } finally {
-      btn.disabled = false;
+      if (btn.isConnected) btn.disabled = false;
     }
   });
 
@@ -2430,22 +2484,30 @@ function bindAccountingView() {
 
   document.querySelectorAll('.acc-view-receipt').forEach(btn => {
     btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
       const path = btn.dataset.accReceipt;
       if (!path) return;
-      const url = await getAccountingReceiptSignedUrl(path);
-      if (!url) { showToast('領収書URLの取得に失敗しました', 'error'); return; }
-      const isPdf = /\.pdf($|\?)/i.test(path);
-      openModal(`
-        <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-extrabold text-slate-900">📎 領収書・証憑プレビュー</h3>
-            <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+      btn.disabled = true;
+      try {
+        const url = await getAccountingReceiptSignedUrl(path);
+        if (!url) { showToast('領収書URLの取得に失敗しました', 'error'); return; }
+        const isPdf = /\.pdf($|\?)/i.test(path);
+        openModal(`
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-extrabold text-slate-900">📎 領収書・証憑プレビュー</h3>
+              <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+            </div>
+            ${isPdf
+              ? `<div class="p-4 text-center"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">PDFを新しいタブで開く</a></div>`
+              : `<img src="${esc(url)}" alt="領収書" class="w-full max-h-96 object-contain rounded-xl border border-slate-200 bg-slate-50">`}
           </div>
-          ${isPdf
-            ? `<div class="p-4 text-center"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">PDFを新しいタブで開く</a></div>`
-            : `<img src="${esc(url)}" alt="領収書" class="w-full max-h-96 object-contain rounded-xl border border-slate-200 bg-slate-50">`}
-        </div>
-      `);
+        `);
+      } catch (err) {
+        showToast(`証憑の読み込みに失敗しました：${err?.message || err}`, 'error');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
     });
   });
 
@@ -2469,22 +2531,28 @@ function bindAccountingView() {
   bindOpt('acc-opt-zero', 'optShowZeroCats');
   bindOpt('acc-opt-actual', 'optShowActualBreakdown');
 
-  // 領収書シートプレビュー時は署名付きURLを非同期解決して差し替え
+  // 領収書シートプレビュー時は署名付きURLを非同期解決して差し替え（staleブック切替防止）
   if (ACC_STATE.subTab === 'reports' && ACC_STATE.reportType === 'receipts') {
+    const targetBookId = book.id;
     const withRec = txs.filter(t => t.receipt_path && !/\.pdf($|\?)/i.test(t.receipt_path));
     if (withRec.length > 0) {
-      Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)])).then(pairs => {
-        const map = new Map(pairs.filter(([, u]) => Boolean(u)));
-        const paper = document.getElementById('acc-preview-paper');
-        if (paper && ACC_STATE.subTab === 'reports' && ACC_STATE.reportType === 'receipts') {
-          paper.innerHTML = buildReceiptsSheetHTML(book, cats, txs, map);
-        }
-      });
+      Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)]))
+        .then(pairs => {
+          const map = new Map(pairs.filter(([, u]) => Boolean(u)));
+          const paper = document.getElementById('acc-preview-paper');
+          if (paper && ui.tab === 'accounting' && ACC_STATE.selectedBookId === targetBookId && ACC_STATE.subTab === 'reports' && ACC_STATE.reportType === 'receipts') {
+            paper.innerHTML = buildReceiptsSheetHTML(book, cats, txs, map);
+          }
+        })
+        .catch(() => {});
     }
   }
 
   document.getElementById('acc-report-meta-form')?.addEventListener('submit', async e => {
     e.preventDefault();
+    const saveMetaBtn = e.currentTarget.querySelector('button[type="submit"]');
+    if (saveMetaBtn?.disabled) return;
+    if (saveMetaBtn) saveMetaBtn.disabled = true;
     try {
       const payload = {
         report_org_name: String(document.getElementById('acc-rm-org')?.value || '').trim() || null,
@@ -2500,38 +2568,49 @@ function bindAccountingView() {
       const { error } = await sb.from('accounting_books').update(payload).eq('id', book.id);
       if (error) throw error;
       await loadAccountingData(true);
-      renderView();
+      if (ui.tab === 'accounting') renderView();
       showToast('帳票印字設定を保存しました', 'success');
     } catch (err) {
       showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+    } finally {
+      if (saveMetaBtn && saveMetaBtn.isConnected) saveMetaBtn.disabled = false;
     }
   });
 
-  document.getElementById('acc-print-btn')?.addEventListener('click', async () => {
-    let html = '';
-    let docTitle = `${book.fiscal_year}年度_${book.name}`;
-    if (ACC_STATE.reportType === 'settlement') {
-      html = buildSettlementReportHTML(book, cats, txs, {
-        showBudget: ACC_STATE.optShowBudget,
-        showAudit: ACC_STATE.optShowAudit,
-        showAutoNotes: ACC_STATE.optShowAutoNotes,
-        showZeroCats: ACC_STATE.optShowZeroCats,
-        showActualBreakdown: ACC_STATE.optShowActualBreakdown
-      });
-      docTitle += '_収支決算報告書';
-    } else if (ACC_STATE.reportType === 'ledger') {
-      html = buildLedgerReportHTML(book, cats, txs);
-      docTitle += '_会計出納帳';
-    } else {
-      const withRec = txs.filter(t => t.receipt_path && !/\.pdf($|\?)/i.test(t.receipt_path));
-      const pairs = await Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)]));
-      html = buildReceiptsSheetHTML(book, cats, txs, new Map(pairs.filter(([, u]) => Boolean(u))));
-      docTitle += '_領収書シート';
-    }
-    if (typeof printHtmlViaPrintRoot === 'function') {
-      printHtmlViaPrintRoot(html, docTitle);
-    } else {
-      window.print();
+  document.getElementById('acc-print-btn')?.addEventListener('click', async e => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      let html = '';
+      let docTitle = `${book.fiscal_year}年度_${book.name}`;
+      if (ACC_STATE.reportType === 'settlement') {
+        html = buildSettlementReportHTML(book, cats, txs, {
+          showBudget: ACC_STATE.optShowBudget,
+          showAudit: ACC_STATE.optShowAudit,
+          showAutoNotes: ACC_STATE.optShowAutoNotes,
+          showZeroCats: ACC_STATE.optShowZeroCats,
+          showActualBreakdown: ACC_STATE.optShowActualBreakdown
+        });
+        docTitle += '_収支決算報告書';
+      } else if (ACC_STATE.reportType === 'ledger') {
+        html = buildLedgerReportHTML(book, cats, txs);
+        docTitle += '_会計出納帳';
+      } else {
+        const withRec = txs.filter(t => t.receipt_path && !/\.pdf($|\?)/i.test(t.receipt_path));
+        const pairs = await Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)]));
+        html = buildReceiptsSheetHTML(book, cats, txs, new Map(pairs.filter(([, u]) => Boolean(u))));
+        docTitle += '_領収書シート';
+      }
+      if (typeof printHtmlViaPrintRoot === 'function') {
+        printHtmlViaPrintRoot(html, docTitle);
+      } else {
+        window.print();
+      }
+    } catch (err) {
+      showToast(`印刷準備エラー：${err?.message || err}`, 'error');
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
     }
   });
 

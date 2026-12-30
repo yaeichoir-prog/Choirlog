@@ -398,3 +398,9 @@
 - 完了(2026-12-30 v20.133): 再点検7件＋追加監査を修正（`app_meta` 顧問専用テンプレ分離/RLS/混入除去トリガー/予約キー保護/安全boolean判定/既存`muse_requests`浄化、`muse-api` の `GET /context`・`GET /requests`・`claim` 遮断/サニタイズ、`request_muse_template_update` 全経路キー照合、`admin_task_templates` 非顧問非返却/fail-closed/2キー部分失敗保護、`advisor_docs` 空白差照合共通化・実実行テスト拡充）。
 - 反映・確認済(2026-12-31 v20.133 / `04e3ca0`): SQL 3本適用済、`google-sync`・`muse-api` 本番デプロイ＆無認証 `401` 確認済、公開URL（`?v=20.133`・SW `choirlog-cache-v20.133`）で顧問UI（事務タスクテンプレ一括作成/編集での予約キー `disabled` 固定・講師出勤簿/未払いまとめ/サッと来校登録モーダル・モバイル390x844横はみ出し0）をHTTP/コンソールエラー0件で確認完了（DB無変更）。
 - 次: 未反映なら学校GAS（`docs/google_classroom_calendar_gas.gs` v20.132 `entityKind === 'lecturer'` 分）の再貼り替え確認、および実機運用フィードバック対応。
+
+- 完了(2026-12-31 v20.134 Phase 0): 監査Phase 0の全42件をローカル実装（新規SQL `20261231010000_v20_134_phase0_security_hardening.sql`、Edge 4本・`consolidate-daily.mjs`・GAS 2本・WF 4本・baseline/seed/README・フロントXSS/機密/承認RPC・版数`20.134`同期・回帰テスト追加）。
+- 次: ユーザー確認後に本番DB適用→Edge/GAS反映→`git push`（GitHub Pages配信）し、新会話でPhase 1（データ整合・楽観ロック・排他・JST）へ着手。
+
+- 完了(2026-12-31 v20.135 Phase 1): データ破損/消失防止・楽観ロック・二重送信/stale response防止・権限/JST整合を24 JSモジュールへ実装（新規SQL `20261231020000_v20_135_phase1_integrity_and_rpcs.sql`・`README.md`・版数`20.135`同期・`tests/pure.test.mjs` 全58件PASS）。
+- 次: ユーザー確認後に本番DBへ Phase 0 + Phase 1 SQL を適用→Edge/GAS反映→`git push`（GitHub Pages配信）し、新会話で Phase 2（PWA/SW一元化・Tailwind再ビルド・モーダル/履歴基盤）へ着手。

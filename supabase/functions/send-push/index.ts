@@ -139,19 +139,20 @@ Deno.serve(async (req) => {
         .in("target_role", distinctRoles)
         .gte("created_at", cutoffIso)
         .order("created_at", { ascending: false })
-        .limit(200),
+        .limit(1000),
       admin
         .from("notifications")
         .select("id, target_user_id, target_role, read_by")
         .in("target_user_id", subscribedUserIds)
         .gte("created_at", cutoffIso)
         .order("created_at", { ascending: false })
-        .limit(200),
+        .limit(2000),
       admin
         .from("notification_reads")
         .select("notification_id, user_id")
         .in("user_id", subscribedUserIds)
-        .gte("read_at", cutoffIso),
+        .gte("read_at", cutoffIso)
+        .limit(5000),
     ]);
 
     const candidateMap = new Map<string, { id: string; target_user_id: string | null; target_role: string; read_by: unknown }>();
@@ -192,8 +193,9 @@ Deno.serve(async (req) => {
     let sent = 0;
     let skipped = 0;
     let failed = 0;
+    const PUSH_CONCURRENCY = 15;
 
-    await Promise.all(subs.map(async (s) => {
+    const sendOne = async (s: SubRow) => {
       const subId = s.id || null;
       const subKey = subId || s.endpoint;
       const idempotencyKey = memoSourceId
@@ -233,6 +235,7 @@ Deno.serve(async (req) => {
         const res = await webpush.sendNotification(
           { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
           payload,
+          { timeout: 10000 },
         );
         sent++;
         await admin
@@ -260,7 +263,11 @@ Deno.serve(async (req) => {
           })
           .eq("idempotency_key", idempotencyKey);
       }
-    }));
+    };
+
+    for (let i = 0; i < subs.length; i += PUSH_CONCURRENCY) {
+      await Promise.all(subs.slice(i, i + PUSH_CONCURRENCY).map(sendOne));
+    }
 
     return new Response(JSON.stringify({ sent, skipped, failed }), { status: 200 });
   } catch (e) {

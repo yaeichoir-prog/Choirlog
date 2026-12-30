@@ -367,7 +367,15 @@ function openLibraryDetailModal(itemId) {
   };
 
   ui.playingLibId = '';
-  openModal(buildModalHTML(), bindModalBody);
+  openModal(buildModalHTML(), bindModalBody, () => {
+    try {
+      const mBody = document.getElementById('modal-body');
+      mBody?.querySelectorAll('audio, video').forEach(el => { try { el.pause(); el.removeAttribute('src'); el.load(); } catch (_) {} });
+      mBody?.querySelectorAll('iframe').forEach(el => { try { el.src = 'about:blank'; } catch (_) {} });
+    } catch (_) {}
+    ui.playingLibId = '';
+    return true;
+  });
 }
 
 function renderLibraryResultsSectionHTML(isEmbedded = false) {
@@ -611,6 +619,10 @@ function renderLibraryView(options = {}) {
 // ----------------------------------------------------------------------------
 
 function openLibraryFormModal(existingItem) {
+  if (!canEditExercise()) {
+    if (typeof showToast === 'function') showToast('参考資料の編集権限がありません', 'warn');
+    return;
+  }
   const isEdit = Boolean(existingItem);
   let selectedCats = isEdit
     ? [...getItemCategories(existingItem)]
@@ -620,6 +632,7 @@ function openLibraryFormModal(existingItem) {
   let selectedPaletteTags = initTags.filter(t => paletteSet.has(t));
   const initFreeTags = initTags.filter(t => !paletteSet.has(t));
   let confirmDeleteStep = false;
+  let isMutating = false;
 
   openModal(`
     <div class="space-y-3">
@@ -920,13 +933,17 @@ function openLibraryFormModal(existingItem) {
     const delBtn = root.querySelector('#lf-del-btn');
     if (delBtn && isEdit) {
       delBtn.addEventListener('click', async () => {
+        if (isMutating) return;
         if (!confirmDeleteStep) {
           confirmDeleteStep = true;
           delBtn.textContent = '本当に削除？';
           delBtn.className = 'px-3 py-2.5 rounded-2xl bg-rose-600 text-white text-xs font-extrabold shrink-0';
           return;
         }
+        isMutating = true;
         delBtn.disabled = true;
+        const saveBtnEl = root.querySelector('#lf-save-btn');
+        if (saveBtnEl) saveBtnEl.disabled = true;
         try {
           if (typeof mutateVoiceLibraryInSupabase === 'function') {
             await mutateVoiceLibraryInSupabase(list => list.filter(x => x.id !== existingItem.id));
@@ -938,7 +955,9 @@ function openLibraryFormModal(existingItem) {
           renderView();
           showToast('資料を削除しました', 'info');
         } catch (err) {
+          isMutating = false;
           delBtn.disabled = false;
+          if (saveBtnEl) saveBtnEl.disabled = false;
           showToast(`削除エラー: ${err.message || err}`, 'error');
         }
       });
@@ -947,6 +966,7 @@ function openLibraryFormModal(existingItem) {
     // 保存処理
     root.querySelector('#lib-modal-form').addEventListener('submit', async e => {
       e.preventDefault();
+      if (isMutating) return;
       const title = root.querySelector('#lf-title').value.trim();
       if (!title) return;
       const rawUrl = root.querySelector('#lf-url').value.trim();
@@ -977,7 +997,9 @@ function openLibraryFormModal(existingItem) {
       };
 
       const saveBtn = root.querySelector('#lf-save-btn');
+      isMutating = true;
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
+      if (delBtn) delBtn.disabled = true;
 
       try {
         if (typeof mutateVoiceLibraryInSupabase === 'function') {
@@ -996,7 +1018,9 @@ function openLibraryFormModal(existingItem) {
         renderView();
         showToast(isEdit ? `✅「${title}」を更新しました` : `📚「${title}」をライブラリへ登録しました！`, 'success');
       } catch (err) {
+        isMutating = false;
         if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEdit ? '✅ 変更を保存する' : '📚 ライブラリへ登録する'; }
+        if (delBtn) delBtn.disabled = false;
         showToast(`保存エラー: ${err.message || err}（発声担当はSQLポリシー適用が必要です）`, 'error');
       }
     });

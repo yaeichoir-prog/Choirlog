@@ -240,12 +240,18 @@ function openStageHistoryEditorModal(existingEv = null) {
         const recUrl = /^https?:\/\//i.test(recUrlRaw) ? recUrlRaw : '';
         const selectedVenueId = String(root.querySelector('#sh-venue-id')?.value || '').trim();
         const nextEv = {
+          ...ev,
           id: ev?.id || genId('ev'),
           name,
           date,
           venue: String(root.querySelector('#sh-venue')?.value || '').trim(),
           venueId: selectedVenueId,
           note: String(root.querySelector('#sh-note')?.value || '').trim(),
+          seriesKey: String(ev?.seriesKey || '').trim(),
+          eventType: String(ev?.eventType || '').trim(),
+          scheduleUrl: String(ev?.scheduleUrl || '').trim(),
+          scheduleFiles: Array.isArray(ev?.scheduleFiles) ? ev.scheduleFiles : [],
+          daySchedule: ev?.daySchedule || {},
           stages: Array.isArray(ev?.stages) ? ev.stages : [],
           songIds: Array.isArray(ev?.songIds) ? ev.songIds : [],
           result: String(root.querySelector('#sh-result')?.value || '').trim(),
@@ -296,7 +302,10 @@ function openStageHistoryDetailModal(eventId) {
   const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
   const manualSongs = getManualSongsNormalized(ev);
   const adminTasks = Array.isArray(db.adminTasks) ? db.adminTasks : [];
-  const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
+  const linkedTasks = adminTasks.filter(t => t && (
+    String(t.event_id || '') === String(ev.id) ||
+    (Array.isArray(t.event_ids) && t.event_ids.some(x => String(x) === String(ev.id)))
+  ));
   const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
   const evDate = String(ev.date || '').slice(0, 10);
   const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
@@ -547,7 +556,10 @@ function renderStageHistoryResultsHTML(pastEventsArg) {
           const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
           const evSongs = typeof getEventSongs === 'function' ? getEventSongs(ev) : [];
           const manualSongs = getManualSongsNormalized(ev);
-          const linkedTasks = adminTasks.filter(t => t && t.event_id === ev.id);
+          const linkedTasks = adminTasks.filter(t => t && (
+            String(t.event_id || '') === String(ev.id) ||
+            (Array.isArray(t.event_ids) && t.event_ids.some(x => String(x) === String(ev.id)))
+          ));
           const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev) : [];
           const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
           const vName = vObj?.name || ev.venue || '';

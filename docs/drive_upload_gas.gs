@@ -8,7 +8,7 @@
  * 【共有範囲（SHARING_SCOPE）と生徒個人スマホ再生互換性について】
  *  - 既定値 `'ANYONE_WITH_LINK'`（推奨）:
  *      生徒個人のスマートフォン（iOS Safari / PWAのアプリ内プレイヤー `<iframe src=".../preview">`）では、
- *      ブラウザ側で学校Googleアカウント（`@gl.pen-kanagawa.ed.jp`）に未ログインのケースが多いため、
+ *      ブラウザ側で学校Googleアカウント（`@example.ed.jp`）に未ログインのケースが多いため、
  *      リンクを知っている全員（閲覧のみ・編集者による再共有禁止）に設定することでスマホ再生互換性を確保します。
  *      ※ ファイルURL自体は Supabase RLS により承認済み部員のみが閲覧できます。
  *  - `'DOMAIN_WITH_LINK'`:

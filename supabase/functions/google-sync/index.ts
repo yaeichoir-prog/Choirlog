@@ -19,6 +19,7 @@ function corsHeadersFor(req: Request): Record<string, string> {
 }
 
 const LOCK_TTL_MS = 45 * 1000;
+const OUTBOX_LEASE_MS = 10 * 60 * 1000;
 const MAX_PUSH_EVENTS = 3000;
 
 const DEFAULT_EXCLUDE_KEYWORDS =
@@ -304,23 +305,139 @@ function resolvePracticeWindowForCalEvent(
   return defWin;
 }
 
+async function countPendingCalendarOutbox(
+  admin: SupabaseClient,
+  cfg: Record<string, unknown>,
+): Promise<number> {
+  if (cfg.enablePushBackToCalendar === false) return 0;
+  try {
+    const { count, error } = await admin
+      .from("calendar_outbox")
+      .select("id", { count: "exact", head: true })
+      .in("status", ["pending", "processing"]);
+    if (error) return 0;
+    return Number(count) || 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 async function fetchPendingCalendarOutbox(
   admin: SupabaseClient,
   cfg: Record<string, unknown>,
 ): Promise<Record<string, unknown>[]> {
   if (cfg.enablePushBackToCalendar === false) return [];
+  const nowIso = new Date().toISOString();
+  const leaseExpIso = new Date(Date.now() + OUTBOX_LEASE_MS).toISOString();
   try {
-    const { data, error } = await admin
+    const eligibleFilter = `status.eq.pending,and(status.eq.processing,or(lease_expires_at.is.null,lease_expires_at.lt.${nowIso}))`;
+    const { data: candidates, error: candErr } = await admin
       .from("calendar_outbox")
-      .select("*")
-      .eq("status", "pending")
+      .select("id")
+      .or(eligibleFilter)
       .order("target_date", { ascending: true })
       .limit(60);
-    if (error || !Array.isArray(data)) return [];
-    return data;
+
+    if (candErr) {
+      if (String(candErr.message || "").includes("lease_expires_at")) {
+        const { data: legacy } = await admin
+          .from("calendar_outbox")
+          .select("*")
+          .eq("status", "pending")
+          .order("target_date", { ascending: true })
+          .limit(60);
+        return Array.isArray(legacy) ? legacy : [];
+      }
+      return [];
+    }
+
+    const ids = (candidates || []).map((r: { id?: string }) => String(r.id || "")).filter(Boolean);
+    if (!ids.length) return [];
+
+    const { data: leased, error: leaseErr } = await admin
+      .from("calendar_outbox")
+      .update({
+        status: "processing",
+        lease_expires_at: leaseExpIso,
+        updated_at: nowIso,
+      })
+      .in("id", ids)
+      .or(eligibleFilter)
+      .select("*");
+
+    if (leaseErr) {
+      if (/lease_expires_at|calendar_outbox_status_check/i.test(String(leaseErr.message || ""))) {
+        const { data: legacy } = await admin
+          .from("calendar_outbox")
+          .select("*")
+          .in("id", ids)
+          .eq("status", "pending")
+          .order("target_date", { ascending: true });
+        return Array.isArray(legacy) ? legacy : [];
+      }
+      return [];
+    }
+    return Array.isArray(leased) ? leased : [];
   } catch (_) {
     return [];
   }
+}
+
+async function acquireSyncLock(admin: SupabaseClient, lockKey: string, owner: string): Promise<boolean> {
+  const nowMs = Date.now();
+  const lockNowIso = new Date(nowMs).toISOString();
+  const lockExpIso = new Date(nowMs + LOCK_TTL_MS).toISOString();
+  const staleCutoffIso = new Date(nowMs - LOCK_TTL_MS).toISOString();
+  try {
+    await admin
+      .from("app_locks")
+      .upsert({ lock_key: lockKey }, { onConflict: "lock_key", ignoreDuplicates: true });
+
+    const { data, error } = await admin
+      .from("app_locks")
+      .update({
+        locked_by: owner,
+        locked_at: lockNowIso,
+        expires_at: lockExpIso,
+      })
+      .eq("lock_key", lockKey)
+      .or(`expires_at.is.null,expires_at.lt.${lockNowIso}`)
+      .select("lock_key");
+
+    if (error) {
+      if (String(error.message || "").includes("expires_at")) {
+        const { data: fbData, error: fbErr } = await admin
+          .from("app_locks")
+          .update({ locked_by: owner, locked_at: lockNowIso })
+          .eq("lock_key", lockKey)
+          .or(`locked_at.is.null,locked_at.lt.${staleCutoffIso}`)
+          .select("lock_key");
+        if (fbErr) return false;
+        return Array.isArray(fbData) && fbData.length > 0;
+      }
+      return false;
+    }
+    return Array.isArray(data) && data.length > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function releaseSyncLock(admin: SupabaseClient, lockKey: string, owner: string): Promise<void> {
+  try {
+    const { error } = await admin
+      .from("app_locks")
+      .update({ locked_at: null, locked_by: null, expires_at: null })
+      .eq("lock_key", lockKey)
+      .eq("locked_by", owner);
+    if (error && String(error.message || "").includes("expires_at")) {
+      await admin
+        .from("app_locks")
+        .update({ locked_at: null, locked_by: null })
+        .eq("lock_key", lockKey)
+        .eq("locked_by", owner);
+    }
+  } catch (_) {}
 }
 
 async function processAppliedCalendarEdits(params: {
@@ -1150,40 +1267,33 @@ Deno.serve(async (req: Request) => {
     }
 
     const lockKey = "google_calendar_sync";
-    const lockNowIso = new Date().toISOString();
-    try {
-      const { data: existingLock } = await admin
-        .from("app_locks")
-        .select("lock_key, expires_at")
-        .eq("lock_key", lockKey)
-        .maybeSingle();
-      if (existingLock?.expires_at && Date.parse(existingLock.expires_at) > Date.now()) {
-        return jsonResp({ ok: true, skipped: true, reason: "in_progress" });
-      }
-      await admin.from("app_locks").upsert({
-        lock_key: lockKey,
-        locked_by: "gas_push",
-        locked_at: lockNowIso,
-        expires_at: new Date(Date.now() + LOCK_TTL_MS).toISOString(),
+    const resolvedCal = (body.resolvedCalendar && typeof body.resolvedCalendar === "object")
+      ? body.resolvedCalendar as { id?: string; name?: string }
+      : { id: String(cfg.calendarId || ""), name: String(cfg.calendarName || "") };
+    const resolvedCls = (body.resolvedClassroom && typeof body.resolvedClassroom === "object")
+      ? body.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
+      : null;
+
+    // 書き戻し完了報告はロック競合スキップ前でも必ず先に反映し、次回ping時の重複作成を防止
+    const calIdForApplied = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
+    const appliedInfo = await processAppliedCalendarEdits({
+      admin,
+      calId: calIdForApplied,
+      appliedRaw: body.appliedEdits,
+    });
+
+    const locked = await acquireSyncLock(admin, lockKey, "gas_push");
+    if (!locked) {
+      return jsonResp({
+        ok: true,
+        skipped: true,
+        reason: "in_progress",
+        appliedOutboxCount: appliedInfo.appliedCount,
       });
-    } catch (_) {}
+    }
 
     try {
       const rawEvents = sanitizeIncomingEvents(body.events);
-      const resolvedCal = (body.resolvedCalendar && typeof body.resolvedCalendar === "object")
-        ? body.resolvedCalendar as { id?: string; name?: string }
-        : { id: String(cfg.calendarId || ""), name: String(cfg.calendarName || "") };
-      const resolvedCls = (body.resolvedClassroom && typeof body.resolvedClassroom === "object")
-        ? body.resolvedClassroom as { id?: string; name?: string; calendarId?: string }
-        : null;
-
-      const calIdForApplied = String(resolvedCal.id || cfg.calendarId || cfg.calendarName || "default");
-      const appliedInfo = await processAppliedCalendarEdits({
-        admin,
-        calId: calIdForApplied,
-        appliedRaw: body.appliedEdits,
-      });
-
       const result = await applyCalendarEventsDiff({
         admin,
         cfg,
@@ -1206,9 +1316,7 @@ Deno.serve(async (req: Request) => {
         error: `カレンダーPush同期中にエラーが発生しました: ${(err as Error)?.message || "不明なエラー"}`,
       }, 500);
     } finally {
-      try {
-        await admin.from("app_locks").delete().eq("lock_key", lockKey);
-      } catch (_) {}
+      await releaseSyncLock(admin, lockKey, "gas_push");
     }
   }
 
@@ -1347,12 +1455,12 @@ Deno.serve(async (req: Request) => {
   const lastSum = (cfg.lastSyncSummary && typeof cfg.lastSyncSummary === "object")
     ? cfg.lastSyncSummary as Record<string, unknown>
     : {};
-  const pendingEdits = await fetchPendingCalendarOutbox(admin, cfg);
+  const pendingOutboxCount = await countPendingCalendarOutbox(admin, cfg);
   return jsonResp({
     ok: true,
     syncMode: "push",
     passiveRefresh: true,
-    pendingOutboxCount: pendingEdits.length,
+    pendingOutboxCount,
     config: cfg,
     summary: lastSum,
   });

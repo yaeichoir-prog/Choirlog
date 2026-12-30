@@ -214,16 +214,18 @@ function jsonOutput_(obj) {
 }
 
 /**
- * タイミング攻撃を防ぐ定数時間トークン比較
+ * タイミング攻撃を防ぐ Fail-Closed 定数時間トークン比較（SHA-256ダイジェスト）
  */
 function verifyToken_(provided) {
   const expected = getSyncSecretToken_();
-  if (!expected) return true;
-  const a = String(provided || '').trim();
-  if (a.length !== expected.length) return false;
+  const prv = String(provided || '').trim();
+  if (!expected || expected.length < 12 || prv.length < 12) return false;
+  const h1 = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, expected, Utilities.Charset.UTF_8);
+  const h2 = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, prv, Utilities.Charset.UTF_8);
+  if (h1.length !== h2.length) return false;
   let diff = 0;
-  for (let i = 0; i < expected.length; i++) {
-    diff |= a.charCodeAt(i) ^ expected.charCodeAt(i);
+  for (let i = 0; i < h1.length; i++) {
+    diff |= (h1[i] & 0xff) ^ (h2[i] & 0xff);
   }
   return diff === 0;
 }
@@ -412,14 +414,10 @@ function resolveCalendar_(calendarId, calendarName, matchedCourse, allowClassroo
 }
 
 function parseIsoDateJst_(isoStr, isEnd) {
-  const m = String(isoStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]) - 1;
-  const d = Number(m[3]);
-  return isEnd
-    ? new Date(y, mo, d, 23, 59, 59, 999)
-    : new Date(y, mo, d, 0, 0, 0, 0);
+  const clean = String(isoStr || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+  const dt = new Date(clean + (isEnd ? 'T23:59:59.999+09:00' : 'T00:00:00.000+09:00'));
+  return isNaN(dt.getTime()) ? null : dt;
 }
 
 function fmtDateJst_(dt) {
@@ -431,16 +429,20 @@ function fmtTimeJst_(dt) {
 }
 
 function addDaysJst_(isoDate, offsetDays) {
-  const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + offsetDays, 12, 0, 0);
-  return fmtDateJst_(dt);
+  const clean = String(isoDate || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  const base = new Date(clean + 'T12:00:00+09:00');
+  const shifted = new Date(base.getTime() + Number(offsetDays || 0) * 86400000);
+  return fmtDateJst_(shifted);
 }
 
 function buildDateTimeJst_(isoDate, hmStr) {
   const dm = String(isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const tm = String(hmStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
   if (!dm || !tm) return null;
-  return new Date(Number(dm[1]), Number(dm[2]) - 1, Number(dm[3]), Number(tm[1]), Number(tm[2]), 0, 0);
+  const hh = ('0' + Number(tm[1])).slice(-2);
+  const dt = new Date(dm[1] + '-' + dm[2] + '-' + dm[3] + 'T' + hh + ':' + tm[2] + ':00+09:00');
+  return isNaN(dt.getTime()) ? null : dt;
 }
 
 /**
@@ -474,7 +476,7 @@ function applyPendingEditsToGoogleCalendar_(cal, pendingList) {
         continue;
       }
 
-      // 1. 既存イベントインスタンスを当日分から安全に検索（繰り返し予定のマスター誤変更を防止）
+      // 1. 既存イベントインスタンスを当日分から安全に検索（繰り返し予定のマスター誤変更・重複作成を防止）
       let hitEv = null;
       const dayEvents = cal.getEventsForDay(dayStart) || [];
       if (prevGcalId) {
@@ -483,6 +485,16 @@ function applyPendingEditsToGoogleCalendar_(cal, pendingList) {
             hitEv = dayEvents[j];
             break;
           }
+        }
+      }
+      if (!hitEv) {
+        for (let k = 0; k < dayEvents.length; k++) {
+          try {
+            if (String(dayEvents[k].getTag('choirlog_outbox_id') || '') === outboxId) {
+              hitEv = dayEvents[k];
+              break;
+            }
+          } catch (_) {}
         }
       }
       if (!hitEv && prevGcalId && entityKind === 'event') {
@@ -543,6 +555,10 @@ function applyPendingEditsToGoogleCalendar_(cal, pendingList) {
           });
         }
       }
+
+      try {
+        hitEv.setTag('choirlog_outbox_id', outboxId);
+      } catch (_) {}
 
       results.push({
         id: outboxId,

@@ -15,6 +15,9 @@ concurrency:
   group: choirlog-consolidate
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   consolidate:
     runs-on: ubuntu-latest

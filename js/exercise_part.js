@@ -20,14 +20,36 @@ function ensureExDraft() {
       return ui.exDraft;
     }
     const ex = typeof getExerciseByDate === 'function' ? getExerciseByDate(today) : getTodayExercise();
+    try {
+      const savedRaw = localStorage.getItem(`choirlog_draft_ex_${today}`);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        const dbUpd = String(ex?.updated_at || '');
+        if (parsed && parsed.date === today && Array.isArray(parsed.items) && (!parsed.baseUpdatedAt || !dbUpd || parsed.baseUpdatedAt === dbUpd)) {
+          ui.exDraft = { ...parsed, _dirty: true };
+          ui.exDraftsByDate[today] = ui.exDraft;
+          return ui.exDraft;
+        }
+      }
+    } catch (_) {}
     const catalog = db.catalog.length ? db.catalog : DEFAULT_CATALOG;
     const baseItems = (ex && Array.isArray(ex.items) && ex.items.length)
       ? ex.items.map(it => ({ ...it }))
       : [{ id: genId('exi'), menuId: catalog[0]?.id || 'ex_stretch', name: catalog[0]?.label || '', point: '' }];
-    ui.exDraft = { date: today, baseUpdatedAt: ex?.updated_at || '', items: baseItems };
+    ui.exDraft = { date: today, baseUpdatedAt: ex?.updated_at || '', _dirty: false, items: baseItems };
   }
   ui.exDraftsByDate[today] = ui.exDraft;
   return ui.exDraft;
+}
+
+let _exDraftSaveTimer = null;
+function scheduleSaveExDraft(draft) {
+  if (!draft || !draft.date) return;
+  draft._dirty = true;
+  clearTimeout(_exDraftSaveTimer);
+  _exDraftSaveTimer = setTimeout(() => {
+    try { localStorage.setItem(`choirlog_draft_ex_${draft.date}`, JSON.stringify(draft)); } catch (_) {}
+  }, 450);
 }
 
 function syncExerciseFormToState() {
@@ -44,6 +66,7 @@ function syncExerciseFormToState() {
     const cat = catalog.find(c => c.id === menuId);
     return { id: genId('exi'), menuId, name: cat?.label || '発声・体操', point };
   });
+  scheduleSaveExDraft(draft);
   return draft;
 }
 
@@ -272,7 +295,10 @@ function bindCreateExerciseEvents() {
   }
 
   document.getElementById('cex-reset-btn')?.addEventListener('click', () => {
+    const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
+    if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
     ui.exDraft = null;
+    try { localStorage.removeItem(`choirlog_draft_ex_${today}`); } catch (_) {}
     renderView();
     showToast('保存済みの発声メニューを読み込みました', 'info');
   });
@@ -288,6 +314,8 @@ function bindCreateExerciseEvents() {
       .find(isValidEx) || null;
 
     if (!prev && sb) {
+      const reqDate = today;
+      const reqTab = ui.tab;
       btn.disabled = true;
       try {
         const { data } = await sb
@@ -303,6 +331,7 @@ function bindCreateExerciseEvents() {
       } catch (_) {} finally {
         btn.disabled = false;
       }
+      if (ui.tab !== reqTab || (typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO()) !== reqDate) return;
     }
     if (!prev) {
       showToast('コピーできる過去の発声メニューが見つかりませんでした', 'warn');
@@ -485,6 +514,7 @@ function bindCreateExerciseEvents() {
       db.exercises[today] = savedEx;
       if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
       ui.exDraft = null;
+      try { localStorage.removeItem(`choirlog_draft_ex_${today}`); } catch (_) {}
       renderView();
       const effectiveMode = savedEx?.status || mode;
       showToast(effectiveMode === 'approved' ? `✅ ${formatJPDate(today)}の発声・体操メニューを公開しました！` : (effectiveMode === 'pending' ? `📨 顧問へ${formatJPDate(today)}の発声メニューを申請しました！` : `💾 ${formatJPDate(today)}の発声メニュー下書きを保存しました`), 'success');
@@ -514,6 +544,14 @@ function renderCreatePartView() {
   ui.partPlanDrafts = ui.partPlanDrafts || {};
   const draftKey = getPartDraftKey(today, targetPt);
   const savedTargetText = (dp.part_plans && dp.part_plans[targetPt]) || '';
+  if (!Object.prototype.hasOwnProperty.call(ui.partPlanDrafts, draftKey)) {
+    try {
+      const savedLocal = localStorage.getItem(`choirlog_draft_part_${draftKey}`);
+      if (savedLocal !== null && savedLocal !== savedTargetText) {
+        ui.partPlanDrafts[draftKey] = savedLocal;
+      }
+    } catch (_) {}
+  }
   const curText = Object.prototype.hasOwnProperty.call(ui.partPlanDrafts, draftKey)
     ? ui.partPlanDrafts[draftKey]
     : savedTargetText;
@@ -652,13 +690,19 @@ function renderCreatePartView() {
 function bindCreatePartEvents() {
   if (typeof bindPracticeDateSelectorEvents === 'function') bindPracticeDateSelectorEvents();
 
+  let _partDraftSaveTimer = null;
   const syncPartTextDraft = () => {
     const area = document.getElementById('cpart-text');
     if (!area) return;
     const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const targetPt = ui.createPartTarget || 'ソプラノ';
+    const key = getPartDraftKey(today, targetPt);
     ui.partPlanDrafts = ui.partPlanDrafts || {};
-    ui.partPlanDrafts[getPartDraftKey(today, targetPt)] = area.value;
+    ui.partPlanDrafts[key] = area.value;
+    clearTimeout(_partDraftSaveTimer);
+    _partDraftSaveTimer = setTimeout(() => {
+      try { localStorage.setItem(`choirlog_draft_part_${key}`, area.value); } catch (_) {}
+    }, 450);
   };
 
   document.getElementById('cpart-toggle-quote-btn')?.addEventListener('click', () => {
@@ -682,6 +726,9 @@ function bindCreatePartEvents() {
       .find(hasPartText) || null;
 
     if (!prev && sb) {
+      const reqDate = today;
+      const reqTab = ui.tab;
+      const reqPt = targetPt;
       btn.disabled = true;
       try {
         const { data } = await sb
@@ -697,6 +744,7 @@ function bindCreatePartEvents() {
       } catch (_) {} finally {
         btn.disabled = false;
       }
+      if (ui.tab !== reqTab || (typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO()) !== reqDate || (ui.createPartTarget || 'ソプラノ') !== reqPt) return;
     }
     if (!prev) {
       showToast(`コピーできる過去の${targetPt}メニューが見つかりませんでした`, 'warn');
@@ -770,6 +818,7 @@ function bindCreatePartEvents() {
         };
       }
       if (ui.partPlanDrafts) delete ui.partPlanDrafts[getPartDraftKey(today, targetPt)];
+      try { localStorage.removeItem(`choirlog_draft_part_${getPartDraftKey(today, targetPt)}`); } catch (_) {}
       renderView();
       const dateLabel = today === getTodayISO() ? '' : `${formatJPDate(today)}・`;
       showToast(`✅ ${dateLabel}${targetPt}のパート練習を保存しました！`, 'success');

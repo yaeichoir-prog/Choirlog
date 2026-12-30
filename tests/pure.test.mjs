@@ -1053,7 +1053,7 @@ test('v20.84: 係分担の生徒選択(memberIds)互換・進行表当日タス�
   assert.equal(pages.length, 1);
   assert.ok(pages[0].includes('個人予定表｜OB先輩'));
   assert.ok(pages[0].includes('プログラム手渡し'));
-  assert.ok(pages[0].includes('釣銭準備'));
+  assert.ok(!pages[0].includes('釣銭準備'), 'v20.120: 3業務メモ欄（prepTasks等）はPDFから撤去済');
 
   // 5. 学年（期）グループ選択と個人予定表連動（7期・8期・9期）
   const genCatalog = [
@@ -2146,6 +2146,145 @@ test('v20.119: 顧問のみ事務タスクのRPC返却サニタイズ・コメ�
   assert.ok((adminJs.match(/advisor_only: isAdvUser \? Boolean\(t\.advisor_only\) : false/g) || []).length >= 2, '昨年度・過去タスク一括複製2箇所で親advisor_onlyを引き継ぐ');
   assert.ok((adminJs.match(/advisor_only: isAdvUser \? Boolean\(s\.advisor_only\) : false/g) || []).length >= 2, '昨年度・過去タスク一括複製2箇所でサブタスクadvisor_onlyを引き継ぐ');
 });
+
+test('v20.120: 点検②修正（sync_admin_tasks_for_event_date_atomic顧問保護・nullガード・通知フィルタリセット・印刷後cleanup）', () => {
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230030000_v20_120_sync_admin_tasks_advisor_fix.sql'), 'utf8');
+  assert.ok(migSql.includes('FUNCTION public.sync_admin_tasks_for_event_date_atomic'));
+  assert.ok(migSql.includes('AND (v_is_advisor OR NOT COALESCE(t.advisor_only, false))'), '非顧問の一括同期で顧問専用親タスクを除外する');
+  assert.ok(migSql.includes('strip_advisor_only_subtasks(v_saved.subtasks)'), '非顧問返却JSONのサブタスクをサニタイズする');
+
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+  assert.match(eventsJs, /normalizeAdminTask\(rawTask\) : rawTask;\r?\n\s*if \(!t\) return;/, 'events.js に normalizeAdminTask null ガードがある');
+
+  const notifyJs = fs.readFileSync(path.join(ROOT, 'js/notify.js'), 'utf8');
+  assert.ok(notifyJs.includes("ui.adminTaskVisibilityFilter = 'all';"), 'notify.js で事務タスク通知タップ時に公開範囲フィルタをリセットする');
+
+  const P = loadChoirPureContext();
+  const initUi = P.createInitialUi();
+  assert.equal(initUi.adminTaskVisibilityFilter, 'all', 'createInitialUi が adminTaskVisibilityFilter を初期化する');
+});
+
+test('v20.120: 顧問専用マルチ会計管理（残高/未精算立替/実残高過不足・証憑採番/振り直し・CSV BOM・帳票HTML・RLS/Storage SQL）', () => {
+  const ctx = vm.createContext({
+    console, Date, Math, JSON, Number, String, Array, Object, Set, Map, RegExp, Error,
+    globalThis: {},
+    window: {},
+    esc: s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    getTodayISO: () => '2026-05-10',
+    getFiscalYearFromISO: () => 2026,
+    formatJPDate: d => d
+  });
+  ctx.globalThis = ctx;
+  ctx.window = ctx;
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  vm.runInContext(accCode, ctx, { filename: 'js/accounting.js' });
+  const A = ctx.ChoirPure;
+
+  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 6, '6種のブックテンプレートが定義されている');
+
+  const book = {
+    id: 'b1',
+    fiscal_year: 2026,
+    name: '部費会計',
+    short_code: '部費',
+    carryover_amount: 10000,
+    actual_cash_memo: 12000,
+    actual_bank_memo: 5000,
+    report_org_name: '〇〇高等学校 合唱部'
+  };
+  const cats = [
+    { id: 'c_inc', book_id: 'b1', type: 'income', name: '部費集金', budget_amount: 20000, sort_order: 10 },
+    { id: 'c_exp', book_id: 'b1', type: 'expense', name: '楽譜・教材費', budget_amount: 15000, sort_order: 10 }
+  ];
+  const txs = [
+    { id: 't2', book_id: 'b1', category_id: 'c_exp', transaction_date: '2026-04-20', voucher_no: '26-部費-001', type: 'expense', amount: 3000, summary: '楽譜購入', counterparty: '楽器店', payment_method: 'advisor_advance', reimbursement_status: 'pending', created_at: '2026-04-20T10:00:00Z' },
+    { id: 't1', book_id: 'b1', category_id: 'c_inc', transaction_date: '2026-04-10', voucher_no: '26-部費-002', type: 'income', amount: 12000, summary: '4月部費', counterparty: '部員', payment_method: 'cash', reimbursement_status: 'none', created_at: '2026-04-10T10:00:00Z' },
+    { id: 't3', book_id: 'b1', category_id: 'c_exp', transaction_date: '2026-04-25', voucher_no: '26-部費-003', type: 'expense', amount: 5000, summary: 'コピー用紙', counterparty: '文具店', payment_method: 'bank', reimbursement_status: 'none', created_at: '2026-04-25T10:00:00Z' }
+  ];
+
+  // 帳簿残高 = 10000 + 12000 - 8000 = 14000
+  // 未精算立替 = 3000 → 手元にあるべき実資金 = 14000 + 3000 = 17000
+  // 実残高 = 12000 + 5000 = 17000 → 過不足 = 0（一致）
+  const sum = A.computeAccountingSummary(book, txs);
+  assert.equal(sum.bookBalance, 14000);
+  assert.equal(sum.pendingAdvanceTotal, 3000);
+  assert.equal(sum.expectedActualTotal, 17000);
+  assert.equal(sum.actualTotal, 17000);
+  assert.equal(sum.discrepancy, 0);
+
+  // 証憑採番と日付順一括振り直し
+  assert.equal(A.suggestNextAccountingVoucherNo(book, txs), '26-部費-004');
+  const plan = A.buildAccountingRenumberPlan(book, txs);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(plan.map(p => [p.id, p.newVoucherNo]))),
+    [
+      ['t1', '26-部費-001'],
+      ['t2', '26-部費-002'],
+      ['t3', '26-部費-003']
+    ]
+  );
+
+  // 出納帳の残高推移
+  const ledger = A.buildAccountingLedgerRows(book, cats, txs);
+  assert.equal(ledger.length, 4);
+  assert.equal(ledger[0].balance, 10000);
+  assert.equal(ledger[1].balance, 22000);
+  assert.equal(ledger[2].balance, 19000);
+  assert.equal(ledger[3].balance, 14000);
+
+  // BOM付きUTF-8 CSV 2種
+  const sumCsv = A.buildAccountingSummaryCsv(book, cats, txs);
+  const ledCsv = A.buildAccountingLedgerCsv(book, cats, txs);
+  assert.ok(sumCsv.startsWith('\uFEFF'), '科目別CSVがBOM付きUTF-8である');
+  assert.ok(ledCsv.startsWith('\uFEFF'), '出納帳CSVがBOM付きUTF-8である');
+  assert.ok(sumCsv.includes('前年度繰越金') && sumCsv.includes('14000'));
+  assert.ok(ledCsv.includes('立替未精算') && ledCsv.includes('楽譜購入'));
+
+  // A4帳票HTML（予算列・監査枠・繰越ボックス）
+  const repHtml = A.buildSettlementReportHTML(book, cats, txs, { showBudget: true, showAudit: true });
+  assert.ok(repHtml.includes('2026年度 部費会計 収支決算報告書'));
+  assert.ok(repHtml.includes('予算額（円）') && repHtml.includes('【会計監査報告】') && repHtml.includes('14,000 円'));
+  const ledHtml = A.buildLedgerReportHTML(book, cats, txs);
+  assert.ok(ledHtml.includes('会計出納帳') && ledHtml.includes('display: table-header-group'));
+
+  // SQL & ルーター保護の検証
+  const accSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230040000_add_accounting.sql'), 'utf8');
+  assert.ok(accSql.includes('linked_event_id text REFERENCES public.choir_events(id) ON DELETE SET NULL'), 'choir_events.id の text 型と一致');
+  assert.ok(accSql.includes('b.is_closed = false'), '年度締めロックがDB RLSで強制されている');
+  assert.ok(accSql.includes("'accounting_receipts'") && accSql.includes('public.is_advisor()'), '非公開Storageと顧問専用RLSが定義されている');
+
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  assert.ok(appJs.includes("(ui.tab === 'accounting' && !isAdvisor())"), '非顧問ユーザーの会計画面アクセスをブロックしている');
+});
+
+test('v20.120: 定期演奏会の係分担3業務メモ欄（事前準備・本番中・終演後片付け）をUI・PDF出力から完全撤去', () => {
+  const P = loadChoirPureContext();
+  const ev = { id: 'ev_nomemo', name: '第38回定期演奏会', date: '2026-08-01', venue: '市民ホール' };
+  const ds = {
+    timeline: [{ id: 'tl1', time: '09:00', endTime: '09:30', kind: 'gather', title: '集合', assignee: '受付', place: 'ロビー', checks: [{ id: 'c1', text: '受付設営', assignee: '受付', done: false }] }],
+    roles: [{
+      id: 'r1', name: '受付', teacher: '山田',
+      prepTasks: '□事前準備テスト', showTasks: '【持ち物】テスト', cleanupTasks: '□片付けテスト',
+      shifts: [{ id: 's1', label: '全体', manualMembers: ['佐藤'] }]
+    }],
+    program: [],
+    packing: []
+  };
+  const pdfMaster = P.buildConcertVectorPrintHTML(ev, ds, { timeline: false, program: false, roles: true, packing: false, includeEmptyRoleNotes: true });
+  const pdfRole = P.buildConcertVectorPrintHTML(ev, ds, { timeline: false, program: false, roles: false, packing: false, roleTimetables: true });
+  const pdfMember = P.buildConcertVectorPrintHTML(ev, ds, { timeline: false, program: false, roles: false, packing: false, memberTimetables: true });
+
+  for (const html of [pdfMaster, pdfRole, pdfMember]) {
+    assert.ok(!html.includes('事前・当日準備業務') && !html.includes('事前・当日準備'), '事前・当日準備欄が出力されない');
+    assert.ok(!html.includes('本番中・持ち物・動き'), '本番中・持ち物欄が出力されない');
+    assert.ok(!html.includes('終演後・片付け業務') && !html.includes('終演後・片付け'), '終演後・片付け欄が出力されない');
+    assert.ok(!html.includes('□事前準備テスト') && !html.includes('【持ち物】テスト') && !html.includes('□片付けテスト'), '旧データの3業務メモ本文もPDFに出力されない');
+  }
+  const csCode = fs.readFileSync(path.join(ROOT, 'js/concert_sheet.js'), 'utf8');
+  assert.ok(!csCode.includes('cs-cr-prep') && !csCode.includes('csp-empty-role-notes'), 'UIからも3業務メモ欄と印刷チェックボックスが削除されている');
+});
+
+
 
 
 

@@ -2835,7 +2835,6 @@ function renderConcertRolesTabHTML(draft) {
               : null;
             const firstTimeBadge = firstDirectEntry?.time || linkedGroups[0]?.time || '';
             const shiftsList = r.shifts.length ? r.shifts : [{ id: `cs_tmp_${rIdx}`, label: '担当者', memberIds: [], guestMembers: [], members: [] }];
-            const hasMemoNotes = Boolean(r.prepTasks || r.showTasks || r.cleanupTasks);
             return `
             <div data-cr-id="${esc(r.id)}" class="cs-role-card p-2.5 sm:p-3 rounded-2xl bg-white border border-slate-200 space-y-2.5">
               <div class="flex items-center justify-between gap-1.5 flex-wrap">
@@ -2992,24 +2991,6 @@ function renderConcertRolesTabHTML(draft) {
                   </div>
                 ` : ''}
               </div>
-
-              <details class="rounded-xl bg-slate-50/80 border border-slate-200 px-2.5 py-1.5" ${hasMemoNotes ? 'open' : ''}>
-                <summary class="cursor-pointer select-none text-[10px] font-extrabold text-slate-600">📝 準備・本番中・片付けの補足メモ${hasMemoNotes ? '（記入あり）' : '（任意・タップで開く）'}</summary>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-1.5 mt-2">
-                  <div>
-                    <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">事前・当日準備メモ</label>
-                    <textarea rows="2" class="cs-cr-prep w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" placeholder="□準備事項...">${esc(r.prepTasks)}</textarea>
-                  </div>
-                  <div>
-                    <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">本番中・持ち物・備考</label>
-                    <textarea rows="2" class="cs-cr-show w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" placeholder="・当日の動き・持ち物...">${esc(r.showTasks)}</textarea>
-                  </div>
-                  <div>
-                    <label class="block text-[9px] font-extrabold text-slate-600 mb-0.5">片付けメモ</label>
-                    <textarea rows="2" class="cs-cr-clean w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px]" placeholder="□終演後の片付け...">${esc(r.cleanupTasks)}</textarea>
-                  </div>
-                </div>
-              </details>
             </div>
           `;
           }).join('')}
@@ -3220,9 +3201,6 @@ function syncConcertTabsToDraft(root, draft) {
       if (q('.cs-cr-gtime')) r.gatherTime = q('.cs-cr-gtime').value.trim();
       if (q('.cs-cr-gplace')) r.gatherPlace = q('.cs-cr-gplace').value.trim();
       if (q('.cs-cr-gnote')) r.gatherNote = q('.cs-cr-gnote').value.trim();
-      if (q('.cs-cr-prep')) r.prepTasks = q('.cs-cr-prep').value.trim();
-      if (q('.cs-cr-show')) r.showTasks = q('.cs-cr-show').value.trim();
-      if (q('.cs-cr-clean')) r.cleanupTasks = q('.cs-cr-clean').value.trim();
       const shRows = cardEl.querySelectorAll('.cs-shift-row');
       if (shRows.length) {
         r.shifts = Array.from(shRows).map((shEl, sIdx) => {
@@ -5843,41 +5821,18 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         </div>
       ` : '';
 
-      const hasRoleNotes = hasValidConcertRoleContent(r.prepTasks)
-        || hasValidConcertRoleContent(r.showTasks)
-        || hasValidConcertRoleContent(r.cleanupTasks);
-      const showRoleGrid = hasRoleNotes || includeEmptyRoleNotes;
-      const roleGridHtml = showRoleGrid ? `
-        <table class="cs-tbl cs-role-grid" style="margin-bottom:0;border:none;">
-          <thead>
-            <tr>
-              <th style="width:34%;">事前・当日準備業務</th>
-              <th style="width:33%;">本番中・持ち物・動き</th>
-              <th style="width:33%;">終演後・片付け業務</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>${esc(r.prepTasks || '—')}</td>
-              <td>${esc(r.showTasks || '—')}</td>
-              <td>${esc(r.cleanupTasks || '—')}</td>
-            </tr>
-          </tbody>
-        </table>
-      ` : '';
-
       const hasAnyLinked = linkedGroups.length > 0 || progEntries.length > 0;
       const roleMemoText = hasValidConcertRoleContent(r.note)
         ? r.note
         : (hasValidConcertRoleContent(r.gatherNote) ? r.gatherNote : '');
-      const roleMemoFallbackHtml = (!hasAnyLinked && !showRoleGrid && roleMemoText)
+      const roleMemoFallbackHtml = (!hasAnyLinked && roleMemoText)
         ? `<div class="cs-role-linked-box"><strong>役割メモ：</strong>${esc(roleMemoText)}</div>`
         : '';
 
-      const isCompactCard = !hasAnyLinked && !showRoleGrid;
+      const isCompactCard = !hasAnyLinked;
       const estH = isCompactCard
         ? (assignedShifts.length ? 62 : 42)
-        : ((showRoleGrid ? 145 : 68) + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 16) : 0) + progEntries.length * 24);
+        : (68 + (linkedGroups.length ? (linkedGroups.length * 24 + linkedChecks.length * 16) : 0) + progEntries.length * 24);
 
       roleBlocks.push({
         type: 'html',
@@ -5891,7 +5846,6 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
             ${shiftsBarHtml}
             ${linkedChecksBarHtml}
             ${progLinkedBarHtml}
-            ${roleGridHtml}
             ${roleMemoFallbackHtml}
           </div>
         `
@@ -6004,31 +5958,6 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
         }
       ];
 
-      if (hasValidConcertRoleContent(r.prepTasks) || hasValidConcertRoleContent(r.showTasks) || hasValidConcertRoleContent(r.cleanupTasks)) {
-        rtBlocks.push({
-          type: 'html',
-          estHeight: 110,
-          html: `
-            <table class="cs-tbl cs-role-grid" style="margin-top:6px;">
-              <thead>
-                <tr>
-                  <th style="width:34%;">事前・当日準備業務</th>
-                  <th style="width:33%;">本番中・持ち物・動き</th>
-                  <th style="width:33%;">終演後・片付け業務</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>${esc(r.prepTasks || '—')}</td>
-                  <td>${esc(r.showTasks || '—')}</td>
-                  <td>${esc(r.cleanupTasks || '—')}</td>
-                </tr>
-              </tbody>
-            </table>
-          `
-        });
-      }
-
       logicalSheets.push({
         tag: `係別時間割｜${r.name}`,
         title: evTitle,
@@ -6126,33 +6055,6 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               }]
         }
       ];
-
-      mt.roleDetails.forEach(r => {
-        if (!hasValidConcertRoleContent(r.prepTasks) && !hasValidConcertRoleContent(r.showTasks) && !hasValidConcertRoleContent(r.cleanupTasks)) return;
-        mtBlocks.push({
-          type: 'html',
-          estHeight: 115,
-          html: `
-            <div class="cs-sub-h" style="margin-top:6px;">■ 担当係メモ：${esc(r.name)}</div>
-            <table class="cs-tbl cs-role-grid">
-              <thead>
-                <tr>
-                  <th style="width:34%;">事前・当日準備</th>
-                  <th style="width:33%;">本番中・持ち物・動き</th>
-                  <th style="width:33%;">終演後・片付け</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>${esc(r.prepTasks || '—')}</td>
-                  <td>${esc(r.showTasks || '—')}</td>
-                  <td>${esc(r.cleanupTasks || '—')}</td>
-                </tr>
-              </tbody>
-            </table>
-          `
-        });
-      });
 
       logicalSheets.push({
         tag: `個人予定表｜${mt.memberName}`,
@@ -6438,10 +6340,6 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
           <input type="checkbox" id="csp-omit-venue" checked class="csp-opt-chk accent-indigo-600">
           📍 場所欄からヘッダーと重複する会場名を省略する
         </label>
-        <label class="flex items-center gap-2 text-[11px] font-extrabold text-slate-800 cursor-pointer">
-          <input type="checkbox" id="csp-empty-role-notes" class="csp-opt-chk accent-indigo-600">
-          📝 係分担表に空の手書きメモ欄（事前/本番/終演後）を含める
-        </label>
         <label class="flex items-center gap-2 text-[11px] font-extrabold text-amber-950 cursor-pointer">
           <input type="checkbox" id="csp-poster" class="csp-opt-chk accent-indigo-600">
           🔍 掲示用大きめ文字モード（舞台袖・廊下のA3拡大掲示向け）
@@ -6491,8 +6389,7 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       const common = {
         posterMode: Boolean(root.querySelector('#csp-poster')?.checked),
         showGaps: Boolean(root.querySelector('#csp-show-gaps')?.checked),
-        omitVenuePrefix: Boolean(root.querySelector('#csp-omit-venue')?.checked),
-        includeEmptyRoleNotes: Boolean(root.querySelector('#csp-empty-role-notes')?.checked)
+        omitVenuePrefix: Boolean(root.querySelector('#csp-omit-venue')?.checked)
       };
       if (mode === 'role') {
         return {

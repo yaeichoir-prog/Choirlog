@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.119';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.120';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -33,7 +33,8 @@ const TAB_SCRIPT_DEPS = {
   annualPlan: ['js/events.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/annual_plan.js'],
   absence: ['js/absence_advisor.js'],
   advisorBox: ['js/absence_advisor.js'],
-  muse: ['js/tasks.js', 'js/muse.js']
+  muse: ['js/tasks.js', 'js/muse.js'],
+  accounting: ['js/events.js', 'js/accounting.js']
 };
 
 const TODAY_ENHANCEMENT_SCRIPTS = [
@@ -291,7 +292,8 @@ function renderView() {
     (ui.tab === 'createPlan' && !canEditPlan()) ||
     (ui.tab === 'createExercise' && !canEditExercise()) ||
     (ui.tab === 'createPart' && !canEditPartPlan()) ||
-    (ui.tab === 'muse' && !isAdvisor())
+    (ui.tab === 'muse' && !isAdvisor()) ||
+    (ui.tab === 'accounting' && !isAdvisor())
   ) {
     ui.tab = 'today';
   }
@@ -529,6 +531,7 @@ function getNavMenuGroups() {
       items: [
         ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退' }] : []),
         ...(canEditAnnual ? [{ action: 'googleSync', label: '📅 Classroom・カレンダー連携', badge: gcalConfigured ? 'ON' : '未設定', badgeTone: gcalConfigured ? 'indigo' : 'amber' }] : []),
+        ...(isAdvisor() ? [{ tab: 'accounting', label: '🔒 会計管理' }] : []),
         ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : []),
         ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード' }] : []),

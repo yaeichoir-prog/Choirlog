@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.119';
+const CHOIR_APP_VERSION = '20.120';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -182,6 +182,7 @@ function createInitialUi() {
     adminTaskEventFilter: 'all',
     adminTaskAssigneeFilter: 'all',
     adminTaskFyFilter: 'all',
+    adminTaskVisibilityFilter: 'all',
     adminTaskKw: '',
     adminTaskPastOnlyDone: true,
     adminTaskHideSeasonal: false,
@@ -296,6 +297,7 @@ const ui = createInitialUi();
  */
 function resetSessionState() {
   if (typeof teardownRealtimeSync === 'function') teardownRealtimeSync();
+  if (typeof window !== 'undefined' && typeof window.resetAccountingState === 'function') window.resetAccountingState();
   clearInterval(ui.recTimer);
   ui.recTimer = null;
   if (ui.mediaRecorder) {
@@ -5007,6 +5009,7 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
 
   const cleanup = () => {
     document.title = prevTitle;
+    try { document.getElementById('print-system-font-override')?.remove(); } catch (_) {}
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);

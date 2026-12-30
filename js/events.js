@@ -247,6 +247,7 @@ function renderEventsView() {
   (db.adminTasks || []).forEach(rawTask => {
     if (!rawTask) return;
     const t = typeof normalizeAdminTask === 'function' ? normalizeAdminTask(rawTask) : rawTask;
+    if (!t) return;
     const evIds = Array.isArray(t.event_ids) && t.event_ids.length
       ? t.event_ids
       : (t.event_id ? [String(t.event_id)] : []);

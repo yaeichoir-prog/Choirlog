@@ -901,7 +901,8 @@ async function syncSingleAdminTaskToEventDate(task, oldDateISO, newDateISO) {
     if (!rpcRes.error && rpcRes.data?.ok) {
       const updatedRows = Array.isArray(rpcRes.data.tasks) ? rpcRes.data.tasks : [];
       for (const r of updatedRows) {
-        db.adminTasks = upsertByIdInArray(db.adminTasks, r, 'id', true);
+        const safeRow = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(r) : r;
+        if (safeRow) db.adminTasks = upsertByIdInArray(db.adminTasks, safeRow, 'id', true);
       }
       return Number(rpcRes.data.updated_count || 0) > 0;
     }
@@ -939,7 +940,8 @@ async function syncAdminTasksForEventDateChange(eventId, oldDateISO, newDateISO)
     if (!rpcRes.error && rpcRes.data?.ok) {
       const updatedRows = Array.isArray(rpcRes.data.tasks) ? rpcRes.data.tasks : [];
       for (const r of updatedRows) {
-        db.adminTasks = upsertByIdInArray(db.adminTasks, r, 'id', true);
+        const safeRow = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(r) : r;
+        if (safeRow) db.adminTasks = upsertByIdInArray(db.adminTasks, safeRow, 'id', true);
       }
       return Number(rpcRes.data.updated_count || 0);
     }
@@ -1010,13 +1012,15 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
   if (!rpcRes.error && rpcRes.data) {
     if (rpcRes.data.ok === false) {
       if (rpcRes.data.code === 'CONFLICT' && rpcRes.data.current) {
-        db.adminTasks = upsertByIdInArray(db.adminTasks, rpcRes.data.current, 'id', true);
+        const safeCur = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(rpcRes.data.current) : rpcRes.data.current;
+        if (safeCur) db.adminTasks = upsertByIdInArray(db.adminTasks, safeCur, 'id', true);
       }
       const err = new Error(rpcRes.data.error || '事務タスクの保存に失敗しました');
       if (rpcRes.data.code) err.code = rpcRes.data.code;
       throw err;
     }
-    const saved = rpcRes.data.task || payload;
+    const rawSaved = rpcRes.data.task || payload;
+    const saved = (typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(rawSaved) : rawSaved) || rawSaved;
     db.adminTasks = upsertByIdInArray(db.adminTasks, saved, 'id', true);
     return saved;
   }
@@ -1072,15 +1076,17 @@ async function updateAdminTaskStatusAtomic(taskId, patch, expectedUpdatedAt = nu
   if (!rpcRes.error && rpcRes.data) {
     if (rpcRes.data.ok === false) {
       if (rpcRes.data.code === 'CONFLICT' && rpcRes.data.current) {
-        db.adminTasks = upsertByIdInArray(db.adminTasks, rpcRes.data.current, 'id', true);
+        const safeCur = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(rpcRes.data.current) : rpcRes.data.current;
+        if (safeCur) db.adminTasks = upsertByIdInArray(db.adminTasks, safeCur, 'id', true);
       }
       const err = new Error(rpcRes.data.error || '事務タスクの更新に失敗しました');
       if (rpcRes.data.code) err.code = rpcRes.data.code;
       throw err;
     }
     if (rpcRes.data.task) {
-      db.adminTasks = upsertByIdInArray(db.adminTasks, rpcRes.data.task, 'id', true);
-      return rpcRes.data.task;
+      const safeRow = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(rpcRes.data.task) : rpcRes.data.task;
+      if (safeRow) db.adminTasks = upsertByIdInArray(db.adminTasks, safeRow, 'id', true);
+      return safeRow || rpcRes.data.task;
     }
   }
   if (rpcRes.error && !/update_admin_task_status_atomic|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {

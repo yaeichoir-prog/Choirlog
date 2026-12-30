@@ -98,6 +98,9 @@ function navigateFromNotification(n, { skipRender = false } = {}) {
         if (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all' && String(targetTask.event_id || '') !== String(ui.adminTaskEventFilter)) {
           ui.adminTaskEventFilter = 'all';
         }
+        if (ui.adminTaskVisibilityFilter && ui.adminTaskVisibilityFilter !== 'all') {
+          ui.adminTaskVisibilityFilter = 'all';
+        }
         if (ui.adminTaskKw) ui.adminTaskKw = '';
       }
       if (sub === 'comments') {

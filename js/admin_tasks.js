@@ -1188,8 +1188,9 @@ async function updateAdminSubtaskAtomic(taskId, subtaskId, patch) {
     p_patch: patch
   });
   if (!error && data && data.id) {
-    db.adminTasks = upsertByIdInArray(db.adminTasks, data, 'id', true);
-    return data;
+    const safeRow = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(data) : data;
+    if (safeRow) db.adminTasks = upsertByIdInArray(db.adminTasks, safeRow, 'id', true);
+    return safeRow || data;
   }
   if (error && !/update_admin_subtask_atomic|PGRST202|42883/i.test(String(error.message || error.code || ''))) {
     throw error;
@@ -1242,7 +1243,9 @@ async function addAdminTaskComment(taskId, body) {
   });
   if (error) throw error;
   if (data && data.id) {
-    db.adminTasks = upsertByIdInArray(db.adminTasks, data, 'id', true);
+    const safeRow = typeof filterVisibleAdminTaskRow === 'function' ? filterVisibleAdminTaskRow(data) : data;
+    if (safeRow) db.adminTasks = upsertByIdInArray(db.adminTasks, safeRow, 'id', true);
+    return safeRow || data;
   }
   return data;
 }
@@ -1890,6 +1893,7 @@ function openAdminTaskSeasonalModal() {
       btn.textContent = '複製中...';
       try {
         const nowIso = new Date().toISOString();
+        const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
         const rows = suggestions.map(t => ({
           id: genId('atask'),
           title: t.title,
@@ -1909,7 +1913,8 @@ function openAdminTaskSeasonalModal() {
             assignee_ids: [],
             assignee_id: '',
             require_submission: Boolean(s.require_submission),
-            submission_prompt: s.submission_prompt || ''
+            submission_prompt: s.submission_prompt || '',
+            advisor_only: isAdvUser ? Boolean(s.advisor_only) : false
           })),
           require_submission: Boolean(t.require_submission),
           submission_prompt: t.submission_prompt || '',
@@ -1918,6 +1923,7 @@ function openAdminTaskSeasonalModal() {
           verified_by: null,
           verified_at: null,
           advisor_comment: '',
+          advisor_only: isAdvUser ? Boolean(t.advisor_only) : false,
           status: 'open',
           completed_by: null,
           completed_at: null,
@@ -3378,6 +3384,7 @@ function openBulkCloneAdminTasksModal() {
       runBtn.textContent = `複製中（${targets.length}件）...`;
       try {
         const nowIso = new Date().toISOString();
+        const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
         const buildRows = includeMultiCols => targets.map(t => {
           const r = {
             id: genId('atask'),
@@ -3399,6 +3406,7 @@ function openBulkCloneAdminTasksModal() {
               assignee_id: '',
               require_submission: Boolean(s.require_submission),
               submission_prompt: s.submission_prompt || '',
+              advisor_only: isAdvUser ? Boolean(s.advisor_only) : false,
               action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
               schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
               schedule_target_date: '',
@@ -3411,6 +3419,7 @@ function openBulkCloneAdminTasksModal() {
             verified_by: null,
             verified_at: null,
             advisor_comment: '',
+            advisor_only: isAdvUser ? Boolean(t.advisor_only) : false,
             status: 'open',
             completed_by: null,
             completed_at: null,

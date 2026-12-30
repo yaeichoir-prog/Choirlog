@@ -2131,6 +2131,22 @@ test('v20.117: 事務タスク（親・サブタスク）の顧問のみ表示�
   assert.ok(migSql.includes('FUNCTION public.preserve_advisor_only_subtasks'));
 });
 
+test('v20.119: 顧問のみ事務タスクのRPC返却サニタイズ・コメント通知復元・一括複製引き継ぎ', () => {
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230020000_v20_119_admin_task_advisor_hardening.sql'), 'utf8');
+  assert.ok(migSql.includes('FUNCTION public.update_admin_subtask_atomic'));
+  assert.ok(migSql.includes('顧問のみ表示のサブタスクは顧問のみ操作できます'));
+  assert.ok(migSql.includes('FUNCTION public.add_admin_task_comment'));
+  assert.ok(migSql.includes('顧問のみ表示の事務タスクには顧問のみコメントできます'));
+  assert.ok((migSql.match(/strip_advisor_only_subtasks\(/g) || []).length >= 2, 'subtask/comment両RPCで非顧問返却サニタイズを行う');
+  assert.ok(migSql.includes('NEW.comments IS DISTINCT FROM OLD.comments'), '通常タスクのコメント通知が復元されている');
+  assert.ok(migSql.includes('IF COALESCE(NEW.advisor_only, false) THEN'), '顧問専用親タスクは通知抑止を維持');
+
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  assert.ok((adminJs.match(/filterVisibleAdminTaskRow\(data\)/g) || []).length >= 2, 'subtask/comment両RPC応答にフロント防御を通す');
+  assert.ok((adminJs.match(/advisor_only: isAdvUser \? Boolean\(t\.advisor_only\) : false/g) || []).length >= 2, '昨年度・過去タスク一括複製2箇所で親advisor_onlyを引き継ぐ');
+  assert.ok((adminJs.match(/advisor_only: isAdvUser \? Boolean\(s\.advisor_only\) : false/g) || []).length >= 2, '昨年度・過去タスク一括複製2箇所でサブタスクadvisor_onlyを引き継ぐ');
+});
+
 
 
 

@@ -2023,8 +2023,67 @@ test('v20.115: 進行表PDF 舞台転換タイミング統合・ロビー除外�
   assert.ok(!html.includes('class="cs-empty-dash"'), '印刷表の未入力セルに cs-empty-dash（—）を連続出力しない');
 
   // 5. @page Chromeブラウザ自動ヘッダー抑止
-  assert.ok(html.includes('@top-left { content: none; }') && html.includes('@top-center { content: none; }') && html.includes('@top-right { content: none; }'), '@page でブラウザ自動ヘッダーを抑止している');
+  assert.ok(html.includes('@top-left { content: " "; }') && html.includes('@top-center { content: " "; }') && html.includes('@top-right { content: " "; }'), '@page でブラウザ自動ヘッダーを空白上書きしている');
+  assert.ok(html.includes('@bottom-left { content: " "; }') && html.includes('@bottom-right { content: " "; }'), '@page で下部左右マージンボックスも空白上書きしている');
   assert.ok(html.includes('@bottom-center') && html.includes('counter(page)'), '@bottom-center のページ番号表示は維持されている');
+});
+
+test('v20.116: 進行表PDF @page空白上書き・本ベル除外＆[司会]優先・その他全体確認の全員バッジ省略', () => {
+  const P = loadChoirPureContext();
+  const ev = { id: 'ev_116', name: '第38回定期演奏会', date: '2027-03-26', venue: 'さくらぷらざ' };
+  const ds = {
+    gatherTime: '09:00',
+    stageTime: '17:30',
+    dismissTime: '20:30',
+    timeline: [
+      {
+        id: 't1', time: '09:00', endTime: '09:15', title: '集合・朝礼',
+        checks: [
+          { id: 'c1', text: '服装・楽譜確認', assignee: '全員', done: false },
+          { id: 'c2', text: '荷物まとめ', assignee: 'その他', done: false }
+        ]
+      }
+    ],
+    program: {
+      startTime: '17:27',
+      items: [
+        { id: 'a1', rowType: 'action', part: '第1部', title: '1ベル', actor: 'アナウンス・影アナ', durationSec: 180, cue: '3分前' },
+        { id: 'a2', rowType: 'action', part: '第1部', title: '本ベル', actor: '部員全員', durationSec: 60, cue: '開演' },
+        { id: 'a3', rowType: 'action', part: '第1部', title: '休憩アナウンス', actor: '司会', durationSec: 60, cue: '終曲後' },
+        { id: 'a4', rowType: 'action', part: '第2部', title: '本ベル', actor: 'アナウンス・影アナ', durationSec: 60, cue: '特別案内あり' }
+      ]
+    },
+    roles: [
+      { id: 'r_ann', name: 'アナウンス・影アナ', shifts: [{ id: 's1', label: '全体', manualMembers: ['鈴木'] }] },
+      { id: 'r_sm', name: 'ステージマネージャー', shifts: [{ id: 's2', label: '全体', manualMembers: ['高橋'] }] }
+    ],
+    packing: []
+  };
+
+  const html = P.buildConcertVectorPrintHTML(ev, ds, { timeline: false, program: false, roles: true, packing: false });
+
+  // 1. @page マージンボックスの空白上書きと下部中央ページ番号維持
+  assert.ok(html.includes('@top-left { content: " "; }') && html.includes('@top-center { content: " "; }') && html.includes('@top-right { content: " "; }'));
+  assert.ok(html.includes('@bottom-left { content: " "; }') && html.includes('@bottom-right { content: " "; }'));
+  assert.ok(html.includes('@bottom-center') && html.includes('counter(page)'));
+
+  // 2. 係分担表「アナウンス・影アナ」の本ベル除外・1ベル維持・対象「司会」優先
+  const annCard = html.match(/<span class="cs-role-name">アナウンス・影アナ<\/span>[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/);
+  assert.ok(annCard, 'アナウンス・影アナカードが存在する');
+  assert.ok(annCard[0].includes('<span class="cs-kbadge">[影アナ]</span><strong>1ベル（アナウンス実施）</strong>'), '1ベルはアナウンス・影アナに抽出される');
+  assert.ok(!annCard[0].includes('対象: 部員全員'), '対象にアナウンス・影アナを含まない本ベルは除外される');
+  assert.ok(annCard[0].includes('<span class="cs-kbadge">[影アナ]</span><strong>本ベル（アナウンス実施）</strong>'), '対象にアナウンス・影アナを含む本ベルは抽出される');
+  assert.ok(annCard[0].includes('<span class="cs-kbadge">[司会]</span><strong>休憩アナウンス</strong>'), '進行名にアナウンスを含んでも対象が司会なら[司会]を優先付与する');
+
+  const smCard = html.match(/<span class="cs-role-name">ステージマネージャー<\/span>[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/);
+  assert.ok(smCard && smCard[0].includes('<strong>本ベル（進行・合図）</strong>') && smCard[0].includes('対象: 部員全員'), 'ステージマネージャー側には本ベルが出力される');
+
+  // 3. 「その他・全体確認」内の「全員」「その他」バッジ省略
+  const otherCard = html.match(/<span class="cs-role-name">その他・全体確認<\/span>[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/);
+  assert.ok(otherCard, 'その他・全体確認カードが存在する');
+  assert.ok(otherCard[0].includes('服装・楽譜確認') && otherCard[0].includes('荷物まとめ'));
+  assert.ok(!otherCard[0].includes('cs-chk-who">全員</span>'), 'その他・全体確認セクション内で[全員]バッジが非表示になる');
+  assert.ok(!otherCard[0].includes('cs-chk-who">その他</span>'), 'その他・全体確認セクション内で[その他]バッジが非表示になる');
 });
 
 

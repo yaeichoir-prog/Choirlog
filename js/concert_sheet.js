@@ -1252,7 +1252,10 @@ function collectConcertProgramRoleEntries(progCalc, roleName, allRoles = []) {
       const combined = `${actor} ${rawTitle}`;
       const normActor = normalizeRoleTokenForMatch(actor);
       const directActorHit = Boolean(normTarget && normActor && (normActor.includes(normTarget) || normTarget.includes(normActor)));
-      const isShadowAnnounce = /影アナ|アナウンス|[1１]ベル|本ベル|ベル|開演前|終演後|場内放送|注意事項/.test(combined);
+      const actorHasMc = /司会|MC/i.test(actor);
+      const isMainBell = /本ベル/.test(rawTitle) && !/[1１]ベル/.test(rawTitle);
+      const isShadowAnnounce = /影アナ|アナウンス|[1１]ベル|開演前|終演後|場内放送|注意事項/.test(combined)
+        || (/(?:^|[^本])ベル/.test(combined) && !isMainBell);
       const isStageMc = /司会|MC|曲紹介|挨拶|あいさつ|トーク|インタビュー/i.test(combined);
 
       let hit = directActorHit
@@ -1270,7 +1273,8 @@ function collectConcertProgramRoleEntries(progCalc, roleName, allRoles = []) {
 
       let roleTag = '';
       if (isMcRole) {
-        if (isStageMc && !isShadowAnnounce) roleTag = '司会';
+        if (actorHasMc) roleTag = '司会';
+        else if (isStageMc && !isShadowAnnounce) roleTag = '司会';
         else if (isShadowAnnounce) roleTag = '影アナ';
       }
 
@@ -4016,10 +4020,10 @@ function buildConcertPrintStyles(posterMode = false) {
       @page {
         size: A4 portrait;
         margin: 10mm 12mm;
-        @top-left { content: none; }
-        @top-center { content: none; }
-        @top-right { content: none; }
-        @bottom-left { content: none; }
+        @top-left { content: " "; }
+        @top-center { content: " "; }
+        @top-right { content: " "; }
+        @bottom-left { content: " "; }
         @bottom-center {
           content: counter(page) " / " counter(pages);
           font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
@@ -4027,7 +4031,7 @@ function buildConcertPrintStyles(posterMode = false) {
           font-weight: 700;
           color: #475569;
         }
-        @bottom-right { content: none; }
+        @bottom-right { content: " "; }
       }
       .cs-sheet, .cs-sheet *, .cs-sheet *::before, .cs-sheet *::after {
         box-sizing: border-box;
@@ -5219,15 +5223,20 @@ function renderConcertPrintCheckListHTML(chks, opts = {}) {
   if (!list.length) return '';
   const showAssignee = opts.showAssignee !== false;
   const parentAssignee = String(opts.parentAssignee || '').trim();
+  const hideAllAssignee = Boolean(opts.hideAllAssignee);
   const cls = opts.noBorderTop ? 'cs-chk-list cs-chk-list-plain' : 'cs-chk-list';
 
   // 各行の担当バッジ表示判定を事前計算
   const items = list.map(c => {
     let mode = false;
     if (showAssignee && c.assignee) {
-      mode = opts.forceAllAssignees
-        ? 'normal'
-        : shouldShowConcertCheckAssignee(c.assignee, parentAssignee, c.text);
+      if (hideAllAssignee && isConcertAllAssigneeToken(c.assignee)) {
+        mode = false;
+      } else {
+        mode = opts.forceAllAssignees
+          ? 'normal'
+          : shouldShowConcertCheckAssignee(c.assignee, parentAssignee, c.text);
+      }
     }
     const normWho = mode ? normalizeRoleTokenForMatch(c.assignee) : '';
     return { c, mode, normWho };
@@ -5906,7 +5915,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
               ${unassignedGroups.map(grp => `
                 <div class="cs-role-linked-slot">
                   <div style="font-weight:800;color:#0f172a;margin-bottom:2px;"><span class="cs-num">${esc(grp.timeLabel)}</span>${grp.slotTitle ? ` ｜ ${esc(grp.slotTitle)}` : ''}</div>
-                  ${renderConcertPrintCheckListHTML(grp.checks, { showAssignee: true, parentAssignee: 'その他', noBorderTop: true })}
+                  ${renderConcertPrintCheckListHTML(grp.checks, { showAssignee: true, parentAssignee: 'その他', hideAllAssignee: true, noBorderTop: true })}
                 </div>
               `).join('')}
             </div>

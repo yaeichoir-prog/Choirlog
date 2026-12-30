@@ -364,4 +364,5 @@
 - 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）をハードリロード（SW `v20.114` 更新）し、進行表一括PDFの出力結果を目視確認する。
 
 - 完了・反映済(2026-12-29 v20.115): 進行表PDF出力・連動ロジック5項目を改修（舞台転換の設営差分を直前転換行統合／休憩紐付け／曲間化しロビー演奏の差分・デフォルト設営バッジ除外、プログラム連動見出し統一＆`[影アナ]`/`[司会]`・ステマネ役割整理、同時並行の重複係バッジ省略＆区切り強化・`全体行動・共通確認`改称・自係`[その他]`非表示・親タイトル補完、未入力セル`—`空欄化、`@page` Chrome自動ヘッダー抑止：`js/concert_sheet.js`, `index.html`, `js/core.js`, `sw.js`, `tests/pure.test.mjs`、`npm test` 全38件PASS、`origin/main` push済）。
-- 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）をハードリロード（SW `v20.115` 更新）し、進行表一括PDFの出力結果を目視確認する。
+- 完了・反映済(2026-12-30 v20.116): 進行表PDF仕上げ3点を修正（`@page` 上部/下部左右マージンボックスを `content: " ";` 上書き、係分担「アナウンス・影アナ」の本ベル除外［対象指定時除く］＆対象「司会」優先 `[司会]` 付与、「その他・全体確認」内の「全員」バッジ省略：`js/concert_sheet.js`, `index.html`, `js/core.js`, `sw.js`, `tests/pure.test.mjs`、`npm test` 全39件PASS、`origin/main` push済）。
+- 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）をハードリロード（SW `v20.116` 更新）し、進行表一括PDFの出力結果を目視確認する。

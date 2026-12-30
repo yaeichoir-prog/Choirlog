@@ -2086,6 +2086,51 @@ test('v20.116: 進行表PDF @page空白上書き・本ベル除外＆[司会]優
   assert.ok(!otherCard[0].includes('cs-chk-who">その他</span>'), 'その他・全体確認セクション内で[その他]バッジが非表示になる');
 });
 
+test('v20.117: 事務タスク（親・サブタスク）の顧問のみ表示フィルタ＆DBマイグレーション整合性', () => {
+  const P = loadChoirPureContext();
+  const sampleTasks = [
+    {
+      id: 'at_public',
+      title: '第38回定期演奏会',
+      advisor_only: false,
+      subtasks: [
+        { id: 's_pub', title: 'プログラム原稿回収', advisor_only: false },
+        { id: 's_adv', title: '会計予算・謝礼精算', advisor_only: true }
+      ]
+    },
+    {
+      id: 'at_adv_parent',
+      title: '顧問用・校内決裁メモ',
+      advisor_only: true,
+      subtasks: [
+        { id: 's_inner', title: '校長印取得', advisor_only: false }
+      ]
+    }
+  ];
+
+  const advisorVisible = P.filterVisibleAdminTasks(sampleTasks, true);
+  assert.equal(advisorVisible.length, 2, '顧問は親・サブタスクすべて閲覧できる');
+  assert.equal(advisorVisible[0].subtasks.length, 2);
+
+  const memberVisible = P.filterVisibleAdminTasks(sampleTasks, false);
+  assert.equal(memberVisible.length, 1, '非顧問には顧問専用親タスクが除外される');
+  assert.equal(memberVisible[0].id, 'at_public');
+  assert.deepEqual(
+    memberVisible[0].subtasks.map(s => s.id),
+    ['s_pub'],
+    '非顧問には公開親タスク内の顧問専用サブタスクのみが除外される'
+  );
+  assert.equal(sampleTasks[0].subtasks.length, 2, '元配列を破壊しない');
+  assert.equal(P.filterVisibleAdminTaskRow(sampleTasks[1], false), null);
+
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230010000_v20_117_admin_task_advisor_only.sql'), 'utf8');
+  assert.ok(migSql.includes('ADD COLUMN IF NOT EXISTS advisor_only boolean NOT NULL DEFAULT false'));
+  assert.ok(migSql.includes('FUNCTION public.get_visible_admin_tasks'));
+  assert.ok(migSql.includes('FUNCTION public.set_admin_task_advisor_only'));
+  assert.ok(migSql.includes('FUNCTION public.guard_admin_tasks_advisor_only'));
+  assert.ok(migSql.includes('FUNCTION public.preserve_advisor_only_subtasks'));
+});
+
 
 
 

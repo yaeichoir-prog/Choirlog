@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.116';
+const CHOIR_APP_VERSION = '20.117';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1096,6 +1096,55 @@ async function fetchAbsencesSecurely(limit = 120) {
   };
 }
 
+function filterVisibleAdminTaskRow(row, canSeeAdvisorOnly = (typeof isAdvisor === 'function' ? isAdvisor() : false)) {
+  if (!row || typeof row !== 'object') return null;
+  if (!canSeeAdvisorOnly && Boolean(row.advisor_only)) return null;
+  if (!canSeeAdvisorOnly && Array.isArray(row.subtasks)) {
+    const hasHiddenSub = row.subtasks.some(s => Boolean(s && s.advisor_only));
+    if (hasHiddenSub) {
+      return {
+        ...row,
+        subtasks: row.subtasks.filter(s => !(s && s.advisor_only))
+      };
+    }
+  }
+  return row;
+}
+
+function filterVisibleAdminTasks(rows, canSeeAdvisorOnly = (typeof isAdvisor === 'function' ? isAdvisor() : false)) {
+  if (!Array.isArray(rows)) return [];
+  const out = [];
+  for (const r of rows) {
+    const visible = filterVisibleAdminTaskRow(r, canSeeAdvisorOnly);
+    if (visible) out.push(visible);
+  }
+  return out;
+}
+
+async function fetchAdminTasksSecurely(limit = 300) {
+  if (!sb) return { data: [], error: null };
+  try {
+    const rpcRes = await sb.rpc('get_visible_admin_tasks', { p_limit: limit });
+    if (!rpcRes?.error && Array.isArray(rpcRes?.data)) {
+      return {
+        data: filterVisibleAdminTasks(rpcRes.data),
+        error: null
+      };
+    }
+    const errMsg = String(rpcRes?.error?.message || rpcRes?.error?.code || '');
+    if (rpcRes?.error && !/get_visible_admin_tasks|does not exist|schema cache|PGRST202|42883/i.test(errMsg)) {
+      return { data: null, error: rpcRes.error };
+    }
+  } catch (_) {}
+
+  const fbRes = await sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(limit);
+  if (fbRes?.error || !Array.isArray(fbRes?.data)) return fbRes;
+  return {
+    data: filterVisibleAdminTasks(fbRes.data),
+    error: null
+  };
+}
+
 /**
  * アプリ起動時・手動同期・画面復帰時の軽量差分同期を行う
  */
@@ -1146,7 +1195,7 @@ async function loadAllData(options = {}) {
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         fetchAbsencesSecurely(DELTA_ABS_LIMIT),
         sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day'),
-        sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
+        fetchAdminTasksSecurely(300),
         sb.from('choir_events').select('*').order('date', { ascending: true }),
         sb.from('milestones').select('*').order('due_date', { ascending: true }),
         sb.from('tasks').select('*').order('created_at', { ascending: true }),
@@ -1281,7 +1330,7 @@ async function loadAllData(options = {}) {
       sb.from('choir_events').select('*').order('date', { ascending: true }),
       repHeadPromise,
       sb.from('song_attributes').select('*'),
-      sb.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(300),
+      fetchAdminTasksSecurely(300),
       sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
       sb.from('milestones').select('*').order('due_date', { ascending: true }),
       sb.from('tasks').select('*').order('created_at', { ascending: true }),
@@ -2295,7 +2344,12 @@ function applyRealtimePayloadToLocalDb(payload) {
         return true;
       }
       if (newRow?.id) {
-        db.adminTasks = upsertByIdInArray(db.adminTasks, newRow, 'id', true);
+        const visibleRow = filterVisibleAdminTaskRow(newRow);
+        if (!visibleRow) {
+          db.adminTasks = (db.adminTasks || []).filter(t => t.id !== newRow.id);
+        } else {
+          db.adminTasks = upsertByIdInArray(db.adminTasks, visibleRow, 'id', true);
+        }
         return true;
       }
       return false;
@@ -5014,7 +5068,9 @@ if (typeof globalThis !== 'undefined') {
     isCalendarManagedEmptyOffDay,
     isEffectiveOffDay,
     getPlanByDate,
-    getExternalOrHallPracticeInfo
+    getExternalOrHallPracticeInfo,
+    filterVisibleAdminTaskRow,
+    filterVisibleAdminTasks
   });
 }
 

@@ -295,12 +295,17 @@ const _normAdminTaskWeakCache = typeof WeakMap === 'function' ? new WeakMap() : 
 
 function normalizeAdminTask(raw) {
   if (!raw || typeof raw !== 'object') return null;
+  const canSeeAdv = typeof isAdvisor === 'function' ? isAdvisor() : true;
+  if (!canSeeAdv && Boolean(raw.advisor_only)) return null;
   if (_normAdminTaskWeakCache && _normAdminTaskWeakCache.has(raw)) {
-    return _normAdminTaskWeakCache.get(raw);
+    const cached = _normAdminTaskWeakCache.get(raw);
+    if (canSeeAdv || (!cached.advisor_only && !cached.subtasks.some(s => s.advisor_only))) {
+      return cached;
+    }
   }
   const evIds = getAdminTaskEventIds(raw);
   const rawSubs = Array.isArray(raw.subtasks)
-    ? raw.subtasks.filter(s => s && s.title).map((s, idx) => {
+    ? raw.subtasks.filter(s => s && s.title && (canSeeAdv || !s.advisor_only)).map((s, idx) => {
         const asgIds = getSubtaskAssigneeIds(s);
         return {
           id: String(s.id || `sub_${idx + 1}`),
@@ -322,6 +327,7 @@ function normalizeAdminTask(raw) {
           verified_by: s.verified_by ? String(s.verified_by) : '',
           verified_at: s.verified_at || null,
           advisor_comment: String(s.advisor_comment || ''),
+          advisor_only: Boolean(s.advisor_only),
           action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
           schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
           schedule_target_date: s.schedule_target_date ? String(s.schedule_target_date).slice(0, 10) : '',
@@ -365,6 +371,7 @@ function normalizeAdminTask(raw) {
     verified_by: raw.verified_by || null,
     verified_at: raw.verified_at || null,
     advisor_comment: String(raw.advisor_comment || ''),
+    advisor_only: Boolean(raw.advisor_only),
     created_by: raw.created_by || null,
     created_at: raw.created_at || '',
     updated_at: raw.updated_at || ''
@@ -977,6 +984,7 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
     verified_by: row.verified_by || null,
     verified_at: row.verified_at || null,
     advisor_comment: String(row.advisor_comment || '').trim(),
+    advisor_only: (typeof isAdvisor === 'function' && isAdvisor()) ? Boolean(row.advisor_only) : false,
     updated_at: new Date().toISOString()
   };
   const tplKey = row.template_key ? String(row.template_key).trim() : null;
@@ -1192,6 +1200,35 @@ async function updateAdminSubtaskAtomic(taskId, subtaskId, patch) {
   const freshTask = normalizeAdminTask(freshRow);
   const nextSubs = freshTask.subtasks.map(s => (s.id === subtaskId ? { ...s, ...patch } : s));
   return saveAdminTaskRow({ ...freshTask, subtasks: nextSubs }, false);
+}
+
+async function setAdminTaskAdvisorOnly(taskId, subtaskId = '', nextVal = true) {
+  if (!sb) throw new Error('データベース未接続です');
+  if (typeof isAdvisor !== 'function' || !isAdvisor()) {
+    throw new Error('顧問のみ表示の設定は顧問アカウントのみ変更できます');
+  }
+  if (typeof markLocalWrite === 'function') markLocalWrite();
+  const rpcRes = await sb.rpc('set_admin_task_advisor_only', {
+    p_task_id: taskId,
+    p_subtask_id: subtaskId || null,
+    p_advisor_only: Boolean(nextVal)
+  });
+  if (!rpcRes.error && rpcRes.data) {
+    if (rpcRes.data.ok === false) {
+      throw new Error(rpcRes.data.error || '顧問のみ設定の変更に失敗しました');
+    }
+    if (rpcRes.data.task) {
+      db.adminTasks = upsertByIdInArray(db.adminTasks, rpcRes.data.task, 'id', true);
+      return rpcRes.data.task;
+    }
+  }
+  if (rpcRes.error && !/set_admin_task_advisor_only|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+    throw rpcRes.error;
+  }
+  if (subtaskId) {
+    return updateAdminSubtaskAtomic(taskId, subtaskId, { advisor_only: Boolean(nextVal) });
+  }
+  return updateAdminTaskStatusAtomic(taskId, { advisor_only: Boolean(nextVal) });
 }
 
 async function addAdminTaskComment(taskId, body) {
@@ -1917,6 +1954,10 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
   const canManage = canManageAdminTasks();
   const canToggle = isSub ? canToggleAdminSubtask(t, st, myUid) : canToggleAdminTask(t);
   const isDone = isSub ? Boolean(st.done) : (t.status === 'done' || t.status === 'archived');
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  const parentAdvOnly = Boolean(t.advisor_only);
+  const targetAdvOnly = isSub ? Boolean(st.advisor_only) : parentAdvOnly;
+  const effectiveAdvOnly = Boolean(parentAdvOnly || targetAdvOnly);
   const title = isSub ? st.title : t.title;
   const dueDate = isSub ? (st.due_date || t.due_date || '') : (t.due_date || '');
   const dueMeta = formatSimpleDueMeta(dueDate, isDone);
@@ -1968,6 +2009,16 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
             <span class="text-sky-800 font-extrabold">提出・報告必須</span>
           </div>
         ` : ''}
+        ${isAdvUser ? `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-500 font-bold shrink-0">公開範囲</span>
+            <span class="${effectiveAdvOnly ? 'text-rose-700 font-extrabold' : 'text-slate-700 font-bold'}">
+              ${parentAdvOnly
+                ? (isSub ? '🔒 顧問のみ（親タスク設定）' : '🔒 顧問のみ表示')
+                : (targetAdvOnly ? '🔒 顧問のみ表示（このサブタスク）' : '👥 部員にも公開中')}
+            </span>
+          </div>
+        ` : ''}
         ${isDone && doneAt ? `
           <div class="flex items-center justify-between gap-2">
             <span class="text-slate-500 font-bold">完了</span>
@@ -2011,6 +2062,17 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
                 ${isDone ? ((targetObj.submission_note || targetObj.submission_url) ? '提出編集' : '報告追記') : '📝 報告'}
               </button>
             ` : ''}
+          </div>
+        ` : ''}
+        ${isAdvUser && !isPastMode ? `
+          <div class="pt-1 border-t border-slate-100 space-y-1">
+            <button type="button" id="atd-advisor-only-btn"
+              class="w-full py-2 px-3 rounded-xl border text-xs font-extrabold transition ${targetAdvOnly ? 'bg-slate-800 hover:bg-slate-900 text-white border-slate-800' : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'}">
+              ${targetAdvOnly
+                ? `🔓 ${isSub ? 'このサブタスクを' : ''}部員にも公開する（顧問のみ解除）`
+                : `🔒 ${isSub ? 'このサブタスクを' : ''}顧問のみ表示にする`}
+            </button>
+            ${isSub && parentAdvOnly ? '<p class="text-[10px] font-bold text-rose-700 text-center">※ 親タスク自体が「🔒 顧問のみ」のため、部員には表示されません</p>' : ''}
           </div>
         ` : ''}
         ${canManage ? `
@@ -2071,6 +2133,28 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
 
     root.querySelector('#atd-submit-btn')?.addEventListener('click', () => {
       openAdminTaskSubmitModal(t, isSub ? st : null);
+    });
+
+    root.querySelector('#atd-advisor-only-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      const nextAdvOnly = !targetAdvOnly;
+      btn.disabled = true;
+      btn.textContent = '更新中...';
+      try {
+        await setAdminTaskAdvisorOnly(t.id, isSub ? st.id : '', nextAdvOnly);
+        renderView();
+        showToast(
+          nextAdvOnly
+            ? `🔒「${title}」を顧問のみ表示にしました`
+            : `🔓「${title}」を部員にも公開しました`,
+          'success'
+        );
+        reopenDetail();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = targetAdvOnly ? '🔓 部員にも公開する' : '🔒 顧問のみ表示にする';
+        showToast(`公開範囲の更新エラー：${err?.message || err}`, 'error');
+      }
     });
 
     root.querySelector('#atd-toggle-btn')?.addEventListener('click', async e => {
@@ -2232,6 +2316,8 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
   const isMine = myUid && (isSub ? isUserAssignedToSubtask(t, st, myUid) : isUserAssignedToAdminTask(t, myUid));
   const title = isSub ? st.title : t.title;
   const reqSub = isSub ? Boolean(st.require_submission) : Boolean(t.require_submission);
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  const isAdvOnlyItem = isAdvUser && Boolean(t.advisor_only || (isSub && st?.advisor_only));
   const targetObj = isSub ? st : t;
   const commentCount = Array.isArray(t.comments) ? t.comments.length : 0;
   if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
@@ -2260,7 +2346,7 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
 
   return `
     <article ${isFirstForParent ? `data-atask-card="${esc(t.id)}"` : ''}
-      class="px-3 py-2.5 rounded-2xl bg-white border ${isDone ? 'border-slate-200 opacity-65' : (isMine ? 'border-indigo-300' : 'border-slate-200')} space-y-2 transition">
+      class="px-3 py-2.5 rounded-2xl ${isAdvOnlyItem ? 'bg-rose-50/40 border-rose-300' : 'bg-white'} border ${isDone ? 'border-slate-200 opacity-65' : (isAdvOnlyItem ? 'border-rose-300' : (isMine ? 'border-indigo-300' : 'border-slate-200'))} space-y-2 transition">
       ${hasEventDateMismatch ? `
         <div class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
           <span class="text-[11px] font-bold text-amber-900 truncate">⚠️ 本番日(${esc(formatShortDate(linkedEvDate))})と期限にズレ</span>
@@ -2282,6 +2368,7 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
           <div class="flex-1 min-w-0 space-y-0.5">
             <p class="text-sm font-bold leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${t.priority === 'high' && !isDone ? '<span class="text-rose-600 mr-1">●</span>' : ''}${esc(title)}</p>
             <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11px] leading-snug">
+              ${isAdvOnlyItem ? '<span class="px-1.5 py-0.5 rounded-md bg-slate-800 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>' : ''}
               <span class="${dueMeta.cls}">${esc(dueMeta.text)}</span>
               ${contextLabel ? `<span class="text-slate-500 truncate max-w-[200px]">${esc(contextLabel)}</span>` : ''}
               ${formatSimpleAssigneeText(asgIds, myUid)}
@@ -2298,15 +2385,29 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
   `;
 }
 
-function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } = {}) {
+function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, visibilityFilter = 'all' } = {}) {
   const canManage = canManageAdminTasks();
   const canToggle = canToggleAdminTask(t);
   const isDone = t.status === 'done' || t.status === 'archived';
   const myUid = currentUser?.id || '';
   const isMine = isUserAssignedToAdminTask(t, myUid);
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  const isParentAdvOnly = isAdvUser && Boolean(t.advisor_only);
 
-  const subTotal = t.subtasks.length;
-  const subDone = t.subtasks.filter(s => s.done).length;
+  const visibleSubsForCard = (() => {
+    const baseSubs = sortSubtasksByDueDate(t.subtasks);
+    if (!isAdvUser || visibilityFilter === 'all') return baseSubs;
+    if (visibilityFilter === 'advisor_only') {
+      return t.advisor_only ? baseSubs : baseSubs.filter(st => Boolean(st.advisor_only));
+    }
+    if (visibilityFilter === 'public') {
+      return t.advisor_only ? [] : baseSubs.filter(st => !st.advisor_only);
+    }
+    return baseSubs;
+  })();
+
+  const subTotal = visibleSubsForCard.length;
+  const subDone = visibleSubsForCard.filter(s => s.done).length;
   const subPct = subTotal ? Math.round((subDone / subTotal) * 100) : 0;
 
   const effectiveDue = isDone
@@ -2330,7 +2431,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
   const isExpanded = subTotal > 0 && (ui.openAdminTaskGroupIds.has(t.id) || hasOpenComments);
   const showDoneSubs = isPastMode || ui.openAdminTaskDoneSubIds.has(t.id);
 
-  const sortedSubs = sortSubtasksByDueDate(t.subtasks);
+  const sortedSubs = visibleSubsForCard;
   const myUndoneSubs = isMineMode
     ? sortedSubs.filter(st => !st.done && isUserAssignedToSubtask(t, st, myUid))
     : [];
@@ -2347,6 +2448,9 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
       : (st.done && st.require_submission && !st.verified_at
           ? '<span class="text-amber-700 font-bold">確認待ち</span>'
           : (!st.done && st.require_submission ? '<span class="text-sky-800 font-bold">要提出</span>' : ''));
+    const stAdvBadge = (isAdvUser && st.advisor_only)
+      ? '<span class="px-1.5 py-0.5 rounded-md bg-slate-800 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>'
+      : '';
     return `
       <div class="flex items-center gap-2.5 py-2 border-t border-slate-100">
         <button type="button" data-atask-sub-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" ${stCanToggle ? '' : 'disabled'}
@@ -2358,6 +2462,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
           <div class="flex-1 min-w-0 space-y-0.5">
             <p class="text-xs font-bold leading-snug break-words ${st.done ? 'line-through text-slate-400' : 'text-slate-900'}">${esc(st.title)}</p>
             <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11px] leading-snug">
+              ${stAdvBadge}
               ${st.due_date ? `<span class="${stDue.cls}">${esc(stDue.text)}</span>` : ''}
               ${formatSimpleAssigneeText(stAsgIds, myUid)}
               ${stStatus}
@@ -2375,7 +2480,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
   }
 
   return `
-    <article data-atask-card="${esc(t.id)}" class="px-3.5 py-3 rounded-2xl bg-white border ${isDone ? 'border-slate-200 opacity-75' : (isMine ? 'border-indigo-300' : 'border-slate-200')} space-y-2">
+    <article data-atask-card="${esc(t.id)}" class="px-3.5 py-3 rounded-2xl ${isParentAdvOnly ? 'bg-rose-50/40' : 'bg-white'} border ${isDone ? 'border-slate-200 opacity-75' : (isParentAdvOnly ? 'border-rose-300' : (isMine ? 'border-indigo-300' : 'border-slate-200'))} space-y-2">
       ${allSubsDoneNeedsParent ? `
         <div class="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2 flex-wrap">
           <span class="text-xs font-extrabold text-emerald-950">🎉 全${subTotal}件完了</span>
@@ -2398,7 +2503,7 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false } =
         <button type="button" data-atask-group-toggle="${esc(t.id)}"
           class="atask-group-toggle-btn flex-1 min-w-0 text-left space-y-1.5">
           <div class="flex items-center justify-between gap-2">
-            <h3 class="text-sm font-extrabold leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${t.priority === 'high' && !isDone ? '<span class="text-rose-600 mr-1">●</span>' : ''}${esc(t.title)}</h3>
+            <h3 class="text-sm font-extrabold leading-snug break-words ${isDone ? 'line-through text-slate-400' : 'text-slate-900'}">${isParentAdvOnly ? '<span class="inline-block align-middle mr-1 px-1.5 py-0.5 rounded-md bg-slate-800 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>' : ''}${t.priority === 'high' && !isDone ? '<span class="text-rose-600 mr-1">●</span>' : ''}${esc(t.title)}</h3>
             <span class="text-xs font-extrabold text-slate-500 shrink-0">${subDone}/${subTotal} ${isExpanded ? '▲' : '▼'}</span>
           </div>
           <div class="flex items-center gap-2">
@@ -2491,6 +2596,9 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
   const initialPrio = base ? base.priority : 'normal';
   const initialReqSub = base ? Boolean(base.require_submission) : false;
   const initialSubPrompt = base ? String(base.submission_prompt || '') : '';
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  let draftAdvisorOnly = isAdvUser && base ? Boolean(base.advisor_only) : false;
+  let newSubAdvisorOnly = false;
   const initialAssignees = new Set((base && !isClone) ? base.assignee_ids : []);
   let draftSubtasks = base
     ? sortSubtasksByDueDate(base.subtasks).map(s => ({
@@ -2510,6 +2618,7 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         verified_by: isClone ? '' : (s.verified_by || ''),
         verified_at: isClone ? null : (s.verified_at || null),
         advisor_comment: isClone ? '' : (s.advisor_comment || ''),
+        advisor_only: isAdvUser ? Boolean(s.advisor_only) : false,
         action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
         schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
         schedule_target_date: isClone ? '' : (s.schedule_target_date || ''),
@@ -2593,6 +2702,22 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         </div>
       </div>
 
+      ${isAdvUser ? `
+        <!-- 顧問のみ表示設定（親タスク） -->
+        <div class="p-3 rounded-2xl border space-y-1.5 min-w-0 ${draftAdvisorOnly ? 'bg-rose-50 border-rose-300' : 'bg-slate-50 border-slate-200'}" id="at-adv-only-box">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="min-w-0">
+              <p class="text-xs font-extrabold text-slate-900">🔒 公開範囲（親タスク全体）</p>
+              <p class="text-[10px] text-slate-600">ONにすると部員・部長・副部長からこのタスク全体が非表示になります</p>
+            </div>
+            <button type="button" id="at-advisor-only-btn"
+              class="px-3 py-1.5 rounded-xl border text-xs font-extrabold shrink-0 transition ${draftAdvisorOnly ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50'}">
+              ${draftAdvisorOnly ? '🔒 顧問のみ ON' : '🔓 部員にも公開中'}
+            </button>
+          </div>
+        </div>
+      ` : ''}
+
       <!-- 担当者複数選択 -->
       <div class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1.5 min-w-0">
         <div class="flex items-center justify-between gap-2">
@@ -2655,6 +2780,12 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                 class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-900 text-[10px] font-extrabold shrink-0">
                 👥 担当 (<span id="at-sub-new-asg-count">0</span>名)
               </button>
+              ${isAdvUser ? `
+                <button type="button" id="at-sub-new-adv-btn"
+                  class="px-2.5 py-1 rounded-xl border text-[10px] font-extrabold shrink-0 transition bg-white text-slate-600 border-slate-200 hover:bg-rose-50">
+                  🔓 公開
+                </button>
+              ` : ''}
               <span id="at-sub-new-asg-preview" class="text-[10px] text-slate-500 truncate min-w-0">担当なし</span>
             </div>
             <button type="button" id="at-sub-add-btn" class="px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-extrabold shrink-0">＋ 追加</button>
@@ -2694,6 +2825,32 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
 
     root.querySelector('#at-req-sub')?.addEventListener('change', e => {
       root.querySelector('#at-sub-prompt-wrap')?.classList.toggle('hidden', !e.target.checked);
+    });
+    const updateParentAdvBtnUI = () => {
+      const btn = root.querySelector('#at-advisor-only-btn');
+      const box = root.querySelector('#at-adv-only-box');
+      if (btn) {
+        btn.textContent = draftAdvisorOnly ? '🔒 顧問のみ ON' : '🔓 部員にも公開中';
+        btn.className = `px-3 py-1.5 rounded-xl border text-xs font-extrabold shrink-0 transition ${draftAdvisorOnly ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-rose-50'}`;
+      }
+      if (box) {
+        box.className = `p-3 rounded-2xl border space-y-1.5 min-w-0 ${draftAdvisorOnly ? 'bg-rose-50 border-rose-300' : 'bg-slate-50 border-slate-200'}`;
+      }
+    };
+    root.querySelector('#at-advisor-only-btn')?.addEventListener('click', () => {
+      draftAdvisorOnly = !draftAdvisorOnly;
+      markTaskDirty();
+      updateParentAdvBtnUI();
+    });
+    const updateNewSubAdvBtnUI = () => {
+      const btn = root.querySelector('#at-sub-new-adv-btn');
+      if (!btn) return;
+      btn.textContent = newSubAdvisorOnly ? '🔒 顧問のみ' : '🔓 公開';
+      btn.className = `px-2.5 py-1 rounded-xl border text-[10px] font-extrabold shrink-0 transition ${newSubAdvisorOnly ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200 hover:bg-rose-50'}`;
+    };
+    root.querySelector('#at-sub-new-adv-btn')?.addEventListener('click', () => {
+      newSubAdvisorOnly = !newSubAdvisorOnly;
+      updateNewSubAdvBtnUI();
     });
     root.querySelector('#at-sub-new-req')?.addEventListener('change', e => {
       const pEl = root.querySelector('#at-sub-new-prompt');
@@ -2779,10 +2936,17 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
           curDsMode === 'plan' ? '🗓️外部・企画' : (curDsMode === 'event' ? '🎤本番予定' : '')
         ].filter(Boolean);
         return `
-          <div data-sub-card-idx="${idx}" class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2 min-w-0">
+          <div data-sub-card-idx="${idx}" class="p-2.5 rounded-xl ${isAdvUser && s.advisor_only ? 'bg-rose-50/40 border-rose-300' : 'bg-white border-slate-200'} border space-y-2 min-w-0">
             <div class="flex items-center gap-1.5 min-w-0">
               <input type="text" data-sub-title-idx="${idx}" value="${esc(s.title)}" placeholder="サブタスク名"
                 class="at-sub-title-in flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              ${isAdvUser ? `
+                <button type="button" data-sub-adv-idx="${idx}"
+                  class="at-sub-adv-btn px-2 py-1.5 rounded-lg border text-[10px] font-extrabold shrink-0 transition ${s.advisor_only ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-100 hover:bg-rose-50 text-slate-600 border-slate-200'}"
+                  title="${s.advisor_only ? '顧問のみ表示中（クリックで解除）' : 'クリックで顧問のみ表示にする'}">
+                  ${s.advisor_only ? '🔒 顧問のみ' : '🔓'}
+                </button>
+              ` : ''}
               <button type="button" data-sub-del-idx="${idx}" class="at-sub-del-btn px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold shrink-0" title="サブタスクを削除">×</button>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 items-center">
@@ -2921,6 +3085,13 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         draftSubtasks[i].assignee_id = draftSubtasks[i].assignee_ids[0] || '';
         renderSubList();
       }));
+      subListEl.querySelectorAll('.at-sub-adv-btn').forEach(b => b.addEventListener('click', () => {
+        const i = Number(b.dataset.subAdvIdx);
+        if (!draftSubtasks[i]) return;
+        draftSubtasks[i].advisor_only = !draftSubtasks[i].advisor_only;
+        markTaskDirty();
+        renderSubList();
+      }));
       subListEl.querySelectorAll('.at-sub-del-btn').forEach(b => b.addEventListener('click', () => {
         const i = Number(b.dataset.subDelIdx);
         draftSubtasks.splice(i, 1);
@@ -2959,6 +3130,7 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
         verified_by: '',
         verified_at: null,
         advisor_comment: '',
+        advisor_only: isAdvUser ? Boolean(newSubAdvisorOnly) : false,
         action_type: dsModeVal ? 'day_schedule' : '',
         schedule_target_type: dsModeVal,
         schedule_target_date: dsModeVal === 'plan' ? String(dsDateIn?.value || root.querySelector('#at-due')?.value || dueIn?.value || '').slice(0, 10) : '',
@@ -2973,6 +3145,8 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
       if (dsModeSel) dsModeSel.value = '';
       if (dsDateIn) { dsDateIn.value = ''; dsDateIn.classList.add('hidden'); }
       newSubAssignees = new Set();
+      newSubAdvisorOnly = false;
+      updateNewSubAdvBtnUI();
       showNewSubAsgPicker = false;
       root.querySelector('#at-sub-new-asg-picker')?.classList.add('hidden');
       updateNewSubAsgUI();
@@ -3018,6 +3192,7 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
                 verified_by: s.verified_by || '',
                 verified_at: s.verified_at || null,
                 advisor_comment: String(s.advisor_comment || '').trim(),
+                advisor_only: isAdvUser ? Boolean(s.advisor_only) : false,
                 action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
                 schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
                 schedule_target_date: s.schedule_target_date ? String(s.schedule_target_date).slice(0, 10) : '',
@@ -3049,7 +3224,8 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
           submission_url: isNew ? '' : base.submission_url,
           verified_by: isNew ? null : base.verified_by,
           verified_at: isNew ? null : base.verified_at,
-          advisor_comment: isNew ? '' : base.advisor_comment
+          advisor_comment: isNew ? '' : base.advisor_comment,
+          advisor_only: isAdvUser ? Boolean(draftAdvisorOnly) : false
         }, isNew, isNew ? {} : {
           expectedUpdatedAt: base?.updated_at || null,
           baseTitle: base?.title || '',
@@ -4502,10 +4678,12 @@ function getEffectiveAdminTaskTab() {
 function computeFilteredAdminTasks(all) {
   const myUid = currentUser?.id || '';
   const tab = getEffectiveAdminTaskTab();
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
   const catFilter = ui.adminTaskCatFilter || 'all';
   const eventFilter = ui.adminTaskEventFilter || 'all';
   const assigneeFilter = ui.adminTaskAssigneeFilter || 'all';
   const fyFilter = ui.adminTaskFyFilter || 'all';
+  const visibilityFilter = isAdvUser ? (ui.adminTaskVisibilityFilter || 'all') : 'all';
   const kw = String(ui.adminTaskKw || '').trim().toLowerCase();
 
   const openTasks = all.filter(t => t.status === 'open');
@@ -4532,6 +4710,13 @@ function computeFilteredAdminTasks(all) {
       }
     }
     if (tab === 'past' && fyFilter !== 'all' && String(t.fiscal_year) !== String(fyFilter)) return false;
+    if (visibilityFilter === 'advisor_only') {
+      const hasAdvSub = Array.isArray(t.subtasks) && t.subtasks.some(s => Boolean(s.advisor_only));
+      if (!t.advisor_only && !hasAdvSub) return false;
+    } else if (visibilityFilter === 'public') {
+      if (t.advisor_only) return false;
+      if (Array.isArray(t.subtasks) && t.subtasks.length > 0 && t.subtasks.every(s => Boolean(s.advisor_only))) return false;
+    }
     if (kw) {
       const hay = `${t.title} ${t.description} ${t.category} ${t.subtasks.map(s => `${s.title} ${s.description || ''}`).join(' ')}`.toLowerCase();
       if (!hay.includes(kw)) return false;
@@ -4553,10 +4738,10 @@ function computeFilteredAdminTasks(all) {
     return (pOrd[a.priority] ?? 1) - (pOrd[b.priority] ?? 1);
   });
 
-  return { filtered, tab, myUid, kw, assigneeFilter, includeEventDone };
+  return { filtered, tab, myUid, kw, assigneeFilter, includeEventDone, visibilityFilter };
 }
 
-function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilter, includeEventDone }) {
+function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilter, includeEventDone, visibilityFilter = 'all' }) {
   const activeUnits = [];
   const doneSubUnits = [];
   const pOrd = { high: 0, normal: 1, low: 2 };
@@ -4574,6 +4759,8 @@ function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilte
 
     let hasAnyVisibleUndone = false;
     for (const st of subs) {
+      if (visibilityFilter === 'advisor_only' && !t.advisor_only && !st.advisor_only) continue;
+      if (visibilityFilter === 'public' && (t.advisor_only || st.advisor_only)) continue;
       if (tab === 'mine' && !isUserAssignedToSubtask(t, st, myUid)) continue;
       if (tab === 'all' && assigneeFilter && assigneeFilter !== 'all') {
         const stAsg = getSubtaskAssigneeIds(st);
@@ -4694,7 +4881,7 @@ function renderAdminTasksListRegionHTML(allTasks = null) {
   const all = allTasks || (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
   const canManage = canManageAdminTasks();
   const state = computeFilteredAdminTasks(all);
-  const { filtered, tab } = state;
+  const { filtered, tab, visibilityFilter } = state;
   const viewMode = ui.adminTaskViewMode || 'date'; // 'date' | 'group'
 
   if (!filtered.length) {
@@ -4727,7 +4914,7 @@ function renderAdminTasksListRegionHTML(allTasks = null) {
           </button>
         </div>
       ` : ''}
-      ${filtered.map(t => renderAdminTaskCardHTML(t, { isPastMode: tab === 'past', isMineMode: tab === 'mine' })).join('')}
+      ${filtered.map(t => renderAdminTaskCardHTML(t, { isPastMode: tab === 'past', isMineMode: tab === 'mine', visibilityFilter })).join('')}
     </div>
   `;
 }
@@ -4736,16 +4923,19 @@ function renderAdminTasksView() {
   const all = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
   const myUid = currentUser?.id || '';
   const canManage = canManageAdminTasks();
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
   const tab = getEffectiveAdminTaskTab();
   const viewMode = ui.adminTaskViewMode || 'date';
   const catFilter = ui.adminTaskCatFilter || 'all';
   const eventFilter = ui.adminTaskEventFilter || 'all';
   const assigneeFilter = ui.adminTaskAssigneeFilter || 'all';
   const fyFilter = ui.adminTaskFyFilter || 'all';
+  const visibilityFilter = isAdvUser ? (ui.adminTaskVisibilityFilter || 'all') : 'all';
   const activeFilterCount =
     (catFilter !== 'all' ? 1 : 0) +
     (tab === 'all' && assigneeFilter !== 'all' ? 1 : 0) +
     (tab === 'past' && fyFilter !== 'all' ? 1 : 0) +
+    (visibilityFilter !== 'all' ? 1 : 0) +
     (String(ui.adminTaskKw || '').trim() ? 1 : 0);
   const showFilterBox = Boolean(ui.adminTaskFilterOpen || activeFilterCount > 0);
 
@@ -4768,7 +4958,18 @@ function renderAdminTasksView() {
       <section class="p-3.5 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-base font-extrabold">📋 事務タスク</h2>
-          ${canManage ? `
+          ${isAdvUser && !isPastMode ? `
+          <div class="pt-1 border-t border-slate-100 space-y-1">
+            <button type="button" id="atd-advisor-only-btn"
+              class="w-full py-2 px-3 rounded-xl border text-xs font-extrabold transition ${targetAdvOnly ? 'bg-slate-800 hover:bg-slate-900 text-white border-slate-800' : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'}">
+              ${targetAdvOnly
+                ? `🔓 ${isSub ? 'このサブタスクを' : ''}部員にも公開する（顧問のみ解除）`
+                : `🔒 ${isSub ? 'このサブタスクを' : ''}顧問のみ表示にする`}
+            </button>
+            ${isSub && parentAdvOnly ? '<p class="text-[10px] font-bold text-rose-700 text-center">※ 親タスク自体が「🔒 顧問のみ」のため、部員には表示されません</p>' : ''}
+          </div>
+        ` : ''}
+        ${canManage ? `
             <button type="button" id="atask-add-menu-btn"
               class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm transition">
               ＋ 追加
@@ -4835,20 +5036,28 @@ function renderAdminTasksView() {
         </div>
       ` : ''}
 
-      <!-- 1行ツールバー（表示切替 ＋ 検索・絞込トグル） -->
-      <div class="flex items-center justify-between gap-2">
-        ${tab !== 'past' ? `
-          <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 border border-slate-200">
-            <button type="button" data-atask-vmode="date"
-              class="atask-vmode-btn px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${viewMode === 'date' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'}">
-              日付順
+      <!-- 1行ツールバー（表示切替 ＋ 顧問のみクイック切替 ＋ 検索・絞込トグル） -->
+      <div class="flex items-center justify-between gap-1.5 flex-wrap">
+        <div class="flex items-center gap-1.5">
+          ${tab !== 'past' ? `
+            <div class="inline-flex items-center gap-1 p-0.5 rounded-xl bg-slate-100 border border-slate-200">
+              <button type="button" data-atask-vmode="date"
+                class="atask-vmode-btn px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${viewMode === 'date' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'}">
+                日付順
+              </button>
+              <button type="button" data-atask-vmode="group"
+                class="atask-vmode-btn px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${viewMode === 'group' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'}">
+                行事別
+              </button>
+            </div>
+          ` : '<span class="text-xs font-bold text-slate-500 px-1">過去・完了タスク</span>'}
+          ${isAdvUser ? `
+            <button type="button" id="atask-adv-only-quick"
+              class="px-2.5 py-1.5 rounded-xl border text-xs font-extrabold whitespace-nowrap transition ${visibilityFilter === 'advisor_only' ? 'bg-slate-800 border-slate-800 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-700 hover:bg-rose-50'}">
+              🔒 顧問のみ
             </button>
-            <button type="button" data-atask-vmode="group"
-              class="atask-vmode-btn px-2.5 py-1 rounded-lg text-xs font-extrabold transition ${viewMode === 'group' ? 'bg-white text-indigo-900 shadow-sm' : 'text-slate-600'}">
-              行事別
-            </button>
-          </div>
-        ` : '<span class="text-xs font-bold text-slate-500 px-1">過去・完了タスク</span>'}
+          ` : ''}
+        </div>
         <button type="button" id="atask-toggle-filters"
           class="px-3 py-1.5 rounded-xl border text-xs font-extrabold transition ${activeFilterCount > 0 ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white border-slate-200 text-slate-600'}">
           🔍 検索・絞込${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${showFilterBox ? '▲' : '▼'}
@@ -4875,6 +5084,13 @@ function renderAdminTasksView() {
             <select id="atask-fy-f" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
               <option value="all">全年度</option>
               ${fiscalYears.map(y => `<option value="${esc(y)}" ${String(fyFilter) === String(y) ? 'selected' : ''}>${esc(y)}年度</option>`).join('')}
+            </select>
+          ` : ''}
+          ${isAdvUser ? `
+            <select id="atask-vis-f" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <option value="all" ${visibilityFilter === 'all' ? 'selected' : ''}>公開範囲：すべて</option>
+              <option value="advisor_only" ${visibilityFilter === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ</option>
+              <option value="public" ${visibilityFilter === 'public' ? 'selected' : ''}>👥 部員にも公開</option>
             </select>
           ` : ''}
           ${activeFilterCount > 0 ? `
@@ -5229,6 +5445,16 @@ function bindAdminTasksView() {
     ui.adminTaskCatFilter = 'all';
     ui.adminTaskAssigneeFilter = 'all';
     ui.adminTaskFyFilter = 'all';
+    ui.adminTaskVisibilityFilter = 'all';
+    renderView();
+  });
+
+  document.getElementById('atask-adv-only-quick')?.addEventListener('click', () => {
+    ui.adminTaskVisibilityFilter = (ui.adminTaskVisibilityFilter === 'advisor_only') ? 'all' : 'advisor_only';
+    renderView();
+  });
+  document.getElementById('atask-vis-f')?.addEventListener('change', e => {
+    ui.adminTaskVisibilityFilter = e.target.value || 'all';
     renderView();
   });
 

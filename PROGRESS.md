@@ -366,3 +366,6 @@
 - 完了・反映済(2026-12-29 v20.115): 進行表PDF出力・連動ロジック5項目を改修（舞台転換の設営差分を直前転換行統合／休憩紐付け／曲間化しロビー演奏の差分・デフォルト設営バッジ除外、プログラム連動見出し統一＆`[影アナ]`/`[司会]`・ステマネ役割整理、同時並行の重複係バッジ省略＆区切り強化・`全体行動・共通確認`改称・自係`[その他]`非表示・親タイトル補完、未入力セル`—`空欄化、`@page` Chrome自動ヘッダー抑止：`js/concert_sheet.js`, `index.html`, `js/core.js`, `sw.js`, `tests/pure.test.mjs`、`npm test` 全38件PASS、`origin/main` push済）。
 - 完了・反映済(2026-12-30 v20.116): 進行表PDF仕上げ3点を修正（`@page` 上部/下部左右マージンボックスを `content: " ";` 上書き、係分担「アナウンス・影アナ」の本ベル除外［対象指定時除く］＆対象「司会」優先 `[司会]` 付与、「その他・全体確認」内の「全員」バッジ省略：`js/concert_sheet.js`, `index.html`, `js/core.js`, `sw.js`, `tests/pure.test.mjs`、`npm test` 全39件PASS、`origin/main` push済）。
 - 次: 公開URL（`https://yaeichoir-prog.github.io/Choirlog/`）をハードリロード（SW `v20.116` 更新）し、進行表一括PDFの出力結果を目視確認する。
+
+- 完了(2026-12-30 v20.117): 事務タスクの「🔒 顧問のみ表示」を親・サブタスク両対応で実装（DBカラム/RLS/保護トリガー/安全取得RPC `get_visible_admin_tasks`/ワンタップ切替RPC `set_admin_task_advisor_only`/通知遮断・`js/core.js`安全取得＆Realtime防御・`js/admin_tasks.js`作成/編集/詳細の切替ボタン＆一覧バッジ/クイック絞込：`supabase/migrations/20261230010000_v20_117_admin_task_advisor_only.sql`, `js/core.js`, `js/admin_tasks.js`, `index.html`, `sw.js`, `tests/pure.test.mjs`、`npm test` 全40件PASS・未push）。
+- 次: ユーザー確認後に本番Supabaseへ `20261230010000_v20_117_admin_task_advisor_only.sql` を先行適用 → `v20.117`（v20.116含む）を `origin/main` へ commit & push → 公開URLで顧問/非顧問それぞれの表示・切替・進行表PDFを実機確認。

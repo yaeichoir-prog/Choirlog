@@ -2,3 +2,5 @@ supabase/.env.push
 supabase/.temp/
 .env
 .env.*
+local_private/
+

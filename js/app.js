@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.121';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.122';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -34,7 +34,8 @@ const TAB_SCRIPT_DEPS = {
   absence: ['js/absence_advisor.js'],
   advisorBox: ['js/absence_advisor.js'],
   muse: ['js/tasks.js', 'js/muse.js'],
-  accounting: ['js/events.js', 'js/accounting.js']
+  accounting: ['js/events.js', 'js/accounting.js'],
+  advisorDocs: ['js/accounting.js', 'js/advisor_docs.js']
 };
 
 const TODAY_ENHANCEMENT_SCRIPTS = [
@@ -295,7 +296,8 @@ function renderView() {
     (ui.tab === 'createPart' && !canEditPartPlan()) ||
     (ui.tab === 'annualPlan' && !isAdvisor()) ||
     (ui.tab === 'muse' && !isAdvisor()) ||
-    (ui.tab === 'accounting' && !isAdvisor())
+    (ui.tab === 'accounting' && !isAdvisor()) ||
+    (ui.tab === 'advisorDocs' && !isAdvisor())
   ) {
     ui.tab = 'today';
   }
@@ -536,6 +538,7 @@ function getNavMenuGroups() {
         ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退' }] : []),
         ...(canEditAnnual ? [{ action: 'googleSync', label: '📅 Classroom・カレンダー連携', badge: gcalConfigured ? 'ON' : '未設定', badgeTone: gcalConfigured ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ tab: 'accounting', label: '🔒 会計管理' }] : []),
+        ...(isAdvisor() ? [{ tab: 'advisorDocs', label: '🔒 顧問事務・文書' }] : []),
         ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : []),
         ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード' }] : []),

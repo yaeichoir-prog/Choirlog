@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.121';
+const CHOIR_APP_VERSION = '20.122';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -298,6 +298,7 @@ const ui = createInitialUi();
 function resetSessionState() {
   if (typeof teardownRealtimeSync === 'function') teardownRealtimeSync();
   if (typeof window !== 'undefined' && typeof window.resetAccountingState === 'function') window.resetAccountingState();
+  if (typeof window !== 'undefined' && typeof window.resetAdvisorDocsState === 'function') window.resetAdvisorDocsState();
   clearInterval(ui.recTimer);
   ui.recTimer = null;
   if (ui.mediaRecorder) {

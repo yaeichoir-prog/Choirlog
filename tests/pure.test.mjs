@@ -91,7 +91,7 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js', 'js/accounting.js', 'js/advisor_docs.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
@@ -2326,6 +2326,73 @@ test('v20.121: 画面・機能の可視性厳格化（年間指導計画=顧問�
   assert.ok(migSql.includes('CREATE OR REPLACE FUNCTION public.save_plan_day_schedule'), 'save_plan_day_schedule 権限強化');
   assert.ok(migSql.includes('CREATE POLICY milestone_drafts_select ON public.milestone_drafts'), 'milestone_drafts SELECT 権限所持者限定RLS');
 });
+
+test('v20.122: 会計拡張（支払予定・立替補填の分離集計）＆顧問専用文書生成（保護者文書・講師領収書・起案・回覧）＆個人情報非含有', () => {
+  const P = loadChoirPureContext();
+  const book = { fiscal_year: 2026, name: '保護者会費（学校活動費）', carryover_amount: 22065, actual_cash_memo: 10000, actual_bank_memo: 0 };
+  const cats = [
+    { id: 'c_inc', type: 'income', name: '学校活動費（保護者会費）', budget_amount: 300000, sort_order: 10 },
+    { id: 'c_exp', type: 'expense', name: '謝礼', budget_amount: 210000, note: '外部講師謝礼', sort_order: 10 }
+  ];
+  const txs = [
+    { id: 't1', category_id: 'c_inc', transaction_date: '2026-04-23', type: 'income', status: 'confirmed', entry_kind: 'normal', amount: 100000, summary: '保護者会費より' },
+    { id: 't2', category_id: 'c_exp', transaction_date: '2026-05-26', type: 'expense', status: 'confirmed', entry_kind: 'normal', amount: 150000, summary: '講師謝礼' },
+    { id: 't3', category_id: 'c_exp', transaction_date: '2026-12-25', type: 'expense', status: 'planned', entry_kind: 'normal', amount: 50000, summary: '定演ホール付帯設備（予定）' },
+    { id: 't4', category_id: 'c_inc', transaction_date: '2026-07-01', type: 'income', status: 'confirmed', entry_kind: 'advance_in', amount: 40000, summary: 'EX会計建て替え', counterparty: 'EX会計' }
+  ];
+
+  // 1. 確定収支残高には「予定」と「立替受入」を混ぜない／予定込見込と実資金突合には正しく反映
+  const sum = P.computeAccountingSummary(book, txs);
+  assert.equal(sum.incomeWithCarryover, 122065);
+  assert.equal(sum.totalExpense, 150000);
+  assert.equal(sum.bookBalance, -27935);
+  assert.equal(sum.plannedExpense, 50000);
+  assert.equal(sum.projectedBalance, -77935);
+  assert.equal(sum.advanceNetBalance, 40000);
+  assert.equal(sum.expectedActualTotal, 12065); // -27935 + 40000
+
+  const reportHtml = P.buildSettlementReportHTML(book, cats, txs, { showBudget: true });
+  assert.ok(reportHtml.includes('外部講師謝礼'), '科目備考が決算書に出力される');
+  assert.ok(reportHtml.includes('立替・借入補填状況'), '立替補填が本来収支と分離して参考出力される');
+
+  // 2. 講師出勤簿兼領収書の自動計算＆HTML生成
+  const lecCalc = P.computeLecturerReceiptSummary({
+    normalRate: 4500,
+    concertRate: 10000,
+    travelExtra: 0,
+    sessions: [
+      { dateLabel: '10/30', kind: 'normal' },
+      { dateLabel: '11/6', kind: 'normal' },
+      { dateLabel: '11/13', kind: 'normal' },
+      { dateLabel: '11/20', kind: 'normal' },
+      { dateLabel: '12/11', kind: 'normal' },
+      { dateLabel: '12/16', kind: 'normal' },
+      { dateLabel: '12/19', kind: 'concert' },
+      { dateLabel: '12/20', kind: 'concert' }
+    ]
+  });
+  assert.equal(lecCalc.total, 47000);
+  assert.ok(lecCalc.breakdownLines.includes('@4,500×6回分'));
+  assert.ok(lecCalc.breakdownLines.includes('@10,000×2回分'));
+
+  // 3. 保護者文書（原符・領収書付き）・起案（○囲み）・回覧表のHTML生成
+  const parentHtml = P.buildParentDocumentHTML('parent_fee', { title: 'テスト鑑賞のご案内', amount: 1000, purpose: '鑑賞費用として', docDate: '2026-05-10' }, { school_name: '〇〇高校', club_name: '合唱部' });
+  assert.ok(parentHtml.includes('原 符') && parentHtml.includes('領 収 書') && parentHtml.includes('1,000'));
+  const kianHtml = P.buildKianDocumentHTML({ subject: '保護者会費徴収文書', actionWord: '配付', docDate: '2026-06-30' }, { school_name: '〇〇高校', club_name: '合唱部' });
+  assert.ok(kianHtml.includes('adv-circle-word">配付</span>'));
+  const circHtml = P.buildCirculationHTML({ title: '合唱部回覧', members: ['A', 'B'], message: '確認願います' }, {});
+  assert.ok(circHtml.includes('戻り') && circHtml.includes('確認願います'));
+
+  // 4. 顧問専用ガード＆公開JSコードに個人情報が含まれないこと
+  const appCode = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const docsCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261230060000_v20_122_advisor_office_and_accounting.sql'), 'utf8');
+  assert.ok(appCode.includes("(ui.tab === 'advisorDocs' && !isAdvisor())"), 'advisorDocs の非顧問ブロック');
+  assert.ok(migSql.includes('REVOKE ALL ON TABLE public.advisor_roster FROM PUBLIC, anon;'), '名簿テーブルのanon遮断');
+  assert.ok(migSql.includes('USING (public.is_advisor())'), '顧問専用RLSの適用');
+  assert.ok(!docsCode.includes('070(5374)') && !docsCode.includes('小坂梨紗') && !docsCode.includes('甲斐'), '公開JSに個人情報・実名・電話番号を含めない');
+});
+
 
 
 

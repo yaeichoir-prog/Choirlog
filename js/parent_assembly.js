@@ -386,6 +386,15 @@ function normalizeParentAssemblyDraft(raw, fy, settings = {}) {
   })) : base.officers;
 
   merged.sections = Object.assign({}, base.sections, raw.sections && typeof raw.sections === 'object' ? raw.sections : {});
+  const rawSections = raw.sections && typeof raw.sections === 'object' ? raw.sections : {};
+  if (rawSections.schoolActivitySheet === undefined && raw.includeSchoolActivitySheet === false) {
+    merged.sections.schoolActivitySheet = false;
+  }
+  if (rawSections.bylaws === undefined && raw.includeBylaws === false) {
+    merged.sections.bylaws = false;
+  }
+  merged.includeSchoolActivitySheet = merged.sections.schoolActivitySheet !== false;
+  merged.includeBylaws = merged.sections.bylaws !== false;
   return merged;
 }
 
@@ -554,7 +563,23 @@ function rolloverParentAssemblyDraft(prevPayload, nextFy, settings = {}) {
     }));
   }
 
-  // 学校活動費比較表の科目構成と備考を継承（金額はリセット）
+  // 決算の内訳科目構成・備考を継承（金額はリセット）
+  if (Array.isArray(prev.settlement?.parentActivityItems) && prev.settlement.parentActivityItems.length) {
+    base.settlement.parentActivityItems = prev.settlement.parentActivityItems.map(it => ({
+      label: it.label,
+      amount: 0,
+      note: it.note || ''
+    }));
+  }
+  if (Array.isArray(prev.settlement?.schoolActivityItems) && prev.settlement.schoolActivityItems.length) {
+    base.settlement.schoolActivityItems = prev.settlement.schoolActivityItems.map(it => ({
+      label: it.label,
+      amount: 0,
+      note: it.note || ''
+    }));
+  }
+
+  // 学校活動費比較表の科目構成と備考を継承（金額はリセット、相殺行 null は保持）
   if (prev.schoolActivitySheet) {
     base.schoolActivitySheet.incomeItems = (prev.schoolActivitySheet.incomeItems || []).map(r => ({
       label: r.label,
@@ -567,7 +592,7 @@ function rolloverParentAssemblyDraft(prevPayload, nextFy, settings = {}) {
       label: r.label,
       prevActual: 0,
       prevNote: r.prevNote || '',
-      nextBudget: 0,
+      nextBudget: r.nextBudget === null ? null : 0,
       nextNote: r.nextNote || ''
     }));
   }
@@ -579,7 +604,7 @@ function getParentAssemblyPageRuleCSS() {
   return `
     @page {
       size: A4 portrait;
-      margin: 14mm 15mm 16mm 15mm;
+      margin: 12mm 14mm 12mm 14mm;
       @top-left { content: " "; }
       @top-center { content: " "; }
       @top-right { content: " "; }
@@ -606,8 +631,8 @@ function getParentAssemblyStylesHTML(options = {}) {
       .pa-doc * { box-sizing: border-box; }
       .pa-page {
         position: relative;
-        min-height: 256mm;
-        padding: 4px 2px 14mm 2px;
+        min-height: 258mm;
+        padding: 2px 2px 4mm 2px;
         page-break-after: always;
         break-after: page;
         display: flex;
@@ -621,9 +646,21 @@ function getParentAssemblyStylesHTML(options = {}) {
         page-break-after: auto;
         break-after: auto;
       }
+      .pa-page-compact .pa-heading {
+        margin-bottom: 4px;
+      }
+      .pa-page-compact .pa-tbl {
+        font-size: 8.2pt;
+        margin-bottom: 5px;
+      }
+      .pa-page-compact .pa-tbl th,
+      .pa-page-compact .pa-tbl td {
+        padding: 2.5px 5px;
+        line-height: 1.3;
+      }
       .pa-page-num {
         margin-top: auto;
-        padding-top: 8px;
+        padding-top: 6px;
         text-align: center;
         font-size: 9.2pt;
         font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
@@ -647,6 +684,10 @@ function getParentAssemblyStylesHTML(options = {}) {
         border-collapse: collapse;
         font-size: 8.8pt;
         margin-bottom: 8px;
+      }
+      .pa-tbl tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
       }
       .pa-tbl th, .pa-tbl td {
         border: 1px solid #000000;
@@ -780,7 +821,7 @@ function buildParentAssemblyHTML(rawDraft, settings = {}, options = {}) {
             </div>
           `).join('')}
 
-          <div style="font-weight:700;margin:22px 0 10px 0;">Ⅱ．自己紹介等</div>
+          <div style="font-weight:700;margin:22px 0 10px 0;">Ⅱ　自己紹介等</div>
           ${(d.introItems || []).map((t, i) => `
             <div style="display:flex;gap:10px;margin-bottom:8px;">
               <span>(${i + 1})</span><span>${paEsc(t)}</span>
@@ -804,12 +845,12 @@ function buildParentAssemblyHTML(rawDraft, settings = {}, options = {}) {
     }
   }
 
-  // 2. 議事(1) 年間活動報告 ＆ 年間活動計画案
+  // 2. 議事（1） 年間活動報告 ＆ 年間活動計画案
   if (sec.activity !== false) {
     pages.push(`
       <div class="pa-page">
-        <div class="pa-heading">議事(1)</div>
-        <div style="font-size:11.5pt;font-weight:700;margin-bottom:12px;">${paEsc(prevReiwa)}${paEsc(schoolName)}${paEsc(clubName)}保護者会　年間活動報告</div>
+        <div class="pa-heading">議事（1）</div>
+        <div style="font-size:11.5pt;font-weight:700;margin-bottom:12px;">${paEsc(prevReiwa)}　${paEsc(schoolName)}${paEsc(clubName)}保護者会　年間活動報告</div>
         ${paRenderActivityRowsHTML(d.activityReport)}
         <div class="pa-page-num">${pageNo++}</div>
       </div>
@@ -823,12 +864,12 @@ function buildParentAssemblyHTML(rawDraft, settings = {}, options = {}) {
     `);
   }
 
-  // 3. 議事(2) 前年度決算報告
+  // 3. 議事（2） 前年度決算報告
   if (sec.settlement !== false) {
     const st = d.settlement;
     const calc = computeParentAssemblySettlement(st);
     pages.push(`
-      <div class="pa-page">
+      <div class="pa-page pa-page-compact">
         <div class="pa-heading">議事（2）</div>
         <div style="font-size:9.8pt;font-weight:700;margin-bottom:6px;">${prevFy}年度　${paEsc(schoolName)}${paEsc(clubName)}保護者会　決算報告</div>
         <div style="display:flex;justify-content:space-between;font-size:9pt;margin-bottom:2px;">
@@ -1144,20 +1185,27 @@ function buildParentAssemblyHTML(rawDraft, settings = {}, options = {}) {
     `);
   }
 
-  // 6. 議事(3) 役員紹介
+  // 6. 議事（3） 役員紹介
   if (sec.officers !== false) {
     pages.push(`
       <div class="pa-page">
-        <div class="pa-heading">議事(3)</div>
+        <div class="pa-heading">議事（3）</div>
         <div style="font-size:11.5pt;font-weight:700;margin-bottom:24px;">${paEsc(curReiwa)}　${paEsc(schoolName)}${paEsc(clubName)}　保護者会役員</div>
         <div style="margin-top:8px;">
-          ${(d.officers || []).map(o => `
+          ${(d.officers || []).map(o => {
+            const g = String(o.studentGrade || '').trim();
+            const n = String(o.studentName || '').trim();
+            const studentPart = (g && n)
+              ? `（${paEsc(g)}　${paEsc(n)}）`
+              : ((g || n) ? `（${paEsc(g || n)}）` : '');
+            return `
             <div class="pa-officer-row">
               <div>${paEsc(o.role || '')}</div>
               <div>${paEsc(o.parentName || '')}</div>
-              <div>（${paEsc(o.studentGrade || '')}　${paEsc(o.studentName || '')}）</div>
+              <div>${studentPart}</div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
         <div class="pa-page-num">${pageNo++}</div>
       </div>
@@ -1200,69 +1248,118 @@ function computeRosterGradeCounts(roster = []) {
   return counts;
 }
 
-function applyAccountingSnapshotsToAssemblyDraft(draft, prevSnap, curSnap) {
+function applyAccountingSnapshotsToAssemblyDraft(draft, prevSnap, curSnap, opts = {}) {
   if (!draft) return 0;
   let updatedCount = 0;
+  const normLabel = (s) => String(s || '').replace(/\s+/g, '').replace(/等$/, '');
+  const matchRow = (rows, targetLabel, usedSet) => {
+    const key = normLabel(targetLabel);
+    if (!key) return null;
+    const avail = rows.filter((r, idx) => r && (!usedSet || !usedSet.has(r.id !== undefined ? r.id : idx)));
+    let found = avail.find(r => normLabel(r.name) === key);
+    if (!found) found = avail.find(r => {
+      const rn = normLabel(r.name);
+      return rn && (rn.includes(key) || key.includes(rn));
+    });
+    if (found && usedSet) {
+      const foundIdx = rows.indexOf(found);
+      usedSet.add(found.id !== undefined ? found.id : foundIdx);
+    }
+    return found || null;
+  };
+  const hasAnyBudget = (rows) => rows.some(r => r && r.budget !== null && r.budget !== undefined);
+  const sumAmounts = (rows) => rows.reduce((s, r) => s + paToNum(r?.amount, 0), 0);
+  const sumBudgets = (rows) => rows.reduce((s, r) => (r && r.budget !== null && r.budget !== undefined ? s + paToNum(r.budget, 0) : s), 0);
 
   if (prevSnap && prevSnap.breakdown && prevSnap.summary) {
-    const inc = prevSnap.breakdown.income || [];
-    const exp = prevSnap.breakdown.expense || [];
-    const findInc = (re) => inc.filter(r => re.test(String(r.name || '')));
-    const sumAmounts = (rows) => rows.reduce((s, r) => s + paToNum(r?.amount, 0), 0);
+    const inc = Array.isArray(prevSnap.breakdown.income) ? prevSnap.breakdown.income : [];
+    const exp = Array.isArray(prevSnap.breakdown.expense) ? prevSnap.breakdown.expense : [];
+    const findInc = (re) => inc.filter(r => re.test(String(r?.name || '')));
 
-    const feeInc = sumAmounts(findInc(/保護者会|学校活動費/));
-    const miscInc = sumAmounts(findInc(/雑収入|チケット/));
-    const councilInc = sumAmounts(findInc(/生徒会/));
+    const feeRows = findInc(/保護者会|学校活動費/);
+    const miscRows = findInc(/雑収入|チケット/);
+    const councilRows = findInc(/生徒会/);
 
-    if (prevSnap.summary.carryover) {
+    if (prevSnap.summary.carryover !== undefined && prevSnap.summary.carryover !== null) {
       draft.settlement.prevCarryoverActual = paToNum(prevSnap.summary.carryover, 0);
+      updatedCount += 1;
     }
-    if (feeInc > 0) draft.settlement.feeIncomeActual = feeInc;
-    if (miscInc > 0) draft.settlement.miscIncomeActual = miscInc;
-    if (councilInc > 0) draft.settlement.studentCouncilActual = councilInc;
+    if (feeRows.length) {
+      draft.settlement.feeIncomeActual = sumAmounts(feeRows);
+      if (hasAnyBudget(feeRows)) draft.settlement.feeIncomeBudget = sumBudgets(feeRows);
+      updatedCount += 1;
+    }
+    if (miscRows.length) {
+      draft.settlement.miscIncomeActual = sumAmounts(miscRows);
+      if (hasAnyBudget(miscRows)) draft.settlement.miscIncomeBudget = sumBudgets(miscRows);
+      updatedCount += 1;
+    }
+    if (councilRows.length) {
+      draft.settlement.studentCouncilActual = sumAmounts(councilRows);
+      if (hasAnyBudget(councilRows)) draft.settlement.studentCouncilBudget = sumBudgets(councilRows);
+      updatedCount += 1;
+    }
 
-    // 学校活動費支出内訳・比較表（前年度実績）へ科目名で自動マッピング
+    // 学校活動費支出内訳（前年度実績）へ科目名で自動マッピング（0円も反映・重複マッチ防止）
+    const usedPrevExpSet = new Set();
     for (const sItem of (draft.settlement.schoolActivityItems || [])) {
-      const matched = exp.find(r => String(r.name || '').trim() === String(sItem.label || '').trim())
-        || exp.find(r => String(r.name || '').includes(String(sItem.label || '').replace(/等$/, '')));
+      const matched = matchRow(exp, sItem.label, usedPrevExpSet);
       if (matched) {
         sItem.amount = paToNum(matched.amount, 0);
         if (matched.note && !sItem.note) sItem.note = String(matched.note);
         updatedCount += 1;
       }
     }
+    if (hasAnyBudget(exp)) {
+      const expBudgetSum = sumBudgets(exp);
+      if (expBudgetSum > 0) draft.settlement.schoolActivityBudget = expBudgetSum;
+    }
+
     if (draft.schoolActivitySheet) {
       const shInc = draft.schoolActivitySheet.incomeItems || [];
-      if (shInc[0]) shInc[0].prevActual = feeInc || paToNum(shInc[0].prevActual, 0);
-      if (shInc[1]) shInc[1].prevActual = miscInc || paToNum(shInc[1].prevActual, 0);
-      if (shInc[2]) shInc[2].prevActual = councilInc || paToNum(shInc[2].prevActual, 0);
+      if (shInc[0] && feeRows.length) shInc[0].prevActual = sumAmounts(feeRows);
+      if (shInc[1] && miscRows.length) shInc[1].prevActual = sumAmounts(miscRows);
+      if (shInc[2] && councilRows.length) shInc[2].prevActual = sumAmounts(councilRows);
+      const usedShPrevExpSet = new Set();
       for (const eRow of (draft.schoolActivitySheet.expenseItems || [])) {
-        const matched = exp.find(r => String(r.name || '').trim() === String(eRow.label || '').trim())
-          || exp.find(r => String(r.name || '').includes(String(eRow.label || '').replace(/等$/, '')));
+        const matched = matchRow(exp, eRow.label, usedShPrevExpSet);
         if (matched) {
           eRow.prevActual = paToNum(matched.amount, 0);
           if (matched.note && !eRow.prevNote) eRow.prevNote = String(matched.note);
         }
       }
     }
+
+    // 保護者活動費が入力済み、または予算案の繰越金が未入力(0)のときのみ自動反映（過大な誤上書きを防止）
     const calc = computeParentAssemblySettlement(draft.settlement);
-    draft.budget.carryover = Math.max(0, calc.carryOverToNext);
-    updatedCount += 1;
+    if (opts.syncCarryover !== false && (calc.parentActivityActual > 0 || paToNum(draft.budget.carryover, 0) === 0)) {
+      draft.budget.carryover = Math.max(0, calc.carryOverToNext);
+    }
   }
 
   if (curSnap && curSnap.breakdown) {
-    const curInc = curSnap.breakdown.income || [];
-    const curExp = curSnap.breakdown.expense || [];
-    const sumBudget = (rows) => rows.reduce((s, r) => s + paToNum(r?.budget, 0), 0);
+    const curInc = Array.isArray(curSnap.breakdown.income) ? curSnap.breakdown.income : [];
+    const curExp = Array.isArray(curSnap.breakdown.expense) ? curSnap.breakdown.expense : [];
     if (draft.schoolActivitySheet) {
       const shInc = draft.schoolActivitySheet.incomeItems || [];
-      const feeB = sumBudget(curInc.filter(r => /保護者会|学校活動費/.test(String(r.name || ''))));
-      const councilB = sumBudget(curInc.filter(r => /生徒会/.test(String(r.name || ''))));
-      if (shInc[0] && feeB > 0) shInc[0].nextBudget = feeB;
-      if (shInc[2] && councilB > 0) shInc[2].nextBudget = councilB;
+      const feeRows = curInc.filter(r => /保護者会|学校活動費/.test(String(r?.name || '')));
+      const miscRows = curInc.filter(r => /雑収入|チケット/.test(String(r?.name || '')));
+      const councilRows = curInc.filter(r => /生徒会/.test(String(r?.name || '')));
+      if (shInc[0] && feeRows.length && hasAnyBudget(feeRows)) {
+        shInc[0].nextBudget = sumBudgets(feeRows);
+        updatedCount += 1;
+      }
+      if (shInc[1] && miscRows.length && hasAnyBudget(miscRows)) {
+        shInc[1].nextBudget = sumBudgets(miscRows);
+        updatedCount += 1;
+      }
+      if (shInc[2] && councilRows.length && hasAnyBudget(councilRows)) {
+        shInc[2].nextBudget = sumBudgets(councilRows);
+        updatedCount += 1;
+      }
+      const usedCurExpSet = new Set();
       for (const eRow of (draft.schoolActivitySheet.expenseItems || [])) {
-        const matched = curExp.find(r => String(r.name || '').trim() === String(eRow.label || '').trim())
-          || curExp.find(r => String(r.name || '').includes(String(eRow.label || '').replace(/等$/, '')));
+        const matched = matchRow(curExp, eRow.label, usedCurExpSet);
         if (matched && matched.budget !== null && matched.budget !== undefined) {
           eRow.nextBudget = paToNum(matched.budget, 0);
           if (matched.note && !eRow.nextNote) eRow.nextNote = String(matched.note);
@@ -1350,10 +1447,14 @@ function renderParentAssemblySectionEditor(d) {
             <input id="pa-opt-backcover" type="checkbox" class="w-4 h-4 accent-indigo-600" ${d.includeLogoBackCover ? 'checked' : ''}>
             <span>表紙裏（添付資料案内ページ）を含める</span>
           </label>
-          <label class="inline-flex items-center gap-2 min-h-[44px] cursor-pointer">
-            <input id="pa-opt-logo" type="checkbox" class="w-4 h-4 accent-indigo-600" ${d.showClubLogo ? 'checked' : ''}>
+          <label class="inline-flex items-center gap-2 min-h-[44px] ${d.includeLogoBackCover ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}">
+            <input id="pa-opt-logo" type="checkbox" class="w-4 h-4 accent-indigo-600" ${d.showClubLogo ? 'checked' : ''} ${d.includeLogoBackCover ? '' : 'disabled'}>
             <span>表紙裏にロゴを表示</span>
           </label>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-slate-600 mb-0.5">表紙裏 添付資料案内文</label>
+          <input id="pa-attached-label" type="text" value="${paEsc(d.attachedDocLabel || '')}" class="w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold ${d.includeLogoBackCover ? '' : 'opacity-50'}" placeholder="添付資料　保護者会会則" ${d.includeLogoBackCover ? '' : 'disabled'}>
         </div>
       </div>
     `;
@@ -1405,15 +1506,16 @@ function renderParentAssemblySectionEditor(d) {
         ${nKey ? `<input type="text" class="pa-st-txt w-full min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs" data-field="${nKey}" value="${paEsc(st[nKey] || '')}" placeholder="備考">` : ''}
       </div>
     `;
-    const renderSubList = (items, listKey, title, budgetField) => `
+    const renderSubList = (items, listKey, title, budgetField, noteField) => `
       <div class="space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-xs font-extrabold text-slate-800">${title}</span>
           <button type="button" class="pa-st-add min-h-[36px] px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold" data-list="${listKey}">＋ 内訳追加</button>
         </div>
-        <div class="flex items-center gap-2 text-xs">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
           <span class="font-bold text-slate-600 shrink-0">親科目 予算額：</span>
           <input type="number" class="pa-st-num w-32 min-h-[40px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" data-field="${budgetField}" value="${paToNum(st[budgetField])}">
+          ${noteField ? `<input type="text" class="pa-st-txt flex-1 min-w-[160px] min-h-[40px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs" data-field="${noteField}" value="${paEsc(st[noteField] || '')}" placeholder="親科目 備考">` : ''}
         </div>
         ${(items || []).map((it, idx) => `
           <div class="grid grid-cols-12 gap-1.5 items-center bg-white p-1.5 rounded-xl border border-slate-200">
@@ -1437,8 +1539,8 @@ function renderParentAssemblySectionEditor(d) {
           ${numRow('雑収入', 'miscIncomeBudget', 'miscIncomeActual', 'miscIncomeNote')}
           ${numRow('生徒会費より', 'studentCouncilBudget', 'studentCouncilActual', 'studentCouncilNote')}
         </div>
-        ${renderSubList(st.parentActivityItems, 'parentActivityItems', '支出：保護者活動費 内訳', 'parentActivityBudget')}
-        ${renderSubList(st.schoolActivityItems, 'schoolActivityItems', '支出：学校活動費 内訳', 'schoolActivityBudget')}
+        ${renderSubList(st.parentActivityItems, 'parentActivityItems', '支出：保護者活動費 内訳', 'parentActivityBudget', 'parentActivityNote')}
+        ${renderSubList(st.schoolActivityItems, 'schoolActivityItems', '支出：学校活動費 内訳', 'schoolActivityBudget', '')}
         ${numRow('予備費', 'reserveBudget', 'reserveActual', 'reserveNote')}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
           <div>
@@ -1452,6 +1554,10 @@ function renderParentAssemblySectionEditor(d) {
           <div>
             <label class="block text-[11px] font-bold text-slate-600 mb-0.5">印影表記</label>
             <input type="text" class="pa-st-txt w-full min-h-[44px] px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-xs" data-field="omitSealText" value="${paEsc(st.omitSealText || '')}">
+          </div>
+          <div class="sm:col-span-3">
+            <label class="block text-[11px] font-bold text-slate-600 mb-0.5">監査所見文</label>
+            <input type="text" class="pa-st-txt w-full min-h-[44px] px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-xs" data-field="auditText" value="${paEsc(st.auditText || '')}" placeholder="監査の結果、上記の記載に誤りのないことを報告いたします。">
           </div>
         </div>
       </div>
@@ -1504,7 +1610,7 @@ function renderParentAssemblySectionEditor(d) {
     return `
       <div class="space-y-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-xs font-extrabold text-slate-800">⑤ ${d.fiscalYear}年度 予算案（収入計：<span id="pa-b-inc-val">¥${paFmt(calc.incomeTotal)}</span> ／ 支出計：<span id="pa-b-exp-val">¥${paFmt(calc.expenseTotal)}</span>）</div>
+          <div class="text-xs font-extrabold text-slate-800">⑤ ${d.fiscalYear}年度 予算案（収入計：<span id="pa-b-inc-val">¥${paFmt(calc.incomeTotal)}</span> ／ 支出計：<span id="pa-b-exp-val">¥${paFmt(calc.expenseTotal)}</span> ／ 差額：<span id="pa-b-bal-val" class="${calc.balance === 0 ? 'text-emerald-700' : 'text-rose-700'}">¥${paFmt(calc.balance)}</span>）</div>
           <div class="flex flex-wrap items-center gap-1.5">
             <button type="button" id="pa-roster-count-btn" class="min-h-[38px] px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-[11px] font-extrabold">👥 名簿から人数取込</button>
             <button type="button" id="pa-auto-reserve-btn" class="min-h-[38px] px-2.5 py-1 rounded-xl bg-emerald-600 text-white text-[11px] font-extrabold">⚖️ 予備費を自動算出</button>
@@ -1515,15 +1621,33 @@ function renderParentAssemblySectionEditor(d) {
           <input id="pa-b-carry" type="number" value="${paToNum(b.carryover)}" class="w-40 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right">
         </div>
         <div class="space-y-1.5">
-          <div class="text-[11px] font-bold text-slate-700">保護者会費（学年別単価 × 人数）</div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold text-slate-700">保護者会費（学年別単価 × 人数）</span>
+            <button type="button" id="pa-b-grade-add" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold">＋ 区分追加</button>
+          </div>
           ${(b.gradeFees || []).map((g, idx) => `
             <div class="grid grid-cols-12 gap-1.5 items-center bg-white p-2 rounded-xl border border-slate-200">
-              <input type="text" class="pa-b-grade col-span-4 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}" data-field="label" value="${paEsc(g.label)}">
-              <input type="number" class="pa-b-grade col-span-4 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-right" data-idx="${idx}" data-field="unitPrice" value="${paToNum(g.unitPrice)}" placeholder="単価">
-              <div class="col-span-4 flex items-center gap-1">
+              <input type="text" class="pa-b-grade col-span-4 sm:col-span-4 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}" data-field="label" value="${paEsc(g.label)}">
+              <input type="number" class="pa-b-grade col-span-3 sm:col-span-4 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-right" data-idx="${idx}" data-field="unitPrice" value="${paToNum(g.unitPrice)}" placeholder="単価">
+              <div class="col-span-3 sm:col-span-3 flex items-center gap-1">
                 <input type="number" min="0" class="pa-b-grade w-full min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-right" data-idx="${idx}" data-field="count" value="${paToNum(g.count)}" placeholder="名">
                 <span class="text-xs font-bold text-slate-500 shrink-0">名</span>
               </div>
+              <button type="button" class="pa-b-grade-del col-span-2 sm:col-span-1 min-h-[40px] rounded-lg bg-rose-50 text-rose-700 font-bold" data-idx="${idx}" aria-label="学年区分を削除">×</button>
+            </div>
+          `).join('')}
+        </div>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold text-slate-700">その他収入（生徒会費・寄付金等）</span>
+            <button type="button" id="pa-b-exinc-add" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold">＋ 収入項目追加</button>
+          </div>
+          ${(b.extraIncomeItems || []).length === 0 ? '<div class="text-[11px] text-slate-500 px-1">（その他収入なし）</div>' : (b.extraIncomeItems || []).map((it, idx) => `
+            <div class="grid grid-cols-12 gap-1.5 items-center bg-white p-2 rounded-xl border border-slate-200">
+              <input type="text" class="pa-b-exinc col-span-5 sm:col-span-4 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}" data-field="label" value="${paEsc(it.label)}" placeholder="収入科目">
+              <input type="number" class="pa-b-exinc col-span-5 sm:col-span-3 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-right" data-idx="${idx}" data-field="amount" value="${paToNum(it.amount)}">
+              <button type="button" class="pa-b-exinc-del col-span-2 sm:col-span-1 min-h-[40px] rounded-lg bg-rose-50 text-rose-700 font-bold" data-idx="${idx}" aria-label="その他収入を削除">×</button>
+              <input type="text" class="pa-b-exinc col-span-12 sm:col-span-4 min-w-0 min-h-[40px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs" data-idx="${idx}" data-field="note" value="${paEsc(it.note || '')}" placeholder="備考">
             </div>
           `).join('')}
         </div>
@@ -1656,13 +1780,30 @@ function renderParentAssemblySubTab(s = {}) {
 // 4. イベントバインド
 // ----------------------------------------------------------------------------
 
+let _paPreviewCtrl = null;
+
+function destroyParentAssemblyPreview() {
+  if (_paPreviewCtrl && typeof _paPreviewCtrl.destroy === 'function') {
+    _paPreviewCtrl.destroy();
+  }
+  _paPreviewCtrl = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.destroyParentAssemblyPreview = destroyParentAssemblyPreview;
+}
+
 function bindParentAssemblySubTab(s = {}) {
   if (typeof ensureAdvisorAccessForDocs === 'function' && !ensureAdvisorAccessForDocs()) return;
   const d = ensureParentAssemblyDraftInitialized(s);
 
+  const markDirty = () => {
+    if (typeof ADV_STATE !== 'undefined') ADV_STATE.assemblyDirty = true;
+  };
   const stage = document.getElementById('pa-preview-stage');
+  destroyParentAssemblyPreview();
   if (stage && typeof bindResponsiveA4Preview === 'function') {
-    bindResponsiveA4Preview(stage, { baseWidth: 794, toggleBtnEl: document.getElementById('pa-fit-toggle'), defaultFit: true });
+    _paPreviewCtrl = bindResponsiveA4Preview(stage, { baseWidth: 794, toggleBtnEl: document.getElementById('pa-fit-toggle'), defaultFit: true });
   }
   const syncPreview = () => {
     const box = document.getElementById('pa-preview-box');
@@ -1672,11 +1813,21 @@ function bindParentAssemblySubTab(s = {}) {
     const bc = computeParentAssemblyBudget(d.budget);
     const incEl = document.getElementById('pa-b-inc-val');
     const expEl = document.getElementById('pa-b-exp-val');
+    const balEl = document.getElementById('pa-b-bal-val');
     if (incEl) incEl.textContent = `¥${paFmt(bc.incomeTotal)}`;
     if (expEl) expEl.textContent = `¥${paFmt(bc.expenseTotal)}`;
+    if (balEl) {
+      balEl.textContent = `¥${paFmt(bc.balance)}`;
+      balEl.className = bc.balance === 0 ? 'text-emerald-700' : 'text-rose-700';
+    }
+    if (_paPreviewCtrl && typeof _paPreviewCtrl.refresh === 'function') {
+      requestAnimationFrame(() => {
+        if (_paPreviewCtrl && typeof _paPreviewCtrl.refresh === 'function') _paPreviewCtrl.refresh();
+      });
+    }
   };
 
-  // セクションタブ・出力チェック
+  // セクションタブ・出力チェック（上部バーと各タブ内チェックを双方向同期）
   document.querySelectorAll('.pa-sec-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       ADV_STATE.assemblySection = btn.dataset.paSec || 'cover';
@@ -1685,28 +1836,65 @@ function bindParentAssemblySubTab(s = {}) {
   });
   document.querySelectorAll('.pa-sec-chk').forEach(chk => {
     chk.addEventListener('change', () => {
+      const k = chk.dataset.sec;
+      const checked = Boolean(chk.checked);
       d.sections = d.sections || {};
-      d.sections[chk.dataset.sec] = Boolean(chk.checked);
+      d.sections[k] = checked;
+      if (k === 'schoolActivitySheet') {
+        d.includeSchoolActivitySheet = checked;
+        const shChk = document.getElementById('pa-opt-sh-inc');
+        if (shChk) shChk.checked = checked;
+      } else if (k === 'bylaws') {
+        d.includeBylaws = checked;
+        const byChk = document.getElementById('pa-opt-bylaws-inc');
+        if (byChk) byChk.checked = checked;
+      }
+      markDirty();
       syncPreview();
     });
   });
 
   // 保存済み呼出・新規・削除・保存・印刷
-  document.getElementById('pa-history-sel')?.addEventListener('change', e => {
-    const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
+  document.getElementById('pa-history-sel')?.addEventListener('change', async e => {
+    const nextId = e.target.value;
+    if (ADV_STATE.assemblyDirty) {
+      const ok = await openConfirmDialog({
+        title: '未保存の変更を破棄して切替',
+        message: '編集中の内容に未保存の変更があります。破棄して切り替えますか？',
+        okLabel: '破棄して切替',
+        danger: true
+      });
+      if (!ok) {
+        e.target.value = ADV_STATE.assemblyDocId || '';
+        return;
+      }
+    }
+    const doc = (ADV_STATE.documents || []).find(x => x.id === nextId);
     if (!doc) {
       ADV_STATE.assemblyDocId = '';
       ADV_STATE.assemblyDraft = null;
+      ADV_STATE.assemblyDirty = false;
       renderView();
       return;
     }
     ADV_STATE.assemblyDocId = doc.id;
     ADV_STATE.assemblyDraft = normalizeParentAssemblyDraft(doc.payload, ADV_STATE.selectedYear, s);
+    ADV_STATE.assemblyDirty = false;
     renderView();
   });
-  document.getElementById('pa-new-btn')?.addEventListener('click', () => {
+  document.getElementById('pa-new-btn')?.addEventListener('click', async () => {
+    if (ADV_STATE.assemblyDirty) {
+      const ok = await openConfirmDialog({
+        title: '未保存の変更を破棄して新規作成',
+        message: '編集中の内容に未保存の変更があります。破棄して新規作成しますか？',
+        okLabel: '破棄して新規',
+        danger: true
+      });
+      if (!ok) return;
+    }
     ADV_STATE.assemblyDocId = '';
     ADV_STATE.assemblyDraft = null;
+    ADV_STATE.assemblyDirty = false;
     renderView();
   });
   document.getElementById('pa-del-btn')?.addEventListener('click', async () => {
@@ -1724,6 +1912,7 @@ function bindParentAssemblySubTab(s = {}) {
     if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
     ADV_STATE.assemblyDocId = '';
     ADV_STATE.assemblyDraft = null;
+    ADV_STATE.assemblyDirty = false;
     await loadAdvisorDocsData(true);
     if (!ensureAdvisorAccessForDocs()) return;
     renderView();
@@ -1750,6 +1939,7 @@ function bindParentAssemblySubTab(s = {}) {
         ADV_STATE.assemblyDocId = data.id;
       }
       if (!ensureAdvisorAccessForDocs()) return;
+      ADV_STATE.assemblyDirty = false;
       await loadAdvisorDocsData(true);
       if (!ensureAdvisorAccessForDocs()) return;
       renderView();
@@ -1760,7 +1950,16 @@ function bindParentAssemblySubTab(s = {}) {
       if (btn) btn.disabled = false;
     }
   });
-  document.getElementById('pa-print-btn')?.addEventListener('click', () => {
+  document.getElementById('pa-print-btn')?.addEventListener('click', async () => {
+    if (d.includeLogoBackCover && d.showClubLogo && typeof Image === 'function') {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 600);
+        const img = new Image();
+        img.onload = () => { clearTimeout(timer); resolve(); };
+        img.onerror = () => { clearTimeout(timer); resolve(); };
+        img.src = './icons/icon-192.png';
+      });
+    }
     const html = buildParentAssemblyHTML(d, s);
     const title = `${d.fiscalYear}年度_${d.clubName || '合唱部'}保護者会_定期総会資料`;
     if (typeof printHtmlViaPrintRoot === 'function') {
@@ -1797,6 +1996,7 @@ function bindParentAssemblySubTab(s = {}) {
       if (!ok) return;
       ADV_STATE.assemblyDocId = '';
       ADV_STATE.assemblyDraft = rolloverParentAssemblyDraft(data[0].payload, ADV_STATE.selectedYear, s);
+      ADV_STATE.assemblyDirty = false;
       renderView();
       showToast(`${prevFy}年度資料から年度送り作成しました`, 'success');
     } catch (err) {
@@ -1825,8 +2025,16 @@ function bindParentAssemblySubTab(s = {}) {
         return;
       }
       applyAccountingSnapshotsToAssemblyDraft(d, prevSnap, curSnap);
+      markDirty();
       renderView();
-      showToast('会計データから実績・予算案・繰越金を取り込みました', 'success');
+      let msg = '';
+      if (prevSnap && curSnap) msg = `${curFy - 1}年度実績・${curFy}年度予算案を取り込みました`;
+      else if (prevSnap) msg = `${curFy - 1}年度の決算実績を取り込みました（${curFy}年度予算ブックなし）`;
+      else msg = `${curFy}年度の予算案を取り込みました（${curFy - 1}年度決算ブックなし）`;
+      if (prevSnap && computeParentAssemblySettlement(d.settlement).parentActivityActual === 0) {
+        msg += ' ※保護者活動費は未入力のため、入力後に「繰越金を予算案へ反映」を押してください';
+      }
+      showToast(msg, 'success');
     } catch (err) {
       showToast(`会計取込失敗：${err.message}`, 'error');
     } finally {
@@ -1836,67 +2044,77 @@ function bindParentAssemblySubTab(s = {}) {
 
   // ① 表紙
   const bindVal = (id, key) => {
-    document.getElementById(id)?.addEventListener('input', e => { d[key] = e.target.value; syncPreview(); });
+    document.getElementById(id)?.addEventListener('input', e => { d[key] = e.target.value; markDirty(); syncPreview(); });
   };
   bindVal('pa-school', 'schoolName');
   bindVal('pa-club', 'clubName');
   bindVal('pa-title', 'meetingTitle');
   bindVal('pa-date-txt', 'meetingDateText');
   bindVal('pa-venue', 'meetingVenue');
-  document.getElementById('pa-agenda-add')?.addEventListener('click', () => { d.agendaItems.push(''); renderView(); });
+  bindVal('pa-attached-label', 'attachedDocLabel');
+  document.getElementById('pa-agenda-add')?.addEventListener('click', () => { d.agendaItems.push(''); markDirty(); renderView(); });
   document.querySelectorAll('.pa-agenda-inp').forEach(el => {
-    el.addEventListener('input', () => { d.agendaItems[Number(el.dataset.idx)] = el.value; syncPreview(); });
+    el.addEventListener('input', () => { d.agendaItems[Number(el.dataset.idx)] = el.value; markDirty(); syncPreview(); });
   });
   document.querySelectorAll('.pa-agenda-del').forEach(el => {
-    el.addEventListener('click', () => { d.agendaItems.splice(Number(el.dataset.idx), 1); renderView(); });
+    el.addEventListener('click', () => { d.agendaItems.splice(Number(el.dataset.idx), 1); markDirty(); renderView(); });
   });
-  document.getElementById('pa-intro-add')?.addEventListener('click', () => { d.introItems.push(''); renderView(); });
+  document.getElementById('pa-intro-add')?.addEventListener('click', () => { d.introItems.push(''); markDirty(); renderView(); });
   document.querySelectorAll('.pa-intro-inp').forEach(el => {
-    el.addEventListener('input', () => { d.introItems[Number(el.dataset.idx)] = el.value; syncPreview(); });
+    el.addEventListener('input', () => { d.introItems[Number(el.dataset.idx)] = el.value; markDirty(); syncPreview(); });
   });
   document.querySelectorAll('.pa-intro-del').forEach(el => {
-    el.addEventListener('click', () => { d.introItems.splice(Number(el.dataset.idx), 1); renderView(); });
+    el.addEventListener('click', () => { d.introItems.splice(Number(el.dataset.idx), 1); markDirty(); renderView(); });
   });
-  document.getElementById('pa-opt-backcover')?.addEventListener('change', e => { d.includeLogoBackCover = Boolean(e.target.checked); syncPreview(); });
-  document.getElementById('pa-opt-logo')?.addEventListener('change', e => { d.showClubLogo = Boolean(e.target.checked); syncPreview(); });
+  document.getElementById('pa-opt-backcover')?.addEventListener('change', e => {
+    d.includeLogoBackCover = Boolean(e.target.checked);
+    markDirty();
+    renderView();
+  });
+  document.getElementById('pa-opt-logo')?.addEventListener('change', e => { d.showClubLogo = Boolean(e.target.checked); markDirty(); syncPreview(); });
 
   // ② 活動報告・計画
   document.querySelectorAll('.pa-act-add').forEach(btn => {
     btn.addEventListener('click', () => {
       const k = btn.dataset.key;
       d[k].push({ eraLabel: '', monthText: '', content: '' });
+      markDirty();
       renderView();
     });
   });
   document.querySelectorAll('.pa-act-del').forEach(btn => {
     btn.addEventListener('click', () => {
       d[btn.dataset.key].splice(Number(btn.dataset.idx), 1);
+      markDirty();
       renderView();
     });
   });
   document.querySelectorAll('.pa-act-inp').forEach(el => {
     el.addEventListener('input', () => {
       d[el.dataset.key][Number(el.dataset.idx)][el.dataset.field] = el.value;
+      markDirty();
       syncPreview();
     });
   });
 
   // ③ 決算報告
   document.querySelectorAll('.pa-st-num').forEach(el => {
-    el.addEventListener('input', () => { d.settlement[el.dataset.field] = paToNum(el.value, 0); syncPreview(); });
+    el.addEventListener('input', () => { d.settlement[el.dataset.field] = paToNum(el.value, 0); markDirty(); syncPreview(); });
   });
   document.querySelectorAll('.pa-st-txt').forEach(el => {
-    el.addEventListener('input', () => { d.settlement[el.dataset.field] = el.value; syncPreview(); });
+    el.addEventListener('input', () => { d.settlement[el.dataset.field] = el.value; markDirty(); syncPreview(); });
   });
   document.querySelectorAll('.pa-st-add').forEach(btn => {
     btn.addEventListener('click', () => {
       d.settlement[btn.dataset.list].push({ label: '', amount: 0, note: '' });
+      markDirty();
       renderView();
     });
   });
   document.querySelectorAll('.pa-st-del').forEach(btn => {
     btn.addEventListener('click', () => {
       d.settlement[btn.dataset.list].splice(Number(btn.dataset.idx), 1);
+      markDirty();
       renderView();
     });
   });
@@ -1904,28 +2122,41 @@ function bindParentAssemblySubTab(s = {}) {
     el.addEventListener('input', () => {
       const f = el.dataset.field;
       d.settlement[el.dataset.list][Number(el.dataset.idx)][f] = f === 'amount' ? paToNum(el.value, 0) : el.value;
+      markDirty();
       syncPreview();
     });
   });
   document.getElementById('pa-sync-carry-btn')?.addEventListener('click', () => {
     const c = computeParentAssemblySettlement(d.settlement).carryOverToNext;
     d.budget.carryover = Math.max(0, c);
+    markDirty();
     syncPreview();
     showToast(`予算案の前年度繰越金を ¥${paFmt(d.budget.carryover)} に反映しました`, 'success');
   });
 
-  // ④ 学校活動費比較
-  document.getElementById('pa-opt-sh-inc')?.addEventListener('change', e => { d.includeSchoolActivitySheet = Boolean(e.target.checked); syncPreview(); });
-  document.getElementById('pa-sh-title')?.addEventListener('input', e => { d.schoolActivitySheet.title = e.target.value; syncPreview(); });
+  // ④ 学校活動費比較（上部チェックボックスと双方向同期）
+  document.getElementById('pa-opt-sh-inc')?.addEventListener('change', e => {
+    const checked = Boolean(e.target.checked);
+    d.includeSchoolActivitySheet = checked;
+    d.sections = d.sections || {};
+    d.sections.schoolActivitySheet = checked;
+    const topChk = document.querySelector('.pa-sec-chk[data-sec="schoolActivitySheet"]');
+    if (topChk) topChk.checked = checked;
+    markDirty();
+    syncPreview();
+  });
+  document.getElementById('pa-sh-title')?.addEventListener('input', e => { d.schoolActivitySheet.title = e.target.value; markDirty(); syncPreview(); });
   document.querySelectorAll('.pa-sh-add').forEach(btn => {
     btn.addEventListener('click', () => {
       d.schoolActivitySheet[btn.dataset.key].push({ label: '', prevActual: 0, prevNote: '', nextBudget: 0, nextNote: '' });
+      markDirty();
       renderView();
     });
   });
   document.querySelectorAll('.pa-sh-del').forEach(btn => {
     btn.addEventListener('click', () => {
       d.schoolActivitySheet[btn.dataset.key].splice(Number(btn.dataset.idx), 1);
+      markDirty();
       renderView();
     });
   });
@@ -1934,44 +2165,90 @@ function bindParentAssemblySubTab(s = {}) {
       const f = el.dataset.field;
       const val = f === 'prevActual' ? paToNum(el.value, 0) : (f === 'nextBudget' ? paToNullableNum(el.value) : el.value);
       d.schoolActivitySheet[el.dataset.key][Number(el.dataset.idx)][f] = val;
+      markDirty();
       syncPreview();
     });
   });
 
   // ⑤ 予算案
-  document.getElementById('pa-b-carry')?.addEventListener('input', e => { d.budget.carryover = paToNum(e.target.value, 0); syncPreview(); });
+  document.getElementById('pa-b-carry')?.addEventListener('input', e => { d.budget.carryover = paToNum(e.target.value, 0); markDirty(); syncPreview(); });
+  document.getElementById('pa-b-grade-add')?.addEventListener('click', () => {
+    d.budget.gradeFees.push({ label: '', unitPrice: 0, count: 0 });
+    markDirty();
+    renderView();
+  });
+  document.querySelectorAll('.pa-b-grade-del').forEach(btn => {
+    btn.addEventListener('click', () => {
+      d.budget.gradeFees.splice(Number(btn.dataset.idx), 1);
+      markDirty();
+      renderView();
+    });
+  });
   document.querySelectorAll('.pa-b-grade').forEach(el => {
     el.addEventListener('input', () => {
       const f = el.dataset.field;
       d.budget.gradeFees[Number(el.dataset.idx)][f] = f === 'label' ? el.value : paToNum(el.value, 0);
+      markDirty();
+      syncPreview();
+    });
+  });
+  document.getElementById('pa-b-exinc-add')?.addEventListener('click', () => {
+    if (!Array.isArray(d.budget.extraIncomeItems)) d.budget.extraIncomeItems = [];
+    d.budget.extraIncomeItems.push({ label: '', amount: 0, note: '' });
+    markDirty();
+    renderView();
+  });
+  document.querySelectorAll('.pa-b-exinc-del').forEach(btn => {
+    btn.addEventListener('click', () => {
+      d.budget.extraIncomeItems.splice(Number(btn.dataset.idx), 1);
+      markDirty();
+      renderView();
+    });
+  });
+  document.querySelectorAll('.pa-b-exinc').forEach(el => {
+    el.addEventListener('input', () => {
+      const f = el.dataset.field;
+      d.budget.extraIncomeItems[Number(el.dataset.idx)][f] = f === 'amount' ? paToNum(el.value, 0) : el.value;
+      markDirty();
       syncPreview();
     });
   });
   document.getElementById('pa-b-exp-add')?.addEventListener('click', () => {
     d.budget.expenseItems.push({ label: '', amount: 0, note: '', isReserve: false });
+    markDirty();
     renderView();
   });
   document.querySelectorAll('.pa-b-exp-del').forEach(btn => {
-    btn.addEventListener('click', () => { d.budget.expenseItems.splice(Number(btn.dataset.idx), 1); renderView(); });
+    btn.addEventListener('click', () => { d.budget.expenseItems.splice(Number(btn.dataset.idx), 1); markDirty(); renderView(); });
   });
   document.querySelectorAll('.pa-b-exp').forEach(el => {
     el.addEventListener('input', () => {
       const f = el.dataset.field;
       d.budget.expenseItems[Number(el.dataset.idx)][f] = f === 'amount' ? paToNum(el.value, 0) : el.value;
+      markDirty();
       syncPreview();
     });
   });
   document.getElementById('pa-b-policy')?.addEventListener('input', e => {
     d.budget.budgetPolicyNotes = String(e.target.value || '').split(/\r?\n/);
+    markDirty();
     syncPreview();
   });
   document.getElementById('pa-roster-count-btn')?.addEventListener('click', () => {
     const counts = computeRosterGradeCounts(ADV_STATE.roster || []);
+    const total = counts[1] + counts[2] + counts[3];
+    if (total === 0) {
+      showToast('有効な現役部員が名簿に登録されていないため、人数を上書きしませんでした', 'warn');
+      return;
+    }
+    const toHalfDigit = (s) => String(s || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     (d.budget.gradeFees || []).forEach(g => {
-      if (/1/.test(g.label)) g.count = counts[1];
-      else if (/2/.test(g.label)) g.count = counts[2];
-      else if (/3/.test(g.label)) g.count = counts[3];
+      const lbl = toHalfDigit(g.label);
+      if (/1/.test(lbl)) g.count = counts[1];
+      else if (/2/.test(lbl)) g.count = counts[2];
+      else if (/3/.test(lbl)) g.count = counts[3];
     });
+    markDirty();
     renderView();
     showToast(`名簿から人数を反映しました（1年:${counts[1]} / 2年:${counts[2]} / 3年:${counts[3]}）`, 'success');
   });
@@ -1981,10 +2258,12 @@ function bindParentAssemblySubTab(s = {}) {
     if (resItem) {
       resItem.isReserve = true;
       resItem.amount = bc.recommendedReserve;
+      markDirty();
       renderView();
       showToast(`予備費を ¥${paFmt(bc.recommendedReserve)} に自動設定しました`, 'success');
     } else {
       d.budget.expenseItems.push({ label: '予備費', amount: bc.recommendedReserve, note: '保護者会と顧問で協議の上使用', isReserve: true });
+      markDirty();
       renderView();
       showToast(`予備費行（¥${paFmt(bc.recommendedReserve)}）を追加しました`, 'success');
     }
@@ -1993,18 +2272,28 @@ function bindParentAssemblySubTab(s = {}) {
   // ⑥ 役員紹介
   document.getElementById('pa-off-add')?.addEventListener('click', () => {
     d.officers.push({ role: '', parentName: '', studentGrade: '2年', studentName: '' });
+    markDirty();
     renderView();
   });
   document.querySelectorAll('.pa-off-del').forEach(btn => {
-    btn.addEventListener('click', () => { d.officers.splice(Number(btn.dataset.idx), 1); renderView(); });
+    btn.addEventListener('click', () => { d.officers.splice(Number(btn.dataset.idx), 1); markDirty(); renderView(); });
   });
   document.querySelectorAll('.pa-off-inp').forEach(el => {
-    el.addEventListener('input', () => { d.officers[Number(el.dataset.idx)][el.dataset.field] = el.value; syncPreview(); });
+    el.addEventListener('input', () => { d.officers[Number(el.dataset.idx)][el.dataset.field] = el.value; markDirty(); syncPreview(); });
   });
 
-  // ⑦ 会則・細則
-  document.getElementById('pa-opt-bylaws-inc')?.addEventListener('change', e => { d.includeBylaws = Boolean(e.target.checked); syncPreview(); });
-  document.getElementById('pa-bylaws-txt')?.addEventListener('input', e => { d.bylawsText = e.target.value; syncPreview(); });
+  // ⑦ 会則・細則（上部チェックボックスと双方向同期）
+  document.getElementById('pa-opt-bylaws-inc')?.addEventListener('change', e => {
+    const checked = Boolean(e.target.checked);
+    d.includeBylaws = checked;
+    d.sections = d.sections || {};
+    d.sections.bylaws = checked;
+    const topChk = document.querySelector('.pa-sec-chk[data-sec="bylaws"]');
+    if (topChk) topChk.checked = checked;
+    markDirty();
+    syncPreview();
+  });
+  document.getElementById('pa-bylaws-txt')?.addEventListener('input', e => { d.bylawsText = e.target.value; markDirty(); syncPreview(); });
 }
 
 // ----------------------------------------------------------------------------

@@ -59,7 +59,8 @@ const ADV_STATE = {
   // 保護者総会資料ドラフト
   assemblyDocId: '',
   assemblyDraft: null,
-  assemblySection: 'cover'
+  assemblySection: 'cover',
+  assemblyDirty: false
 };
 
 function resetAdvisorDocsState() {
@@ -87,6 +88,8 @@ function resetAdvisorDocsState() {
   ADV_STATE.assemblyDocId = '';
   ADV_STATE.assemblyDraft = null;
   ADV_STATE.assemblySection = 'cover';
+  ADV_STATE.assemblyDirty = false;
+  if (typeof destroyParentAssemblyPreview === 'function') destroyParentAssemblyPreview();
   if (typeof window !== 'undefined' && '__ADV_DOC_PREFILL__' in window) {
     delete window.__ADV_DOC_PREFILL__;
   }
@@ -2572,6 +2575,7 @@ function bindAdvisorDocsView() {
     ADV_STATE.circDraft = null;
     ADV_STATE.assemblyDocId = '';
     ADV_STATE.assemblyDraft = null;
+    ADV_STATE.assemblyDirty = false;
     loadAdvisorDocsData(true).then(() => {
       if (ui.tab === 'advisorDocs') renderView();
     });
@@ -2588,7 +2592,20 @@ function bindAdvisorDocsView() {
   });
 
   document.getElementById('adv-year-sel')?.addEventListener('change', async e => {
-    ADV_STATE.selectedYear = parseInt(e.target.value, 10) || getDefaultAdvisorFiscalYear();
+    const nextYear = parseInt(e.target.value, 10) || getDefaultAdvisorFiscalYear();
+    if (ADV_STATE.subTab === 'assembly' && ADV_STATE.assemblyDirty) {
+      const ok = await openConfirmDialog({
+        title: '未保存の変更を破棄して年度切替',
+        message: '保護者総会資料に未保存の変更があります。破棄して年度を切り替えますか？',
+        okLabel: '破棄して切替',
+        danger: true
+      });
+      if (!ok) {
+        e.target.value = String(ADV_STATE.selectedYear || getDefaultAdvisorFiscalYear());
+        return;
+      }
+    }
+    ADV_STATE.selectedYear = nextYear;
     ADV_STATE.selectedCollectionId = '';
     ADV_STATE.parentDocId = '';
     ADV_STATE.parentDraft = null;
@@ -2600,6 +2617,7 @@ function bindAdvisorDocsView() {
     ADV_STATE.circDraft = null;
     ADV_STATE.assemblyDocId = '';
     ADV_STATE.assemblyDraft = null;
+    ADV_STATE.assemblyDirty = false;
     await loadAdvisorDocsData(true);
     renderView();
   });

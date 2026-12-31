@@ -2843,14 +2843,37 @@ if (typeof window !== 'undefined') {
     return ids.length;
   };
   window.getAccountingSnapshotForAdvisorDocs = async (fy) => {
-    if (!ensureAdvisorAccessForAccounting()) return null;
+    if (!ensureAdvisorAccessForAccounting() || !sb) return null;
     const year = Number(fy) || getDefaultAccountingFiscalYear();
-    await loadAccountingData(true, { fiscalYear: year });
-    const book = ACC_STATE.books.find(b => Number(b.fiscal_year) === year && b.book_type === 'parents')
-      || ACC_STATE.books.find(b => Number(b.fiscal_year) === year);
+    const { data: books, error: booksErr } = await sb
+      .from('accounting_books')
+      .select('*')
+      .eq('fiscal_year', year)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true });
+    if (!ensureAdvisorAccessForAccounting()) return null;
+    if (booksErr) throw booksErr;
+    const list = Array.isArray(books) ? books : [];
+    const book = list.find(b => b.book_type === 'parents') || list[0] || null;
     if (!book) return null;
-    const cats = getCategoriesForBook(book.id);
-    const txs = getTransactionsForBook(book.id);
+    const [catsRes, txRes] = await Promise.all([
+      sb.from('accounting_categories')
+        .select('*')
+        .eq('book_id', book.id)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true }),
+      sb.from('accounting_transactions')
+        .select('*')
+        .eq('book_id', book.id)
+        .order('transaction_date', { ascending: true })
+        .order('voucher_no', { ascending: true })
+        .order('created_at', { ascending: true })
+    ]);
+    if (!ensureAdvisorAccessForAccounting()) return null;
+    if (catsRes.error) throw catsRes.error;
+    if (txRes.error) throw txRes.error;
+    const cats = Array.isArray(catsRes.data) ? catsRes.data : [];
+    const txs = Array.isArray(txRes.data) ? txRes.data : [];
     return {
       book,
       summary: computeAccountingSummary(book, txs),

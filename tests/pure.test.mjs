@@ -2392,7 +2392,8 @@ test('v20.122: 会計拡張（支払予定・立替補填の分離集計）＆�
   assert.ok(appCode.includes("(ui.tab === 'advisorDocs' && !isAdvisor())"), 'advisorDocs の非顧問ブロック');
   assert.ok(migSql.includes('REVOKE ALL ON TABLE public.advisor_roster FROM PUBLIC, anon;'), '名簿テーブルのanon遮断');
   assert.ok(migSql.includes('USING (public.is_advisor())'), '顧問専用RLSの適用');
-  assert.ok(!docsCode.includes('070(5374)') && !docsCode.includes('小坂梨紗') && !docsCode.includes('甲斐'), '公開JSに個人情報・実名・電話番号を含めない');
+  assert.ok(!/0[789]0[-(\s]?\d{4}[-)\s]?\d{4}/.test(docsCode), '公開JSに携帯電話番号を含めない');
+  assert.ok(!/(?:県立|市立|都立|府立|道立)(?![^\s<"'`{}]*[〇○])[^\s<"'`{}]{1,10}(?:高校|高等学校)/.test(docsCode), '公開JSに実在学校名を含めない');
 });
 
 test('v20.123: 新機能点検修正（出納帳HTML/CSV立替補填合計一致・budgetSnapshot XSS防御・履歴呼出/上書き・二重記帳ガード）', () => {
@@ -2484,8 +2485,8 @@ test('v20.125: 点検修正6件（異年度誤記帳防止・最新スナップ�
   );
   assert.ok(accCode.includes("const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || null;"), '指定年度の未締めブックのみ対象とする');
   assert.ok(
-    /window\.getAccountingSnapshotForAdvisorDocs\s*=\s*async\s*\(fy\)\s*=>\s*\{\s*if\s*\(!ensureAdvisorAccessForAccounting\(\)\)\s*return\s*null;\s*(?:const\s+year\s*=\s*Number\(fy\)\s*\|\|\s*getDefaultAccountingFiscalYear\(\);\s*)?await\s+loadAccountingData\(true(?:,\s*\{\s*fiscalYear:\s*year\s*\})?\);/.test(accCode),
-    '保護者文書差込時に会計データを最新取得する'
+    /window\.getAccountingSnapshotForAdvisorDocs\s*=\s*async\s*\(fy\)\s*=>\s*\{[\s\S]*?from\('accounting_books'\)[\s\S]*?from\('accounting_categories'\)[\s\S]*?from\('accounting_transactions'\)/.test(accCode),
+    '保護者文書差込時に会計データを最新取得する（ACC_STATE非汚染の直接取得）'
   );
   assert.ok(accCode.includes("const isNormalExpenseAdv = pm === 'advisor_advance' && entry_kind === 'normal' && normalizedType === 'expense';"), '通常支出以外は立替精算状態をnoneへ正規化する');
   assert.ok(accCode.includes('fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),'), '会計から講師領収書へ年度を引き継ぐ');
@@ -3888,8 +3889,125 @@ test('v20.141 保護者総会資料（計算・年度送り・HTML出力・XSS�
   assert.ok(advCode.includes("id: 'assembly'") && advCode.includes('renderParentAssemblySubTab') && advCode.includes('bindParentAssemblySubTab'));
   assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(paCode), 'ネイティブダイアログ不使用');
   assert.ok(!/\[.*2026,\s*2025.*\]/.test(paCode), '固定年度配列なし');
-  // 個人情報（実在校名・実在役員/生徒/会計担当者名）が公開コードに含まれないこと
-  for (const forbidden of ['相模原弥栄', '前田', '佐野', '穴見', '伊藤', '外島', '大濱', '今井', '小澤', '植野']) {
-    assert.ok(!paCode.includes(forbidden), `js/parent_assembly.js に個人情報 "${forbidden}" を含めないこと`);
-  }
+  // 個人情報（実在学校名・携帯電話番号・初期氏名の非混入）を汎用パターンでチェック
+  assert.ok(!/0[789]0[-(\s]?\d{4}[-)\s]?\d{4}/.test(paCode), 'js/parent_assembly.js に携帯電話番号を含めないこと');
+  assert.ok(!/(?:県立|市立|都立|府立|道立)(?![^\s<"'`{}]*[〇○])[^\s<"'`{}]{1,10}(?:高校|高等学校)/.test(paCode), 'js/parent_assembly.js に実在校名を含めないこと');
+  assert.ok(paCode.includes('{{SCHOOL_NAME}}') && paCode.includes('{{CLUB_NAME}}'), '学校名・部名プレースホルダーを使用すること');
+  const defPa = Pure.createDefaultParentAssemblyDraft(2026, {});
+  assert.equal(defPa.schoolName, '');
+  assert.equal(defPa.settlement.treasurerName, '');
+  assert.equal(defPa.settlement.auditorName, '');
+  assert.ok(defPa.officers.every(o => o.parentName === '' && o.studentName === ''));
+});
+
+test('v20.142: 保護者総会資料 点検修正一式（会計取込・年度送り・同期・UI・副作用除去・未保存保護）', () => {
+  const Pure = loadChoirPureContext();
+
+  // 1. 出力対象チェックの双方向正規化
+  const normFromLegacyOff = Pure.normalizeParentAssemblyDraft(
+    { includeSchoolActivitySheet: false, includeBylaws: false },
+    2026,
+    {}
+  );
+  assert.equal(normFromLegacyOff.sections.schoolActivitySheet, false);
+  assert.equal(normFromLegacyOff.includeSchoolActivitySheet, false);
+  assert.equal(normFromLegacyOff.sections.bylaws, false);
+  assert.equal(normFromLegacyOff.includeBylaws, false);
+
+  const normFromSecOff = Pure.normalizeParentAssemblyDraft(
+    { sections: { schoolActivitySheet: false, bylaws: false }, includeSchoolActivitySheet: true, includeBylaws: true },
+    2026,
+    {}
+  );
+  assert.equal(normFromSecOff.includeSchoolActivitySheet, false);
+  assert.equal(normFromSecOff.includeBylaws, false);
+
+  // 2. 会計スナップショット取込：0円反映・予算額取込・重複マッチ防止・保護者活動費未入力時の繰越誤上書き防止
+  const d1 = Pure.createDefaultParentAssemblyDraft(2026, {});
+  d1.settlement.feeIncomeActual = 99999;
+  d1.settlement.prevCarryoverActual = 88888;
+  d1.budget.carryover = 55000;
+  d1.settlement.parentActivityItems = [{ label: 'お菓子代', amount: 0, note: '' }];
+  Pure.applyAccountingSnapshotsToAssemblyDraft(
+    d1,
+    {
+      summary: { carryover: 0 },
+      breakdown: {
+        income: [
+          { name: '学校活動費（保護者会費）', amount: 0, budget: 250000 },
+          { name: '雑収入', amount: 0, budget: 10000 },
+          { name: '生徒会費等補助', amount: 50000, budget: 50000 }
+        ],
+        expense: [
+          { id: 'e1', name: '楽譜費', amount: 30000, budget: 40000 },
+          { id: 'e2', name: '謝礼', amount: 0, budget: 20000 }
+        ]
+      }
+    },
+    {
+      breakdown: {
+        income: [{ name: '学校活動費（保護者会費）', budget: 0 }],
+        expense: [{ id: 'ce1', name: '楽譜費', budget: 0 }]
+      }
+    }
+  );
+  assert.equal(d1.settlement.prevCarryoverActual, 0, '繰越金0円でも上書き反映されること');
+  assert.equal(d1.settlement.feeIncomeActual, 0, '収入0円でも上書き反映されること');
+  assert.equal(d1.settlement.feeIncomeBudget, 250000, '収入予算額が反映されること');
+  assert.equal(d1.settlement.schoolActivityBudget, 60000, '学校活動費の予算額合計が反映されること');
+  assert.equal(d1.settlement.schoolActivityItems.find(x => x.label === '謝礼').amount, 0);
+  assert.equal(d1.schoolActivitySheet.incomeItems[0].nextBudget, 0, '当年度予算0円も反映されること');
+  assert.equal(d1.schoolActivitySheet.expenseItems.find(x => x.label === '楽譜費').nextBudget, 0);
+  assert.equal(d1.budget.carryover, 55000, '保護者活動費0かつ既存繰越非0の時は誤上書きしないこと');
+
+  // 保護者活動費入力済みなら自動反映されること
+  d1.settlement.parentActivityItems = [{ label: 'お菓子代', amount: 5000, note: '' }];
+  Pure.applyAccountingSnapshotsToAssemblyDraft(
+    d1,
+    { summary: { carryover: 10000 }, breakdown: { income: [], expense: [] } },
+    null
+  );
+  assert.equal(d1.budget.carryover, 25000);
+
+  // 3. 年度送り：支出側相殺(null)・決算内訳構成の継承
+  const prev = Pure.createDefaultParentAssemblyDraft(2025, {});
+  prev.settlement.parentActivityItems = [{ label: 'カスタム保護者費', amount: 12000, note: '備考A' }];
+  prev.settlement.schoolActivityItems = [{ label: 'カスタム学校費', amount: 34000, note: '備考B' }];
+  prev.schoolActivitySheet.expenseItems = [{ label: '相殺支出', prevActual: 1000, prevNote: 'p', nextBudget: null, nextNote: '相殺' }];
+  const rolled = Pure.rolloverParentAssemblyDraft(prev, 2026, {});
+  assert.equal(rolled.settlement.parentActivityItems[0].label, 'カスタム保護者費');
+  assert.equal(rolled.settlement.parentActivityItems[0].amount, 0);
+  assert.equal(rolled.settlement.parentActivityItems[0].note, '備考A');
+  assert.equal(rolled.settlement.schoolActivityItems[0].label, 'カスタム学校費');
+  assert.equal(rolled.settlement.schoolActivityItems[0].amount, 0);
+  assert.equal(rolled.schoolActivitySheet.expenseItems[0].nextBudget, null, '支出側の相殺(null)も継承されること');
+
+  // 4. HTML出力：役員空括弧抑止・表記統一・コンパクト決算クラス
+  const hDraft = Pure.createDefaultParentAssemblyDraft(2026, { school_name: 'サンプル高校', club_name: '合唱部' });
+  hDraft.officers = [
+    { role: '代表', parentName: '甲', studentGrade: '', studentName: '' },
+    { role: '副代表', parentName: '乙', studentGrade: '2年', studentName: '' },
+    { role: '会計', parentName: '丙', studentGrade: '2年', studentName: '丁' }
+  ];
+  const html = Pure.buildParentAssemblyHTML(hDraft, { school_name: 'サンプル高校', club_name: '合唱部' });
+  assert.ok(!html.includes('<div>（　）</div>'), '両方空の役員行は空括弧を出さないこと');
+  assert.ok(html.includes('<div>（2年）</div>'), '片方のみの役員行は余分な全角空白なし括弧');
+  assert.ok(html.includes('<div>（2年　丁）</div>'));
+  assert.ok(html.includes('Ⅱ　自己紹介等'));
+  assert.ok(html.includes('議事（1）') && html.includes('議事（2）') && html.includes('議事（3）'));
+  assert.ok(html.includes('pa-page-compact'));
+
+  // 5. ソース配線チェック
+  const accCode = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const advCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const paCode = fs.readFileSync(path.join(ROOT, 'js/parent_assembly.js'), 'utf8');
+
+  const snapFnMatch = accCode.match(/window\.getAccountingSnapshotForAdvisorDocs\s*=\s*async[\s\S]*?\n\s*\};/);
+  assert.ok(snapFnMatch && !snapFnMatch[0].includes('loadAccountingData('), '会計スナップショット取得はACC_STATEを書き換えないこと');
+  assert.ok(advCode.includes('assemblyDirty: false') && advCode.includes('destroyParentAssemblyPreview'));
+  assert.ok(paCode.includes('_paPreviewCtrl.refresh') && paCode.includes('destroyParentAssemblyPreview'));
+  assert.ok(paCode.includes('pa-attached-label') && paCode.includes('data-field="${noteField}"') && paCode.includes("'parentActivityNote'") && paCode.includes('data-field="auditText"'));
+  assert.ok(paCode.includes('pa-b-exinc-add') && paCode.includes('pa-b-grade-add') && paCode.includes('pa-b-bal-val'));
+  assert.ok(paCode.includes('0xFEE0') && paCode.includes('total === 0'));
+  assert.ok(paCode.includes('ADV_STATE.assemblyDirty'));
 });

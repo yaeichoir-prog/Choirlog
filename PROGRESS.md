@@ -416,3 +416,6 @@
 
 - 完了(2026-12-31 v20.139 Phase 5): 全26件対応（`deltaOnly`差分マージ/上限・キャッシュ通知・古い履歴ページング・GPU/blur軽量化・Map索引/1パス集計/デバウンス/イベント委譲・段階表示・会計年度限定取得＆差分更新・複数ブック謝礼取得・非同期A4計測・Google連携年度除去・前年サジェスト正規化・デッドコード整理、CSS再ビルド＆版数`20.139`同期、`npm test` 全62件PASS・DB無変更）。
 - 次: ユーザー確認後に Phase 0+1 SQL適用 → Edge/GAS反映 → `git push`（GitHub Pages配信）→ 公開URL実機での Phase 0〜5 統合最終確認（全423イシュー実装完了）。
+
+- 反映・確認済(2026-12-31 v20.140): 本番Supabase（`app_secrets.supabase_project_url`登録・Phase 0/1 SQL 2本適用＆検証・Edge 4本`--no-verify-jwt`デプロイ＆無認証遮断確認）＋`v20.139`公開URL実機検証（全26アセットHTTP 200・エラー0件）で検出した `advisor_docs.js` モバイル390px和暦日付ピッカーはみ出し4箇所＆暗色ヘッダーボタン視認性を修正・`npm test` 全62件PASS。
+- 次: 学校GAS（`docs/google_classroom_calendar_gas.gs` セキュリティ強化版）の貼り替え確認（`drive_upload_gas.gs` はコメント修正のみのため不要）、および通常運用の新規要望対応。

@@ -3630,8 +3630,8 @@ test('v20.139: Phase 5 長期スケール・性能最適化・設定外出し・
   const googleSyncTs = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
   const gcalGas = fs.readFileSync(path.join(ROOT, 'docs/google_classroom_calendar_gas.gs'), 'utf8');
 
-  // 1. 版数同期
-  assert.equal(pkg.version, '20.139.0');
+  // 1. 版数同期（20.139以降）
+  assert.match(pkg.version, /^20\.(139|1[4-9]\d|[2-9]\d\d)\./);
 
   // 2. GPU/CSS軽量化（#383, #422）
   assert.ok(!indexHtml.includes('animation: fadeIn 0.16s ease-out forwards;'));
@@ -3676,6 +3676,7 @@ test('v20.139: Phase 5 長期スケール・性能最適化・設定外出し・
   // 6. 会計年度限定取得・差分更新・複数ブック謝礼取得・非同期A4計測（#287, #387, #388）
   assert.ok(accountingJs.includes('loadedYear: null') && accountingJs.includes('function upsertLocalAccountingTx(') && accountingJs.includes(".in('book_id', yearBookIds)"));
   assert.ok(advisorDocsJs.includes(".in('book_id', bookIds)") && advisorDocsJs.includes('skipReload: true'));
+  assert.ok(advisorDocsJs.includes('adv-wareki-picker-wrap') && advisorDocsJs.includes('id="adv-roster-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-700'));
   assert.ok(concertJs.includes('async function paginateConcertSheetsToA4PagesAsync('));
 
   // 7. Google連携デフォルトの年度ハードコード除去（#296）

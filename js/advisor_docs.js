@@ -2026,12 +2026,12 @@ function renderAdvisorDocsView() {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <h2 class="text-base font-extrabold">🔒 顧問事務・文書作成</h2>
-            <select id="adv-year-sel" class="px-2.5 py-1 rounded-xl bg-white/15 text-white text-xs font-extrabold border border-white/20">
+            <select id="adv-year-sel" class="px-2.5 py-1 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-xs font-extrabold border border-slate-500">
               ${years.map(y => `<option value="${y}" class="text-slate-900" ${y === fy ? 'selected' : ''}>${y}年度</option>`).join('')}
             </select>
           </div>
           <div class="flex items-center gap-1.5">
-            <button type="button" id="adv-roster-btn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold">👥 名簿 (${ADV_STATE.roster.length})</button>
+            <button type="button" id="adv-roster-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white border border-slate-500 text-xs font-extrabold">👥 名簿 (${ADV_STATE.roster.length})</button>
             <button type="button" id="adv-settings-btn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold">⚙️ 基本設定</button>
           </div>
         </div>
@@ -2176,7 +2176,10 @@ function renderParentDocsSubTab(s) {
           <label class="block text-xs font-bold text-slate-600 mb-0.5">日付表記</label>
           <div class="flex items-center gap-1.5">
             <input id="adv-p-date" type="text" value="${esc(d.dateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-            <input type="date" data-wareki-target="adv-p-date" aria-label="カレンダーから日付を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+            <div class="adv-wareki-picker-wrap relative w-11 h-11 shrink-0 overflow-hidden rounded-xl bg-white hover:bg-slate-50 border border-slate-300 flex items-center justify-center cursor-pointer" title="日付を選択して和暦に変換">
+              <span aria-hidden="true" class="text-sm pointer-events-none select-none">📅</span>
+              <input type="date" data-wareki-target="adv-p-date" aria-label="カレンダーから日付を選択" class="adv-wareki-picker absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+            </div>
           </div>
         </div>
         <div>
@@ -2346,7 +2349,10 @@ function renderLecturerSubTab(s) {
           <label class="block text-xs font-bold text-slate-600 mb-0.5">領収書日付</label>
           <div class="flex items-center gap-1.5">
             <input id="adv-l-date" type="text" value="${esc(d.dateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-            <input type="date" data-wareki-target="adv-l-date" aria-label="カレンダーから日付を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+            <div class="adv-wareki-picker-wrap relative w-11 h-11 shrink-0 overflow-hidden rounded-xl bg-white hover:bg-slate-50 border border-slate-300 flex items-center justify-center cursor-pointer" title="日付を選択して和暦に変換">
+              <span aria-hidden="true" class="text-sm pointer-events-none select-none">📅</span>
+              <input type="date" data-wareki-target="adv-l-date" aria-label="カレンダーから日付を選択" class="adv-wareki-picker absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+            </div>
           </div>
         </div>
       </div>
@@ -2435,14 +2441,20 @@ function renderKianSubTab(s) {
             <label class="block text-xs font-bold text-slate-600 mb-0.5">起案日</label>
             <div class="flex items-center gap-1.5">
               <input id="adv-k-date" type="text" value="${esc(k.kianDateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <input type="date" data-wareki-target="adv-k-date" aria-label="カレンダーから起案日を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+              <div class="adv-wareki-picker-wrap relative w-11 h-11 shrink-0 overflow-hidden rounded-xl bg-white hover:bg-slate-50 border border-slate-300 flex items-center justify-center cursor-pointer" title="日付を選択して和暦に変換">
+                <span aria-hidden="true" class="text-sm pointer-events-none select-none">📅</span>
+                <input type="date" data-wareki-target="adv-k-date" aria-label="カレンダーから起案日を選択" class="adv-wareki-picker absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+              </div>
             </div>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-0.5">処理期限</label>
             <div class="flex items-center gap-1.5">
               <input id="adv-k-limit" type="text" value="${esc(k.deadlineDateText || '')}" placeholder="例：令和8年7月10日" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <input type="date" data-wareki-target="adv-k-limit" aria-label="カレンダーから処理期限を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+              <div class="adv-wareki-picker-wrap relative w-11 h-11 shrink-0 overflow-hidden rounded-xl bg-white hover:bg-slate-50 border border-slate-300 flex items-center justify-center cursor-pointer" title="日付を選択して和暦に変換">
+                <span aria-hidden="true" class="text-sm pointer-events-none select-none">📅</span>
+                <input type="date" data-wareki-target="adv-k-limit" aria-label="カレンダーから処理期限を選択" class="adv-wareki-picker absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+              </div>
             </div>
           </div>
           <div>
@@ -2508,6 +2520,13 @@ function bindAdvisorDocsView() {
     renderView();
     return;
   }
+  document.querySelectorAll('.adv-wareki-picker-wrap').forEach(wrapEl => {
+    wrapEl.addEventListener('click', e => {
+      const inp = wrapEl.querySelector('.adv-wareki-picker');
+      if (!inp || e.target === inp) return;
+      try { if (typeof inp.showPicker === 'function') inp.showPicker(); else inp.click(); } catch (_) {}
+    });
+  });
   document.querySelectorAll('.adv-wareki-picker').forEach(picker => {
     picker.addEventListener('change', () => {
       const targetId = picker.dataset.warekiTarget;

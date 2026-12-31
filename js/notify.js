@@ -349,7 +349,7 @@ async function markNotificationsReadBatch(targets) {
     const rows = ids.map(nid => ({ notification_id: nid, user_id: uid }));
     const insRes = await sb.from('notification_reads').upsert(rows, { onConflict: 'notification_id,user_id', ignoreDuplicates: true });
     if (insRes?.error) {
-      await Promise.all(list.map(n => sb.from('notifications').update({ read_by: n.read_by }).eq('id', n.id)));
+      await Promise.all(list.map(n => sb.from('notifications').update({ read_by: n.read_by }).eq('id', n.id).select('id').then(r => assertAffectedRows(r, 0))));
     }
   }
 }
@@ -819,7 +819,8 @@ async function disablePush() {
         p_device_key: devKey || null
       });
       if (rpcRes?.error) {
-        await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+        const delRes = await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint).select('endpoint');
+        assertAffectedRows(delRes, 0);
       }
       await sub.unsubscribe();
     }
@@ -843,7 +844,8 @@ async function detachPushSubscriptionOnLogout() {
       p_device_key: devKey || null
     });
     if (rpcRes?.error && endpoint) {
-      await sb.from('push_subscriptions').delete().eq('endpoint', endpoint).eq('user_id', currentUser.id);
+      const delRes = await sb.from('push_subscriptions').delete().eq('endpoint', endpoint).eq('user_id', currentUser.id).select('endpoint');
+      assertAffectedRows(delRes, 0);
     }
   } catch (_) { /* ログアウト処理を妨げない */ }
 }

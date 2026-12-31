@@ -1178,8 +1178,9 @@ function bindSongsEvents(opts = {}) {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const { error } = await sb.from('songs').update({ active: true, updated_at: new Date().toISOString() }).eq('id', song.id);
-      if (error) { showToast(error.message, 'error'); btn.disabled = false; return; }
+      const updRes = await sb.from('songs').update({ active: true, updated_at: new Date().toISOString() }).eq('id', song.id).select('id');
+      if (updRes.error) { showToast(updRes.error.message, 'error'); btn.disabled = false; return; }
+      assertAffectedRows(updRes, 1, '曲が見つからないか、更新の権限がありません');
       song.active = true;
       if (ui.songListScope === 'archived') ui.songListScope = 'active';
       renderView();
@@ -1195,8 +1196,9 @@ function bindSongsEvents(opts = {}) {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
-      const { error } = await sb.from('songs').update({ active: false, updated_at: new Date().toISOString() }).eq('id', song.id);
-      if (error) { showToast(error.message, 'error'); btn.disabled = false; return; }
+      const updRes = await sb.from('songs').update({ active: false, updated_at: new Date().toISOString() }).eq('id', song.id).select('id');
+      if (updRes.error) { showToast(updRes.error.message, 'error'); btn.disabled = false; return; }
+      assertAffectedRows(updRes, 1, '曲が見つからないか、更新の権限がありません');
       song.active = false;
       ui.songListScope = 'archived';
       renderView();
@@ -1284,8 +1286,9 @@ function bindSongsEvents(opts = {}) {
         const res = await sb.from('profiles').update({
           song_parts: curMap,
           updated_at: new Date().toISOString()
-        }).eq('id', currentUser.id);
-        error = res.error;
+        }).eq('id', currentUser.id).select('id');
+        assertAffectedRows(res, 1, '担当パートの保存権限がないか、プロフィールが見つかりません');
+        error = null;
       }
       if (error) {
         showToast(`パート保存エラー：${error.message}`, 'error');
@@ -1350,8 +1353,9 @@ function bindSongsEvents(opts = {}) {
         if (!res.ok) { showToast(res.error || '更新に失敗しました', 'error'); return; }
       } else {
         const patch = { status: nextDone ? 'done' : 'open', updated_at: new Date().toISOString() };
-        const { error } = await sb.from('tasks').update(patch).eq('id', tid);
-        if (error) { showToast(error.message, 'error'); return; }
+        const updRes = await sb.from('tasks').update(patch).eq('id', tid).select('id');
+        if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+        assertAffectedRows(updRes, 1, '課題が見つからないか、更新の権限がありません');
         Object.assign(t, patch);
       }
       rerenderSongSubtabOrFull();
@@ -1387,8 +1391,9 @@ function bindSongsEvents(opts = {}) {
     const patch = { status: nowDone ? 'completed' : 'active', completed_at: nowDone ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
     b.disabled = true;
     try {
-      const { error } = await sb.from('milestones').update(patch).eq('id', msId);
-      if (error) { showToast(error.message, 'error'); return; }
+      const updRes = await sb.from('milestones').update(patch).eq('id', msId).select('id');
+      if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+      assertAffectedRows(updRes, 1, '目標が見つからないか、更新の権限がありません');
       Object.assign(cur, patch);
       rebuildSongMilestones();
       rerenderSongSubtabOrFull();
@@ -1411,12 +1416,13 @@ function bindSongsEvents(opts = {}) {
     const msId = b.dataset.delMs;
     b.disabled = true;
     try {
-      const { error } = await sb.from('milestones').delete().eq('id', msId);
-      if (error) {
-        showToast(error.message, 'error');
+      const delRes = await sb.from('milestones').delete().eq('id', msId).select('id');
+      if (delRes.error) {
+        showToast(delRes.error.message, 'error');
         b.disabled = false;
         return;
       }
+      assertAffectedRows(delRes, 1, '目標が見つからないか、削除の権限がありません');
       db.milestones = (db.milestones || []).filter(m => m.id !== msId);
       db.milestones.forEach(m => { if (m.parent_id === msId) m.parent_id = null; });
       (db.tasks || []).forEach(t => { if (t.milestone_id === msId) t.milestone_id = null; });
@@ -1869,12 +1875,13 @@ function openEditMilestoneModal(msId, onSaved) {
       delBtn.disabled = true;
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        const { error } = await sb.from('milestones').delete().eq('id', ms.id);
-        if (error) {
-          showToast(formatErrorJP(error), 'error');
+        const delRes = await sb.from('milestones').delete().eq('id', ms.id).select('id');
+        if (delRes.error) {
+          showToast(formatErrorJP(delRes.error), 'error');
           delBtn.disabled = false;
           return;
         }
+        assertAffectedRows(delRes, 1, '目標が見つからないか、削除の権限がありません');
         db.milestones = (db.milestones || []).filter(m => m.id !== ms.id);
         db.milestones.forEach(m => { if (m.parent_id === ms.id) m.parent_id = null; });
         (db.tasks || []).forEach(t => { if (t.milestone_id === ms.id) t.milestone_id = null; });
@@ -1910,13 +1917,14 @@ function openEditMilestoneModal(msId, onSaved) {
         if (parentSelect && (ms.parent_id || null) !== nextParentId) {
           patch.parent_id = nextParentId;
         }
-        const { error } = await sb.from('milestones').update(patch).eq('id', ms.id);
-        if (error) { showToast(formatErrorJP(error), 'error'); return; }
+        const updRes = await sb.from('milestones').update(patch).eq('id', ms.id).select('id');
+        if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); return; }
+        assertAffectedRows(updRes, 1, '目標が見つからないか、更新の権限がありません');
         Object.assign(ms, patch);
         if (nextParentId && ownChildren.length) {
           const childIds = ownChildren.map(c => c.id);
-          const { error: chErr } = await sb.from('milestones').update({ parent_id: nextParentId, updated_at: stamp }).in('id', childIds);
-          if (!chErr) {
+          const chRes = await sb.from('milestones').update({ parent_id: nextParentId, updated_at: stamp }).in('id', childIds).select('id');
+          if (!chRes.error && Array.isArray(chRes.data) && chRes.data.length === childIds.length) {
             (db.milestones || []).forEach(c => { if (childIds.includes(c.id)) { c.parent_id = nextParentId; c.updated_at = stamp; } });
           } else {
             showToast('小目標の移動に一部失敗しました。再読み込みして確認してください', 'warn');
@@ -1959,11 +1967,12 @@ async function deleteSongCompletely(targetSong) {
       showToast(`削除エラー: ${rpcRes.error.message}`, 'error');
       return false;
     } else {
-      const { error } = await sb.from('songs').delete().eq('id', targetSong.id);
-      if (error) {
-        showToast(`削除エラー: ${error.message}`, 'error');
+      const delRes = await sb.from('songs').delete().eq('id', targetSong.id).select('id');
+      if (delRes.error) {
+        showToast(`削除エラー: ${delRes.error.message}`, 'error');
         return false;
       }
+      assertAffectedRows(delRes, 1, '曲が見つからないか、削除の権限がありません');
     }
   } catch (err) {
     showToast(`削除エラー: ${err?.message || err}`, 'error');
@@ -2728,11 +2737,12 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
             parts: orderedParts,
             updated_at: nowIso
           };
-          const { error } = await sb.from('songs').update(patch).eq('id', existingSong.id);
-          if (error) {
-            showToast(error.message, 'error');
+          const updRes = await sb.from('songs').update(patch).eq('id', existingSong.id).select('id');
+          if (updRes.error) {
+            showToast(updRes.error.message, 'error');
             return;
           }
+          assertAffectedRows(updRes, 1, '曲が見つからないか、更新の権限がありません');
           savedRow = { ...existingSong, ...patch };
         } else {
           const newRow = {
@@ -3116,12 +3126,13 @@ function openSongManagerModal() {
         if (!target) return;
         b.disabled = true;
         try {
-          const { error } = await sb.from('songs').update({ active: true, updated_at: new Date().toISOString() }).eq('id', target.id);
-          if (error) {
+          const updRes = await sb.from('songs').update({ active: true, updated_at: new Date().toISOString() }).eq('id', target.id).select('id');
+          if (updRes.error) {
             b.disabled = false;
-            showToast(error.message, 'error');
+            showToast(updRes.error.message, 'error');
             return;
           }
+          assertAffectedRows(updRes, 1, '曲が見つからないか、更新の権限がありません');
           target.active = true;
           ui.selectedSongId = target.id;
           drawList();
@@ -3139,12 +3150,13 @@ function openSongManagerModal() {
         if (!target) return;
         b.disabled = true;
         try {
-          const { error } = await sb.from('songs').update({ active: false, updated_at: new Date().toISOString() }).eq('id', target.id);
-          if (error) {
+          const updRes = await sb.from('songs').update({ active: false, updated_at: new Date().toISOString() }).eq('id', target.id).select('id');
+          if (updRes.error) {
             b.disabled = false;
-            showToast(error.message, 'error');
+            showToast(updRes.error.message, 'error');
             return;
           }
+          assertAffectedRows(updRes, 1, '曲が見つからないか、更新の権限がありません');
           target.active = false;
           drawList();
           renderView();

@@ -1453,10 +1453,15 @@ function bindTodayEvents() {
           advisor_comment: nextComment,
           updated_at: nowIso
         };
-        const { error } = latest
-          ? await sb.from('daily_plans').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today)
+        const res = latest
+          ? await sb.from('daily_plans').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today).select('date')
           : await sb.from('daily_plans').upsert(mergedRow);
-        if (error) { showToast(error.message, 'error'); return; }
+        if (latest) {
+          if (res.error) { showToast(res.error.message, 'error'); return; }
+          assertAffectedRows(res, 1, '全体予定が見つからないか、更新権限がありません');
+        } else if (res.error) {
+          showToast(res.error.message, 'error'); return;
+        }
         savedPlan = mergedRow;
       }
       db.dailyPlans[today] = savedPlan || { ...cur, date: today, status: nextStatus, advisor_comment: nextComment, updated_at: nowIso };
@@ -1527,10 +1532,15 @@ function bindTodayEvents() {
           advisor_comment: nextComment,
           updated_at: nowIso
         };
-        const { error } = latest
-          ? await sb.from('exercises').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today)
+        const res = latest
+          ? await sb.from('exercises').update({ status: nextStatus, advisor_comment: nextComment, updated_at: nowIso }).eq('date', today).select('date')
           : await sb.from('exercises').upsert(mergedRow);
-        if (error) { showToast(error.message, 'error'); return; }
+        if (latest) {
+          if (res.error) { showToast(res.error.message, 'error'); return; }
+          assertAffectedRows(res, 1, '発声メニューが見つからないか、更新権限がありません');
+        } else if (res.error) {
+          showToast(res.error.message, 'error'); return;
+        }
         savedEx = mergedRow;
       }
       db.exercises[today] = savedEx || { ...cur, date: today, status: nextStatus, advisor_comment: nextComment, updated_at: nowIso };

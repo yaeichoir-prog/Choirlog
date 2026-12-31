@@ -1420,8 +1420,8 @@ function openAdvisorOfficeSettingsModal() {
             const ok = await openConfirmDialog({
               title: '講師行を削除',
               message: `「${nm}」を講師マスタから削除しますか？`,
-              okLabel: '削除する',
-              danger: true
+              confirmLabel: '削除する',
+              tone: 'danger'
             });
             if (!ok) return;
           }
@@ -1513,8 +1513,9 @@ function openAdvisorOfficeSettingsModal() {
           const nextMark = lp.calendarMark || null;
           const curMark = String(m?.calendar_mark || '').trim() || null;
           if (curMark !== nextMark) {
-            const { error: pErr } = await sb.from('profiles').update({ calendar_mark: nextMark, updated_at: nowIso }).eq('id', pid);
-            if (pErr) syncErrs.push(pErr.message);
+            const pRes = await sb.from('profiles').update({ calendar_mark: nextMark, updated_at: nowIso }).eq('id', pid).select('id');
+            if (pRes.error) syncErrs.push(pRes.error.message);
+            else if (!Array.isArray(pRes.data) || pRes.data.length === 0) syncErrs.push('対象メンバーが見つからないか更新権限がありません');
             else if (m) m.calendar_mark = nextMark;
           }
         }
@@ -1522,8 +1523,9 @@ function openAdvisorOfficeSettingsModal() {
           if (nextProfileIds.has(oldPid)) continue;
           const m = memberByIdNow.get(oldPid);
           if (String(m?.calendar_mark || '').trim()) {
-            const { error: pErr } = await sb.from('profiles').update({ calendar_mark: null, updated_at: nowIso }).eq('id', oldPid);
-            if (pErr) syncErrs.push(pErr.message);
+            const pRes = await sb.from('profiles').update({ calendar_mark: null, updated_at: nowIso }).eq('id', oldPid).select('id');
+            if (pRes.error) syncErrs.push(pRes.error.message);
+            else if (!Array.isArray(pRes.data) || pRes.data.length === 0) syncErrs.push('対象メンバーが見つからないか更新権限がありません');
             else if (m) m.calendar_mark = null;
           }
         }
@@ -1616,6 +1618,7 @@ async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerNam
 }
 
 async function enqueueLecturerVisitToCalendar({ date, lecturerName, calendarMark = '', startTime = '', endTime = '', kind = 'normal', memo = '' }) {
+  if (!(typeof isAdvisor === 'function' && isAdvisor())) throw new Error('顧問権限が必要です');
   if (!sb || !date) return { queued: false, reason: 'no_client' };
   const labelPrefix = calendarMark ? `${calendarMark} ` : '';
   const suffix = kind === 'concert' ? '（本番）' : '';
@@ -1961,14 +1964,14 @@ function openAdvisorRosterModal() {
         const ok = await openConfirmDialog({
           title: '名簿から削除',
           message: 'この生徒を名簿から削除しますか？',
-          okLabel: '削除する',
-          danger: true
+          confirmLabel: '削除する',
+          tone: 'danger'
         });
         if (!ok) return;
         btn.disabled = true;
         try {
-          const { error } = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos);
-          if (error) throw error;
+          const delRes = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos).select('id');
+          assertAffectedRows(delRes, 1, '名簿行が見つからないか、削除権限がありません');
           await loadAdvisorDocsData(true);
           if (ui.tab === 'advisorDocs') {
             openAdvisorRosterModal();
@@ -2703,8 +2706,8 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '未保存の変更を破棄して年度切替',
         message: '保護者総会資料に未保存の変更があります。破棄して年度を切り替えますか？',
-        okLabel: '破棄して切替',
-        danger: true
+        confirmLabel: '破棄して切替',
+        tone: 'danger'
       });
       if (!ok) {
         e.target.value = String(ADV_STATE.selectedYear || getDefaultAdvisorFiscalYear());
@@ -2759,9 +2762,10 @@ function bindAdvisorDocsView() {
           do {
             dirty = false;
             const snapshot = JSON.parse(JSON.stringify(curCol.entries));
-            const { error } = await sb.from('advisor_collections').update({ entries: snapshot }).eq('id', curCol.id);
-            if (error) {
-              showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(error) : error.message}`, 'error');
+            const updRes = await sb.from('advisor_collections').update({ entries: snapshot }).eq('id', curCol.id).select('id');
+            if (updRes.error || !Array.isArray(updRes.data) || updRes.data.length === 0) {
+              const errMsg = updRes.error ? (typeof formatErrorJP === 'function' ? formatErrorJP(updRes.error) : updRes.error.message) : '対象シートが見つからないか、更新権限がありません';
+              showToast(`保存失敗：${errMsg}`, 'error');
               return false;
             }
           } while (dirty);
@@ -2833,15 +2837,15 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '集金シートを削除',
         message: `シート「${curCol.title}」を削除しますか？`,
-        okLabel: '削除する',
-        danger: true,
+        confirmLabel: '削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
       btn.disabled = true;
       try {
-        const { error } = await sb.from('advisor_collections').delete().eq('id', curCol.id);
-        if (error) throw error;
+        const delRes = await sb.from('advisor_collections').delete().eq('id', curCol.id).select('id');
+        assertAffectedRows(delRes, 1, '集金シートが見つからないか、削除権限がありません');
         await loadAdvisorDocsData(true);
         if (ui.tab === 'advisorDocs') renderView();
         showToast('シートを削除しました', 'success');
@@ -2859,7 +2863,8 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '回収額を会計へ記帳',
         message: `${dupWarn}「${curCol.title}」の回収済合計 ¥${advFmtYen(stats.collectedTotal)}（${stats.paidCount}名分）を会計（雑収入）へ記帳しますか？`,
-        okLabel: '記帳する'
+        confirmLabel: '記帳する',
+        tone: 'primary'
       });
       if (!ok) return;
       if (btn) btn.disabled = true;
@@ -2873,7 +2878,8 @@ function bindAdvisorDocsView() {
           summary: `${curCol.title} 集金（${stats.paidCount}名分）`,
           date: curCol.event_date || undefined
         });
-        const { error: linkErr } = await sb.from('advisor_collections').update({ linked_accounting_tx_id: tx.id }).eq('id', curCol.id);
+        const linkRes = await sb.from('advisor_collections').update({ linked_accounting_tx_id: tx.id }).eq('id', curCol.id).select('id');
+        const linkErr = linkRes.error || ((!Array.isArray(linkRes.data) || linkRes.data.length === 0) ? new Error('対象シートが見つからないか更新権限がありません') : null);
         if (linkErr) {
           showToast(`会計への記帳は完了しましたが、連携記録の保存に失敗しました：${linkErr.message}`, 'warn');
         } else {
@@ -2989,13 +2995,18 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '保護者文書を削除',
         message: '選択中の保存済み保護者文書を削除しますか？',
-        okLabel: '削除する',
-        danger: true,
+        confirmLabel: '削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
-      const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.parentDocId);
-      if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+      try {
+        const delRes = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.parentDocId).select('id');
+        assertAffectedRows(delRes, 1, '文書が見つからないか、削除権限がありません');
+      } catch (err) {
+        showToast(`削除失敗：${err?.message || err}`, 'error');
+        return;
+      }
       ADV_STATE.parentDocId = '';
       ADV_STATE.parentDraft = null;
       await loadAdvisorDocsData(true);
@@ -3015,8 +3026,8 @@ function bindAdvisorDocsView() {
           payload: d
         };
         if (ADV_STATE.parentDocId) {
-          const { error } = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.parentDocId);
-          if (error) throw error;
+          const updRes = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.parentDocId).select('id');
+          assertAffectedRows(updRes, 1, '文書が見つからないか、更新権限がありません');
         } else {
           const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
           if (error) throw error;
@@ -3113,7 +3124,8 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: 'カレンダー検知分を会計へ計上',
         message: `カレンダー検知分 ${detectedNow.length}件 をまとめて会計（謝礼・未払い予定）へ計上しますか？`,
-        okLabel: 'まとめて計上'
+        confirmLabel: 'まとめて計上',
+        tone: 'primary'
       });
       if (!ok) return;
       const btn = e.currentTarget;
@@ -3255,13 +3267,18 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '領収書を削除',
         message: '選択中の保存済み領収書を削除しますか？',
-        okLabel: '削除する',
-        danger: true,
+        confirmLabel: '削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
-      const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.lecturerDocId);
-      if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+      try {
+        const delRes = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.lecturerDocId).select('id');
+        assertAffectedRows(delRes, 1, '領収書が見つからないか、削除権限がありません');
+      } catch (err) {
+        showToast(`削除失敗：${err?.message || err}`, 'error');
+        return;
+      }
       ADV_STATE.lecturerDocId = '';
       ADV_STATE.lecturerDraft = null;
       await loadAdvisorDocsData(true);
@@ -3283,8 +3300,8 @@ function bindAdvisorDocsView() {
           linked_accounting_tx_id: d.linkedTxId || null
         };
         if (ADV_STATE.lecturerDocId) {
-          const { error } = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.lecturerDocId);
-          if (error) throw error;
+          const updRes = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.lecturerDocId).select('id');
+          assertAffectedRows(updRes, 1, '領収書が見つからないか、更新権限がありません');
         } else {
           const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
           if (error) throw error;
@@ -3310,7 +3327,8 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '講師謝礼を会計へ確定記帳',
         message: `${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ確定記帳しますか？${srcNote}`,
-        okLabel: '確定記帳する'
+        confirmLabel: '確定記帳する',
+        tone: 'primary'
       });
       if (!ok) return;
       if (btn) btn.disabled = true;
@@ -3335,8 +3353,8 @@ function bindAdvisorDocsView() {
               if (typeof window.deletePlannedAccountingTransactionsForAdvisorDocs === 'function') {
                 await window.deletePlannedAccountingTransactionsForAdvisorDocs(plan.deleteIds);
               } else {
-                const { error: delErr } = await sb.from('accounting_transactions').delete().in('id', plan.deleteIds).eq('status', 'planned');
-                if (delErr) throw delErr;
+                const delRes = await sb.from('accounting_transactions').delete().in('id', plan.deleteIds).eq('status', 'planned').select('id');
+                assertAffectedRows(delRes, 0);
               }
             }
             for (const upd of plan.partialUpdates) {
@@ -3345,8 +3363,8 @@ function bindAdvisorDocsView() {
               } else {
                 const patch = { amount: upd.amount };
                 if (upd.summary) patch.summary = upd.summary;
-                const { error: updErr } = await sb.from('accounting_transactions').update(patch).eq('id', upd.id).eq('status', 'planned');
-                if (updErr) throw updErr;
+                const updRes = await sb.from('accounting_transactions').update(patch).eq('id', upd.id).eq('status', 'planned').select('id');
+                assertAffectedRows(updRes, 1, '未払い予定明細の残額更新に失敗しました');
               }
             }
             const clearedSet = new Set([...plan.deleteIds, ...plan.partialUpdates.map(u => u.id)]);
@@ -3373,8 +3391,8 @@ function bindAdvisorDocsView() {
         }
         let linkErr = null;
         if (ADV_STATE.lecturerDocId) {
-          const res = await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId);
-          linkErr = res.error || null;
+          const res = await sb.from('advisor_documents').update({ linked_accounting_tx_id: tx.id, payload: d }).eq('id', ADV_STATE.lecturerDocId).select('id');
+          linkErr = res.error || ((!Array.isArray(res.data) || res.data.length === 0) ? new Error('領収書履歴が見つからないか更新権限がありません') : null);
           if (!linkErr) {
             await loadAdvisorDocsData(true);
           }
@@ -3488,13 +3506,18 @@ function bindAdvisorDocsView() {
       const ok = await openConfirmDialog({
         title: '保存済み文書を削除',
         message: '選択中の保存済み文書を削除しますか？',
-        okLabel: '削除する',
-        danger: true,
+        confirmLabel: '削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
-      const { error } = await sb.from('advisor_documents').delete().eq('id', targetId);
-      if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+      try {
+        const delRes = await sb.from('advisor_documents').delete().eq('id', targetId).select('id');
+        assertAffectedRows(delRes, 1, '文書が見つからないか、削除権限がありません');
+      } catch (err) {
+        showToast(`削除失敗：${err?.message || err}`, 'error');
+        return;
+      }
       if (isKian) {
         ADV_STATE.kianDocId = '';
         ADV_STATE.kianDraft = null;
@@ -3523,8 +3546,8 @@ function bindAdvisorDocsView() {
           payload: draftObj
         };
         if (activeId) {
-          const { error } = await sb.from('advisor_documents').update(rec).eq('id', activeId);
-          if (error) throw error;
+          const updRes = await sb.from('advisor_documents').update(rec).eq('id', activeId).select('id');
+          assertAffectedRows(updRes, 1, '文書が見つからないか、更新権限がありません');
         } else {
           const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
           if (error) throw error;

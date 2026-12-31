@@ -163,9 +163,9 @@ function openStageHistoryEditorModal(existingEv = null, modalOpts = {}) {
         const ok = await openConfirmDialog({
           title: '未保存の変更',
           message: '入力中の内容を破棄して会場DBへ移動しますか？',
-          okLabel: '破棄して移動',
+          confirmLabel: '破棄して移動',
           cancelLabel: '編集を続ける',
-          danger: true
+          tone: 'danger'
         });
         if (!ok) return;
       }
@@ -222,8 +222,8 @@ function openStageHistoryEditorModal(existingEv = null, modalOpts = {}) {
         const ok = await openConfirmDialog({
           title: '曲目を削除しますか？',
           message: `「${target.title}」を手動曲目リストから削除します。`,
-          okLabel: '削除する',
-          danger: true
+          confirmLabel: '削除する',
+          tone: 'danger'
         });
         if (!ok) return;
         draftManualSongs.splice(idx, 1);

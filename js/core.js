@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.148';
+const CHOIR_APP_VERSION = '20.149';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1947,6 +1947,19 @@ async function ensureTabDataLoaded(tab = ui.tab, options = {}) {
   return results.some(Boolean);
 }
 
+function assertAffectedRows(res, min = 1, message = '対象データが見つからないか、更新・削除の権限がありません') {
+  if (res && res.error) throw res.error;
+  const rows = Array.isArray(res?.data) ? res.data : (res?.data ? [res.data] : []);
+  const cnt = Number.isInteger(res?.count) ? res.count : rows.length;
+  if (cnt < min) {
+    const err = new Error(message);
+    err.code = 'ZERO_ROWS_AFFECTED';
+    throw err;
+  }
+  return rows;
+}
+window.assertAffectedRows = assertAffectedRows;
+
 /**
  * 2つの配列の差分を計算し、正規化テーブルに対して変更行のUPSERTと削除行のDELETEだけをアトミックに実行する
  */
@@ -1979,12 +1992,12 @@ async function syncNormalizedTableDiff(tableName, prevList, nextList, toRowFn) {
     const chunk = deletedIds.slice(i, i + 200);
     const delQuery = sb.from(tableName).delete();
     if (typeof delQuery.in === 'function') {
-      const { error } = await delQuery.in('id', chunk);
-      if (error) throw error;
+      const delRes = await delQuery.in('id', chunk).select('id');
+      assertAffectedRows(delRes, 0);
     } else {
       for (const delId of chunk) {
-        const { error } = await sb.from(tableName).delete().eq('id', delId);
-        if (error) throw error;
+        const delRes = await sb.from(tableName).delete().eq('id', delId).select('id');
+        assertAffectedRows(delRes, 0);
       }
     }
   }
@@ -2112,8 +2125,8 @@ async function deleteSingleEventInSupabase(eventId) {
     if (target && typeof markGcalSyncItemsIgnoredForEvents === 'function') {
       await markGcalSyncItemsIgnoredForEvents([target]);
     }
-    const { error: delErr } = await sb.from('choir_events').delete().eq('id', id);
-    if (delErr) throw delErr;
+    const delRes = await sb.from('choir_events').delete().eq('id', id).select('id');
+    assertAffectedRows(delRes, 1, '本番予定が見つからないか、削除の権限がありません');
   }
 
   const nowIso = new Date().toISOString();
@@ -2208,8 +2221,8 @@ async function saveSongAttrsToSupabase(nextMap) {
   }
   const delIds = Object.keys(db.songAttrs || {}).filter(pid => !cleaned[pid]);
   if (delIds.length) {
-    const { error: delErr } = await sb.from('song_attributes').delete().in('song_id', delIds);
-    if (delErr) throw delErr;
+    const delRes = await sb.from('song_attributes').delete().in('song_id', delIds).select('song_id');
+    assertAffectedRows(delRes, 0);
   }
   db.songAttrs = cleaned;
 }
@@ -2222,8 +2235,8 @@ async function updateSingleSongAttrInSupabase(songId, nextAttrOrNull) {
   markLocalWrite();
   const cleaned = cleanSingleSongAttr(nextAttrOrNull);
   if (!cleaned) {
-    const { error } = await sb.from('song_attributes').delete().eq('song_id', songId);
-    if (error) throw error;
+    const delRes = await sb.from('song_attributes').delete().eq('song_id', songId).select('song_id');
+    assertAffectedRows(delRes, 0);
     const nextMap = { ...(db.songAttrs || {}) };
     delete nextMap[songId];
     db.songAttrs = nextMap;
@@ -2399,8 +2412,8 @@ async function deleteSingleRepertoireItemInSupabase(itemId) {
     }
   }
   markLocalWrite();
-  const { error } = await sb.from('repertoire_items').delete().eq('id', id);
-  if (error) throw error;
+  const delRes = await sb.from('repertoire_items').delete().eq('id', id).select('id');
+  assertAffectedRows(delRes, 1, '楽曲データが見つからないか、削除の権限がありません');
   const nextList = (db.songDatabase || []).filter(x => String(x?.id) !== id);
   db.songDatabase = nextList;
   db.songDatabaseInitialized = true;
@@ -3865,9 +3878,14 @@ async function toggleMusicalTaskStatusInSupabase(taskId, nextDone) {
     return { ok: false, error: rpcRes.error.message || '更新に失敗しました' };
   }
   const patch = { status: desiredStatus, updated_at: new Date().toISOString() };
-  const { error } = await sb.from('tasks').update(patch).eq('id', taskId);
-  if (error) {
-    return { ok: false, error: error.message || '権限がないかDBマイグレーション未適用です' };
+  const updRes = await sb.from('tasks').update(patch).eq('id', taskId).select('id');
+  if (updRes.error) {
+    return { ok: false, error: updRes.error.message || '権限がないかDBマイグレーション未適用です' };
+  }
+  try {
+    assertAffectedRows(updRes, 1, '対象課題が見つからないか、更新の権限がありません');
+  } catch (e) {
+    return { ok: false, error: e.message || '更新に失敗しました' };
   }
   Object.assign(target, patch);
   return { ok: true, task: target };
@@ -4348,8 +4366,8 @@ async function changeCalendarSyncItemKind(syncItemId, nextKind) {
       ...(clearPlanLink ? { linked_plan_date: null } : { linked_plan_date: dateStr || null }),
       updated_at: nowIso
     };
-    const { error } = await sb.from('calendar_sync_items').update(patch).eq('id', id);
-    if (error) throw error;
+    const updRes = await sb.from('calendar_sync_items').update(patch).eq('id', id).select('id');
+    assertAffectedRows(updRes, 1, 'カレンダー項目が見つからないか、更新の権限がありません');
     db.calendarSyncItems = (db.calendarSyncItems || []).map(x => (String(x?.id) === id ? { ...x, ...patch } : x));
 
     if (clearPlanLink && dateStr) {
@@ -4369,14 +4387,13 @@ async function changeCalendarSyncItemKind(syncItemId, nextKind) {
         (dp.part_plans && Object.values(dp.part_plans).some(v => String(v || '').trim() !== ''))
       );
       if (dp && !otherPracticeExists && !hasUserEdits) {
-        const { error: delPlanErr } = await sb.from('daily_plans').delete().eq('date', dateStr);
-        if (delPlanErr) throw delPlanErr;
+        const delPlanRes = await sb.from('daily_plans').delete().eq('date', dateStr).select('date');
+        assertAffectedRows(delPlanRes, 1, '練習予定の削除権限がないか、既に見つかりません');
         delete db.dailyPlans[dateStr];
       } else if (dp && (isAutoGeneratedCalendarGoal(dateStr, dp) || String(dp.goal || '').trim() === String(target.summary || '').trim())) {
-        const { error: gErr } = await sb.from('daily_plans').update({ goal: '', updated_at: nowIso }).eq('date', dateStr);
-        if (!gErr) {
-          db.dailyPlans[dateStr] = { ...dp, goal: '', updated_at: nowIso };
-        }
+        const gRes = await sb.from('daily_plans').update({ goal: '', updated_at: nowIso }).eq('date', dateStr).select('date');
+        assertAffectedRows(gRes, 1, '練習予定ゴールの更新に失敗しました');
+        db.dailyPlans[dateStr] = { ...dp, goal: '', updated_at: nowIso };
       }
     }
     const meta = CALENDAR_ITEM_KIND_META[nextKind] || { label: nextKind };
@@ -5863,6 +5880,7 @@ function printHtmlViaPrintRoot(html, docTitle = '', options = {}) {
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     CHOIR_APP_VERSION,
+    assertAffectedRows,
     computeDefaultCohortsForFiscalYear,
     createInitialDb,
     createInitialUi,

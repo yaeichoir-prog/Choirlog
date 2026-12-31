@@ -628,6 +628,7 @@ async function loadAccountingData(force = false, opts = {}) {
         .order('sort_order', { ascending: true })
         .order('created_at', { ascending: true });
       if (booksRes.error) throw booksRes.error;
+      if (!ensureAdvisorAccessForAccounting()) { resetAccountingState(); return; }
       ACC_STATE.books = Array.isArray(booksRes.data) ? booksRes.data : [];
     }
 
@@ -657,6 +658,7 @@ async function loadAccountingData(force = false, opts = {}) {
       ]);
       if (catsRes.error) throw catsRes.error;
       if (txRes.error) throw txRes.error;
+      if (!ensureAdvisorAccessForAccounting()) { resetAccountingState(); return; }
       ACC_STATE.categories = Array.isArray(catsRes.data) ? catsRes.data : [];
       ACC_STATE.transactions = Array.isArray(txRes.data) ? txRes.data : [];
     } else {
@@ -1426,16 +1428,16 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
       const ok = await openConfirmDialog({
         title: '会計ブックの削除（復元不可）',
         message: `「${existingBook.name}（${existingBook.fiscal_year}年度）」を削除しますか？\n含まれる科目・明細・証憑もすべて削除されます。`,
-        okLabel: '削除する',
-        danger: true,
+        confirmLabel: '削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
       delBtn.disabled = true;
       try {
         const receiptPaths = getTransactionsForBook(existingBook.id).map(t => t?.receipt_path).filter(Boolean);
-        const { error } = await sb.from('accounting_books').delete().eq('id', existingBook.id);
-        if (error) throw error;
+        const delRes = await sb.from('accounting_books').delete().eq('id', existingBook.id).select('id');
+        assertAffectedRows(delRes, 1, '会計ブックが見つからないか、削除権限がありません');
         if (receiptPaths.length && sb?.storage) {
           for (let i = 0; i < receiptPaths.length; i += 100) {
             try { await sb.storage.from('accounting_receipts').remove(receiptPaths.slice(i, i + 100)); } catch (_) {}
@@ -1473,8 +1475,8 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         };
         if (isEdit) {
           payload.is_closed = Boolean(root.querySelector('#acc-bk-closed')?.checked);
-          const { error } = await sb.from('accounting_books').update(payload).eq('id', existingBook.id);
-          if (error) throw error;
+          const updRes = await sb.from('accounting_books').update(payload).eq('id', existingBook.id).select('id');
+          assertAffectedRows(updRes, 1, '会計ブックが見つからないか、更新権限がありません');
           showToast('会計ブック設定を保存しました', 'success');
         } else {
           if (carryoverFrom) {
@@ -1486,16 +1488,12 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
             payload.auditor_2_label = carryoverFrom.auditor_2_label || '会計監査';
             payload.audit_statement = carryoverFrom.audit_statement || null;
           }
-          const { data: created, error } = await sb.from('accounting_books').insert(payload).select().single();
-          if (error) throw error;
-
-          // 初期科目を自動生成（繰越時は元ブックの科目・備考をコピー、新規時はテンプレートから生成）
+          // 初期科目配列を組み立て（繰越時は元ブックの科目・備考をコピー、新規時はテンプレートから生成）
           const catRows = [];
           if (carryoverFrom) {
             const srcCats = getCategoriesForBook(carryoverFrom.id).filter(c => !c.is_archived);
             srcCats.forEach((c, idx) => {
               catRows.push({
-                book_id: created.id,
                 type: c.type,
                 name: c.name,
                 budget_amount: c.budget_amount ?? null,
@@ -1506,18 +1504,38 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
           } else {
             const tpl = ACCOUNTING_BOOK_TEMPLATES.find(x => x.key === (tplSel?.value || 'general'));
             if (tpl) {
-              tpl.income.forEach((nm, idx) => catRows.push({ book_id: created.id, type: 'income', name: nm, sort_order: (idx + 1) * 10 }));
-              tpl.expense.forEach((nm, idx) => catRows.push({ book_id: created.id, type: 'expense', name: nm, sort_order: (idx + 1) * 10 }));
+              tpl.income.forEach((nm, idx) => catRows.push({ type: 'income', name: nm, sort_order: (idx + 1) * 10 }));
+              tpl.expense.forEach((nm, idx) => catRows.push({ type: 'expense', name: nm, sort_order: (idx + 1) * 10 }));
             }
           }
-          if (catRows.length > 0) {
-            const { error: catErr } = await sb.from('accounting_categories').insert(catRows);
-            if (catErr) {
-              // 科目作成失敗時は直前作成ブックをロールバック削除（二重作成防止）
-              try { await sb.from('accounting_books').delete().eq('id', created.id); } catch (_) {}
-              throw catErr;
+          const rpcRes = await sb.rpc('create_accounting_book_with_categories', {
+            p_book: payload,
+            p_categories: catRows
+          });
+          let created = null;
+          if (!rpcRes.error && rpcRes.data) {
+            if (rpcRes.data.ok === false) throw new Error(rpcRes.data.error || '会計ブックの作成に失敗しました');
+            created = rpcRes.data.book || null;
+          } else if (rpcRes.error && !/create_accounting_book_with_categories|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
+            throw rpcRes.error;
+          } else {
+            // RPC未適用環境向けフォールバック
+            const { data: insBook, error: insErr } = await sb.from('accounting_books').insert(payload).select().single();
+            if (insErr) throw insErr;
+            created = insBook;
+            if (catRows.length > 0) {
+              const rowsWithBookId = catRows.map(c => ({ ...c, book_id: created.id }));
+              const { error: catErr } = await sb.from('accounting_categories').insert(rowsWithBookId);
+              if (catErr) {
+                try {
+                  const rbRes = await sb.from('accounting_books').delete().eq('id', created.id).select('id');
+                  assertAffectedRows(rbRes, 0);
+                } catch (_) {}
+                throw catErr;
+              }
             }
           }
+          if (!created || !created.id) throw new Error('作成された会計ブック情報を取得できませんでした');
           ACC_STATE.selectedYear = created.fiscal_year;
           ACC_STATE.selectedBookId = created.id;
           showToast(carryoverFrom ? '次年度ブックへ繰越作成しました' : '会計ブックを作成しました', 'success');
@@ -1627,8 +1645,8 @@ function openAccountingCategoriesModal(book) {
         if (!name) { showToast('科目名を入力してください', 'warn'); return; }
         btn.disabled = true;
         try {
-          const { error } = await sb.from('accounting_categories').update({ name, budget_amount, sort_order, is_archived, note }).eq('id', id);
-          if (error) throw error;
+          const updRes = await sb.from('accounting_categories').update({ name, budget_amount, sort_order, is_archived, note }).eq('id', id).select('id');
+          assertAffectedRows(updRes, 1, '科目が見つからないか、更新権限がありません');
           await loadAccountingData(true);
           renderView();
           showToast('科目を保存しました', 'success');
@@ -1865,15 +1883,15 @@ function openAccountingTransactionModal(book, existingTx = null) {
       const ok = await openConfirmDialog({
         title: '明細を削除しますか？',
         message: 'この会計明細を削除します。証憑も合わせて削除されます。',
-        okLabel: '削除する',
-        danger: true,
+        confirmLabel: '削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
       delBtn.disabled = true;
       try {
-        const { error } = await sb.from('accounting_transactions').delete().eq('id', existingTx.id);
-        if (error) throw error;
+        const delRes = await sb.from('accounting_transactions').delete().eq('id', existingTx.id).select('id');
+        assertAffectedRows(delRes, 1, '明細が見つからないか、削除権限がありません');
         if (existingTx.receipt_path) await deleteAccountingReceiptFile(existingTx.receipt_path);
         removeLocalAccountingTx(existingTx.id);
         showToast('明細を削除しました', 'success');
@@ -2475,8 +2493,8 @@ function bindAccountingView() {
     const actual_bank_memo = rawB === '' ? null : (parseInt(rawB, 10) || 0);
     btn.disabled = true;
     try {
-      const { error } = await sb.from('accounting_books').update({ actual_cash_memo, actual_bank_memo }).eq('id', book.id);
-      if (error) throw error;
+      const updRes = await sb.from('accounting_books').update({ actual_cash_memo, actual_bank_memo }).eq('id', book.id).select('id');
+      assertAffectedRows(updRes, 1, '会計ブックが見つからないか、更新権限がありません');
       await loadAccountingData(true);
       renderView();
       showToast('実残高メモを保存しました', 'success');
@@ -2495,7 +2513,8 @@ function bindAccountingView() {
     const ok = await openConfirmDialog({
       title: '証憑No.を一括振り直し',
       message: `全 ${plan.length} 件の明細を取引日順に並べ替え、証憑No.を 001 から振り直します（変更 ${changed.length} 件）。よろしいですか？`,
-      okLabel: '振り直す'
+      confirmLabel: '振り直す',
+      tone: 'primary'
     });
     if (!ok) return;
     const btn = e.currentTarget;
@@ -2506,8 +2525,8 @@ function bindAccountingView() {
       const rpcRes = await sb.rpc('renumber_accounting_vouchers', { p_book_id: book.id, p_pairs: pairs });
       if (rpcRes.error && /renumber_accounting_vouchers|PGRST202|42883|schema cache/i.test(String(rpcRes.error.message || rpcRes.error.code || ''))) {
         for (const item of changed) {
-          const { error } = await sb.from('accounting_transactions').update({ voucher_no: item.newVoucherNo }).eq('id', item.id);
-          if (error) throw error;
+          const updRes = await sb.from('accounting_transactions').update({ voucher_no: item.newVoucherNo }).eq('id', item.id).select('id');
+          assertAffectedRows(updRes, 1, '証憑No.の更新対象が見つからないか、更新権限がありません');
         }
       } else if (rpcRes.error) {
         throw rpcRes.error;
@@ -2560,7 +2579,8 @@ function bindAccountingView() {
       const ok = await openConfirmDialog({
         title: '予定明細を確定済に変更',
         message: 'この支払・入金予定を「確定済」に変更しますか？',
-        okLabel: '確定する'
+        confirmLabel: '確定する',
+        tone: 'primary'
       });
       if (!ok) return;
       btn.disabled = true;
@@ -2613,7 +2633,8 @@ function bindAccountingView() {
       const ok = await openConfirmDialog({
         title: '顧問立替を精算済に変更',
         message: 'この顧問立替を「精算済」にしますか？（精算日に本日を記録します）',
-        okLabel: '精算済にする'
+        confirmLabel: '精算済にする',
+        tone: 'primary'
       });
       if (!ok) return;
       btn.disabled = true;
@@ -2722,8 +2743,8 @@ function bindAccountingView() {
         auditor_2_label: String(document.getElementById('acc-rm-aud2')?.value || '会計監査').trim(),
         audit_statement: String(document.getElementById('acc-rm-stmt')?.value || '').trim() || null
       };
-      const { error } = await sb.from('accounting_books').update(payload).eq('id', book.id);
-      if (error) throw error;
+      const updRes = await sb.from('accounting_books').update(payload).eq('id', book.id).select('id');
+      assertAffectedRows(updRes, 1, '会計ブックが見つからないか、更新権限がありません');
       await loadAccountingData(true);
       if (ui.tab === 'accounting') renderView();
       showToast('帳票印字設定を保存しました', 'success');
@@ -2837,11 +2858,11 @@ if (typeof window !== 'undefined') {
     if (!ensureAdvisorAccessForAccounting() || !sb) throw new Error('顧問権限が必要です');
     const ids = (Array.isArray(txIds) ? txIds : []).map(x => String(x || '').trim()).filter(Boolean);
     if (!ids.length) return 0;
-    const { error } = await sb.from('accounting_transactions').delete().in('id', ids).eq('status', 'planned');
-    if (error) throw error;
-    const idSet = new Set(ids);
+    const delRes = await sb.from('accounting_transactions').delete().in('id', ids).eq('status', 'planned').select('id');
+    const deletedRows = assertAffectedRows(delRes, 0);
+    const idSet = new Set(deletedRows.map(r => String(r?.id || '')).filter(Boolean));
     ACC_STATE.transactions = ACC_STATE.transactions.filter(t => !idSet.has(String(t?.id || '')));
-    return ids.length;
+    return deletedRows.length;
   };
   window.updatePlannedAccountingTransactionForAdvisorDocs = async (txId, patch = {}) => {
     if (!ensureAdvisorAccessForAccounting() || !sb) throw new Error('顧問権限が必要です');

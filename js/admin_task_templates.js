@@ -3187,22 +3187,25 @@ async function saveAdminTaskTemplatesConfig(rawConfig) {
 async function resetAdminTaskTemplatesConfig() {
   if (!sb) throw new Error('データベース未接続です');
   const isAdv = typeof isAdvisor === 'function' && isAdvisor();
-  const { error } = await sb
+  const delRes = await sb
     .from('app_meta')
     .delete()
-    .eq('key', 'admin_task_templates');
-  if (error) throw error;
+    .eq('key', 'admin_task_templates')
+    .select('key');
+  assertAffectedRows(delRes, 0);
   if (isAdv) {
-    const { error: advErr } = await sb
+    const advDelRes = await sb
       .from('app_meta')
       .delete()
-      .eq('key', 'admin_task_templates_advisor');
-    if (advErr) {
+      .eq('key', 'admin_task_templates_advisor')
+      .select('key');
+    if (advDelRes.error) {
       if (typeof db !== 'undefined' && db && db._lazyLoaded) {
         db._lazyLoaded.adminTaskTemplates = false;
       }
-      throw advErr;
+      throw advDelRes.error;
     }
+    assertAffectedRows(advDelRes, 0);
   }
   if (typeof db !== 'undefined' && db) {
     db.adminTaskTemplatesCustom = null;
@@ -3231,6 +3234,18 @@ function inferAdminTaskTemplateKey(eventName, opts = {}) {
   const list = getEffectiveAdminTaskTemplates().filter(t => includeAdvisorOnly || (!t.advisor_only && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key)));
   const s = String(eventName || '').toLowerCase();
   if (!s) return list.find(t => t.key === 'regular_concert')?.key || list[0]?.key || 'regular_concert';
+  // 部活動体験：夏テンプレの汎用キーワード「部活動体験」に秋・10月回が吸い込まれないよう秋表現/開催月を優先判定
+  if (/(?:部活動体験|部活体験|体験入部)/.test(s) && list.some(t => t.key === 'club_trial_autumn')) {
+    const hasSummerCue = /(?:8\s*月|夏|第\s*[1１一]\s*回|前期)/.test(s);
+    const hasAutumnCue = /(?:10\s*月|11\s*月|秋|第\s*[2２二]\s*回|後期)/.test(s);
+    const eventMonth = (() => {
+      const m = /^\d{4}-(\d{2})-\d{2}$/.exec(String(opts?.eventDate || '').slice(0, 10));
+      return m ? Number(m[1]) : 0;
+    })();
+    if (hasAutumnCue || (!hasSummerCue && eventMonth >= 9 && eventMonth <= 11)) {
+      return 'club_trial_autumn';
+    }
+  }
   // 「部内コンクール」より先に「コンクール」が部分一致しないよう、最長一致キーワードのテンプレートを優先
   let bestKey = '';
   let bestKwLen = 0;

@@ -47,9 +47,10 @@ function fmtCompactNum(val) {
 // ----------------------------------------------------------------------------
 
 function canViewEventMemo(m) {
-  if (!m) return false;
+  if (!m || m.status === 'deleted') return false;
+  if (typeof isMemoVisibleToCurrentUser === 'function') return isMemoVisibleToCurrentUser(m);
   if (m.scope === 'advisor_only') return isAdvisor();
-  if (m.scope === 'personal') return Boolean((m.author_id && currentUser?.id && m.author_id === currentUser.id) || isAdvisor());
+  if (m.scope === 'personal') return Boolean(m.author_id && currentUser?.id && m.author_id === currentUser.id);
   return true;
 }
 
@@ -397,8 +398,8 @@ async function uploadCompAttachmentsBatch(eventId, parentType, parentId, files) 
 async function deleteCompAttachmentById(attId) {
   const att = (db.competitionAttachments || []).find(a => String(a.id) === String(attId));
   if (!att || !sb) return;
-  const { error } = await sb.from('competition_attachments').delete().eq('id', att.id);
-  if (error) throw new Error(error.message);
+  const delRes = await sb.from('competition_attachments').delete().eq('id', att.id).select('id');
+  assertAffectedRows(delRes, 1, '添付ファイルが見つからないか、削除の権限がありません');
   sb.storage.from(att.storage_bucket || COMP_ATTACHMENT_BUCKET).remove([att.storage_path]).catch(() => {});
   db.competitionAttachments = (db.competitionAttachments || []).filter(a => String(a.id) !== String(att.id));
 }
@@ -434,8 +435,8 @@ async function deleteCompetitionItemAtomic(kind, itemId) {
   } else {
     const atts = getCompAttachments(kind, itemId);
     for (const a of atts) await deleteCompAttachmentById(a.id);
-    const { error } = await sb.from(tableName).delete().eq('id', itemId);
-    if (error) throw new Error(error.message);
+    const delRes = await sb.from(tableName).delete().eq('id', itemId).select('id');
+    assertAffectedRows(delRes, 1, '削除対象が見つからないか、削除の権限がありません');
   }
 
   db.competitionAttachments = (db.competitionAttachments || []).filter(
@@ -1477,20 +1478,20 @@ function openCompNoteEditModal(noteId) {
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        let { error } = await sb.from('competition_notes').update(patch).eq('id', n.id);
-        if (error && /PGRST204|42703/i.test(`${error.code || ''} ${error.message || ''}`) && /note_type|song_id|song_title|structured_data/i.test(String(error.message || ''))) {
+        let updRes = await sb.from('competition_notes').update(patch).eq('id', n.id).select('id');
+        if (updRes.error && /PGRST204|42703/i.test(`${updRes.error.code || ''} ${updRes.error.message || ''}`) && /note_type|song_id|song_title|structured_data/i.test(String(updRes.error.message || ''))) {
           if (!isSongRef) {
             const legacyPatch = { ...patch };
             delete legacyPatch.note_type;
             delete legacyPatch.song_id;
             delete legacyPatch.song_title;
             delete legacyPatch.structured_data;
-            ({ error } = await sb.from('competition_notes').update(legacyPatch).eq('id', n.id));
+            updRes = await sb.from('competition_notes').update(legacyPatch).eq('id', n.id).select('id');
           } else {
             throw new Error('曲別振り返りの更新には DBマイグレーション（v20.144）の適用が必要です');
           }
         }
-        if (error) throw new Error(error.message);
+        assertAffectedRows(updRes, 1, '大会記録メモが見つからないか、更新の権限がありません');
         Object.assign(n, patch);
         closeModal(true);
         renderView();
@@ -1872,7 +1873,7 @@ function bindEventRecordDelegatedEvents() {
       const id = recDel.dataset.compRecDel;
       const r = (db.competitionRecords || []).find(x => String(x.id) === String(id));
       if (!r || !canEditCompRecord(r)) return;
-      const ok = await openConfirmDialog({ title: '🗑️ 大会結果の削除', message: 'この大会結果と全体添付ファイルを削除しますか？', okLabel: '削除する', danger: true });
+      const ok = await openConfirmDialog({ title: '🗑️ 大会結果の削除', message: 'この大会結果と全体添付ファイルを削除しますか？', confirmLabel: '削除する', tone: 'danger' });
       if (!ok) return;
       recDel.disabled = true;
       try {
@@ -1902,7 +1903,7 @@ function bindEventRecordDelegatedEvents() {
       const id = jDel.dataset.compJudgeDel;
       const j = (db.competitionJudges || []).find(x => String(x.id) === String(id));
       if (!j || !canEditCompJudges()) return;
-      const ok = await openConfirmDialog({ title: '🗑️ 審査員講評の削除', message: `審査員「${j.judge_name || ''}」の講評とスキャンを削除しますか？`, okLabel: '削除する', danger: true });
+      const ok = await openConfirmDialog({ title: '🗑️ 審査員講評の削除', message: `審査員「${j.judge_name || ''}」の講評とスキャンを削除しますか？`, confirmLabel: '削除する', tone: 'danger' });
       if (!ok) return;
       jDel.disabled = true;
       try {
@@ -1988,7 +1989,7 @@ function bindEventRecordDelegatedEvents() {
       const id = noteDel.dataset.compNoteDel;
       const n = (db.competitionNotes || []).find(x => String(x.id) === String(id));
       if (!n || !canEditCompNote(n)) return;
-      const ok = await openConfirmDialog({ title: '🗑️ 大会記録メモの削除', message: 'この大会記録メモを削除しますか？', okLabel: '削除する', danger: true });
+      const ok = await openConfirmDialog({ title: '🗑️ 大会記録メモの削除', message: 'この大会記録メモを削除しますか？', confirmLabel: '削除する', tone: 'danger' });
       if (!ok) return;
       noteDel.disabled = true;
       try {
@@ -2027,11 +2028,12 @@ function bindEventRecordDelegatedEvents() {
     try {
       if (typeof markLocalWrite === 'function') markLocalWrite();
       const nowIso = new Date().toISOString();
-      const { error } = await sb
+      const updRes = await sb
         .from('choir_events')
         .update({ event_type: nextType, updated_at: nowIso })
-        .eq('id', evId);
-      if (error) throw new Error(error.message);
+        .eq('id', evId)
+        .select('id');
+      assertAffectedRows(updRes, 1, '本番予定が見つからないか、更新権限がありません');
       db.events = (db.events || []).map(ev => ev.id === evId ? { ...ev, eventType: nextType } : ev);
       const meta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(nextType) : { icon: '🎤', shortLabel: nextType };
       renderView();

@@ -9,6 +9,12 @@ const TK_TAGS = ['発声', '音程', 'リズム', '言葉', '表現', 'その他
 const TK_NONE = 9999;
 const TK_MAX_PARENTS = typeof MAX_PARENT_MILESTONES_PER_SONG === 'number' ? MAX_PARENT_MILESTONES_PER_SONG : 3;
 
+function tkMeasureNum(v) {
+  if (v === null || v === undefined || v === '') return TK_NONE;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 && n < TK_NONE ? n : TK_NONE;
+}
+
 function tkParseMeasureSort(measureStr) {
   const s = String(measureStr || '')
     .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
@@ -181,8 +187,13 @@ function tkCurrentSong() {
 async function tkFetchUnprocessed() {
   if (!sb) return;
   try {
-    const { count, error } = await sb.from('memos').select('id', { count: 'exact', head: true })
-      .eq('is_processed_to_task', false).eq('kind', 'song').neq('scope', 'personal').neq('scope', 'advisor_only').neq('song_id', '');
+    let q = sb.from('memos').select('id', { count: 'exact', head: true })
+      .eq('is_processed_to_task', false).eq('kind', 'song').neq('scope', 'personal').neq('scope', 'advisor_only').neq('song_id', '').neq('status', 'cleared');
+    const activeSongIds = (db.songs || []).filter(s => s && s.active !== false && s.id).map(s => s.id);
+    if (activeSongIds.length > 0 && typeof q.in === 'function') {
+      q = q.in('song_id', activeSongIds);
+    }
+    const { count, error } = await q;
     if (error) {
       TK.unprocessed = -1;
     } else {
@@ -313,7 +324,7 @@ function tkListHtml(tasks, selectable = true) {
     TK_TAGS.forEach(tag => {
       const list = tasks
         .filter(t => !placed.has(t.id) && ((Array.isArray(t.tags) && t.tags.includes(tag)) || (tag === 'その他' && !hasKnownTag(t))))
-        .sort((a, b) => a.measure_sort - b.measure_sort);
+        .sort((a, b) => tkMeasureNum(a.measure_sort) - tkMeasureNum(b.measure_sort));
       list.forEach(t => { placed.add(t.id); grouped.push({ tag, task: t }); });
     });
     const shownItems = grouped.slice(0, limit);
@@ -337,11 +348,11 @@ function tkListHtml(tasks, selectable = true) {
     }).join('');
     return body + (remain > 0 ? `<div class="pt-2 text-center"><button type="button" data-tk="showmore" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">▼ さらに${Math.min(50, remain)}件を表示（残り ${remain}件）</button></div>` : '');
   }
-  sortedAll = [...tasks].sort((a, b) => a.measure_sort - b.measure_sort || String(a.created_at).localeCompare(String(b.created_at)));
+  sortedAll = [...tasks].sort((a, b) => tkMeasureNum(a.measure_sort) - tkMeasureNum(b.measure_sort) || String(a.created_at).localeCompare(String(b.created_at)));
   const shown = sortedAll.slice(0, limit);
   const remain = Math.max(0, sortedAll.length - shown.length);
-  const withM = shown.filter(t => t.measure_sort !== TK_NONE);
-  const noM = shown.filter(t => t.measure_sort === TK_NONE);
+  const withM = shown.filter(t => tkMeasureNum(t.measure_sort) !== TK_NONE);
+  const noM = shown.filter(t => tkMeasureNum(t.measure_sort) === TK_NONE);
   return `${withM.map(t => tkCardHtml(t, tkOpts(selectable))).join('')}
     ${noM.length ? `<h4 class="text-xs font-extrabold text-slate-600 pt-2">📌 小節指定なし・全体（${noM.length}）</h4>${noM.map(t => tkCardHtml(t, tkOpts(selectable))).join('')}` : ''}
     ${remain > 0 ? `<div class="pt-2 text-center"><button type="button" data-tk="showmore" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">▼ さらに${Math.min(50, remain)}件を表示（残り ${remain}件）</button></div>` : ''}`;
@@ -449,7 +460,7 @@ function renderTasksList() {
         <div class="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-100">
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : (TK.unprocessed < 0 ? '取得失敗（再試行）' : `未整理 ${TK.unprocessed}件`)}</button>
-            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : '<span class="text-[10px] font-bold text-emerald-700">✓ 自パート・全体の課題を完了チェックできます</span>'}
+            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.unprocessed < 0 || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : '<span class="text-[10px] font-bold text-emerald-700">✓ 自パート・全体の課題を完了チェックできます</span>'}
           </div>
           ${edit ? `<button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${hasDraft ? '🌙 MS提案を確認' : `🚩 MS案を作成 (${openTasks.length})`}</button>` : ''}
         </div>
@@ -556,7 +567,7 @@ function renderMilestonesList() {
   const songTasks = song ? tkApprovedTasks().filter(t => t.song_id === song.id) : [];
   const openTasks = songTasks.filter(t => t.status === 'open');
   const hasDraft = Boolean(song && tkDraftForSong(song.id));
-  const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
+  const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || tkMeasureNum(a.measure_sort) - tkMeasureNum(b.measure_sort));
   const { list, parents, childrenByParent } = song ? tkHierarchy(song.id) : { list: [], parents: [], childrenByParent: new Map() };
   const activeParentCount = parents.filter(m => m.status === 'active').length;
   const activeSubCount = list.filter(m => m.status === 'active').length - activeParentCount;
@@ -665,7 +676,7 @@ function renderMilestoneDetail(ms) {
   const directTasks = songTasks.filter(t => t.milestone_id === ms.id);
   const allTasks = subs.length ? songTasks.filter(t => t.milestone_id === ms.id || subIdSet.has(t.milestone_id)) : directTasks;
   const p = tkMsProgress(ms.id);
-  const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || a.measure_sort - b.measure_sort);
+  const sortTasks = arr => [...arr].sort((a, b) => (a.status === 'done') - (b.status === 'done') || tkMeasureNum(a.measure_sort) - tkMeasureNum(b.measure_sort));
 
   return `<div class="space-y-3">
     <div class="flex items-center gap-2 flex-wrap">
@@ -705,7 +716,7 @@ function renderMilestoneDetail(ms) {
       <span class="text-xs font-extrabold text-slate-700">${subs.length ? '配下を含む全課題' : '紐づく課題'}（${allTasks.length}件）</span>
       <div class="flex items-center gap-1.5">${tkSegBtn('sort', 'measure', TK.sort, '小節数順')}${tkSegBtn('sort', 'tag', TK.sort, '分野別')}</div>
     </div>
-    <div id="tk-list" class="space-y-2">${tkListHtml(allTasks)}</div>
+    <div id="tk-list" class="space-y-2">${tkListHtml(allTasks, false)}</div>
   </div>`;
 }
 
@@ -1128,11 +1139,12 @@ async function tkRejectPendingTask(id) {
         return false;
       }
       usedLegacyDelete = true;
-      const { error } = await sb.from('tasks').delete().eq('id', id);
-      if (error) {
-        showToast(error.message, 'error');
+      const delRes = await sb.from('tasks').delete().eq('id', id).select('id');
+      if (delRes.error) {
+        showToast(delRes.error.message, 'error');
         return false;
       }
+      assertAffectedRows(delRes, 1, '課題が見つからないか、削除の権限がありません');
     }
     db.tasks = (db.tasks || []).filter(x => x.id !== id);
     TK.lastUndo = {
@@ -1156,11 +1168,12 @@ async function tkDeleteTask(id) {
   const snapshot = JSON.parse(JSON.stringify(target));
   try {
     if (typeof markLocalWrite === 'function') markLocalWrite();
-    const { error } = await sb.from('tasks').delete().eq('id', id);
-    if (error) {
-      showToast(formatErrorJP(error), 'error');
+    const delRes = await sb.from('tasks').delete().eq('id', id).select('id');
+    if (delRes.error) {
+      showToast(formatErrorJP(delRes.error), 'error');
       return false;
     }
+    assertAffectedRows(delRes, 1, '課題が見つからないか、削除の権限がありません');
     db.tasks = (db.tasks || []).filter(x => x.id !== id);
     TK.selected.delete(id);
     rebuildSongMilestones();
@@ -1220,11 +1233,12 @@ async function tkPerformLastUndo() {
   }
   if (u.kind === 'draft_dismiss' && u.draft) {
     const stamp = new Date().toISOString();
-    const { error } = await sb.from('milestone_drafts').update({ status: 'pending', updated_at: stamp }).eq('song_id', u.draft.song_id);
-    if (error) {
-      showToast(`取り消しエラー：${error.message}`, 'error');
+    const updRes = await sb.from('milestone_drafts').update({ status: 'pending', updated_at: stamp }).eq('song_id', u.draft.song_id).select('song_id');
+    if (updRes.error) {
+      showToast(`取り消しエラー：${updRes.error.message}`, 'error');
       return false;
     }
+    assertAffectedRows(updRes, 1, 'マイルストーン提案が見つからないか、更新の権限がありません');
     const restoredDraft = { ...u.draft, status: 'pending', updated_at: stamp };
     db.milestoneDrafts = [...(db.milestoneDrafts || []).filter(d => d.song_id !== restoredDraft.song_id), restoredDraft];
     TK.lastUndo = null;
@@ -1234,8 +1248,9 @@ async function tkPerformLastUndo() {
   if (u.kind === 'ms_consolidate') {
     const stamp = new Date().toISOString();
     if (Array.isArray(u.archivedIds) && u.archivedIds.length) {
-      const { error } = await sb.from('milestones').update({ status: 'active', updated_at: stamp }).in('id', u.archivedIds);
-      if (error) { showToast(`取り消しエラー：${formatErrorJP(error)}`, 'error'); return false; }
+      const updRes = await sb.from('milestones').update({ status: 'active', updated_at: stamp }).in('id', u.archivedIds).select('id');
+      if (updRes.error) { showToast(`取り消しエラー：${formatErrorJP(updRes.error)}`, 'error'); return false; }
+      assertAffectedRows(updRes, 1, 'マイルストーンの復元に失敗しました');
       (db.milestones || []).forEach(m => { if (u.archivedIds.includes(m.id)) { m.status = 'active'; m.updated_at = stamp; } });
     }
     for (const kp of (u.keeperSnapshots || [])) {
@@ -1247,8 +1262,8 @@ async function tkPerformLastUndo() {
         updated_at: stamp
       };
       if ('parent_id' in kp) patch.parent_id = kp.parent_id || null;
-      const { error } = await sb.from('milestones').update(patch).eq('id', kp.id);
-      if (!error) {
+      const kpRes = await sb.from('milestones').update(patch).eq('id', kp.id).select('id');
+      if (!kpRes.error && Array.isArray(kpRes.data) && kpRes.data.length > 0) {
         const cur = (db.milestones || []).find(m => m.id === kp.id);
         if (cur) Object.assign(cur, patch);
       }
@@ -1263,10 +1278,9 @@ async function tkPerformLastUndo() {
       await tkAssign(tIds, oldMsId || null);
     }
     if (Array.isArray(u.createdParentIds) && u.createdParentIds.length) {
-      const { error: delErr } = await sb.from('milestones').delete().in('id', u.createdParentIds);
-      if (!delErr) {
-        db.milestones = (db.milestones || []).filter(m => !u.createdParentIds.includes(m.id));
-      }
+      const delRes = await sb.from('milestones').delete().in('id', u.createdParentIds).select('id');
+      assertAffectedRows(delRes, 0);
+      db.milestones = (db.milestones || []).filter(m => !u.createdParentIds.includes(m.id));
     }
     rebuildSongMilestones();
     TK.lastUndo = null;
@@ -1282,8 +1296,9 @@ async function tkUpdateTask(id, patch) {
   if (!t) return false;
   try {
     const full = { ...patch, updated_at: new Date().toISOString() };
-    const { error } = await sb.from('tasks').update(full).eq('id', id);
-    if (error) { showToast(formatErrorJP(error), 'error'); return false; }
+    const updRes = await sb.from('tasks').update(full).eq('id', id).select('id');
+    if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); return false; }
+    assertAffectedRows(updRes, 1, '課題が見つからないか、更新の権限がありません');
     Object.assign(t, full);
     return true;
   } catch (err) {
@@ -1296,8 +1311,9 @@ async function tkAssign(taskIds, milestoneId) {
   if (!sb || !Array.isArray(taskIds) || !taskIds.length) return false;
   try {
     const stamp = new Date().toISOString();
-    const { error } = await sb.from('tasks').update({ milestone_id: milestoneId, updated_at: stamp }).in('id', taskIds);
-    if (error) { showToast(formatErrorJP(error), 'error'); return false; }
+    const updRes = await sb.from('tasks').update({ milestone_id: milestoneId, updated_at: stamp }).in('id', taskIds).select('id');
+    if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); return false; }
+    assertAffectedRows(updRes, 1, '課題の紐づけ更新に失敗しました');
     (db.tasks || []).forEach(t => { if (taskIds.includes(t.id)) { t.milestone_id = milestoneId; t.updated_at = stamp; } });
     return true;
   } catch (err) {
@@ -1699,11 +1715,11 @@ function tkBuildSongConsolidationPlan(songId, mode = 'pillar', structure = 'hier
         return tkClassifyMilestonePillar(m, tasksByMs.get(m.id) || [], st).key;
       }
       const r = tkExtractMeasureRange(m.title, st);
-      const mTasks = (tasksByMs.get(m.id) || []).filter(t => Number.isFinite(t.measure_sort) && t.measure_sort < TK_NONE);
+      const mTasks = (tasksByMs.get(m.id) || []).filter(t => tkMeasureNum(t.measure_sort) < TK_NONE);
       let center = null;
       if (r) center = (r.min + r.max) / 2;
       else if (mTasks.length) {
-        const sorted = mTasks.map(t => t.measure_sort).sort((a, b) => a - b);
+        const sorted = mTasks.map(t => tkMeasureNum(t.measure_sort)).sort((a, b) => a - b);
         center = sorted[Math.floor(sorted.length / 2)];
       }
       return center == null ? 'late_overall' : (center <= bucketDefs[0].maxM ? 'early' : (center <= bucketDefs[1].maxM ? 'mid' : 'late_overall'));
@@ -1713,7 +1729,7 @@ function tkBuildSongConsolidationPlan(songId, mode = 'pillar', structure = 'hier
       bucketDefs = TK_MS_PILLARS.map(p => ({ key: p.key, label: p.label, defaultTitle: p.defaultTitle }));
     } else {
       let maxMeasure = 48;
-      songTasks.forEach(t => { if (Number.isFinite(t.measure_sort) && t.measure_sort < TK_NONE) maxMeasure = Math.max(maxMeasure, t.measure_sort); });
+      songTasks.forEach(t => { const mn = tkMeasureNum(t.measure_sort); if (mn < TK_NONE) maxMeasure = Math.max(maxMeasure, mn); });
       pool.forEach(m => { const r = tkExtractMeasureRange(m.title, st); if (r) maxMeasure = Math.max(maxMeasure, r.max); });
       const t1 = Math.max(12, Math.round(maxMeasure / 3));
       const t2 = Math.max(t1 + 12, Math.round((maxMeasure * 2) / 3));
@@ -1936,11 +1952,12 @@ async function tkExecuteMilestoneConsolidation(operations, emptyArchiveIds = [])
       keeperPatch.parent_id = nextParentId || null;
     }
 
-    const { error: kErr } = await sb.from('milestones').update(keeperPatch).eq('id', keeper.id);
-    if (kErr) {
-      showToast(formatErrorJP(kErr), 'error');
-      return { error: kErr };
+    const kRes = await sb.from('milestones').update(keeperPatch).eq('id', keeper.id).select('id');
+    if (kRes.error) {
+      showToast(formatErrorJP(kRes.error), 'error');
+      return { error: kRes.error };
     }
+    assertAffectedRows(kRes, 1, '統合先マイルストーンが見つからないか、更新権限がありません');
     Object.assign(keeper, keeperPatch);
     if (prevParentId !== (nextParentId || null)) reparented++;
 
@@ -1950,11 +1967,12 @@ async function tkExecuteMilestoneConsolidation(operations, emptyArchiveIds = [])
       for (const ok of orphanKids) {
         recordSnapshot(ok);
         const targetPid = nextParentId || keeper.id;
-        const { error: okErr } = await sb.from('milestones').update({ parent_id: targetPid, updated_at: stamp }).eq('id', ok.id);
-        if (!okErr) ok.parent_id = targetPid;
+        const okRes = await sb.from('milestones').update({ parent_id: targetPid, updated_at: stamp }).eq('id', ok.id).select('id');
+        if (!okRes.error && Array.isArray(okRes.data) && okRes.data.length > 0) ok.parent_id = targetPid;
       }
-      const { error: aErr } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', dupIds);
-      if (aErr) { showToast(formatErrorJP(aErr), 'error'); return { error: aErr }; }
+      const aRes = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', dupIds).select('id');
+      if (aRes.error) { showToast(formatErrorJP(aRes.error), 'error'); return { error: aRes.error }; }
+      assertAffectedRows(aRes, 1, '重複マイルストーンのアーカイブに失敗しました');
       (db.milestones || []).forEach(m => { if (dupIds.includes(m.id)) { m.status = 'archived'; m.updated_at = stamp; } });
       allArchivedIds.push(...dupIds);
       merged += dupIds.length;
@@ -1983,7 +2001,8 @@ async function tkExecuteMilestoneConsolidation(operations, emptyArchiveIds = [])
       }
       if (failedChild) {
         // parent_id 未マイグレーション等で失敗した場合は新設した空親MSをロールバック削除して中断
-        await sb.from('milestones').delete().eq('id', createdParent.id);
+        const delRes = await sb.from('milestones').delete().eq('id', createdParent.id).select('id');
+        assertAffectedRows(delRes, 0);
         db.milestones = (db.milestones || []).filter(m => m.id !== createdParent.id);
         createdParentIds.pop();
         break;
@@ -2012,13 +2031,14 @@ async function tkExecuteMilestoneConsolidation(operations, emptyArchiveIds = [])
 
   const cleanEmptyIds = (emptyArchiveIds || []).filter(id => id && !allArchivedIds.includes(id));
   if (cleanEmptyIds.length) {
-    const { error: eErr } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', cleanEmptyIds);
-    if (!eErr) {
-      (db.milestones || []).forEach(m => { if (cleanEmptyIds.includes(m.id)) { m.status = 'archived'; m.updated_at = stamp; } });
-      allArchivedIds.push(...cleanEmptyIds);
-      merged += cleanEmptyIds.length;
-    } else {
-      showToast(formatErrorJP(eErr), 'error');
+    const eRes = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', cleanEmptyIds).select('id');
+    if (!eRes.error && Array.isArray(eRes.data) && eRes.data.length > 0) {
+      const doneSet = new Set(eRes.data.map(r => r.id));
+      (db.milestones || []).forEach(m => { if (doneSet.has(m.id)) { m.status = 'archived'; m.updated_at = stamp; } });
+      allArchivedIds.push(...doneSet);
+      merged += doneSet.size;
+    } else if (eRes.error) {
+      showToast(formatErrorJP(eRes.error), 'error');
     }
   }
 
@@ -2580,7 +2600,7 @@ function tkBuildLocalMilestoneProposals(song, pool) {
       return tkTitleSimilar(m.title, pillar.defaultTitle, st) || tkClassifyMilestonePillar(m, mTasks, st).key === pillar.key;
     });
     // 狭い小節範囲に集中している課題群で、かつ親枠が既にある場合は小マイルストーン案としてタイトル具体化
-    const measures = tasks.map(t => t.measure_sort).filter(n => Number.isFinite(n) && n < TK_NONE);
+    const measures = tasks.map(t => tkMeasureNum(t.measure_sort)).filter(n => n < TK_NONE);
     const minM = measures.length ? Math.min(...measures) : null;
     const maxM = measures.length ? Math.max(...measures) : null;
     const isFocusedSection = minM != null && maxM != null && (maxM - minM <= 16);
@@ -2628,8 +2648,9 @@ async function tkMarkDraftStatus(songId, status) {
   const snapshot = prevDraft ? JSON.parse(JSON.stringify(prevDraft)) : null;
   const stamp = new Date().toISOString();
   if (typeof markLocalWrite === 'function') markLocalWrite();
-  const { error } = await sb.from('milestone_drafts').update({ status, updated_at: stamp }).eq('song_id', songId);
-  if (error) { showToast(formatErrorJP(error), 'error'); return false; }
+  const updRes = await sb.from('milestone_drafts').update({ status, updated_at: stamp }).eq('song_id', songId).select('song_id');
+  if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); return false; }
+  assertAffectedRows(updRes, 1, 'マイルストーン提案が見つからないか、更新権限がありません');
   db.milestoneDrafts = (db.milestoneDrafts || []).filter(d => d.song_id !== songId);
   if (status === 'dismissed' && snapshot) {
     const songTitle = (db.songs || []).find(s => s.id === songId)?.title || '対象曲';
@@ -2800,13 +2821,13 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
         const emptyPrevIds = tkFindEmptySourceMilestones(song.id, [...touchedPrevMsIds], [...targetMsIds]);
         if (emptyPrevIds.length) {
           const stamp = new Date().toISOString();
-          const { error: aErr } = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', emptyPrevIds);
-          if (!aErr) {
-            const emptySet = new Set(emptyPrevIds);
+          const aRes = await sb.from('milestones').update({ status: 'archived', updated_at: stamp }).in('id', emptyPrevIds).select('id');
+          if (!aRes.error && Array.isArray(aRes.data) && aRes.data.length > 0) {
+            const emptySet = new Set(aRes.data.map(r => r.id));
             (db.milestones || []).forEach(m => {
               if (emptySet.has(m.id)) { m.status = 'archived'; m.updated_at = stamp; }
             });
-            archivedCnt = emptyPrevIds.length;
+            archivedCnt = emptySet.size;
           }
         }
         if (opts.draft && (madeRoot + madeSub + mergedCnt) > 0) await tkMarkDraftStatus(song.id, 'applied');
@@ -2945,10 +2966,11 @@ function bindTasksView() {
       if (!okAll) return;
       el.disabled = true;
       const nowIso = new Date().toISOString();
-      const { error } = await sb.from('tasks').update({
+      const updRes = await sb.from('tasks').update({
         review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso
-      }).in('id', pendIds);
-      if (error) { showToast(formatErrorJP(error), 'error'); el.disabled = false; return; }
+      }).in('id', pendIds).select('id');
+      if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); el.disabled = false; return; }
+      assertAffectedRows(updRes, 1, '承認対象の課題が見つからないか、権限がありません');
       (db.tasks || []).forEach(t => {
         if (pendIds.includes(t.id)) Object.assign(t, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso });
       });
@@ -2989,8 +3011,9 @@ function bindTasksView() {
       try {
         const done = ms.status !== 'completed';
         const patch = { status: done ? 'completed' : 'active', completed_at: done ? new Date().toISOString() : null, updated_at: new Date().toISOString() };
-        const { error } = await sb.from('milestones').update(patch).eq('id', id);
-        if (error) { showToast(formatErrorJP(error), 'error'); return; }
+        const updRes = await sb.from('milestones').update(patch).eq('id', id).select('id');
+        if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); return; }
+        assertAffectedRows(updRes, 1, 'マイルストーンが見つからないか、更新権限がありません');
         Object.assign(ms, patch); rebuildSongMilestones(); tkRerender();
       } catch (err) {
         showToast(formatErrorJP(err), 'error');
@@ -3028,6 +3051,7 @@ if (typeof globalThis !== 'undefined') {
     tkResolveMilestonePlacement,
     tkFindEmptySourceMilestones,
     tkParseMeasureSort,
+    tkMeasureNum,
     tkMsProgress
   });
 }

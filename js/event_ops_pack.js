@@ -1724,9 +1724,11 @@ async function openClubTrialHandoverModal(currentEventId = '') {
 
     const relMemos = selEv
       ? (db.memos || []).filter(m => {
-          if (!m) return false;
-          if (!isAdvUser && m.scope === 'advisor_only') return false;
-          if (m.scope === 'personal' && !(isAdvUser || (m.author_id && currentUser?.id && m.author_id === currentUser.id))) return false;
+          if (!m || m.status === 'deleted') return false;
+          const visible = typeof isMemoVisibleToCurrentUser === 'function'
+            ? isMemoVisibleToCurrentUser(m)
+            : (m.scope === 'advisor_only' ? isAdvUser : (m.scope === 'personal' ? Boolean(m.author_id && currentUser?.id && m.author_id === currentUser.id) : true));
+          if (!visible) return false;
           return String(m.event_id || '') === String(selEv.id);
         })
       : [];

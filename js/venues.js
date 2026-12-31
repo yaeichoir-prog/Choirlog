@@ -600,13 +600,14 @@ function openVenueDetailSheetModal(v) {
       const msg = totalLinked > 0
         ? `会場「${venObj?.name || ''}」には ${parts.join('・')} が紐づいています。\n\n削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`
         : `会場「${venObj?.name || ''}」を削除しますか？`;
-      const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, okLabel: '削除する', danger: true });
+      const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, confirmLabel: '削除する', tone: 'danger' });
       if (!ok) return;
       b.disabled = true;
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        const { error } = await sb.from('venues').delete().eq('id', vid);
-        if (error) { showToast(`削除失敗: ${error.message}`, 'error'); b.disabled = false; return; }
+        const delRes = await sb.from('venues').delete().eq('id', vid).select('id');
+        if (delRes.error) { showToast(`削除失敗: ${delRes.error.message}`, 'error'); b.disabled = false; return; }
+        assertAffectedRows(delRes, 1, '会場が見つからないか、削除権限がありません');
         db.venues = (db.venues || []).filter(x => x.id !== vid);
         purgeDeletedVenueReferences(vid);
         closeModal(true, { skipStack: true });
@@ -749,13 +750,14 @@ window.ChoirViews.venues = {
         const msg = totalLinked > 0
           ? `会場「${venObj?.name || ''}」には ${parts.join('・')} が紐づいています。\n\n削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`
           : `会場「${venObj?.name || ''}」を削除しますか？`;
-        const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, okLabel: '削除する', danger: true });
+        const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, confirmLabel: '削除する', tone: 'danger' });
         if (!ok) return;
         b.disabled = true;
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
-          const { error } = await sb.from('venues').delete().eq('id', vid);
-          if (error) { showToast(`削除失敗: ${error.message}`, 'error'); b.disabled = false; return; }
+          const delRes = await sb.from('venues').delete().eq('id', vid).select('id');
+          if (delRes.error) { showToast(`削除失敗: ${delRes.error.message}`, 'error'); b.disabled = false; return; }
+          assertAffectedRows(delRes, 1, '会場が見つからないか、削除権限がありません');
           db.venues = (db.venues || []).filter(x => x.id !== vid);
           purgeDeletedVenueReferences(vid);
           renderView();

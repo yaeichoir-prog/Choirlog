@@ -2994,12 +2994,12 @@ test('v20.133: 再点検修正（google-sync講師隔離・Muse advisor_only遮�
         return { error: null };
       },
       delete: () => ({
-        eq: async (col, val) => {
+        eq: (col, val) => {
           deletes.push({ table, col, val });
-          if (failSecondDelete && val === 'admin_task_templates_advisor') {
-            return { error: new Error('adv delete failed') };
-          }
-          return { error: null };
+          const res = (failSecondDelete && val === 'admin_task_templates_advisor')
+            ? { data: null, error: new Error('adv delete failed') }
+            : { data: [{ key: val }], error: null };
+          return { select: async () => res };
         }
       })
     })
@@ -3010,7 +3010,13 @@ test('v20.133: 再点検修正（google-sync講師隔離・Muse advisor_only遮�
     db: mockDb,
     sb: mockSb,
     currentUser: { id: 'u1' },
-    isAdvisor: () => mockIsAdv
+    isAdvisor: () => mockIsAdv,
+    assertAffectedRows: (res, min = 1) => {
+      if (res && res.error) throw res.error;
+      const rows = Array.isArray(res?.data) ? res.data : (res?.data ? [res.data] : []);
+      if (rows.length < min) throw new Error('ZERO_ROWS_AFFECTED');
+      return rows;
+    }
   };
   vm.runInNewContext(tplCode, ctx);
   const T = ctx.window;
@@ -3128,7 +3134,8 @@ test('v20.133: 再点検修正（google-sync講師隔離・Muse advisor_only遮�
     window: {},
     globalThis: {},
     db: { members: [] },
-    profile: { nickname: '顧問テスト' },
+    profile: { nickname: '顧問テスト', role: 'advisor' },
+    isAdvisor: () => true,
     getTodayISO: () => '2026-12-30',
     sb: {
       from: table => ({
@@ -4889,4 +4896,122 @@ test('v20.148: Step A-後半 DBセキュリティ・整合性修正10項目と _
   // README 追記確認
   assert.ok(readme.includes('20261231070000_v20_147_template_review_and_muse_auth.sql'));
   assert.ok(readme.includes('20261231080000_v20_148_step_a_db_security_fixes.sql'));
+});
+
+test('v20.149: Step B-1 assertAffectedRows・openConfirmDialog統一・契約/ロジック/RBACガード', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js', 'admin_task_templates.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js', 'admin_tasks.js'), 'utf8');
+  const tasksJs = fs.readFileSync(path.join(ROOT, 'js', 'tasks.js'), 'utf8');
+
+  const ctx = {
+    window: {},
+    globalThis: {},
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    isFinite,
+    isNaN,
+    parseInt,
+    parseFloat
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.runInNewContext(coreJs, ctx, { filename: 'js/core.js' });
+  vm.runInNewContext(tplJs, ctx, { filename: 'js/admin_task_templates.js' });
+  vm.runInNewContext(adminJs, ctx, { filename: 'js/admin_tasks.js' });
+  vm.runInNewContext(tasksJs, ctx, { filename: 'js/tasks.js' });
+  const P = ctx.ChoirPure;
+
+  // 1. assertAffectedRows 単体検証
+  assert.deepEqual(P.assertAffectedRows({ data: [{ id: '1' }], error: null }, 1), [{ id: '1' }]);
+  assert.throws(
+    () => P.assertAffectedRows({ data: [], error: null }, 1),
+    err => err && err.code === 'ZERO_ROWS_AFFECTED'
+  );
+  assert.deepEqual(P.assertAffectedRows({ data: [], error: null }, 0), []);
+  const boom = new Error('rls failed');
+  assert.throws(() => P.assertAffectedRows({ data: [{ id: '1' }], error: boom }, 1), err => err === boom);
+
+  // 2. 全 js/*.js 静的検証（okLabel・openConfirmDialog の danger・PK誤指定・.select()漏れ）
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+  const nonIdTables = new Set([
+    'daily_plans', 'exercises', 'app_meta', 'song_attributes', 'milestone_drafts',
+    'push_subscriptions', 'annual_teaching_plans', 'event_operation_packs',
+    'event_advisor_secrets', 'advisor_internal_memos'
+  ]);
+  for (const f of jsFiles) {
+    const src = fs.readFileSync(path.join(ROOT, 'js', f), 'utf8');
+    assert.ok(!/\bokLabel\s*:/.test(src), `${f} に旧 okLabel が残っていないこと`);
+    assert.ok(!/openConfirmDialog\s*\(\s*\{[^}]*\bdanger\s*:/.test(src), `${f} に旧 openConfirmDialog danger が残っていないこと`);
+    const badPkMatches = [...src.matchAll(/\.from\(\s*'([^']+)'\s*\)\s*\.(?:update|delete)\([\s\S]{0,180}?\.select\(\s*'id'\s*\)/g)];
+    for (const m of badPkMatches) {
+      assert.ok(!nonIdTables.has(m[1]), `${f}: id非保持テーブル ${m[1]} に .select('id') が付いている`);
+    }
+    const rawChains = [...src.matchAll(/sb\s*\.\s*from\s*\(\s*'([^']+)'\s*\)\s*\.\s*(update|delete)\s*\([\s\S]{0,260}?;/g)];
+    for (const m of rawChains) {
+      if (f === 'app.js' && /const\s+updQuery\s*=/.test(src.slice(Math.max(0, m.index - 25), m.index + m[0].length))) continue;
+      if (f === 'app.js' && m[0].trim() === "sb.from('profiles').update(patch);") continue;
+      assert.ok(m[0].includes('.select('), `${f}: ${m[1]}.${m[2]}() に .select() が欠落: ${m[0].replace(/\s+/g, ' ').slice(0, 120)}`);
+    }
+  }
+
+  // 3. inferAdminTaskTemplateKey: 部活動体験（夏／秋・第2回・開催月）判定
+  assert.equal(P.inferAdminTaskTemplateKey('10月 部活動体験'), 'club_trial_autumn');
+  assert.equal(P.inferAdminTaskTemplateKey('部活動体験（10月）'), 'club_trial_autumn');
+  assert.equal(P.inferAdminTaskTemplateKey('秋の部活動体験'), 'club_trial_autumn');
+  assert.equal(P.inferAdminTaskTemplateKey('第2回 部活動体験'), 'club_trial_autumn');
+  assert.equal(P.inferAdminTaskTemplateKey('部活動体験', { eventDate: '2026-10-25' }), 'club_trial_autumn');
+  assert.equal(P.inferAdminTaskTemplateKey('8月 部活動体験'), 'club_trial_summer');
+  assert.equal(P.inferAdminTaskTemplateKey('部活動体験'), 'club_trial_summer');
+
+  // 4. tkMeasureNum: null / undefined / 空文字を 9999 として小節1より後に並べる
+  assert.equal(P.tkMeasureNum(null), 9999);
+  assert.equal(P.tkMeasureNum(undefined), 9999);
+  assert.equal(P.tkMeasureNum(''), 9999);
+  assert.equal(P.tkMeasureNum(0), 9999);
+  assert.equal(P.tkMeasureNum(12), 12);
+  const sortedMeasures = [null, 5, undefined, 1, ''].sort((a, b) => P.tkMeasureNum(a) - P.tkMeasureNum(b));
+  assert.deepEqual(sortedMeasures.slice(0, 2), [1, 5]);
+  assert.ok(sortedMeasures.slice(2).every(v => P.tkMeasureNum(v) === 9999));
+
+  // 5. mergeAccountingSubtaskAutoSummary: 複数回実行しても自動サマリーが重複連結されない
+  const m1 = P.mergeAccountingSubtaskAutoSummary({ memo: '手書き備考' }, '聴講券合計 12枚');
+  assert.equal(m1.memo, '聴講券合計 12枚 ／ 手書き備考');
+  const m2 = P.mergeAccountingSubtaskAutoSummary(m1, '聴講券合計 15枚');
+  assert.equal(m2.memo, '聴講券合計 15枚 ／ 手書き備考');
+  const m3 = P.mergeAccountingSubtaskAutoSummary({ memo: '聴講券合計 10枚 ／ 振込注意' }, '聴講券合計 15枚');
+  assert.equal(m3.memo, '聴講券合計 15枚 ／ 振込注意');
+
+  // 6. sanitizeTemplatePayloadForMuseRequest: advisor_only・accounting_meta・classroom_keywords を事前除去
+  const san = P.sanitizeTemplatePayloadForMuseRequest({
+    template_key: 'kobunren_chorus',
+    template: {
+      key: 'kobunren_chorus',
+      items: [
+        { item_key: 'pub', title: '公開', advisor_only: false, accounting_meta: { expected_amount: 1000 }, classroom_keywords: ['秘密'] },
+        { item_key: 'adv', title: '顧問のみ', advisor_only: true },
+        { item_key: 'adv2', title: '顧問のみ2', visibility: 'advisor_only' }
+      ]
+    },
+    common_items: [
+      { item_key: 'c_pub', title: '共通公開', classroom_keywords: ['secret'] },
+      { item_key: 'c_adv', title: '共通顧問', advisor_only: true }
+    ]
+  });
+  assert.equal(san.template.items.length, 1);
+  assert.equal(san.template.items[0].item_key, 'pub');
+  assert.equal('accounting_meta' in san.template.items[0], false);
+  assert.equal('classroom_keywords' in san.template.items[0], false);
+  assert.equal(san.common_items.length, 1);
+  assert.equal('classroom_keywords' in san.common_items[0], false);
 });

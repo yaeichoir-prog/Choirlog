@@ -441,4 +441,5 @@
 
 - 完了(2026-12-31 v20.147): テンプレ見直し機能修正（`splitAdminTaskTemplatesConfigForStorage`分離保存・顧問専用/拡張保護マージ・差分表示・見送り連打ロック・到着通知・二重承認防止・混在親完了保護）・`muse-api` `muse_tokens`認証統一・重複統合（`concours`→県連盟コンクール17項目/`fureai_youth`→ふれあい専用）・ホール練習(10項目)/高文連(16項目)補完・伴奏半年前(-180日)・進行中タスク一括照合＆既存期限保持マージ・ダブルタップ拡大抑止(`index.html`)を実装。
 - 反映・確認済(2026-12-31 v20.148 / `f2c6068`): `AUDIT_REPORT.md` Step A-後半DB修正10項目＋`v20_147` SQL本番適用、`muse-api`再デプロイ＆無認証401、`npm test` 70/70 PASS。公開URL（`?v=20.148`・SW更新・顧問ログイン）でコンソール/HTTPエラー0・3大検索全PASS・テンプレ一括照合＆Museトークン管理UI・モバイル390x844横はみ出し0を確認済（DB無変更）。
-- 次: `AUDIT_REPORT.md` Step B（`assertAffectedRows`導入・`openConfirmDialog` 41箇所統一・DB統合ベースライン再整備・事務タスク拡張基盤正規化等）へ進む。
+- 完了(2026-12-31 v20.149 Step B-1): `assertAffectedRows`導入＆全JSの`.update()`/`.delete()`件数・エラー検証統一（主キー厳守）、`openConfirmDialog` 41箇所統一、会計ブック作成RPC切替・`club_trial_autumn`優先判定・聴講券サマリー重複防止・`tkMeasureNum` nullソート統一・`personal`メモ本人限定統一・公開コメント警告/Muse事前サニタイズ/各画面RBAC入口ガードを実装（版数`20.149`同期・`npm test` 71/71 PASS・DB無変更・`origin/main` push済）。
+- 次: Step B-2（`v20.150`：`withButtonLock`/非同期`seq`競合防止・事務タスク集計一元化）へ進む。

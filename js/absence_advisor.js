@@ -751,8 +751,8 @@ function bindAbsenceEvents() {
       if (updateDuplicates) {
         for (const td of dupDates) {
           const ex = existingByDate.get(td);
-          const { error: uErr } = await sb.from('absences').update({ absence_type, note, member_name }).eq('id', ex.id);
-          if (uErr) throw uErr;
+          const updRes = await sb.from('absences').update({ absence_type, note, member_name }).eq('id', ex.id).select('id');
+          assertAffectedRows(updRes, 1, '既存の欠席予定が見つからないか、更新の権限がありません');
           Object.assign(ex, { absence_type, note, member_name });
           updatedCount++;
         }
@@ -825,12 +825,13 @@ function bindAbsenceEvents() {
     const id = b.dataset.delAbs;
     b.disabled = true;
     try {
-      const { error } = await sb.from('absences').delete().eq('id', id);
-      if (error) {
-        showToast(error.message, 'error');
+      const delRes = await sb.from('absences').delete().eq('id', id).select('id');
+      if (delRes.error) {
+        showToast(delRes.error.message, 'error');
         b.disabled = false;
         return;
       }
+      assertAffectedRows(delRes, 1, '欠席予定が見つからないか、削除の権限がありません');
       db.absences = db.absences.filter(a => a.id !== id);
       renderView();
       showToast('欠席予定を削除しました', 'info');
@@ -1222,6 +1223,7 @@ function bindAdvisorBoxEvents() {
 
   document.querySelectorAll('.adv-reply-btn').forEach(b => b.addEventListener('click', async () => {
     if (!sb) return;
+    if (!(typeof isAdvisor === 'function' && isAdvisor())) { showToast('顧問権限が必要です', 'error'); return; }
     const id = b.dataset.advReply;
     const card = b.closest('article');
     const reply = card?.querySelector('[data-adv-reply-in]')?.value.trim() || '';
@@ -1246,8 +1248,9 @@ function bindAdvisorBoxEvents() {
     b.disabled = true;
     b.textContent = '保存中...';
     try {
-      const { error } = await sb.from('advisor_messages').update({ reply, reply_time }).eq('id', id);
-      if (error) { showToast(error.message, 'error'); return; }
+      const updRes = await sb.from('advisor_messages').update({ reply, reply_time }).eq('id', id).select('id');
+      if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+      assertAffectedRows(updRes, 1, '相談メッセージが見つからないか、更新の権限がありません');
       const msg = db.advisorMessages.find(m => m.id === id);
       if (msg) { msg.reply = reply; msg.reply_time = reply_time; }
       if (ui.advReplyDrafts) delete ui.advReplyDrafts[id];

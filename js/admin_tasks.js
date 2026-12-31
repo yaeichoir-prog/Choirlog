@@ -1559,6 +1559,31 @@ async function resolveTemplateSnapshotForCompletedTask(task) {
   };
 }
 
+function sanitizeTemplatePayloadForMuseRequest(payload) {
+  const stripItems = arr => (Array.isArray(arr) ? arr : [])
+    .filter(it => it && !it.advisor_only && String(it.visibility || '') !== 'advisor_only')
+    .map(it => {
+      const copy = JSON.parse(JSON.stringify(it));
+      delete copy.accounting_meta;
+      delete copy.classroom_keywords;
+      return copy;
+    });
+  const src = payload && typeof payload === 'object' ? payload : {};
+  const tpl = src.template && typeof src.template === 'object'
+    ? (() => {
+        const tCopy = JSON.parse(JSON.stringify(src.template));
+        if (Array.isArray(tCopy.items)) tCopy.items = stripItems(tCopy.items);
+        if (Array.isArray(tCopy.subtasks)) tCopy.subtasks = stripItems(tCopy.subtasks);
+        return tCopy;
+      })()
+    : null;
+  return {
+    template_key: src.template_key || null,
+    template: tpl,
+    common_items: stripItems(src.common_items)
+  };
+}
+
 async function requestMuseTemplateUpdateForCompletedTask(task) {
   if (!sb || !task) return { ok: false, skipped: true };
   if (Boolean(task.advisor_only)) return { ok: false, skipped: true, reason: 'advisor_only' };
@@ -1570,14 +1595,15 @@ async function requestMuseTemplateUpdateForCompletedTask(task) {
     if (!snap.template_key || !snap.template) {
       return { ok: false, skipped: true, reason: 'no_explicit_template' };
     }
+    const sanitizedTemplatePayload = sanitizeTemplatePayloadForMuseRequest({
+      template_key: snap.template_key || null,
+      template: snap.template,
+      common_items: snap.common_items
+    });
     const { data, error } = await sb.rpc('request_muse_template_update', {
       p_task_id: task.id,
       p_template_key: snap.template_key || null,
-      p_current_template: {
-        template_key: snap.template_key || null,
-        template: snap.template,
-        common_items: snap.common_items
-      }
+      p_current_template: sanitizedTemplatePayload
     });
     if (error) {
       console.warn('[ChoirLog Muse template request warning]', error);
@@ -1601,8 +1627,8 @@ async function requestMuseTemplateUpdateForCompletedTask(task) {
 async function deleteAdminTaskRow(taskId) {
   if (!sb) throw new Error('データベース未接続です');
   if (typeof markLocalWrite === 'function') markLocalWrite();
-  const { error } = await sb.from('admin_tasks').delete().eq('id', taskId);
-  if (error) throw error;
+  const delRes = await sb.from('admin_tasks').delete().eq('id', taskId).select('id');
+  assertAffectedRows(delRes, 1, '事務タスクが見つからないか、削除権限がありません');
   db.adminTasks = (db.adminTasks || []).filter(t => t.id !== taskId);
 }
 
@@ -2755,6 +2781,11 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
           </div>
         ` : '<p class="text-xs text-slate-400">まだコメントはありません</p>'}
         ${(typeof isActiveMemberProfile !== 'function' || isActiveMemberProfile()) ? `
+          ${(!t.advisor_only && ((isSub && Boolean(st?.advisor_only)) || ((typeof isAdvisor === 'function' && isAdvisor()) && Array.isArray(t.subtasks) && t.subtasks.some(s => s?.advisor_only)))) ? `
+            <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] font-bold text-amber-950 leading-relaxed">
+              ⚠️ このコメント欄は親タスク全体（生徒を含む関係者）に公開・通知されます。顧問専用メモはサブタスク編集または顧問専用タスクへ記入してください。
+            </div>
+          ` : ''}
           <form id="atd-comment-form" class="flex flex-col sm:flex-row sm:items-end gap-2 pt-1">
             <textarea id="atd-comment-input" data-autogrow="1" rows="2" maxlength="1000" placeholder="コメントを入力..."
               class="w-full sm:flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400"></textarea>
@@ -6847,8 +6878,8 @@ function bindAdminTasksListActions(scopeEl) {
       const ok = await openConfirmDialog({
         title: '確認・承認を取り消しますか？',
         message: '顧問の確認・承認ステータスを取り消します。',
-        okLabel: '取り消す',
-        danger: true
+        confirmLabel: '取り消す',
+        tone: 'danger'
       });
       if (!ok) return;
       unverifyBtn.disabled = true;
@@ -7149,6 +7180,26 @@ async function injectDynamicAdminSubtasksForEvent(eventId, items = [], { baseDat
 }
 window.injectDynamicAdminSubtasksForEvent = injectDynamicAdminSubtasksForEvent;
 
+function mergeAccountingSubtaskAutoSummary(prevMeta, summaryText = '') {
+  const meta = prevMeta && typeof prevMeta === 'object' ? prevMeta : {};
+  const cleanSummary = String(summaryText || '').trim();
+  const prevMemo = String(meta.memo || '').trim();
+  const prevAuto = String(meta.auto_summary || '').trim();
+  const autoPattern = /^聴講(?:券|料)(?:合計)?\s*\d+\s*枚/;
+  const manualParts = prevMemo
+    ? prevMemo.split(/\s*／\s*/).map(p => p.trim()).filter(p =>
+        p &&
+        p !== prevAuto &&
+        p !== cleanSummary &&
+        !autoPattern.test(p)
+      )
+    : [];
+  return {
+    memo: [cleanSummary, ...manualParts].filter(Boolean).join(' ／ ').slice(0, 300),
+    auto_summary: cleanSummary
+  };
+}
+
 // 聴講券集金カウンターの合計金額をイベントに紐づく顧問の振込タスクへ反映
 async function updateEventAccountingSubtaskAmount(eventId, amountYen, summaryText = '') {
   if (!eventId || !(typeof isAdvisor === 'function' && isAdvisor())) {
@@ -7160,10 +7211,12 @@ async function updateEventAccountingSubtaskAmount(eventId, amountYen, summaryTex
     const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
     const targetSub = subs.find(s => s && /聴講料|聴講券/.test(String(s.title || '')) && s.accounting_meta);
     if (targetSub) {
+      const mergedSummary = mergeAccountingSubtaskAutoSummary(targetSub.accounting_meta, summaryText);
       const nextMeta = {
         ...targetSub.accounting_meta,
         expected_amount: Math.max(0, Math.trunc(Number(amountYen) || 0)),
-        memo: [summaryText, targetSub.accounting_meta.memo].filter(Boolean).join(' ／ ').slice(0, 300)
+        memo: mergedSummary.memo,
+        auto_summary: mergedSummary.auto_summary
       };
       await updateAdminSubtaskAtomic(t.id, targetSub.id, { accounting_meta: nextMeta });
       showToast(`📋「${targetSub.title}」へ ¥${nextMeta.expected_amount.toLocaleString()} を反映しました`, 'success');
@@ -7558,6 +7611,8 @@ if (typeof globalThis !== 'undefined') {
     findMatchingExistingSubtask,
     planTemplateTaskMerge,
     getSubtaskDedupKey,
+    mergeAccountingSubtaskAutoSummary,
+    sanitizeTemplatePayloadForMuseRequest,
     ANNUAL_SINGLETON_TEMPLATE_KEYS,
     findExistingTemplateTask
   });

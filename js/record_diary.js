@@ -1101,16 +1101,15 @@ function openMemoEventLinkModal(memoId, modalOpts = {}) {
         }
         const removeIds = currentIds.filter(eid => !normalizedIds.includes(String(eid)));
         if (removeIds.length) {
-          const { error: delErr } = await sb.from('post_event_links').delete().eq('memo_id', m.id).in('event_id', removeIds);
-          if (delErr) throw new Error(delErr.message);
+          const delRes = await sb.from('post_event_links').delete().eq('memo_id', m.id).in('event_id', removeIds).select('id');
+          assertAffectedRows(delRes, 0);
         }
 
         // 後方互換: memos.event_id が存在すれば同期
         if (Object.prototype.hasOwnProperty.call(m, 'event_id')) {
-          try {
-            await sb.from('memos').update({ event_id: primaryId || null }).eq('id', m.id);
-            m.event_id = primaryId || null;
-          } catch (_) {}
+          const updRes = await sb.from('memos').update({ event_id: primaryId || null }).eq('id', m.id).select('id');
+          assertAffectedRows(updRes, 1, 'つぶやき本体の関連本番同期に失敗しました');
+          m.event_id = primaryId || null;
         }
 
         db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== m.id);
@@ -2769,8 +2768,9 @@ function openVoiceMemoDetailModal(memoId) {
         btn.disabled = true;
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
-          const { error } = await sb.from('memos').update({ pinned: next }).eq('id', cur.id);
-          if (error) { showToast(error.message, 'error'); return; }
+          const updRes = await sb.from('memos').update({ pinned: next }).eq('id', cur.id).select('id');
+          if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+          assertAffectedRows(updRes, 1, 'つぶやきが見つからないか、更新権限がありません');
           cur.pinned = next;
           btn.textContent = next ? '⭐ ピン解除' : '☆ ピン留め';
           btn.className = `px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ${next ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
@@ -2788,8 +2788,9 @@ function openVoiceMemoDetailModal(memoId) {
         btn.disabled = true;
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
-          const { error } = await sb.from('memos').update({ status: next }).eq('id', cur.id);
-          if (error) { showToast(error.message, 'error'); return; }
+          const updRes = await sb.from('memos').update({ status: next }).eq('id', cur.id).select('id');
+          if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+          assertAffectedRows(updRes, 1, 'つぶやきが見つからないか、更新権限がありません');
           cur.status = next;
           const nowCleared = next === 'cleared';
           btn.textContent = nowCleared ? '↩️ 未解決に戻す' : '✅ クリア済にする';
@@ -3054,12 +3055,13 @@ function bindDeleteMemoButtons(scopeRoot = document, onDeleted = null) {
     b.disabled = true;
     try {
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { error } = await sb.from('memos').delete().eq('id', id);
-      if (error) {
-        showToast(error.message, 'error');
+      const delRes = await sb.from('memos').delete().eq('id', id).select('id');
+      if (delRes.error) {
+        showToast(delRes.error.message, 'error');
         b.disabled = false;
         return;
       }
+      assertAffectedRows(delRes, 1, 'つぶやきが見つからないか、削除権限がありません');
       db.memos = (db.memos || []).filter(x => x.id !== id);
       if (typeof invalidateTasksUnprocessedCount === 'function') invalidateTasksUnprocessedCount();
       db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== id);

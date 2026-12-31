@@ -150,11 +150,12 @@ async function markGcalSyncItemsIgnoredForEvents(eventList) {
   const ids = eventList.map(e => String(e?.id || '')).filter(Boolean);
   const nowIso = new Date().toISOString();
   if (ids.length) {
-    const { error } = await sb.from('calendar_sync_items')
+    const updRes = await sb.from('calendar_sync_items')
       .update({ sync_state: 'ignored', linked_event_id: '', change_summary: '本番予定から削除済（再取込しない）', updated_at: nowIso })
-      .in('linked_event_id', ids);
-    if (error) {
-      showToast(`再取込ブロックの記録に失敗しました：${error.message}`, 'warn');
+      .in('linked_event_id', ids)
+      .select('id');
+    if (updRes.error) {
+      showToast(`再取込ブロックの記録に失敗しました：${updRes.error.message}`, 'warn');
     }
   }
   const idSet = new Set(ids);
@@ -329,8 +330,8 @@ function openGcalEventsCleanupModal() {
       const ok = await openConfirmDialog({
         title: '取込予定の削除・再取込ブロック',
         message: msg,
-        okLabel: '削除してブロック',
-        danger: true,
+        confirmLabel: '削除してブロック',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
@@ -1503,18 +1504,20 @@ async function bulkPurgeCalendarDeletedSyncItems(targets) {
 
   if (eventIdsToDelete.length) {
     const uniqEvIds = [...new Set(eventIdsToDelete)];
-    await sb.from('choir_events').delete().in('id', uniqEvIds);
+    const evDelRes = await sb.from('choir_events').delete().in('id', uniqEvIds).select('id');
+    assertAffectedRows(evDelRes, 0);
     const delSet = new Set(uniqEvIds);
     db.events = (db.events || []).filter(e => !delSet.has(String(e.id)));
   }
   if (planDatesToDelete.length) {
     const uniqDates = [...new Set(planDatesToDelete)];
-    await sb.from('daily_plans').delete().in('date', uniqDates);
+    const dpDelRes = await sb.from('daily_plans').delete().in('date', uniqDates).select('date');
+    assertAffectedRows(dpDelRes, 0);
     uniqDates.forEach(d => { if (db.dailyPlans) delete db.dailyPlans[d]; });
   }
 
-  const { error } = await sb.from('calendar_sync_items').delete().in('id', syncIds);
-  if (error) throw error;
+  const syncDelRes = await sb.from('calendar_sync_items').delete().in('id', syncIds).select('id');
+  assertAffectedRows(syncDelRes, syncIds.length > 0 ? 1 : 0, 'カレンダー取込項目の削除に失敗しました');
   const syncIdSet = new Set(syncIds);
   db.calendarSyncItems = (db.calendarSyncItems || []).filter(x => !syncIdSet.has(String(x?.id)));
   return { count: syncIds.length };
@@ -1775,10 +1778,11 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       btn.disabled = true;
       try {
         const nowIso = new Date().toISOString();
-        const { error } = await sb.from('calendar_sync_items')
+        const updRes = await sb.from('calendar_sync_items')
           .update({ sync_state: 'synced', change_summary: '', updated_at: nowIso })
-          .in('id', ids);
-        if (error) throw error;
+          .in('id', ids)
+          .select('id');
+        assertAffectedRows(updRes, 1, '変更通知の更新に失敗しました');
         ids.forEach(id => patchLocalSyncItem(id, { sync_state: 'synced', change_summary: '', updated_at: nowIso }));
         renderModalContent(root);
         renderView();
@@ -1797,17 +1801,19 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       const ok = await openConfirmDialog({
         title: '削除済予定を一括保持',
         message: `カレンダー側で削除された予定 ${targets.length}件 を、すべてChoirLog側の予定として保持し通知を消しますか？`,
-        okLabel: 'すべて保持する'
+        confirmLabel: 'すべて保持する',
+        tone: 'primary'
       });
       if (!ok) return;
       btn.disabled = true;
       try {
         const ids = targets.map(x => x.id);
         const nowIso = new Date().toISOString();
-        const { error } = await sb.from('calendar_sync_items')
+        const updRes = await sb.from('calendar_sync_items')
           .update({ sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso })
-          .in('id', ids);
-        if (error) throw error;
+          .in('id', ids)
+          .select('id');
+        assertAffectedRows(updRes, 1, '予定の保持更新に失敗しました');
         ids.forEach(id => patchLocalSyncItem(id, { sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso }));
         renderModalContent(root);
         renderView();
@@ -1824,8 +1830,8 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       const ok = await openConfirmDialog({
         title: '削除済予定を一括整理・削除',
         message: `カレンダー側で削除された予定 ${targets.length}件 を一括で整理・削除しますか？\n（※現在「同期済」の必要な予定や年間指導計画、および曲・日誌・記録が入っている予定は一切消えません）`,
-        okLabel: '一括削除する',
-        danger: true,
+        confirmLabel: '一括削除する',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
@@ -1851,10 +1857,12 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       b.disabled = true;
       try {
         const nowIso = new Date().toISOString();
-        const { error } = await sb.from('calendar_sync_items')
+        const updRes = await sb.from('calendar_sync_items')
           .update({ sync_state: 'synced', change_summary: '', updated_at: nowIso })
-          .eq('id', id);
-        if (error) { showToast(error.message, 'error'); return; }
+          .eq('id', id)
+          .select('id');
+        if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+        assertAffectedRows(updRes, 1, '対象項目が見つからないか、更新権限がありません');
         patchLocalSyncItem(id, { sync_state: 'synced', change_summary: '', updated_at: nowIso });
         renderModalContent(root);
         renderView();
@@ -1871,10 +1879,12 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       b.disabled = true;
       try {
         const nowIso = new Date().toISOString();
-        const { error } = await sb.from('calendar_sync_items')
+        const updRes = await sb.from('calendar_sync_items')
           .update({ sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso })
-          .eq('id', id);
-        if (error) { showToast(error.message, 'error'); return; }
+          .eq('id', id)
+          .select('id');
+        if (updRes.error) { showToast(updRes.error.message, 'error'); return; }
+        assertAffectedRows(updRes, 1, '対象項目が見つからないか、更新権限がありません');
         patchLocalSyncItem(id, { sync_state: 'unlinked', change_summary: 'ChoirLog側の予定として保持済', updated_at: nowIso });
         renderModalContent(root);
         renderView();
@@ -1893,8 +1903,8 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       const ok = await openConfirmDialog({
         title: '予定の取り消し確認',
         message: `「${formatJPDate(target.target_date)} ${target.summary}」をChoirLogの予定からも取り消しますか？\n（※すでに入力された練習日誌や大会記録がある場合は保護されます）`,
-        okLabel: '取り消す',
-        danger: true,
+        confirmLabel: '取り消す',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
@@ -1950,7 +1960,8 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
           await mutateEventInSupabase(list => [...list, nextItem]);
         }
         const nowIso = new Date().toISOString();
-        await sb.from('calendar_sync_items').update({ linked_event_id: newEvId, updated_at: nowIso }).eq('id', id);
+        const linkRes = await sb.from('calendar_sync_items').update({ linked_event_id: newEvId, updated_at: nowIso }).eq('id', id).select('id');
+        assertAffectedRows(linkRes, 1, 'カレンダー項目への本番紐づけに失敗しました');
         patchLocalSyncItem(id, { linked_event_id: newEvId, updated_at: nowIso });
         renderModalContent(root);
         renderView();
@@ -1972,8 +1983,8 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
         const ok = await openConfirmDialog({
           title: '本番予定から除外しますか？',
           message: `「${linkedEv.name || target.summary || '本番予定'}」を本番予定から除外し、今後自動取込されないようにします。${isGcalImportedEvent(linkedEv) && !isProtectedUserEditedEvent(linkedEv) ? '\n（※ChoirLog側の本番予定からも削除されます）' : ''}`,
-          okLabel: '除外して削除',
-          danger: true,
+          confirmLabel: '除外して削除',
+          tone: 'danger',
           stackButtons: true
         });
         if (!ok) return;
@@ -1984,10 +1995,11 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
           await purgeGcalImportedEvents([linkedEv.id]);
         } else {
           const nowIso = new Date().toISOString();
-          const { error } = await sb.from('calendar_sync_items')
+          const updRes = await sb.from('calendar_sync_items')
             .update({ sync_state: 'ignored', linked_event_id: '', updated_at: nowIso })
-            .eq('id', id);
-          if (error) throw error;
+            .eq('id', id)
+            .select('id');
+          assertAffectedRows(updRes, 1, '対象外ロックの更新に失敗しました');
           patchLocalSyncItem(id, { sync_state: 'ignored', linked_event_id: '', updated_at: nowIso });
         }
         renderModalContent(root);
@@ -2005,8 +2017,8 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       b.disabled = true;
       try {
         const nowIso = new Date().toISOString();
-        const { error } = await sb.from('calendar_sync_items').update({ sync_state: 'synced', updated_at: nowIso }).eq('id', id);
-        if (error) throw error;
+        const updRes = await sb.from('calendar_sync_items').update({ sync_state: 'synced', updated_at: nowIso }).eq('id', id).select('id');
+        assertAffectedRows(updRes, 1, '同期対象への復元に失敗しました');
         patchLocalSyncItem(id, { sync_state: 'synced', updated_at: nowIso });
         renderModalContent(root);
         renderView();
@@ -3217,8 +3229,8 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
       const ok = await openConfirmDialog({
         title: '手動修正をすべてリセット',
         message: `${activeMonth}月の手動修正をすべてリセットし、カレンダー・練習計画の自動値に戻しますか？`,
-        okLabel: 'リセットする',
-        danger: true,
+        confirmLabel: 'リセットする',
+        tone: 'danger',
         stackButtons: true
       });
       if (!ok) return;
@@ -3283,8 +3295,8 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
       const ok = await openConfirmDialog({
         title: '日別修正をリセット',
         message: `${formatJPDate(dIso)} の手動修正を自動取得値に戻しますか？`,
-        okLabel: 'リセットする',
-        danger: true
+        confirmLabel: 'リセットする',
+        tone: 'danger'
       });
       if (!ok) return;
       delete cell.day_overrides[dIso];
@@ -3413,8 +3425,8 @@ async function copyPreviousYearAnnualPlan(targetFy) {
     const ok = await openConfirmDialog({
       title: '前年度計画の複製（上書き）',
       message: `${srcFyLabel} の計画内容を現在の ${formatWarekiFiscalYear(targetFy).short} のたたき台として複製（上書き）しますか？\n（※「計画を保存」を押すまでDBには確定しません）`,
-      okLabel: '複製して上書き',
-      danger: true,
+      confirmLabel: '複製して上書き',
+      tone: 'danger',
       stackButtons: true
     });
     if (!ok) return;
@@ -4073,8 +4085,8 @@ function bindAnnualPlanViewEvents() {
       const ok = await openConfirmDialog({
         title: '定型文を挿入しますか？',
         message: '活動日・休養日方針の内容を標準定型文で上書きします。',
-        okLabel: '挿入する',
-        danger: true
+        confirmLabel: '挿入する',
+        tone: 'danger'
       });
       if (!ok) return;
     }
@@ -4091,8 +4103,8 @@ function bindAnnualPlanViewEvents() {
       const ok = await openConfirmDialog({
         title: '定型文を挿入しますか？',
         message: '安全管理・配慮事項の内容を標準定型文で上書きします。',
-        okLabel: '挿入する',
-        danger: true
+        confirmLabel: '挿入する',
+        tone: 'danger'
       });
       if (!ok) return;
     }
@@ -4205,8 +4217,8 @@ function bindAnnualPlanViewEvents() {
     const ok = await openConfirmDialog({
       title: '不要な削除済通知を一括整理',
       message: `Googleカレンダー側で削除済の不要通知 ${targets.length}件 を一括で整理・消去しますか？\n（※現在「同期済」の必要な予定や直後の年間指導計画、および曲・日誌・記録がある予定は一切消えません）`,
-      okLabel: '一括整理する',
-      danger: true,
+      confirmLabel: '一括整理する',
+      tone: 'danger',
       stackButtons: true
     });
     if (!ok) return;

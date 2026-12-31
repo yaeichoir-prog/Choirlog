@@ -240,8 +240,8 @@ function openExerciseCatalogModal() {
             const remaining = catalog.filter(x => x.id !== id);
             await ensureCatalogSeededInDb(remaining);
           } else {
-            const { error } = await sb.from('exercise_catalog').delete().eq('id', id);
-            if (error) { showToast(error.message, 'error'); b.disabled = false; return; }
+        const delRes = await sb.from('exercise_catalog').delete().eq('id', id).select('id');
+        assertAffectedRows(delRes, 1, '種目が見つからないか、削除権限がありません');
           }
           const idx = catalog.findIndex(x => x.id === id);
           if (idx >= 0) catalog.splice(idx, 1);
@@ -517,6 +517,10 @@ function bindCreateExerciseEvents() {
 
   document.getElementById('cex-form')?.addEventListener('submit', async e => {
     e.preventDefault();
+    if (!(typeof canEditExercise === 'function' && canEditExercise())) {
+      showToast('発声メニューの編集権限がありません', 'error');
+      return;
+    }
     if (!sb) { showToast('データベース未接続です', 'error'); return; }
     const mode = e.submitter?.dataset?.cexmode || cexMode || 'draft';
     const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
@@ -871,6 +875,10 @@ function bindCreatePartEvents() {
     const submitBtn = e.currentTarget.querySelector('button[type="submit"]');
     const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const targetPt = ui.createPartTarget || 'ソプラノ';
+    if (!(typeof canEditPartPlan === 'function' && canEditPartPlan(targetPt))) {
+      showToast('パート練習の編集権限がありません', 'error');
+      return;
+    }
     const txt = document.getElementById('cpart-text')?.value.trim() || '';
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '保存中...'; }
     try {

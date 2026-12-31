@@ -1706,7 +1706,10 @@ function renderParentAssemblySectionEditor(d) {
 }
 
 function renderParentAssemblySubTab(s = {}) {
-  if (typeof ensureAdvisorAccessForDocs === 'function' && !ensureAdvisorAccessForDocs()) {
+  const hasAdvAccess = typeof ensureAdvisorAccessForDocs === 'function'
+    ? ensureAdvisorAccessForDocs()
+    : (typeof isAdvisor === 'function' && isAdvisor());
+  if (!hasAdvAccess) {
     return '';
   }
   const d = ensureParentAssemblyDraftInitialized(s);
@@ -1794,7 +1797,10 @@ if (typeof window !== 'undefined') {
 }
 
 function bindParentAssemblySubTab(s = {}) {
-  if (typeof ensureAdvisorAccessForDocs === 'function' && !ensureAdvisorAccessForDocs()) return;
+  const hasAdvAccess = typeof ensureAdvisorAccessForDocs === 'function'
+    ? ensureAdvisorAccessForDocs()
+    : (typeof isAdvisor === 'function' && isAdvisor());
+  if (!hasAdvAccess) return;
   const d = ensureParentAssemblyDraftInitialized(s);
 
   const markDirty = () => {
@@ -1861,8 +1867,8 @@ function bindParentAssemblySubTab(s = {}) {
       const ok = await openConfirmDialog({
         title: '未保存の変更を破棄して切替',
         message: '編集中の内容に未保存の変更があります。破棄して切り替えますか？',
-        okLabel: '破棄して切替',
-        danger: true
+        confirmLabel: '破棄して切替',
+        tone: 'danger'
       });
       if (!ok) {
         e.target.value = ADV_STATE.assemblyDocId || '';
@@ -1887,8 +1893,8 @@ function bindParentAssemblySubTab(s = {}) {
       const ok = await openConfirmDialog({
         title: '未保存の変更を破棄して新規作成',
         message: '編集中の内容に未保存の変更があります。破棄して新規作成しますか？',
-        okLabel: '破棄して新規',
-        danger: true
+        confirmLabel: '破棄して新規',
+        tone: 'danger'
       });
       if (!ok) return;
     }
@@ -1902,14 +1908,21 @@ function bindParentAssemblySubTab(s = {}) {
     const ok = await openConfirmDialog({
       title: '総会資料を削除',
       message: '選択中の保存済み保護者総会資料を削除しますか？',
-      okLabel: '削除する',
-      danger: true,
+      confirmLabel: '削除する',
+      tone: 'danger',
       stackButtons: true
     });
     if (!ok) return;
-    const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.assemblyDocId);
-    if (!ensureAdvisorAccessForDocs()) return;
-    if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
+    let delRes;
+    try {
+      delRes = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.assemblyDocId).select('id');
+      if (!ensureAdvisorAccessForDocs()) return;
+      assertAffectedRows(delRes, 1, '総会資料が見つからないか、削除権限がありません');
+    } catch (err) {
+      if (!ensureAdvisorAccessForDocs()) return;
+      showToast(`削除失敗：${err?.message || err}`, 'error');
+      return;
+    }
     ADV_STATE.assemblyDocId = '';
     ADV_STATE.assemblyDraft = null;
     ADV_STATE.assemblyDirty = false;
@@ -1931,8 +1944,8 @@ function bindParentAssemblySubTab(s = {}) {
         payload: d
       };
       if (ADV_STATE.assemblyDocId) {
-        const { error } = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.assemblyDocId);
-        if (error) throw error;
+        const updRes = await sb.from('advisor_documents').update(rec).eq('id', ADV_STATE.assemblyDocId).select('id');
+        assertAffectedRows(updRes, 1, '総会資料が見つからないか、更新権限がありません');
       } else {
         const { data, error } = await sb.from('advisor_documents').insert(rec).select().single();
         if (error) throw error;
@@ -1991,7 +2004,8 @@ function bindParentAssemblySubTab(s = {}) {
       const ok = await openConfirmDialog({
         title: '前年度資料から年度送り作成',
         message: `${prevFy}年度の総会資料（活動計画・会則・単価・科目構成）を元に ${ADV_STATE.selectedYear}年度版を作成しますか？（現在の編集内容は上書きされます）`,
-        okLabel: '作成する'
+        confirmLabel: '作成する',
+        tone: 'primary'
       });
       if (!ok) return;
       ADV_STATE.assemblyDocId = '';

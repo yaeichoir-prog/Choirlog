@@ -426,14 +426,16 @@ async function museApproveSuggestion(suggestion, opts) {
     }
 
     if (suggestion.post_id) {
-      const { error: mErr } = await sb
+      const mRes = await sb
         .from('memos')
         .update({
           muse_category: category,
           muse_classified_at: nowIso
         })
-        .eq('id', suggestion.post_id);
-      if (mErr) console.warn('[Muse memo update warn]', mErr);
+        .eq('id', suggestion.post_id)
+        .select('id');
+      if (mRes.error) console.warn('[Muse memo update warn]', mRes.error);
+      else assertAffectedRows(mRes, 0);
     }
 
     if (createTask && typeof refreshMilestonesAndTasks === 'function') {
@@ -491,11 +493,13 @@ async function museRejectSuggestion(suggestion) {
         s => s && s.id !== suggestion.id && s.post_id === suggestion.post_id && s.status === 'pending_review'
       );
       if (!hasOtherPending) {
-        const { error: mErr } = await sb
+        const mRes = await sb
           .from('memos')
           .update({ muse_classified_at: nowIso })
-          .eq('id', suggestion.post_id);
-        if (mErr) console.warn('[Muse reject memo update warn]', mErr);
+          .eq('id', suggestion.post_id)
+          .select('id');
+        if (mRes.error) console.warn('[Muse reject memo update warn]', mRes.error);
+        else assertAffectedRows(mRes, 0);
       }
     }
 
@@ -950,13 +954,15 @@ async function museApplyTemplateProposal(reqId) {
         reviewed_by: currentUser?.id || null,
         reviewed_at: nowIso
       };
-      const { error } = await sb
+      const reqRes = await sb
         .from('muse_requests')
         .update({ result: nextResult, updated_at: nowIso })
-        .eq('id', reqId);
-      if (error) {
-        throw new Error(`テンプレートは更新されましたが、承認状態の記録に失敗しました。再読み込みして確認してください（${error.message}）`);
+        .eq('id', reqId)
+        .select('id');
+      if (reqRes.error) {
+        throw new Error(`テンプレートは更新されましたが、承認状態の記録に失敗しました。再読み込みして確認してください（${reqRes.error.message}）`);
       }
+      assertAffectedRows(reqRes, 1, 'Muse依頼が見つからないか、更新権限がありません');
     }
 
     showToast(`✅ テンプレート「${parsed.templateLabel}」を更新しました！`, 'success');
@@ -986,11 +992,12 @@ async function museRejectTemplateProposal(reqId) {
       reviewed_by: currentUser?.id || null,
       reviewed_at: nowIso
     };
-    const { error } = await sb
+    const reqRes = await sb
       .from('muse_requests')
       .update({ result: nextResult, updated_at: nowIso })
-      .eq('id', reqId);
-    if (error) throw error;
+      .eq('id', reqId)
+      .select('id');
+    assertAffectedRows(reqRes, 1, 'Muse依頼が見つからないか、更新権限がありません');
     showToast('テンプレ更新案を見送りました', 'info');
     await museLoadAll();
   } catch (err) {

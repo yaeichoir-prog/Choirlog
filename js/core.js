@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.144';
+const CHOIR_APP_VERSION = '20.145';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1260,11 +1260,19 @@ function filterVisibleAdminTaskRow(row, canSeeAdvisorOnly = (typeof isAdvisor ==
   if (!row || typeof row !== 'object') return null;
   if (!canSeeAdvisorOnly && Boolean(row.advisor_only)) return null;
   if (!canSeeAdvisorOnly && Array.isArray(row.subtasks)) {
-    const hasHiddenSub = row.subtasks.some(s => Boolean(s && s.advisor_only));
-    if (hasHiddenSub) {
+    const hasHiddenOrMeta = row.subtasks.some(s => Boolean(s && (s.advisor_only || Object.prototype.hasOwnProperty.call(s, 'accounting_meta') || Object.prototype.hasOwnProperty.call(s, 'classroom_keywords'))));
+    if (hasHiddenOrMeta) {
       return {
         ...row,
-        subtasks: row.subtasks.filter(s => !(s && s.advisor_only))
+        subtasks: row.subtasks
+          .filter(s => !(s && s.advisor_only))
+          .map(s => {
+            if (!s || typeof s !== 'object') return s;
+            const copy = { ...s };
+            delete copy.accounting_meta;
+            delete copy.classroom_keywords;
+            return copy;
+          })
       };
     }
   }

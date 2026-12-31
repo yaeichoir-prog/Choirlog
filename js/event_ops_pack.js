@@ -76,6 +76,12 @@ function computeClubTrialPrintSummary(vars = {}) {
   };
 }
 
+function sanitizeMailtoEmail(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  return /^[^\s<>'"?&#]+@[^\s<>'"?&#]+$/.test(s) ? s : '';
+}
+
 function eopParseHmToMin(hm) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(hm || '').trim());
   if (!m) return null;
@@ -428,7 +434,6 @@ function createDefaultEventOperationPack(eventObj) {
       ncon_block_date: '',
       ncon_briefing_datetime: '',
       ncon_result_pdf_url: '',
-      ncon_box_recording_url: '',
       // コーラルフェスト向け
       lecturer_name: '',
       joint_song_title: '',
@@ -526,6 +531,7 @@ function getEventAdvisorSecrets(eventObj) {
       teams_url: '',
       teams_meeting_id: '',
       teams_passcode: '',
+      ncon_box_recording_url: '',
       bank_memo: '',
       accompanist_fee_memo: '',
       refund_memo: '',
@@ -653,13 +659,15 @@ async function saveEventOperationPack(eventObj, patch) {
   const nextPackType = VALID_EVENT_OPS_PACK_TYPES.has(patch.pack_type) ? patch.pack_type : cur.pack_type;
   const isAdv = typeof isAdvisor === 'function' && isAdvisor();
   const mergedVars = { ...cur.variable_fields, ...(patch.variable_fields || {}) };
-  if (!isAdv && nextPackType === 'club_trial') {
+  // 説明会録画URLは顧問専用機密（event_advisor_secrets）へ隔離するため公開側では常に除去
+  delete mergedVars.ncon_box_recording_url;
+  if (!isAdv) {
+    // pack_type 変更経由での上書きバイパスを防ぐため、顧問確定フィールドは種別に関わらず常に既存値で温存
     mergedVars.expected_students_count = Number(cur.variable_fields?.expected_students_count) || 0;
     mergedVars.expected_parents_count = Number(cur.variable_fields?.expected_parents_count) || 0;
     mergedVars.spare_copies_count = cur.variable_fields?.spare_copies_count !== undefined && cur.variable_fields?.spare_copies_count !== ''
       ? Math.max(0, Math.trunc(Number(cur.variable_fields.spare_copies_count) || 0))
       : 10;
-  } else if (!isAdv && nextPackType === 'kobunren_chorus') {
     mergedVars.kobunren_award_qualifying = Boolean(cur.variable_fields?.kobunren_award_qualifying);
   }
   const next = {
@@ -1037,6 +1045,8 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
               <div><label class="block text-[9px] font-bold text-slate-500">曲間退場</label><input id="a2-exit" type="number" min="0" ${dis} value="${ann.exit_count}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"></div>
               <div><label class="block text-[9px] font-bold text-slate-500">自由曲追加</label><input id="a2-join" type="number" min="0" ${dis} value="${ann.join_count}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"></div>
               <div><label class="block text-[9px] font-bold text-slate-500">自由曲 歌唱</label><input id="a2-f-sing" type="number" min="0" ${dis} value="${ann.free_singers}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"></div>
+              <div><label class="block text-[9px] font-bold text-slate-500">自由曲 伴奏</label><input id="a2-f-acc" type="number" min="0" ${dis} value="${ann.free_accompanist_count}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"></div>
+              <div><label class="block text-[9px] font-bold text-slate-500">自由曲 譜めくり</label><input id="a2-f-pt" type="number" min="0" ${dis} value="${ann.free_pageturner_count}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"></div>
               <div><label class="block text-[9px] font-bold text-slate-500">ピアノのふた</label><select id="a2-lid" ${dis} class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"><option value="半開" ${ann.piano_lid === '半開' ? 'selected' : ''}>半開(基本)</option><option value="全開" ${ann.piano_lid === '全開' ? 'selected' : ''}>全開</option><option value="小開" ${ann.piano_lid === '小開' ? 'selected' : ''}>小開</option></select></div>
               <div><label class="block text-[9px] font-bold text-slate-500">伴奏交代</label><select id="a2-acc-sw" ${dis} class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"><option value="無" ${ann.accompanist_swap === '無' ? 'selected' : ''}>無</option><option value="有" ${ann.accompanist_swap === '有' ? 'selected' : ''}>有</option></select></div>
               <div><label class="block text-[9px] font-bold text-slate-500">譜めくり交代</label><select id="a2-pt-sw" ${dis} class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 font-bold"><option value="無" ${ann.pageturner_swap === '無' ? 'selected' : ''}>無</option><option value="有" ${ann.pageturner_swap === '有' ? 'selected' : ''}>有</option></select></div>
@@ -1260,7 +1270,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
                 <button type="button" id="eop-copy-mail" class="min-h-[44px] sm:min-h-[34px] px-2.5 rounded-xl bg-indigo-100 text-indigo-900 text-[10px] font-extrabold shrink-0">コピー</button>
               </div>
             </div>
-            ${sec.secretariat_email ? `<a href="mailto:${esc(sec.secretariat_email)}" class="inline-block text-[11px] font-extrabold text-indigo-700 underline">✉️ メーラーを起動</a>` : ''}
+            ${sanitizeMailtoEmail(sec.secretariat_email) ? `<a href="mailto:${esc(sanitizeMailtoEmail(sec.secretariat_email))}" class="inline-block text-[11px] font-extrabold text-indigo-700 underline">✉️ メーラーを起動</a>` : ''}
           </section>
           <section class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
             <p class="text-xs font-extrabold text-slate-900">💻 オンライン説明会・Teams／録画情報</p>
@@ -1269,7 +1279,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
               <input id="eop-s-tid" type="text" placeholder="会議ID" value="${esc(sec.teams_meeting_id || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
               <input id="eop-s-tpw" type="text" placeholder="パスコード" value="${esc(sec.teams_passcode || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
             </div>
-            <input id="eop-s-box" type="url" placeholder="説明会録画アーカイブURL（BOX等）" value="${esc(vars.ncon_box_recording_url || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+            <input id="eop-s-box" type="url" placeholder="説明会録画アーカイブURL（BOX等）" value="${esc(sec.ncon_box_recording_url || vars.ncon_box_recording_url || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
           </section>
           <section class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
             <p class="text-xs font-extrabold text-slate-900">🆘 【別紙1】緊急連絡先（顧問専用）</p>
@@ -1421,10 +1431,13 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
     });
 
     // 段階アンロック
-    root.querySelector('#eop-unlock-final-btn')?.addEventListener('click', () => {
+    root.querySelector('#eop-unlock-final-btn')?.addEventListener('click', async () => {
       if (typeof openAdminTaskTemplateModal !== 'function') return;
       const baseDate = vars.ncon_final_date || (typeof offsetDateISO === 'function' ? offsetDateISO(3, ev.date) : ev.date);
       if (!draftPack.unlocked_stages.includes('final')) draftPack.unlocked_stages.push('final');
+      if (canEdit && !db._eventOpsMigrationMissing) {
+        try { await saveEventOperationPack(ev, draftPack); } catch (_) {}
+      }
       openAdminTaskTemplateModal({
         eventId: ev.id,
         eventName: `${ev.name}（県本選）`,
@@ -1433,10 +1446,13 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
         redirectToAdminTasks: true
       });
     });
-    root.querySelector('#eop-unlock-block-btn')?.addEventListener('click', () => {
+    root.querySelector('#eop-unlock-block-btn')?.addEventListener('click', async () => {
       if (typeof openAdminTaskTemplateModal !== 'function') return;
       const baseDate = vars.ncon_block_date || (typeof offsetDateISO === 'function' ? offsetDateISO(35, ev.date) : ev.date);
       if (!draftPack.unlocked_stages.includes('block')) draftPack.unlocked_stages.push('block');
+      if (canEdit && !db._eventOpsMigrationMissing) {
+        try { await saveEventOperationPack(ev, draftPack); } catch (_) {}
+      }
       openAdminTaskTemplateModal({
         eventId: ev.id,
         eventName: `${ev.name}（ブロック大会）`,
@@ -1482,6 +1498,17 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
         ? computeNconScheduleFromReception(vars.ncon_reception_time, { orderNum: Number(vars.ncon_order_num) || null })
         : computeNconScheduleFromOrder(Number(vars.ncon_order_num));
       if (!calc) return;
+      if (Array.isArray(ev.daySchedule?.timeline) && ev.daySchedule.timeline.length > 0 && typeof openConfirmDialog === 'function') {
+        const ok = await openConfirmDialog({
+          title: '当日予定の上書き確認',
+          message: `既存の当日予定タイムライン（${ev.daySchedule.timeline.length}件）を、Nコン12分刻み進行から逆算した内容で上書きしますか？`,
+          confirmLabel: '上書きする',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!ok) return;
+      }
       const rows = buildNconDayScheduleRows(calc);
       const nextDs = {
         ...(ev.daySchedule && typeof ev.daySchedule === 'object' ? ev.daySchedule : {}),
@@ -1519,6 +1546,8 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
     bindAnn('#a2-exit', 'exit_count', true);
     bindAnn('#a2-join', 'join_count', true);
     bindAnn('#a2-f-sing', 'free_singers', true);
+    bindAnn('#a2-f-acc', 'free_accompanist_count', true);
+    bindAnn('#a2-f-pt', 'free_pageturner_count', true);
     bindAnn('#a2-lid', 'piano_lid', false);
     bindAnn('#a2-acc-sw', 'accompanist_swap', false);
     bindAnn('#a2-pt-sw', 'pageturner_swap', false);
@@ -1587,7 +1616,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
       bindVal('#eop-s-teams', sec, 'teams_url');
       bindVal('#eop-s-tid', sec, 'teams_meeting_id');
       bindVal('#eop-s-tpw', sec, 'teams_passcode');
-      bindVal('#eop-s-box', vars, 'ncon_box_recording_url');
+      bindVal('#eop-s-box', sec, 'ncon_box_recording_url');
       bindVal('#eop-s-school', sec, 'annex1_school_name');
       bindVal('#eop-s-advname', sec, 'annex1_advisor_name');
       bindVal('#eop-s-mobile', sec, 'annex1_mobile_phone');
@@ -1777,6 +1806,7 @@ if (typeof window !== 'undefined') {
   window.CORAL_FEST_DEFAULT_VENUE_MEMO = CORAL_FEST_DEFAULT_VENUE_MEMO;
   window.inferEventOpsPackType = inferEventOpsPackType;
   window.computeClubTrialPrintSummary = computeClubTrialPrintSummary;
+  window.sanitizeMailtoEmail = sanitizeMailtoEmail;
   window.clampAdvisorDueTime = clampAdvisorDueTime;
   window.computeNconScheduleFromOrder = computeNconScheduleFromOrder;
   window.computeNconScheduleFromReception = computeNconScheduleFromReception;
@@ -1802,6 +1832,7 @@ if (typeof globalThis !== 'undefined') {
     CORAL_FEST_DEFAULT_VENUE_MEMO,
     inferEventOpsPackType,
     computeClubTrialPrintSummary,
+    sanitizeMailtoEmail,
     clampAdvisorDueTime,
     parseDurationMmSs,
     formatDurationMmSs,

@@ -1361,8 +1361,17 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
     payload.subtasks = payload.subtasks.map(st => {
       const liveSub = st?.id ? liveMap.get(String(st.id)) : null;
       if (st?.id) keptSubIds.add(String(st.id));
-      if (!liveSub) return st;
-      return {
+      if (!liveSub) {
+        if (!isAdvSave && st && typeof st === 'object') {
+          const clean = { ...st };
+          delete clean.accounting_meta;
+          delete clean.classroom_keywords;
+          clean.advisor_only = false;
+          return clean;
+        }
+        return st;
+      }
+      const merged = {
         ...st,
         done: Boolean(liveSub.done),
         done_by: liveSub.done_by || '',
@@ -1372,8 +1381,20 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
         verified_by: liveSub.verified_by || '',
         verified_at: liveSub.verified_at || null,
         advisor_comment: liveSub.advisor_comment || '',
+        ...(Object.prototype.hasOwnProperty.call(liveSub, 'checklist') ? { checklist: liveSub.checklist } : {}),
+        ...(Object.prototype.hasOwnProperty.call(liveSub, 'doc_status') ? { doc_status: liveSub.doc_status } : {}),
+        ...(Object.prototype.hasOwnProperty.call(liveSub, 'ref_url') ? { ref_url: liveSub.ref_url } : {}),
         advisor_only: isAdvSave ? Boolean(st.advisor_only) : Boolean(liveSub.advisor_only)
       };
+      if (!isAdvSave) {
+        if (Object.prototype.hasOwnProperty.call(liveSub, 'accounting_meta')) {
+          merged.accounting_meta = liveSub.accounting_meta;
+        } else {
+          delete merged.accounting_meta;
+        }
+        delete merged.classroom_keywords;
+      }
+      return merged;
     });
     // 非顧問のフォールバック更新時に顧問専用サブタスクが消失しないよう温存マージ
     if (!isAdvSave) {
@@ -4444,12 +4465,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
     const findExistingTaskForTemplate = (tplKey, baseDate, evIds) => {
       const fy = getFiscalYearFromDateStr(baseDate);
       const list = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
-      return list.find(t => {
-        if (t.status === 'archived') return false;
-        if (String(t.template_key || '') !== String(tplKey)) return false;
-        if (evIds && evIds.length > 0 && evIds.some(eid => isAdminTaskLinkedToEvent(t, eid))) return true;
-        return Number(t.fiscal_year) === Number(fy);
-      }) || null;
+      return findExistingTemplateTask(list, tplKey, fy, evIds);
     };
 
     const updateCount = () => {
@@ -4861,11 +4877,26 @@ async function openAdminTaskTemplateModal(opts = {}) {
           advisor_only: isAdvOnlyTpl,
           status: 'open'
         }, true);
-        // 部活動体験で既存イベントがある場合は pack_type を自動設定
+        // 部活動体験・高文連で既存イベントがある場合は運用パックを自動設定／同期
         if ((tpl.key === 'club_trial_summer' || tpl.key === 'club_trial_autumn') && eventId && typeof saveEventOperationPack === 'function') {
           const linkedEv = (db.events || []).find(ev => String(ev.id) === String(eventId));
           if (linkedEv && !db.eventOperationPacks?.[eventId]) {
             try { await saveEventOperationPack(linkedEv, { pack_type: 'club_trial', fiscal_year: fy }); } catch (_) {}
+          }
+        } else if (tpl.key === 'kobunren_chorus' && eventId && typeof saveEventOperationPack === 'function') {
+          const linkedEv = (db.events || []).find(ev => String(ev.id) === String(eventId));
+          if (linkedEv) {
+            try {
+              await saveEventOperationPack(linkedEv, {
+                pack_type: 'kobunren_chorus',
+                fiscal_year: fy,
+                variable_fields: {
+                  kobunren_dispatch_entry: Boolean(kbDispatchChk?.checked),
+                  ...(isAdvUser ? { kobunren_award_qualifying: Boolean(kbAwardChk?.checked) } : {}),
+                  kobunren_music_cohorts: kbCohortsInp?.value || ''
+                }
+              });
+            } catch (_) {}
           }
         }
         closeModal(true);
@@ -5094,7 +5125,10 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
   }
 
   const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
-  const draft = JSON.parse(JSON.stringify(getEffectiveAdminTaskTemplatesConfig()));
+  const baseCfg = typeof normalizeAdminTaskTemplatesConfig === 'function'
+    ? normalizeAdminTaskTemplatesConfig(getEffectiveAdminTaskTemplatesConfig(), { includeAdvisorOnly: isAdvUser })
+    : getEffectiveAdminTaskTemplatesConfig();
+  const draft = JSON.parse(JSON.stringify(baseCfg));
   draft.templates = draft.templates.filter(t => isAdvUser || !t.advisor_only);
   let selectedKey = opts.selectedKey || draft.templates[0]?.key || '__common__';
   if (selectedKey !== '__common__' && !draft.templates.some(t => t.key === selectedKey)) {
@@ -5402,6 +5436,12 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
         if (!ok) return;
         const idx = draft.templates.findIndex(t => t.key === tpl.key);
         if (idx >= 0) draft.templates.splice(idx, 1);
+        const isAdvDel = Boolean(tpl.advisor_only || tpl.group === 'advisor' || window.RESERVED_ADVISOR_TEMPLATE_KEYS?.has(tpl.key));
+        if (isAdvDel) {
+          draft.deleted_advisor_keys = [...new Set([...(Array.isArray(draft.deleted_advisor_keys) ? draft.deleted_advisor_keys : []), tpl.key])];
+        } else {
+          draft.deleted_template_keys = [...new Set([...(Array.isArray(draft.deleted_template_keys) ? draft.deleted_template_keys : []), tpl.key])];
+        }
         isDirty = true;
         selectedKey = draft.templates[Math.max(0, idx - 1)]?.key || '__common__';
         metaOpen = false;
@@ -6996,11 +7036,65 @@ async function mergeConditionalTemplateSubtasksForEvent(eventId, { dispatch = fa
 }
 window.mergeConditionalTemplateSubtasksForEvent = mergeConditionalTemplateSubtasksForEvent;
 
+const ANNUAL_SINGLETON_TEMPLATE_KEYS = new Set([
+  'regular_concert',
+  'ncon_kanagawa_prelim',
+  'ncon_kanagawa_final',
+  'ncon_kanto_block',
+  'kanagawa_coral_fest',
+  'kobunren_chorus',
+  'club_trial_summer',
+  'club_trial_autumn',
+  'shinkan',
+  'summer_camp',
+  'advisor_year_end_accounting',
+  'advisor_parent_meeting'
+]);
+
+function findExistingTemplateTask(adminTasks, tplKey, fiscalYear, evIds = []) {
+  const key = String(tplKey || '').trim();
+  if (!key) return null;
+  const list = (Array.isArray(adminTasks) ? adminTasks : []).filter(t =>
+    t && t.status !== 'archived' && String(t.template_key || '') === key
+  );
+  if (!list.length) return null;
+  const targetEvIds = (Array.isArray(evIds) ? evIds : []).map(x => String(x || '').trim()).filter(Boolean);
+  const getTaskEvIds = t => (typeof getAdminTaskEventIds === 'function'
+    ? getAdminTaskEventIds(t)
+    : [...new Set([
+        ...(Array.isArray(t?.event_ids) ? t.event_ids : []),
+        ...(t?.event_id ? [t.event_id] : [])
+      ].map(x => String(x || '').trim()).filter(Boolean))]);
+  const isLinkedToEv = (t, eid) => (typeof isAdminTaskLinkedToEvent === 'function'
+    ? isAdminTaskLinkedToEvent(t, eid)
+    : getTaskEvIds(t).includes(String(eid)));
+
+  if (targetEvIds.length > 0) {
+    const exactMatch = list.find(t => targetEvIds.some(eid => isLinkedToEv(t, eid)));
+    if (exactMatch) return exactMatch;
+    if (ANNUAL_SINGLETON_TEMPLATE_KEYS.has(key)) {
+      return list.find(t => getTaskEvIds(t).length === 0 && Number(t.fiscal_year) === Number(fiscalYear)) || null;
+    }
+    return null;
+  }
+  if (ANNUAL_SINGLETON_TEMPLATE_KEYS.has(key)) {
+    return list.find(t => Number(t.fiscal_year) === Number(fiscalYear)) || null;
+  }
+  return null;
+}
+
+if (typeof window !== 'undefined') {
+  window.ANNUAL_SINGLETON_TEMPLATE_KEYS = ANNUAL_SINGLETON_TEMPLATE_KEYS;
+  window.findExistingTemplateTask = findExistingTemplateTask;
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     normalizeSeasonalTaskKey,
     summarizeAdminTasks,
     planTemplateTaskMerge,
-    getSubtaskDedupKey
+    getSubtaskDedupKey,
+    ANNUAL_SINGLETON_TEMPLATE_KEYS,
+    findExistingTemplateTask
   });
 }

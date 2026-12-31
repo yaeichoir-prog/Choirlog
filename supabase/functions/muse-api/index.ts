@@ -64,17 +64,50 @@ function isAdvisorOnlyTemplateDef(rec: Record<string, unknown>): boolean {
   );
 }
 
+function stripAdvisorFieldsFromTemplateItems(items: unknown): unknown[] {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter((it) => {
+      if (!it || typeof it !== "object" || Array.isArray(it)) return false;
+      const rec = it as Record<string, unknown>;
+      return !isTruthyFlag(rec.advisor_only) && String(rec.visibility || "") !== "advisor_only";
+    })
+    .map((it) => {
+      const copy = { ...(it as Record<string, unknown>) };
+      delete copy.accounting_meta;
+      delete copy.classroom_keywords;
+      return copy;
+    });
+}
+
+function sanitizeTemplateObjForPublic(tpl: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(tpl.items)) return tpl;
+  return {
+    ...tpl,
+    items: stripAdvisorFieldsFromTemplateItems(tpl.items),
+  };
+}
+
 function sanitizePublicAdminTaskTemplates(raw: unknown): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw ?? null;
   const obj = raw as Record<string, unknown>;
-  if (!Array.isArray(obj.templates)) return obj;
-  return {
-    ...obj,
-    templates: obj.templates.filter((t) => {
-      if (!t || typeof t !== "object" || Array.isArray(t)) return false;
-      return !isAdvisorOnlyTemplateDef(t as Record<string, unknown>);
-    }),
-  };
+  const out: Record<string, unknown> = { ...obj };
+  if (Array.isArray(obj.common_items)) {
+    out.common_items = stripAdvisorFieldsFromTemplateItems(obj.common_items);
+  }
+  if (Array.isArray(obj.templates)) {
+    out.templates = obj.templates
+      .filter((t) => {
+        if (!t || typeof t !== "object" || Array.isArray(t)) return false;
+        return !isAdvisorOnlyTemplateDef(t as Record<string, unknown>);
+      })
+      .map((t) => sanitizeTemplateObjForPublic(t as Record<string, unknown>));
+  }
+  if (obj.template && typeof obj.template === "object" && !Array.isArray(obj.template)) {
+    const t = obj.template as Record<string, unknown>;
+    out.template = isAdvisorOnlyTemplateDef(t) ? null : sanitizeTemplateObjForPublic(t);
+  }
+  return out;
 }
 
 function extractTemplateKeysFromRequestPayload(payload: Record<string, unknown>): string[] {
@@ -147,10 +180,17 @@ function sanitizeMuseRequestForResponse(row: Record<string, unknown>): Record<st
   if (p.task && typeof p.task === "object" && !Array.isArray(p.task)) {
     const t = { ...(p.task as Record<string, unknown>) };
     if (Array.isArray(t.subtasks)) {
-      t.subtasks = t.subtasks.filter((s) => {
-        if (!s || typeof s !== "object" || Array.isArray(s)) return false;
-        return !isTruthyFlag((s as Record<string, unknown>).advisor_only);
-      });
+      t.subtasks = t.subtasks
+        .filter((s) => {
+          if (!s || typeof s !== "object" || Array.isArray(s)) return false;
+          return !isTruthyFlag((s as Record<string, unknown>).advisor_only);
+        })
+        .map((s) => {
+          const copy = { ...(s as Record<string, unknown>) };
+          delete copy.accounting_meta;
+          delete copy.classroom_keywords;
+          return copy;
+        });
     }
     p.task = t;
   }

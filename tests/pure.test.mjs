@@ -2891,6 +2891,7 @@ test('v20.133: 再点検修正（google-sync講師隔離・Muse advisor_only遮�
     .replace(/:\s*Set<string>/g, '')
     .replace(/:\s*string\[\]/g, '')
     .replace(/:\s*Record<string,\s*unknown>/g, '')
+    .replace(/:\s*unknown\[\]/g, '')
     .replace(/:\s*unknown/g, '')
     .replace(/:\s*boolean/g, '')
     .replace(/\s+as\s+Record<string,\s*unknown>/g, '');
@@ -4360,7 +4361,7 @@ test('v20.144: 高文連合唱（業務テンプレ＆大会記録連携）＋�
   assert.ok(/async function openClubTrialHandoverModal\([\s\S]*?loadLazyGroupOnce\('competition'\)/.test(eopJs), 'openClubTrialHandoverModal は competition 遅延読込を行うこと');
   assert.ok(/if \(\(isSongRef \? \(!issues && !nextActions\) : !rawBody\) && !files\.length\)/.test(evRecJs), '曲別振り返りは指摘/課題がともに空の場合に送信をブロックすること');
   assert.ok(eopJs.includes('id="eop-ct-req-total"') && eopJs.includes('eop-ct-req-detail'), '人数変更時の印刷部数更新は部分DOM更新であること');
-  assert.ok(eopJs.includes("nextPackType === 'kobunren_chorus'") && eopJs.includes('mergedVars.kobunren_award_qualifying'), '非顧問の kobunren_award_qualifying 上書きをクライアント側でも防止すること');
+  assert.ok(eopJs.includes('mergedVars.kobunren_award_qualifying') && !eopJs.includes("nextPackType === 'kobunren_chorus'"), '非顧問の kobunren_award_qualifying 上書きを種別に関わらずクライアント側でも防止すること');
 
   // 8. 個人情報・ネイティブダイアログ非混入チェック
   for (const [name, src] of [
@@ -4374,5 +4375,148 @@ test('v20.144: 高文連合唱（業務テンプレ＆大会記録連携）＋�
     if (name.endsWith('.js')) {
       assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(src), `${name} にネイティブダイアログを含めないこと`);
     }
+  }
+});
+
+test('v20.145: 点検修正一式（機密分離・テンプレ誤マージ・別紙2・手動曲・SQL保護強化）', () => {
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const eopJs = fs.readFileSync(path.join(ROOT, 'js/event_ops_pack.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const evRecJs = fs.readFileSync(path.join(ROOT, 'js/event_records.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const museTs = fs.readFileSync(path.join(ROOT, 'supabase/functions/muse-api/index.ts'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231060000_v20_145_audit_fixes.sql'), 'utf8');
+
+  const ctxObj = {
+    window: {},
+    globalThis: {},
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    isFinite,
+    isNaN,
+    parseInt,
+    parseFloat
+  };
+  ctxObj.window = ctxObj;
+  ctxObj.globalThis = ctxObj;
+  vm.runInNewContext(tplJs, ctxObj, { filename: 'js/admin_task_templates.js' });
+  vm.runInNewContext(eopJs, ctxObj, { filename: 'js/event_ops_pack.js' });
+  const P = ctxObj.ChoirPure;
+
+  // 1. event_ops_pack: ncon_box_recording_url 隔離・mailto検証・別紙2自由曲欄・段階アンロック保存・上書き確認
+  const defPack = ctxObj.createDefaultEventOperationPack ? ctxObj.createDefaultEventOperationPack({ id: 'ev1', name: 'Nコン', date: '2027-07-27' }) : ctxObj.getEventOperationPack({ id: 'ev1', name: 'Nコン', date: '2027-07-27' });
+  assert.ok(!Object.prototype.hasOwnProperty.call(defPack.variable_fields, 'ncon_box_recording_url'), '公開 variable_fields に ncon_box_recording_url を持たないこと');
+  const defSec = ctxObj.getEventAdvisorSecrets({ id: 'ev1', name: 'Nコン', date: '2027-07-27' });
+  assert.ok(Object.prototype.hasOwnProperty.call(defSec.secret_fields, 'ncon_box_recording_url'), '顧問 secret_fields に ncon_box_recording_url を持つこと');
+  assert.ok(eopJs.includes('delete mergedVars.ncon_box_recording_url'));
+  assert.ok(eopJs.includes("bindVal('#eop-s-box', sec, 'ncon_box_recording_url')"));
+  assert.equal(P.sanitizeMailtoEmail('office@example.org'), 'office@example.org');
+  assert.equal(P.sanitizeMailtoEmail('bad@example.org?subject=x'), '');
+  assert.equal(P.sanitizeMailtoEmail('javascript:alert(1)'), '');
+  assert.ok(eopJs.includes('id="a2-f-acc"') && eopJs.includes('id="a2-f-pt"'));
+  assert.ok(eopJs.includes("bindAnn('#a2-f-acc', 'free_accompanist_count', true)"));
+  assert.ok(eopJs.includes("bindAnn('#a2-f-pt', 'free_pageturner_count', true)"));
+  assert.ok(/eop-unlock-final-btn[\s\S]*?await saveEventOperationPack\(ev, draftPack\)/.test(eopJs));
+  assert.ok(/eop-unlock-block-btn[\s\S]*?await saveEventOperationPack\(ev, draftPack\)/.test(eopJs));
+  assert.ok(/eop-apply-day-sched-btn[\s\S]*?openConfirmDialog/.test(eopJs));
+  assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(eopJs));
+
+  // 2. admin_task_templates: stripAdvisorOnlyFromTemplateItems・normalizeAdminTaskTemplatesConfig・save分離
+  const stripped = P.stripAdvisorOnlyFromTemplateItems([
+    { title: '公開', visibility: 'all', advisor_only: false, accounting_meta: { expected_amount: 1000 }, classroom_keywords: ['kw'] },
+    { title: '顧問のみ', visibility: 'advisor_only', advisor_only: true },
+    { title: 'vis顧問のみ', visibility: 'advisor_only', advisor_only: false }
+  ]);
+  assert.equal(stripped.length, 1);
+  assert.equal(stripped[0].title, '公開');
+  assert.ok(!Object.prototype.hasOwnProperty.call(stripped[0], 'accounting_meta'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(stripped[0], 'classroom_keywords'));
+
+  const normStu = P.normalizeAdminTaskTemplatesConfig({
+    templates: [{
+      key: 'custom_pub',
+      group: 'event',
+      label: '公開カスタム',
+      items: [
+        { title: 'A', advisor_only: false, accounting_meta: { expected_amount: 500 }, classroom_keywords: ['secret'] },
+        { title: 'B', advisor_only: true }
+      ]
+    }]
+  }, { includeAdvisorOnly: false });
+  const cPub = normStu.templates.find(t => t.key === 'custom_pub');
+  assert.equal(cPub.items.length, 1);
+  assert.ok(!Object.prototype.hasOwnProperty.call(cPub.items[0], 'accounting_meta'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(cPub.items[0], 'classroom_keywords'));
+  assert.ok(tplJs.includes('public_template_advisor_items'));
+  assert.ok(adminJs.includes('deleted_template_keys') && adminJs.includes('deleted_advisor_keys'));
+
+  // 3. core.js: filterVisibleAdminTaskRow の非顧問メタ除去
+  const fvMatch = coreJs.match(/function filterVisibleAdminTaskRow\([\s\S]*?\n\}/);
+  assert.ok(fvMatch);
+  const fvCtx = {};
+  vm.runInNewContext(fvMatch[0], fvCtx);
+  const maskedTask = fvCtx.filterVisibleAdminTaskRow({
+    id: 't1',
+    advisor_only: false,
+    subtasks: [
+      { id: 's1', title: 'pub', advisor_only: false, accounting_meta: { expected_amount: 100 }, classroom_keywords: ['k'] },
+      { id: 's2', title: 'adv', advisor_only: true }
+    ]
+  }, false);
+  assert.equal(maskedTask.subtasks.length, 1);
+  assert.ok(!Object.prototype.hasOwnProperty.call(maskedTask.subtasks[0], 'accounting_meta'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(maskedTask.subtasks[0], 'classroom_keywords'));
+
+  // 4. admin_tasks.js: findExistingTemplateTask 誤マージ防止
+  const ftMatch = adminJs.match(/const ANNUAL_SINGLETON_TEMPLATE_KEYS = [\s\S]*?\n\}\n\nif \(typeof window/);
+  assert.ok(ftMatch, 'findExistingTemplateTask が定義されていること');
+  const ftCtx = { Set, Array, String, Number, Boolean };
+  vm.runInNewContext(ftMatch[0].replace(/\n\nif \(typeof window$/, ''), ftCtx);
+  const tasksSample = [
+    { id: 'hp1', template_key: 'hall_practice', fiscal_year: 2026, status: 'open', event_ids: ['ev_hp1'] },
+    { id: 'hp2', template_key: 'hall_practice', fiscal_year: 2026, status: 'open', event_ids: [] },
+    { id: 'el1', template_key: 'external_lesson', fiscal_year: 2026, status: 'open', event_ids: [] },
+    { id: 'kb1', template_key: 'kobunren_chorus', fiscal_year: 2026, status: 'open', event_ids: ['ev_kb1'] },
+    { id: 'kb2', template_key: 'kobunren_chorus', fiscal_year: 2026, status: 'open', event_ids: [] }
+  ];
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample, 'hall_practice', 2026, ['ev_hp2']), null, '複数回開催テンプレの別イベントはマージしない');
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample, 'hall_practice', 2026, ['ev_hp1'])?.id, 'hp1', '同一イベントならマージする');
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample, 'hall_practice', 2026, []), null, '複数回開催テンプレの未紐づけは新規作成');
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample, 'external_lesson', 2026, []), null, '外部レッスンは毎回新規作成');
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample, 'kobunren_chorus', 2026, ['ev_kb1'])?.id, 'kb1');
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample, 'kobunren_chorus', 2026, ['ev_kb_other'])?.id, 'kb2', '年1回系で未紐づけ既存があればマージ');
+  assert.equal(ftCtx.findExistingTemplateTask(tasksSample.filter(t => t.id !== 'kb2'), 'kobunren_chorus', 2026, ['ev_kb_other']), null, '年1回系でも別イベント紐づけ済タスクは横取りしない');
+
+  // 5. event_records.js: 手動曲 t:: 修正・lastIndexOf(':')・PGRST204 フォールバック
+  assert.ok(!evRecJs.includes('`t:::'), 't::: が残っていないこと');
+  assert.ok(evRecJs.includes('`t::${s.title}`') && evRecJs.includes("val.startsWith('t::')"));
+  assert.ok(evRecJs.includes("rawTypeAttr.lastIndexOf(':')"));
+  assert.ok(evRecJs.includes('rank_points/i.test') && evRecJs.includes('tech_score|expr_score|judge_rank') && evRecJs.includes('note_type|song_id|song_title|structured_data'));
+
+  // 6. muse-api: 公開テンプレ内 advisor_only アイテムとメタ除去
+  assert.ok(museTs.includes('stripAdvisorFieldsFromTemplateItems'));
+  assert.ok(museTs.includes('delete copy.accounting_meta') && museTs.includes('delete copy.classroom_keywords'));
+
+  // 7. v20.145 SQL 保護チェック
+  for (const sym of [
+    "v_new_vars := v_new_vars - 'ncon_box_recording_url'",
+    "(v_old_vars ? 'expected_students_count')",
+    "(v_old_vars ? 'kobunren_award_qualifying')",
+    "v_old_sub ? 'checklist'",
+    "v_old_sub ? 'doc_status'",
+    "v_old_sub ? 'ref_url'",
+    "NOTIFY pgrst, 'reload schema';"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.145 SQL に ${sym} が含まれること`);
   }
 });

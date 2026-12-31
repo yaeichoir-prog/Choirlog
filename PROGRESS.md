@@ -429,4 +429,5 @@
 
 - 完了・反映済(2026-12-31 v20.143 / `d7b5918`): 大会・行事テンプレート＆年度変数管理（Nコン/コーラルフェスト、別紙2ビルダー＆A4印刷、進行/しおり逆算、聴講券カウンター、顧問機密分離テーブル）を `origin/main` へ push 済（未適用なら `20261231040000_v20_143_event_ops_templates.sql` を本番SQL実行）。
 - 完了・修正済(2026-12-31 v20.144): 高文連合唱＆部活動体験パックを統合実装し、点検で検出したモーダル起動 `ReferenceError`・行事別 `phaseFilter`・大会記録ジャンプキー・遅延読込・人数入力フォーカス・曲別振り返り空投稿/曲ID・SQL非顧問保護（`kobunren_award_qualifying`/`classroom_keywords`）を修正して `origin/main` へ push（`npm test` 66/66 PASS）。
-- 次: Supabase SQL Editor で `20261231050000_v20_144_kobunren_and_club_trial.sql`（未適用なら `v20.143` も先行）を実行後、公開URLで高文連・部活動体験の実機確認を実施。
+- 完了・修正済(2026-12-31 v20.145): 点検修正一式（説明会録画URLの顧問機密隔離・公開テンプレ/Muse/`filterVisibleAdminTaskRow` の `advisor_only`/`accounting_meta`/`classroom_keywords` 除去・削除キー保持・複数回開催/別イベント誤マージ防止・別紙2自由曲欄/段階アンロック保存/上書き確認/`mailto:`検証・手動曲`t::`＆`v20.144` SQL未適用フォールバック・`v20.145` SQLトリガー/RPC保護拡張）。
+- 次: Supabase SQL Editor で `20261231040000`〜`20261231060000` を順実行、`muse-api` 再デプロイ後、公開URLで高文連・部活動体験・Nコンの実機確認を実施。

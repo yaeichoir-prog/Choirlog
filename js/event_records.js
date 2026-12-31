@@ -878,7 +878,7 @@ function renderEventRecordsSectionHTML(ev) {
                   <select data-comp-note-song="${esc(ev.id)}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
                     <option value="">（登録曲から選択）</option>
                     ${combinedSongs.map(s => {
-                      const val = s.songId ? `id:${s.songId}::${s.title}` : `t:::${s.title}`;
+                      const val = s.songId ? `id:${s.songId}::${s.title}` : `t::${s.title}`;
                       const selected = (noteDraft.songId && s.songId === noteDraft.songId) || (!noteDraft.songId && noteDraft.songTitle && noteDraft.songTitle === s.title);
                       return `<option value="${esc(val)}" ${selected ? 'selected' : ''}>${esc(s.title)}</option>`;
                     }).join('')}
@@ -1080,14 +1080,19 @@ function openCompRecordModal(eventId) {
         const mValEl = root.querySelector('#cr-max');
         const visVal = root.querySelector('#cr-vis')?.value === 'advisor_only' && isAdvisor() ? 'advisor_only' : 'all';
         const nowIso = new Date().toISOString();
+        const parseFinNum = el => {
+          if (!el || el.value === '') return null;
+          const n = Number(el.value);
+          return Number.isFinite(n) ? n : null;
+        };
         const payload = {
           event_id: ev.id,
-          rank_num: showRanking ? (rNumEl && rNumEl.value !== '' ? parseInt(rNumEl.value, 10) : null) : (existing?.rank_num ?? null),
+          rank_num: showRanking ? (rNumEl && rNumEl.value !== '' && Number.isFinite(parseInt(rNumEl.value, 10)) ? parseInt(rNumEl.value, 10) : null) : (existing?.rank_num ?? null),
           rank_label: showRanking ? (root.querySelector('#cr-rank-lbl')?.value || '').trim() : (existing?.rank_label || ''),
           award_label: showRanking ? (root.querySelector('#cr-award')?.value || '').trim() : (existing?.award_label || ''),
-          total_score: showRanking ? (tValEl && tValEl.value !== '' ? Number(tValEl.value) : null) : (existing?.total_score ?? null),
-          rank_points: showRanking ? (rpValEl && rpValEl.value !== '' ? Number(rpValEl.value) : null) : (existing?.rank_points ?? null),
-          max_score: showRanking ? (mValEl && mValEl.value !== '' ? Number(mValEl.value) : null) : (existing?.max_score ?? null),
+          total_score: showRanking ? parseFinNum(tValEl) : (existing?.total_score ?? null),
+          rank_points: showRanking ? parseFinNum(rpValEl) : (existing?.rank_points ?? null),
+          max_score: showRanking ? parseFinNum(mValEl) : (existing?.max_score ?? null),
           other_schools_memo: showRanking ? (root.querySelector('#cr-other')?.value || '').trim() : (existing?.other_schools_memo || ''),
           summary: (root.querySelector('#cr-summary')?.value || '').trim(),
           visibility: visVal,
@@ -1095,9 +1100,19 @@ function openCompRecordModal(eventId) {
           updated_at: nowIso
         };
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        const { data, error } = existing
-          ? await sb.from('competition_records').update(payload).eq('id', existing.id).select('*').single()
-          : await sb.from('competition_records').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
+        const runSave = async obj => (existing
+          ? sb.from('competition_records').update(obj).eq('id', existing.id).select('*').single()
+          : sb.from('competition_records').insert({ ...obj, created_by: currentUser?.id || null }).select('*').single());
+        let { data, error } = await runSave(payload);
+        if (error && /PGRST204|42703/i.test(`${error.code || ''} ${error.message || ''}`) && /rank_points/i.test(String(error.message || ''))) {
+          if (payload.rank_points === null) {
+            const legacyPayload = { ...payload };
+            delete legacyPayload.rank_points;
+            ({ data, error } = await runSave(legacyPayload));
+          } else {
+            throw new Error('順位点の保存には DBマイグレーション（v20.144）の適用が必要です');
+          }
+        }
         if (error) {
           if (error.code === '23505' || /duplicate key|unique constraint/i.test(String(error.message || ''))) {
             const cur = new Set(db.advisorLockedCompEventIds || []);
@@ -1311,16 +1326,21 @@ function openCompJudgeModal(eventId, existingId = '') {
         const eRawEl = root.querySelector('#cj-expr-score');
         const rRawEl = root.querySelector('#cj-judge-rank');
         const mRawEl = root.querySelector('#cj-max');
+        const parseFinNum = el => {
+          if (!el || el.value === '') return null;
+          const n = Number(el.value);
+          return Number.isFinite(n) ? n : null;
+        };
         const curJudges = getCompJudgesForEvent(ev.id);
         const payload = {
           event_id: ev.id,
           judge_name: name,
           judge_role: (root.querySelector('#cj-role')?.value || '').trim(),
-          tech_score: showScores ? (tRawEl && tRawEl.value !== '' ? Number(tRawEl.value) : null) : (existing?.tech_score ?? null),
-          expr_score: showScores ? (eRawEl && eRawEl.value !== '' ? Number(eRawEl.value) : null) : (existing?.expr_score ?? null),
-          score: showScores ? (sRawEl && sRawEl.value !== '' ? Number(sRawEl.value) : null) : (existing?.score ?? null),
-          judge_rank: showScores ? (rRawEl && rRawEl.value !== '' ? parseInt(rRawEl.value, 10) : null) : (existing?.judge_rank ?? null),
-          max_score: showScores ? (mRawEl && mRawEl.value !== '' ? Number(mRawEl.value) : null) : (existing?.max_score ?? null),
+          tech_score: showScores ? parseFinNum(tRawEl) : (existing?.tech_score ?? null),
+          expr_score: showScores ? parseFinNum(eRawEl) : (existing?.expr_score ?? null),
+          score: showScores ? parseFinNum(sRawEl) : (existing?.score ?? null),
+          judge_rank: showScores ? (rRawEl && rRawEl.value !== '' && Number.isFinite(parseInt(rRawEl.value, 10)) ? parseInt(rRawEl.value, 10) : null) : (existing?.judge_rank ?? null),
+          max_score: showScores ? parseFinNum(mRawEl) : (existing?.max_score ?? null),
           grade_label: (root.querySelector('#cj-grade')?.value || '').trim(),
           critique_text: (root.querySelector('#cj-critique')?.value || '').trim(),
           visibility: root.querySelector('#cj-vis')?.value === 'all' ? 'all' : 'advisor_only',
@@ -1329,9 +1349,21 @@ function openCompJudgeModal(eventId, existingId = '') {
           updated_at: new Date().toISOString()
         };
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        const { data, error } = existing
-          ? await sb.from('competition_judges').update(payload).eq('id', existing.id).select('*').single()
-          : await sb.from('competition_judges').insert({ ...payload, created_by: currentUser?.id || null }).select('*').single();
+        const runSave = async obj => (existing
+          ? sb.from('competition_judges').update(obj).eq('id', existing.id).select('*').single()
+          : sb.from('competition_judges').insert({ ...obj, created_by: currentUser?.id || null }).select('*').single());
+        let { data, error } = await runSave(payload);
+        if (error && /PGRST204|42703/i.test(`${error.code || ''} ${error.message || ''}`) && /tech_score|expr_score|judge_rank/i.test(String(error.message || ''))) {
+          if (payload.tech_score === null && payload.expr_score === null && payload.judge_rank === null) {
+            const legacyPayload = { ...payload };
+            delete legacyPayload.tech_score;
+            delete legacyPayload.expr_score;
+            delete legacyPayload.judge_rank;
+            ({ data, error } = await runSave(legacyPayload));
+          } else {
+            throw new Error('技術点・表現点・審査員別順位の保存には DBマイグレーション（v20.144）の適用が必要です');
+          }
+        }
         if (error) throw new Error(error.message);
 
         db.competitionJudges = upsertByIdInArray(db.competitionJudges || [], data, 'id', false);
@@ -1445,7 +1477,19 @@ function openCompNoteEditModal(noteId) {
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
-        const { error } = await sb.from('competition_notes').update(patch).eq('id', n.id);
+        let { error } = await sb.from('competition_notes').update(patch).eq('id', n.id);
+        if (error && /PGRST204|42703/i.test(`${error.code || ''} ${error.message || ''}`) && /note_type|song_id|song_title|structured_data/i.test(String(error.message || ''))) {
+          if (!isSongRef) {
+            const legacyPatch = { ...patch };
+            delete legacyPatch.note_type;
+            delete legacyPatch.song_id;
+            delete legacyPatch.song_title;
+            delete legacyPatch.structured_data;
+            ({ error } = await sb.from('competition_notes').update(legacyPatch).eq('id', n.id));
+          } else {
+            throw new Error('曲別振り返りの更新には DBマイグレーション（v20.144）の適用が必要です');
+          }
+        }
         if (error) throw new Error(error.message);
         Object.assign(n, patch);
         closeModal(true);
@@ -1885,7 +1929,10 @@ function bindEventRecordDelegatedEvents() {
 
     const typeBtn = e.target.closest?.('[data-comp-note-type]');
     if (typeBtn) {
-      const [evId, nType] = String(typeBtn.dataset.compNoteType || '').split(':');
+      const rawTypeAttr = String(typeBtn.dataset.compNoteType || '');
+      const sepIdx = rawTypeAttr.lastIndexOf(':');
+      const evId = sepIdx >= 0 ? rawTypeAttr.slice(0, sepIdx) : '';
+      const nType = sepIdx >= 0 ? rawTypeAttr.slice(sepIdx + 1) : '';
       if (!evId || !COMP_NOTE_TYPE_META[nType]) return;
       ui.evNoteDrafts = ui.evNoteDrafts || {};
       const cur = ui.evNoteDrafts[evId] || { body: '', tag: '', scope: 'all', files: [], noteType: 'general', songId: '', songTitle: '', issues: '', nextActions: '' };
@@ -2010,6 +2057,8 @@ function bindEventRecordDelegatedEvents() {
     } else if (val.startsWith('id:')) {
       const sep = val.indexOf('::');
       ui.evNoteDrafts[evId] = { ...cur, songId: val.slice(3, sep), songTitle: val.slice(sep + 2) };
+    } else if (val.startsWith('t::')) {
+      ui.evNoteDrafts[evId] = { ...cur, songId: '', songTitle: val.slice(3) };
     } else {
       const sep = val.indexOf('::');
       ui.evNoteDrafts[evId] = { ...cur, songId: '', songTitle: sep >= 0 ? val.slice(sep + 2) : val };
@@ -2049,22 +2098,39 @@ function bindEventRecordDelegatedEvents() {
     try {
       const visibility = (isAdvisor() && draft.scope === 'advisor_only') ? 'advisor_only' : 'all';
       if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { data, error } = await sb
+      const insertPayload = {
+        event_id: evId,
+        category_tag: draft.tag || '',
+        note_type: noteType,
+        song_id: songId,
+        song_title: songTitle,
+        structured_data: isSongRef ? { issues, next_actions: nextActions } : {},
+        body: rawBody || `📎 ${files.map(f => f.name).join(' / ').slice(0, 120)}`,
+        visibility,
+        author_id: currentUser?.id || null,
+        author_name: profile?.nickname || '部員'
+      };
+      let { data, error } = await sb
         .from('competition_notes')
-        .insert({
-          event_id: evId,
-          category_tag: draft.tag || '',
-          note_type: noteType,
-          song_id: songId,
-          song_title: songTitle,
-          structured_data: isSongRef ? { issues, next_actions: nextActions } : {},
-          body: rawBody || `📎 ${files.map(f => f.name).join(' / ').slice(0, 120)}`,
-          visibility,
-          author_id: currentUser?.id || null,
-          author_name: profile?.nickname || '部員'
-        })
+        .insert(insertPayload)
         .select('*')
         .single();
+      if (error && /PGRST204|42703/i.test(`${error.code || ''} ${error.message || ''}`) && /note_type|song_id|song_title|structured_data/i.test(String(error.message || ''))) {
+        if (noteType === 'general') {
+          const legacyPayload = { ...insertPayload };
+          delete legacyPayload.note_type;
+          delete legacyPayload.song_id;
+          delete legacyPayload.song_title;
+          delete legacyPayload.structured_data;
+          ({ data, error } = await sb
+            .from('competition_notes')
+            .insert(legacyPayload)
+            .select('*')
+            .single());
+        } else {
+          throw new Error('講評PDF・曲別振り返りの投稿には DBマイグレーション（v20.144）の適用が必要です');
+        }
+      }
       if (error) throw new Error(error.message);
 
       const { warn } = await uploadCompAttachmentsBatch(evId, 'note', data.id, files);

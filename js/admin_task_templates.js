@@ -2454,6 +2454,22 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
   };
 }
 
+function stripAdvisorOnlyFromTemplateItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .filter(it => {
+      if (!it || typeof it !== 'object') return false;
+      if (Boolean(it.advisor_only) || String(it.visibility || '') === 'advisor_only') return false;
+      return true;
+    })
+    .map(it => {
+      const copy = { ...it };
+      delete copy.accounting_meta;
+      delete copy.classroom_keywords;
+      return copy;
+    });
+}
+
 function getDefaultAdminTaskTemplatesConfig() {
   return {
     version: 1,
@@ -2487,7 +2503,9 @@ function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
     : fallback.templates;
   const templates = includeAdvisorOnly
     ? normalizedList
-    : normalizedList.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
+    : normalizedList
+        .filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key))
+        .map(t => ({ ...t, items: stripAdvisorOnlyFromTemplateItems(t.items) }));
   // キー重複を防止（連番カウンタで無限ループを根絶）
   const seenKeys = new Set();
   const dedupedTemplates = templates.map(tpl => {
@@ -2559,10 +2577,47 @@ function getEffectiveAdminTaskTemplatesConfig() {
         : fallback.templates.filter(t => t.advisor_only || t.group === 'advisor' || RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key)))
     : [];
 
+  const advItemsMap = (isAdv && advCustom?.public_template_advisor_items && typeof advCustom.public_template_advisor_items === 'object')
+    ? advCustom.public_template_advisor_items
+    : null;
+  const pubTemplatesMerged = isAdv
+    ? pubTemplatesRaw.map(tpl => {
+        const key = String(tpl?.key || '').trim();
+        const baseItems = Array.isArray(tpl?.items) ? tpl.items : [];
+        let advItemsToMerge = [];
+        if (advItemsMap && Object.prototype.hasOwnProperty.call(advItemsMap, key) && Array.isArray(advItemsMap[key])) {
+          advItemsToMerge = advItemsMap[key];
+        } else {
+          const defTpl = fallback.templates.find(d => d.key === key);
+          if (defTpl && Array.isArray(defTpl.items)) {
+            advItemsToMerge = defTpl.items.filter(it => Boolean(it?.advisor_only) || it?.visibility === 'advisor_only');
+          }
+        }
+        if (!advItemsToMerge.length) return tpl;
+        const seen = new Set(baseItems.map(it => String(it?.item_key || it?.key || it?.title || '').trim()).filter(Boolean));
+        const extra = advItemsToMerge.filter(it => {
+          const id = String(it?.item_key || it?.key || it?.title || '').trim();
+          return id && !seen.has(id);
+        });
+        if (!extra.length) return tpl;
+        const merged = [...baseItems, ...extra];
+        const dm = tpl.dateMode || (tpl.group === 'daily' ? 'none' : (tpl.group === 'spot' ? 'lesson' : 'event'));
+        return {
+          ...tpl,
+          items: dm === 'none' ? merged : sortAdminTaskTemplateItemsByOffset(merged, dm)
+        };
+      })
+    : pubTemplatesRaw;
+
+  const deletedTemplateKeys = Array.isArray(pubCustom?.deleted_template_keys) ? pubCustom.deleted_template_keys : [];
+  const deletedAdvisorKeys = isAdv && Array.isArray(advCustom?.deleted_advisor_keys) ? advCustom.deleted_advisor_keys : [];
+
   return normalizeAdminTaskTemplatesConfig({
     version: 1,
     common_items: Array.isArray(pubCustom?.common_items) ? pubCustom.common_items : fallback.common_items,
-    templates: [...pubTemplatesRaw, ...advTemplatesRaw],
+    templates: [...pubTemplatesMerged, ...advTemplatesRaw],
+    ...(deletedTemplateKeys.length ? { deleted_template_keys: deletedTemplateKeys } : {}),
+    ...(deletedAdvisorKeys.length ? { deleted_advisor_keys: deletedAdvisorKeys } : {}),
     updated_at: pubCustom?.updated_at || advCustom?.updated_at || null,
     updated_by: pubCustom?.updated_by || advCustom?.updated_by || null
   }, { includeAdvisorOnly: isAdv });
@@ -2617,14 +2672,27 @@ async function saveAdminTaskTemplatesConfig(rawConfig) {
   if (!sb) throw new Error('データベース未接続です');
   const isAdv = typeof isAdvisor === 'function' && isAdvisor();
   const normalized = normalizeAdminTaskTemplatesConfig(rawConfig, { includeAdvisorOnly: isAdv });
-  const publicTemplates = normalized.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
+  const rawPublicTemplates = normalized.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
   const advisorTemplates = normalized.templates.filter(t => t.advisor_only || t.group === 'advisor' || RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
+  const publicTemplateAdvisorItems = {};
+  const publicTemplates = rawPublicTemplates.map(tpl => {
+    const items = Array.isArray(tpl.items) ? tpl.items : [];
+    if (isAdv) {
+      const advOnlyItems = items.filter(it => Boolean(it?.advisor_only) || String(it?.visibility || '') === 'advisor_only');
+      publicTemplateAdvisorItems[tpl.key] = advOnlyItems;
+    }
+    return {
+      ...tpl,
+      items: stripAdvisorOnlyFromTemplateItems(items)
+    };
+  });
   const nowIso = new Date().toISOString();
   const uid = (typeof currentUser !== 'undefined' && currentUser?.id) ? currentUser.id : null;
   const publicPayload = {
     version: 1,
-    common_items: normalized.common_items,
+    common_items: stripAdvisorOnlyFromTemplateItems(normalized.common_items),
     templates: publicTemplates,
+    ...(normalized.deleted_template_keys?.length ? { deleted_template_keys: normalized.deleted_template_keys } : {}),
     updated_at: nowIso,
     updated_by: uid
   };
@@ -2638,6 +2706,8 @@ async function saveAdminTaskTemplatesConfig(rawConfig) {
     advisorPayload = {
       version: 1,
       templates: advisorTemplates,
+      public_template_advisor_items: publicTemplateAdvisorItems,
+      ...(normalized.deleted_advisor_keys?.length ? { deleted_advisor_keys: normalized.deleted_advisor_keys } : {}),
       updated_at: nowIso,
       updated_by: uid
     };
@@ -2931,6 +3001,7 @@ window.normalizeTemplateDueTime = normalizeTemplateDueTime;
 window.normalizeTemplateAccountingMeta = normalizeTemplateAccountingMeta;
 window.RESERVED_ADVISOR_TEMPLATE_KEYS = RESERVED_ADVISOR_TEMPLATE_KEYS;
 window.getDefaultAdminTaskTemplatesConfig = getDefaultAdminTaskTemplatesConfig;
+window.stripAdvisorOnlyFromTemplateItems = stripAdvisorOnlyFromTemplateItems;
 window.normalizeAdminTaskTemplateDef = normalizeAdminTaskTemplateDef;
 window.normalizeAdminTaskTemplatesConfig = normalizeAdminTaskTemplatesConfig;
 window.hasCustomAdminTaskTemplates = hasCustomAdminTaskTemplates;
@@ -2960,6 +3031,8 @@ if (typeof globalThis !== 'undefined') {
     shouldShowKobunrenSeasonalPrompt,
     applyObonClosureShiftISO,
     normalizeTemplateChecklist,
+    stripAdvisorOnlyFromTemplateItems,
+    normalizeAdminTaskTemplatesConfig,
     resolveTemplateAssigneeIdsFromRoles,
     buildAdminTaskTemplateItems,
     inferAdminTaskTemplateKey,

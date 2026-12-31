@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.144（ビルド番号一元化・全JSプリキャッシュ・厳格install・スコープ絞込・Web Push遷移）
-const ASSET_VERSION = '20.144';
+// ChoirLog Service Worker v20.145（ビルド番号一元化・全JSプリキャッシュ・厳格install・スコープ絞込・Web Push遷移）
+const ASSET_VERSION = '20.145';
 const CACHE_VERSION = `choirlog-cache-v${ASSET_VERSION}`;
 const SUPABASE_CDN_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js';
 

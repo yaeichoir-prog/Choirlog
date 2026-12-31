@@ -5530,3 +5530,42 @@ test('v20.153: 楽曲DB点検修正（同名異曲衝突防止・旧9列＋空�
     assert.ok(css.includes(escaped), `css/tailwind.css に ${cls} が含まれること`);
   }
 });
+
+test('v20.154: 楽曲DB編成版カラーバッジ（混声版/女声版/男声版/重唱版）＆同曲別編成切替', () => {
+  const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const sdJs = read('js/song_database.js');
+  const seJs = read('js/songs_events.js');
+  const css = read('css/tailwind.css');
+  const P = loadChoirPureContext();
+
+  // 1. 編成バッジメタ
+  assert.equal(P.getVoicingBadgeMeta('混声').label, '混声版');
+  assert.match(P.getVoicingBadgeMeta('混声').cls, /indigo/);
+  assert.equal(P.getVoicingBadgeMeta('女声').label, '女声版');
+  assert.match(P.getVoicingBadgeMeta('女声').cls, /rose/);
+  assert.equal(P.getVoicingBadgeMeta('男声').label, '男声版');
+  assert.match(P.getVoicingBadgeMeta('男声').cls, /sky/);
+  assert.equal(P.getVoicingBadgeMeta('重唱').label, '重唱版');
+  assert.match(P.getVoicingBadgeMeta('重唱').cls, /teal/);
+  assert.equal(P.getVoicingBadgeMeta(''), null);
+
+  // 2. 同曲別編成検索（同名異曲は作曲者で除外）
+  const seedMatch = sdJs.match(/window\.DEFAULT_SONG_DATABASE = (\[[\s\S]*?\n\]);/);
+  assert.ok(seedMatch);
+  const seeds = JSON.parse(seedMatch[1]);
+  const rep001 = seeds.find(x => x.id === 'rep_001');
+  const kamomeSibs = P.findSiblingVoicingRepertoireItems(rep001, seeds);
+  assert.deepEqual(kamomeSibs.map(x => x.id), ['rep_002']);
+
+  const rep086 = seeds.find(x => x.id === 'rep_086');
+  const bieblSibs = P.findSiblingVoicingRepertoireItems(rep086, seeds).map(x => x.id).sort();
+  assert.deepEqual(bieblSibs, ['rep_087', 'rep_088']);
+
+  // 3. UI契約 & CSS
+  assert.ok(sdJs.includes('data-rep-open-sibling='));
+  assert.ok(seJs.includes('getVoicingBadgeMeta'));
+  for (const cls of ['bg-sky-50', 'text-sky-900', 'border-sky-200', 'bg-teal-50', 'text-teal-900', 'border-teal-200']) {
+    const escaped = '.' + cls.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+    assert.ok(css.includes(escaped), `css/tailwind.css に ${cls} が含まれること`);
+  }
+});

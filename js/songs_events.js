@@ -2341,12 +2341,17 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
       autoHintEl.innerHTML = `
         <div class="p-2 rounded-xl bg-emerald-50/80 border border-emerald-200 flex items-center gap-1.5 flex-wrap">
           <span class="text-[10px] font-extrabold text-emerald-900">💡 楽曲DBに一致候補あり：</span>
-          ${matches.map(rep => `
+          ${matches.map(rep => {
+            const vb = typeof getVoicingBadgeMeta === 'function' ? getVoicingBadgeMeta(rep.voicing) : null;
+            return `
             <button type="button" data-sf-hint-rep="${esc(rep.id)}"
-              class="sf-hint-rep-btn px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold transition">
-              🔗 ${esc(rep.title)}${rep.voicing ? `（${esc(rep.voicing)}）` : ''}を紐づける
+              class="sf-hint-rep-btn px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-extrabold transition inline-flex items-center gap-1">
+              <span>🔗 ${esc(rep.title)}</span>
+              ${vb ? `<span class="px-1.5 py-0.5 rounded border text-[9px] font-extrabold ${vb.cls}">${esc(vb.label)}</span>` : (rep.voicing ? `<span>（${esc(rep.voicing)}）</span>` : '')}
+              <span>を紐づける</span>
             </button>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       `;
       autoHintEl.querySelectorAll('.sf-hint-rep-btn').forEach(b => b.addEventListener('click', () => {
@@ -2441,12 +2446,13 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
               ? findPracticeSongFromLookup(it, activeLookup)
               : null;
             const isAlreadyActive = Boolean(activeHit && (!existingSong || activeHit.id !== existingSong.id));
+            const vb = typeof getVoicingBadgeMeta === 'function' ? getVoicingBadgeMeta(it.voicing) : null;
             return `
               <div class="p-2 rounded-xl bg-white hover:bg-indigo-50/80 border ${linkedRepId === it.id ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-200'} flex items-center justify-between gap-2 transition">
                 <button type="button" data-sf-pick-rep="${esc(it.id)}" class="sf-pick-rep-btn min-w-0 flex-1 text-left">
                   <div class="flex items-center gap-1 flex-wrap">
                     <span class="text-xs font-extrabold text-slate-900 break-words">${esc(it.title || '（無題）')}</span>
-                    ${it.voicing ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[9px] font-extrabold">${esc(it.voicing)}</span>` : ''}
+                    ${vb ? `<span class="px-1.5 py-0.5 rounded border text-[9px] font-extrabold ${vb.cls}">${esc(vb.label)}</span>` : (it.voicing ? `<span class="px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-900 text-[9px] font-extrabold">${esc(it.voicing)}</span>` : '')}
                     ${it.folderUrl ? '<span class="px-1 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 text-[9px] font-extrabold">📁楽譜</span>' : ''}
                     ${it.referenceUrl ? '<span class="px-1 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-800 text-[9px] font-extrabold">▶️音源</span>' : ''}
                     ${isAlreadyActive ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">練習中</span>' : ''}
@@ -2498,8 +2504,13 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
           <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2">
             <div class="min-w-0">
               <p class="text-[10px] font-extrabold text-emerald-800">🔗 楽曲データベースと紐づけ中</p>
-              <p class="text-xs font-extrabold text-slate-900 truncate">
-                ${esc(linkedRep.title)}${linkedRep.voicing ? ` <span class="text-[10px] font-bold text-violet-800">（${esc(linkedRep.voicing)}）</span>` : ''}
+              <p class="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                <span class="truncate">${esc(linkedRep.title)}</span>
+                ${(() => {
+                  const vb = typeof getVoicingBadgeMeta === 'function' ? getVoicingBadgeMeta(linkedRep.voicing) : null;
+                  if (vb) return `<span class="px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${vb.cls}">${esc(vb.label)}</span>`;
+                  return linkedRep.voicing ? `<span class="text-[10px] font-bold text-violet-800">（${esc(linkedRep.voicing)}）</span>` : '';
+                })()}
               </p>
             </div>
             <div class="flex items-center gap-1 shrink-0">

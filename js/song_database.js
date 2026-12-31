@@ -240,6 +240,48 @@ function getUsageBadgeMeta(usageRaw) {
   return { label: u, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
 }
 
+function getVoicingBadgeMeta(voicingRaw) {
+  const v = String(voicingRaw || '').trim();
+  if (!v) return null;
+  if (v.includes('混声')) {
+    return { label: '混声版', shortLabel: '混声', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' };
+  }
+  if (v.includes('女声')) {
+    return { label: '女声版', shortLabel: '女声', cls: 'bg-rose-50 text-rose-800 border-rose-200' };
+  }
+  if (v.includes('男声')) {
+    return { label: '男声版', shortLabel: '男声', cls: 'bg-sky-50 text-sky-900 border-sky-200' };
+  }
+  if (v.includes('重唱')) {
+    return { label: '重唱版', shortLabel: '重唱', cls: 'bg-teal-50 text-teal-900 border-teal-200' };
+  }
+  return { label: v, shortLabel: v, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
+}
+
+function getAccompBadgeMeta(accompaniment, voicingRaw) {
+  const acc = String(accompaniment || '').trim();
+  const v = String(voicingRaw || '').trim();
+  if (acc === 'piano' || (!acc && /ピアノ|piano/i.test(v))) {
+    return { label: '🎹 ピアノ', shortLabel: '🎹ピアノ', cls: 'bg-amber-50 text-amber-900 border-amber-200' };
+  }
+  if (acc === 'acapella') {
+    return { label: '無伴奏', shortLabel: '無伴奏', cls: 'bg-slate-50 text-slate-600 border-slate-200' };
+  }
+  return null;
+}
+
+function findSiblingVoicingRepertoireItems(item, allItems) {
+  if (!item || !item.title || !Array.isArray(allItems)) return [];
+  const targetTitleKey = normalizeTitleKey(item.title);
+  if (!targetTitleKey) return [];
+  return allItems.filter(other => {
+    if (!other || other.id === item.id || !other.title) return false;
+    if (normalizeTitleKey(other.title) !== targetTitleKey) return false;
+    if (!areComposersCompatible(item.composer, other.composer)) return false;
+    return true;
+  });
+}
+
 function matchRepertoireUsageFilter(item, filterId) {
   const u = String(item?.usage || '').trim();
   switch (filterId) {
@@ -1015,8 +1057,9 @@ function openRepertoireDetailModal(itemId) {
   const archivedSong = !practiceSong ? findPracticeSongFromLookup(it, archivedLookup) : null;
   const hist = getCompHistory(it);
   const uBadge = getUsageBadgeMeta(it.usage);
-  const vText = String(it.voicing || '').trim();
-  const accompLabel = it.accompaniment === 'piano' ? 'ピアノ伴奏' : (it.accompaniment === 'acapella' ? '無伴奏' : '');
+  const vBadge = getVoicingBadgeMeta(it.voicing);
+  const aBadge = getAccompBadgeMeta(it.accompaniment, it.voicing);
+  const siblingVoicings = findSiblingVoicingRepertoireItems(it, getSongDatabaseList());
   const pracAudio = String(it.practiceAudio || '').trim();
   const folderHref = safeHttpUrl(it.folderUrl);
   const refs = getRepertoireAllReferences(it);
@@ -1024,8 +1067,6 @@ function openRepertoireDetailModal(itemId) {
 
   const buildModalHTML = () => {
     const metaParts = [
-      vText,
-      accompLabel && !vText.includes('ピアノ') ? accompLabel : '',
       it.duration ? `⏱ ${it.duration}` : ''
     ].filter(Boolean);
 
@@ -1034,6 +1075,8 @@ function openRepertoireDetailModal(itemId) {
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0 space-y-1">
             <div class="flex items-center gap-1.5 flex-wrap">
+              ${vBadge ? `<span class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${vBadge.cls}">${esc(vBadge.label)}</span>` : ''}
+              ${aBadge ? `<span class="px-2 py-0.5 rounded-md border text-[10px] font-bold ${aBadge.cls}">${esc(aBadge.label)}</span>` : ''}
               ${it.usage ? `<span class="px-2 py-0.5 rounded-md border text-[10px] font-extrabold ${uBadge.cls}">${esc(uBadge.label)}</span>` : ''}
               ${practiceSong ? `<span class="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">練習中</span>` : (archivedSong ? `<span class="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-extrabold">過去練習曲</span>` : '')}
               ${metaParts.length ? `<span class="text-[11px] font-bold text-slate-500">${esc(metaParts.join(' ・ '))}</span>` : ''}
@@ -1052,6 +1095,17 @@ function openRepertoireDetailModal(itemId) {
                 作曲：<button type="button" data-rep-modal-comp="${esc(it.composer)}" class="font-extrabold text-indigo-700 hover:underline">${esc(it.composer)}</button>
               </p>
             ` : '<p class="text-xs text-slate-500">作曲者未記載</p>'}
+            ${siblingVoicings.length ? `
+              <div class="flex items-center gap-1.5 flex-wrap pt-1">
+                <span class="text-[10px] font-extrabold text-slate-500">別編成版：</span>
+                ${siblingVoicings.map(sib => {
+                  const sbMeta = getVoicingBadgeMeta(sib.voicing);
+                  const sibLabel = sbMeta ? sbMeta.label : (sib.voicing || '別版');
+                  const sibCls = sbMeta ? sbMeta.cls : 'bg-slate-100 text-slate-700 border-slate-200';
+                  return `<button type="button" data-rep-open-sibling="${esc(sib.id)}" class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold hover:opacity-80 transition ${sibCls}">${esc(sibLabel)}を見る ›</button>`;
+                }).join('')}
+              </div>
+            ` : ''}
           </div>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
@@ -1181,6 +1235,11 @@ function openRepertoireDetailModal(itemId) {
       closeModal();
       renderView();
     });
+    body.querySelectorAll('[data-rep-open-sibling]').forEach(btn => btn.addEventListener('click', () => {
+      const sibId = btn.dataset.repOpenSibling || '';
+      ui.playingRepId = '';
+      if (sibId) openRepertoireDetailModal(sibId);
+    }));
     body.querySelectorAll('.rep-modal-ev-btn').forEach(btn => btn.addEventListener('click', e => {
       e.stopPropagation();
       const evId = btn.dataset.repOpenEvent || '';
@@ -1270,9 +1329,8 @@ function renderRepertoireResultsSectionHTML() {
 
     ${shownItems.length ? (() => {
       const preparedRows = shownItems.map((it, rowIdx) => {
-        const vText = String(it.voicing || '').trim();
-        const accompShort = it.accompaniment === 'piano' && !vText.includes('ピアノ') ? 'ピアノ' : (it.accompaniment === 'acapella' ? '無伴奏' : '');
-        const voicingDisplay = [vText, accompShort].filter(Boolean).join('・');
+        const vBadge = getVoicingBadgeMeta(it.voicing);
+        const aBadge = getAccompBadgeMeta(it.accompaniment, it.voicing);
         const practiceSong = findPracticeSongFromLookup(it, activeLookup);
         const archivedSong = !practiceSong ? findPracticeSongFromLookup(it, archivedLookup) : null;
         const hasSheet = hasRepertoireSheet(it);
@@ -1292,7 +1350,7 @@ function renderRepertoireResultsSectionHTML() {
           perfCount > 0 ? `<span class="text-amber-800 whitespace-nowrap" title="演奏・コンクール実績">🏅${perfCount}</span>` : '',
           histCount > 0 ? `<span class="text-amber-700 whitespace-nowrap" title="登録本番実績">🏆${histCount}</span>` : ''
         ].filter(Boolean).join('');
-        return { it, rowIdx, voicingDisplay, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons };
+        return { it, rowIdx, vBadge, aBadge, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons };
       });
       return `
         <!-- PC / タブレット向けテーブル -->
@@ -1310,7 +1368,7 @@ function renderRepertoireResultsSectionHTML() {
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200/80 text-xs">
-              ${preparedRows.map(({ it, rowIdx, voicingDisplay, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons }) => `
+              ${preparedRows.map(({ it, rowIdx, vBadge, aBadge, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons }) => `
                 <tr data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
                   class="rep-row cursor-pointer transition hover:bg-indigo-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${isRecommended ? 'bg-amber-50/40' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')}">
                   <td class="px-3 py-2 align-middle">
@@ -1321,7 +1379,9 @@ function renderRepertoireResultsSectionHTML() {
                     ${it.suiteName ? `<div class="text-[10px] font-bold text-violet-800 mt-0.5 break-words">📚 ${esc(it.suiteName)}${it.suiteOrder ? ` #${esc(it.suiteOrder)}` : ''}</div>` : ''}
                   </td>
                   <td class="px-2.5 py-2 align-middle text-[11px] font-bold text-slate-600">${it.composer ? esc(it.composer) : '<span class="text-slate-300">—</span>'}</td>
-                  <td class="px-2.5 py-2 align-middle text-[11px] font-bold text-slate-600 whitespace-nowrap">${voicingDisplay ? esc(voicingDisplay) : '<span class="text-slate-300">—</span>'}</td>
+                  <td class="px-2.5 py-2 align-middle whitespace-nowrap">
+                    ${(vBadge || aBadge) ? `<div class="flex items-center gap-1 flex-nowrap">${vBadge ? `<span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${vBadge.cls}">${esc(vBadge.label)}</span>` : ''}${aBadge ? `<span class="inline-block px-1.5 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${aBadge.cls}">${esc(aBadge.shortLabel)}</span>` : ''}</div>` : '<span class="text-slate-300">—</span>'}
+                  </td>
                   <td class="px-2.5 py-2 align-middle text-[11px] font-bold text-slate-600 whitespace-nowrap text-right tabular-nums">${it.duration ? esc(it.duration) : '<span class="text-slate-300">—</span>'}</td>
                   <td class="px-2.5 py-2 align-middle whitespace-nowrap">${usageRaw ? `<span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap ${usageTone}">${esc(usageRaw)}</span>` : '<span class="text-slate-300">—</span>'}</td>
                   <td class="px-2.5 py-2 align-middle whitespace-nowrap">
@@ -1337,38 +1397,37 @@ function renderRepertoireResultsSectionHTML() {
         <!-- モバイル向け表ライク一覧 -->
         <div class="md:hidden bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[10px] font-extrabold text-slate-500">
-            <span>曲名・作曲者・編成</span>
+            <span>曲名・編成版・作曲者</span>
             <span>分数・資料</span>
           </div>
           <div class="divide-y divide-slate-200/80">
-            ${preparedRows.map(({ it, rowIdx, voicingDisplay, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons }) => {
-              const subLine = [it.composer || '作曲者未記載', voicingDisplay].filter(Boolean).join(' ・ ');
-              return `
-                <div data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
-                  class="rep-row cursor-pointer px-3 py-2.5 transition hover:bg-indigo-50/50 active:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${isRecommended ? 'bg-amber-50/40 border-l-4 border-l-amber-400' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')} space-y-1">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</span>
-                        ${practiceSong ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold whitespace-nowrap">練習中</span>' : (archivedSong ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-extrabold whitespace-nowrap">過去曲</span>' : '')}
-                      </div>
-                      ${it.suiteName ? `<div class="text-[10px] font-bold text-violet-800 truncate">📚 ${esc(it.suiteName)}${it.suiteOrder ? ` #${esc(it.suiteOrder)}` : ''}</div>` : ''}
+            ${preparedRows.map(({ it, rowIdx, vBadge, aBadge, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons }) => `
+              <div data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
+                class="rep-row cursor-pointer px-3 py-2.5 transition hover:bg-indigo-50/50 active:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${isRecommended ? 'bg-amber-50/40 border-l-4 border-l-amber-400' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')} space-y-1">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</span>
+                      ${vBadge ? `<span class="px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${vBadge.cls}">${esc(vBadge.label)}</span>` : ''}
+                      ${practiceSong ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold whitespace-nowrap">練習中</span>' : (archivedSong ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-extrabold whitespace-nowrap">過去曲</span>' : '')}
                     </div>
-                    <div class="flex items-center gap-1 shrink-0">
-                      ${it.duration ? `<span class="whitespace-nowrap text-[11px] font-bold text-slate-500 tabular-nums">${esc(it.duration)}</span>` : ''}
-                      <span class="text-xs font-extrabold text-slate-400">›</span>
-                    </div>
+                    ${it.suiteName ? `<div class="text-[10px] font-bold text-violet-800 truncate">📚 ${esc(it.suiteName)}${it.suiteOrder ? ` #${esc(it.suiteOrder)}` : ''}</div>` : ''}
                   </div>
-                  <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] font-bold text-slate-500">
-                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
-                      <span class="truncate max-w-[200px]">${esc(subLine)}</span>
-                      ${usageRaw ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap ${usageTone}">${esc(usageRaw)}</span>` : ''}
-                    </div>
-                    ${metaIcons ? `<div class="flex items-center gap-1 text-[10px] font-bold text-slate-500 shrink-0">${metaIcons}</div>` : ''}
+                  <div class="flex items-center gap-1 shrink-0">
+                    ${it.duration ? `<span class="whitespace-nowrap text-[11px] font-bold text-slate-500 tabular-nums">${esc(it.duration)}</span>` : ''}
+                    <span class="text-xs font-extrabold text-slate-400">›</span>
                   </div>
                 </div>
-              `;
-            }).join('')}
+                <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] font-bold text-slate-500">
+                  <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                    <span class="truncate max-w-[160px]">${esc(it.composer || '作曲者未記載')}</span>
+                    ${aBadge ? `<span class="px-1.5 py-0.5 rounded border text-[9px] font-bold whitespace-nowrap ${aBadge.cls}">${esc(aBadge.shortLabel)}</span>` : ''}
+                    ${usageRaw ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap ${usageTone}">${esc(usageRaw)}</span>` : ''}
+                  </div>
+                  ${metaIcons ? `<div class="flex items-center gap-1 text-[10px] font-bold text-slate-500 shrink-0">${metaIcons}</div>` : ''}
+                </div>
+              </div>
+            `).join('')}
           </div>
         </div>
       `;
@@ -2721,7 +2780,10 @@ if (typeof globalThis !== 'undefined') {
     extractRepertoireSuiteFromTitle,
     splitRepertoireNoteAndHistory,
     getAllRepertoireSuiteNames,
-    inferSongPrefillFromRepertoire
+    inferSongPrefillFromRepertoire,
+    getVoicingBadgeMeta,
+    getAccompBadgeMeta,
+    findSiblingVoicingRepertoireItems
   });
 }
 // ============================================================================

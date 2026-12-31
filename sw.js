@@ -1,5 +1,5 @@
-// ChoirLog Service Worker v20.142（ビルド番号一元化・全JSプリキャッシュ・厳格install・スコープ絞込・Web Push遷移）
-const ASSET_VERSION = '20.142';
+// ChoirLog Service Worker v20.143（ビルド番号一元化・全JSプリキャッシュ・厳格install・スコープ絞込・Web Push遷移）
+const ASSET_VERSION = '20.143';
 const CACHE_VERSION = `choirlog-cache-v${ASSET_VERSION}`;
 const SUPABASE_CDN_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js';
 
@@ -25,6 +25,7 @@ const JS_MODULES = [
   'tasks.js',
   'admin_task_templates.js',
   'admin_tasks.js',
+  'event_ops_pack.js',
   'annual_plan.js',
   'muse.js',
   'accounting.js',

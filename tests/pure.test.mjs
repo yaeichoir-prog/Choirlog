@@ -4011,3 +4011,156 @@ test('v20.142: 保護者総会資料 点検修正一式（会計取込・年度�
   assert.ok(paCode.includes('0xFEE0') && paCode.includes('total === 0'));
   assert.ok(paCode.includes('ADV_STATE.assemblyDirty'));
 });
+
+test('v20.143: 大会・行事テンプレート＆年度変数パック（Nコン/コーラルフェスト/RLS/非顧問遮断/個人情報非混入）', () => {
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const eopJs = fs.readFileSync(path.join(ROOT, 'js/event_ops_pack.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231040000_v20_143_event_ops_templates.sql'), 'utf8');
+  const swJs = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+
+  const ctxObj = {
+    window: {},
+    globalThis: {},
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    isFinite,
+    isNaN,
+    parseInt,
+    parseFloat
+  };
+  ctxObj.window = ctxObj;
+  ctxObj.globalThis = ctxObj;
+  vm.runInNewContext(tplJs, ctxObj, { filename: 'js/admin_task_templates.js' });
+  vm.runInNewContext(eopJs, ctxObj, { filename: 'js/event_ops_pack.js' });
+
+  const eop = ctxObj.ChoirPure;
+
+  // 1. Nコン12分刻み進行公式（実例：演奏順4番 → 受付13:02 / 集合13:12 開会式中 / リハ13:19〜13:31 / 本番13:41〜13:53）
+  const s1 = eop.computeNconScheduleFromOrder(1);
+  assert.equal(s1.receptionTime, '12:26');
+  assert.equal(s1.moveTimingLabel, '一般開場中');
+  const s4 = eop.computeNconScheduleFromOrder(4);
+  assert.equal(s4.receptionTime, '13:02');
+  assert.equal(s4.assemblyTime, '13:12');
+  assert.equal(s4.moveTimingLabel, '開会式中');
+  assert.equal(s4.rehearsalStart, '13:19');
+  assert.equal(s4.rehearsalEnd, '13:31');
+  assert.equal(s4.stageStart, '13:41');
+  assert.equal(s4.stageEnd, '13:53');
+  const s8 = eop.computeNconScheduleFromOrder(8);
+  assert.equal(s8.moveTimingLabel, '4番 終了後');
+  const s9 = eop.computeNconScheduleFromOrder(9);
+  assert.equal(s9.receptionTime, '14:21');
+  assert.equal(s9.moveTimingLabel, '7番 終了後');
+  const s10 = eop.computeNconScheduleFromOrder(10);
+  assert.equal(s10.moveTimingLabel, '休憩中');
+  const s12 = eop.computeNconScheduleFromOrder(12);
+  assert.equal(s12.moveTimingLabel, '休憩終了時');
+  const s16 = eop.computeNconScheduleFromOrder(16);
+  assert.equal(s16.moveTimingLabel, '12番 終了後');
+
+  const customRec = eop.computeNconScheduleFromReception('13:30');
+  assert.equal(customRec.assemblyTime, '13:40');
+  assert.equal(customRec.rehearsalStart, '13:47');
+  assert.equal(customRec.stageStart, '14:09');
+  const dsRows = eop.buildNconDayScheduleRows(s4);
+  assert.ok(dsRows.length >= 10);
+  assert.ok(dsRows.some(r => r.time === '13:02' && r.label.includes('別紙2')));
+
+  // 2. 自由曲コンプライアンス＆動的タスク注入
+  assert.equal(eop.evaluateNconCompliance({ free_duration: '4:44' }).durationStatus, 'ok');
+  assert.equal(eop.evaluateNconCompliance({ free_duration: '4:50' }).durationStatus, 'warn');
+  assert.equal(eop.evaluateNconCompliance({ free_duration: '5:01' }).durationStatus, 'error');
+  const dynComp = eop.evaluateNconCompliance({ free_duration: '4:30', arrangement_modified: true, uses_copies: true });
+  assert.equal(dynComp.requiredDynamicTasks.length, 2);
+  assert.ok(dynComp.requiredDynamicTasks.every(t => t.advisor_only === true));
+
+  // 3. 別紙2バリデーション・予選→本選複製・XSSエスケープ印刷HTML
+  assert.equal(eop.validateAnnex2Roster({ comp_singers: 30, exit_count: 5, join_count: 3, free_singers: 28 }).ok, true);
+  assert.equal(eop.validateAnnex2Roster({ comp_singers: 41, exit_count: 0, join_count: 0, free_singers: 41 }).ok, false);
+  assert.equal(eop.validateAnnex2Roster({ comp_singers: 30, exit_count: 16, join_count: 16, free_singers: 30 }).ok, false);
+  assert.equal(eop.validateAnnex2Roster({ comp_singers: 30, exit_count: 2, join_count: 2, free_singers: 29 }).ok, false);
+  const duped = eop.duplicateAnnex2PrelimToFinal({ prelim: { order_num: '4', comp_singers: 22, exit_count: 0, join_count: 0, free_singers: 22 } });
+  assert.equal(duped.final.division_label, '高等学校の部 本選');
+  assert.equal(duped.final.order_num, '');
+  assert.equal(duped.final.comp_singers, 22);
+  const printHtml = eop.renderAnnex2PrintHTML({ name: 'Nコン', date: '2027-07-27' }, { stage_roster_data: duped }, '<script>alert(1)</script>高校', 'prelim');
+  assert.ok(!printHtml.includes('<script>'));
+  assert.ok(printHtml.includes('&lt;script&gt;'));
+
+  // 4. コーラルフェスト 聴講券集計＆会場デフォルトメモ
+  const cfSum = eop.computeCoralFestTicketSummary({
+    tiers: [
+      { key: 'adult', label: '保護者', unit_price: 1000, count: 12 },
+      { key: 'student', label: '中高生', unit_price: 500, count: 3 },
+      { key: 'elem', label: '小学生', unit_price: 0, count: 2 },
+      { key: 'pre', label: '未就学児', unit_price: 0, count: 1 }
+    ],
+    already_paid_yen: 15000
+  });
+  assert.equal(cfSum.totalTickets, 18);
+  assert.equal(cfSum.totalCollectionYen, 13500);
+  assert.equal(cfSum.diffYen, 1500);
+  assert.equal(cfSum.needsRefund, true);
+  assert.ok(eop.CORAL_FEST_DEFAULT_VENUE_MEMO.includes('清泉女学院講堂'));
+  assert.ok(eop.CORAL_FEST_DEFAULT_VENUE_MEMO.includes('上履き'));
+
+  // 5. 顧問勤務時間クランプ（通常日は 08:55 未満を 09:00 に丸める／当日は保持）
+  assert.equal(eop.clampAdvisorDueTime('07:30', false), '09:00');
+  assert.equal(eop.clampAdvisorDueTime('', false), '09:00');
+  assert.equal(eop.clampAdvisorDueTime('07:30', true), '07:30');
+  assert.equal(ctxObj.normalizeTemplateDueTime('08:00', { isEventDay: false }), '09:00');
+  assert.equal(ctxObj.normalizeTemplateDueTime('08:00', { isEventDay: true }), '08:00');
+
+  // 6. テンプレートの非顧問遮断（advisor_only項目 & accounting_meta が返却されないこと）
+  const advItems = ctxObj.buildAdminTaskTemplateItems('ncon_kanagawa_prelim', '2027-07-27', { includeAdvisorOnly: true });
+  const stuItems = ctxObj.buildAdminTaskTemplateItems('ncon_kanagawa_prelim', '2027-07-27', { includeAdvisorOnly: false });
+  assert.ok(advItems.some(it => it.advisor_only === true));
+  assert.ok(advItems.some(it => it.accounting_meta !== null));
+  assert.ok(stuItems.length > 0 && stuItems.length < advItems.length);
+  assert.ok(stuItems.every(it => it.advisor_only === false && it.accounting_meta === null));
+  const cfAdvItems = ctxObj.buildAdminTaskTemplateItems('kanagawa_coral_fest', '2027-12-19', { includeAdvisorOnly: true });
+  assert.ok(cfAdvItems.some(it => it.offset_days === -105));
+  assert.ok(cfAdvItems.some(it => it.offset_days === -23));
+  assert.ok(ctxObj.buildAdminTaskTemplateItems('ncon_kanagawa_final', '2027-07-30', { includeAdvisorOnly: true }).length === 4);
+  assert.ok(ctxObj.buildAdminTaskTemplateItems('ncon_kanto_block', '2027-09-05', { includeAdvisorOnly: true }).length === 6);
+
+  // 7. DBマイグレーション・配線・セキュリティチェック
+  for (const sym of [
+    'CREATE TABLE IF NOT EXISTS public.event_operation_packs',
+    'CREATE TABLE IF NOT EXISTS public.event_advisor_secrets',
+    'public.is_advisor()',
+    "elem - 'accounting_meta'",
+    "NOTIFY pgrst, 'reload schema';"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.143 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(swJs.includes("'event_ops_pack.js'"));
+  assert.ok(appJs.includes("'js/event_ops_pack.js'"));
+  assert.ok(coreJs.includes("group === 'eventOps'"));
+  assert.ok(eventsJs.includes('renderEventOpsSummaryBarHTML') && eventsJs.includes('bindEventOpsActions'));
+  assert.ok(adminJs.includes('injectDynamicAdminSubtasksForEvent') && adminJs.includes('updateEventAccountingSubtaskAmount'));
+
+  // 8. 個人情報・ネイティブダイアログ非混入チェック
+  for (const [name, src] of [['js/event_ops_pack.js', eopJs], ['js/admin_task_templates.js', tplJs], ['v20.143.sql', migSql]]) {
+    assert.ok(!/0[789]0[-(\s]?\d{4}[-)\s]?\d{4}/.test(src), `${name} に携帯電話番号を含めないこと`);
+    assert.ok(!/(?:県立|市立|都立|府立|道立)(?![^\s<"'`{}]*[〇○])[^\s<"'`{}]{1,10}(?:高校|高等学校)/.test(src), `${name} に実在校名を含めないこと`);
+    if (name.endsWith('.js')) {
+      assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(src), `${name} にネイティブダイアログを含めないこと`);
+    }
+  }
+});

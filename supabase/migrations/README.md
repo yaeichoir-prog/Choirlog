@@ -29,6 +29,8 @@
 21. `20261230090000_v20_133_muse_advisor_only_guard.sql`（v20.133：`app_meta` 顧問専用テンプレート分離＆`request_muse_template_update` 保護強化）
 22. `20261231010000_v20_134_phase0_security_hardening.sql`（v20.134：Phase 0 総合セキュリティ強化・`retired`除外正本化・最後の顧問保護・`admin_tasks`サブタスク直接露出遮断・承認改ざん防止RPC/トリガー・JST既定値・`calendar_outbox`/`muse_requests`/`app_locks`補助スキーマ）
 23. `20261231020000_v20_135_phase1_integrity_and_rpcs.sql`（v20.135：Phase 1 データ整合・発声/ライブラリRLS整合・会計年度締め保護/整合トリガー・会計作成/証憑振直RPC・Museテンプレ承認RPC・`calendar_sync_items` RLS・`venues` FK `ON DELETE SET NULL` 保証）
+24. `20261231030000_v20_141_parent_assembly_doc_type.sql`（v20.141：`advisor_documents.doc_type` に `'parent_assembly'` 追加）
+25. `20261231040000_v20_143_event_ops_templates.sql`（v20.143：`event_operation_packs`・顧問限定 `event_advisor_secrets` 新設、`admin_tasks` サブタスクの `accounting_meta` 非顧問遮断＆提出物ステータス/時刻更新対応）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

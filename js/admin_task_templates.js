@@ -13,6 +13,69 @@ const ADMIN_TASK_OWNER_ROLE_LABELS = {
   member: '担当者'
 };
 
+const ADMIN_TASK_SUBMIT_METHOD_LABELS = {
+  email: '📧 メール送付',
+  mail: '📮 郵送・提出',
+  in_person: '🤝 当日受付提出',
+  form: '📝 WEBフォーム'
+};
+
+const ADMIN_TASK_DOC_STATUS_LABELS = {
+  not_started: '未着手',
+  in_progress: '作成・準備中',
+  reviewed: '確認済',
+  submitted: '提出・送付完了'
+};
+
+const ADMIN_TASK_PAYEE_TYPE_LABELS = {
+  organizer: '① 大会事務局口座',
+  publisher: '② 出版社・業者口座',
+  lecturer: '③ 外部講師・伴奏者謝礼'
+};
+
+const VALID_SUBMIT_METHODS = new Set(['email', 'mail', 'in_person', 'form']);
+const VALID_DOC_STATUSES = new Set(['not_started', 'in_progress', 'reviewed', 'submitted']);
+const VALID_PAYEE_TYPES = new Set(['organizer', 'publisher', 'lecturer']);
+
+function sanitizeTemplateRefUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s.slice(0, 1000);
+  return '';
+}
+
+function normalizeTemplateDueTime(raw, { isEventDay = false, defaultWhenEmpty = '' } = {}) {
+  const s = String(raw || '').trim();
+  if (!s) return defaultWhenEmpty || '';
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m) return defaultWhenEmpty || '';
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return defaultWhenEmpty || '';
+  const totalMin = hh * 60 + mm;
+  // 業務時間外の早朝通知を避けるため、大会当日以外は 08:55 未満を 09:00 に丸める
+  if (!isEventDay && totalMin < 8 * 60 + 55) return '09:00';
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function normalizeTemplateAccountingMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const payeeType = VALID_PAYEE_TYPES.has(String(raw.payee_type || '')) ? String(raw.payee_type) : 'organizer';
+  let expectedAmount = null;
+  if (raw.expected_amount !== null && raw.expected_amount !== undefined && String(raw.expected_amount).trim() !== '') {
+    const n = Number(String(raw.expected_amount).replace(/[,\s円]/g, ''));
+    if (Number.isFinite(n) && n >= 0) expectedAmount = Math.trunc(n);
+  }
+  return {
+    payee_type: payeeType,
+    expected_amount: expectedAmount,
+    paid: Boolean(raw.paid),
+    refund_check: Boolean(raw.refund_check),
+    refund_done: Boolean(raw.refund_done),
+    memo: String(raw.memo || '').trim().slice(0, 300)
+  };
+}
+
 // 全イベント共通タスク（本番日から逆算）
 const ADMIN_TASK_COMMON_ITEMS = [
   {
@@ -87,6 +150,699 @@ const ADMIN_TASK_COMMON_ITEMS = [
 
 // イベント別テンプレート定義
 const ADMIN_TASK_EVENT_TEMPLATES = [
+  {
+    key: 'ncon_kanagawa_prelim',
+    group: 'event',
+    pack_type: 'ncon',
+    stage: 'prelim',
+    label: 'Nコン神奈川県コンクール（準備〜予選・高校の部）',
+    category: 'コンクール',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['nコン', 'nhk', '全国学校音楽コンクール', 'nコン予選'],
+    items: [
+      {
+        key: 'ncon_p1_score_order',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】課題曲編成決定＆人数分原本楽譜の発注・会計記録',
+        offset_days: -100,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '歌唱人数上限40人・原本購入原則。不足分やパート割を確認して発注し、出版社決済控えを保管',
+        require_submission: false,
+        accounting_meta: { payee_type: 'publisher', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '課題曲原本楽譜' }
+      },
+      {
+        key: 'ncon_p1_watch',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】Nコン県コンクール要項・参加申込開始ウォッチ＆公開日記録',
+        offset_days: -90,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: 'NHK横浜放送局HP等で要項・申込締切を確認し、大会運用パックの「初回要項公開日」を記録',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_free_time',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【幹部】自由曲候補の演奏時間計測［規定：5分00秒以内厳守］',
+        offset_days: -90,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '都道府県予選〜全国まで自由曲変更不可。4:45以上は注意、5:00超過は規定違反のため事前計測結果を共有',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_copyright',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問・重要】自由曲の著作権管理団体・改変/コピー有無確認＆許諾申請',
+        offset_days: -85,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '放送・配信管理団体（JASRAC/NexTone等）を調査。小節カット・移調・省略・ボディパ等は全著作者の書面許諾必須（無断改変は審査対象外）',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_accompanist',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】外部伴奏者の日程確定（予選・本選・ブロック）＆ホール練習抽選',
+        offset_days: -75,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '予選〜中1日本選（7月下旬）とブロック（9月上旬）の仮押さえを打診し、7月ホール練習会場の抽選申込・予算確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '外部伴奏者謝礼・交通費予定' }
+      },
+      {
+        key: 'ncon_p1_web_entry',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】参加申込手続き（WEB申込＆申込書出力・他校合同時は全校公印確認）',
+        offset_days: -52,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'form',
+        note: 'WEB入力だけでは完了しない。自動返信メールURLから「参加申込書」を印刷して校内起案へ回す',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_seal_kian',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】校内起案・学校長公印の決裁申請（郵送締切1週間前目安）',
+        offset_days: -50,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '教頭・校長不在や土日・出張を見越し早めに回覧。公印トラッカーを更新',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_mail_score',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】審査提出用楽譜（チェックシート・許諾書添付）＆申込書郵送（控え保存）',
+        offset_days: -46,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'mail',
+        note: '書留/レターパック等で送付し、追跡番号と申込書PDF控えを保存。改変/コピーがある場合は書面許諾・シール添付必須',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_briefing_prep',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】オンライン説明会・抽選会 前日資料（別紙1〜5）受領＆Teamsリンク登録',
+        offset_days: -46,
+        due_time: '13:30',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '前日午後に届く説明会資料・別紙1〜5・Teams URL/ID/パスコードを「顧問専用機密」へ登録（一斉配信元・MLへの誤返信厳禁）',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_briefing',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【顧問】オンライン説明会・抽選会（Teams・小→高→中）出席＆結果・録画保存',
+        offset_days: -45,
+        due_time: '16:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '16:00接続テスト／16:30開始目安（原則PC1台）。後日届く演奏順PDFと録画URL（BOX）を保存し年度変数へ反映',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p1_share_order',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：要項確認・エントリー',
+        title: '【幹部】確定した予選ブロック・演奏順・本番時刻の部内速報共有',
+        offset_days: -44,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '年度変数と「12分刻み進行シミュレーター」を更新して、部員・伴奏者・保護者向け予定を共有',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p2_sort_docs',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：提出書類作成・事前提出',
+        title: '【顧問】配布資料（別紙1〜5等）の期限・提出方法仕分け（事前提出と当日受付提出の分離）',
+        offset_days: -35,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '別紙1＝事前メール提出、別紙2＝当日会場受付へ紙提出、別紙3〜5＝参考確認として整理',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p2_annex1',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：提出書類作成・事前提出',
+        title: '【顧問・厳守】別紙1（緊急連絡先報告用紙）メール提出完了チェック',
+        offset_days: -17,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'email',
+        note: '当日連絡可能な携帯番号・事前共有事項を確認の上、提出専用アドレスへ送付（※一斉配信元・MLへの直接返信厳禁）',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p2_stage_flow',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：提出書類作成・事前提出',
+        title: '【幹部】ステージ配置・入退場動線（12分枠計測）・練習ログと本番マイルストーン紐付け',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '入退場込み12分枠で課題曲→入替→自由曲のタイム計測を実施し、練習日誌・マイルストーンと本番日を紐付ける',
+        require_submission: true,
+        submission_prompt: '12分枠計測結果とステージ配置図の確認内容を報告してください'
+      },
+      {
+        key: 'ncon_p3_koushutsu',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前・当日準備',
+        title: '【顧問】出張申請・生徒公欠届（夏期補習確認）・引率計画の校内手続き',
+        offset_days: -10,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '予選および本選進出時の日程も含めて校内決裁・公欠手続きを確認',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p3_roster',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前・当日準備',
+        title: '【幹部】課題曲・自由曲メンバー確定（40人上限・入替15人上限）・譜めくり決定',
+        offset_days: -10,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '大会運用パックの「別紙2ビルダー」で人数整合・上限チェックを完了させる',
+        require_submission: true,
+        submission_prompt: '確定した歌唱人数・入替人数・譜めくり担当を報告してください'
+      },
+      {
+        key: 'ncon_p3_annex2_print',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前・当日準備',
+        title: '【顧問】別紙2等の「当日受付提出書類」作成・確認・A4印刷封入（予備含め2部）',
+        offset_days: -5,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'in_person',
+        note: 'ピアノのふた（基本：半開）・譜面台・指揮台・特記事項を確認し「別紙2 A4印刷」で出力してクリアファイルへ封入',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p3_guide',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前・当日準備',
+        title: '【幹部】当日タイムテーブル・集合場所・持ち物しおりの部内共有',
+        offset_days: -3,
+        due_time: '09:00',
+        owner_role: 'leader',
+        action_type: 'day_schedule',
+        note: '12分刻み進行から逆算した当日しおりを「🗓️ 当日予定・経路をつくる」へ反映し、一般部員・保護者観覧案内を配信',
+        require_submission: true,
+        submission_prompt: '当日しおりの公開完了と保護者案内発信を報告してください'
+      },
+      {
+        key: 'ncon_p3_fee_prep',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前・当日準備',
+        title: '【顧問】外部伴奏者の当日動線共有・謝礼/交通費/領収書準備',
+        offset_days: -3,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '封筒・領収書用紙・当日受付集合時刻を最終確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '予選伴奏謝礼・交通費' }
+      },
+      {
+        key: 'ncon_p4_day_reception',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前・当日準備',
+        title: '【顧問】当日受付での書類（別紙2等）提出・予備楽譜/録音機器確認',
+        offset_days: 0,
+        due_time: '12:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'in_person',
+        note: '最終受付時刻厳守。別紙2原本提出→集合移動→リハ12分→本番12分',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p4_result',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：本選対応・事後処理',
+        title: '【顧問・幹部】予選結果記録・本選進出時タスク展開／録音・講評アーカイブ保存',
+        offset_days: 1,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '本選進出時は大会運用パックの「🎉 予選通過（県本選タスクを展開）」を実行。講評PDF・録音を大会記録へ保存',
+        require_submission: false
+      },
+      {
+        key: 'ncon_p4_settle',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：本選対応・事後処理',
+        title: '【顧問】交通費・伴奏謝礼等の会計精算完了',
+        offset_days: 7,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '全領収書・振込控えを会計管理へ確定記帳',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'Nコン事後精算完了確認' }
+      }
+    ]
+  },
+  {
+    key: 'ncon_kanagawa_final',
+    group: 'event',
+    pack_type: 'ncon',
+    stage: 'final',
+    label: 'Nコン（神奈川県コンクール本選・中1日緊急パッケージ）',
+    category: 'コンクール',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['nコン本選', '県本選', 'nhk本選'],
+    items: [
+      {
+        key: 'ncon_f_schedule',
+        phase: 'phase1',
+        phase_label: '本選・中1日緊急対応',
+        title: '【幹部】本選タイムスケジュール確認・演奏順反映＆部員/保護者への緊急連絡',
+        offset_days: -2,
+        due_time: '09:00',
+        owner_role: 'leader',
+        action_type: 'day_schedule',
+        note: '事務局メール（およびHP）の本選演奏順・最終受付時刻を反映して当日しおりを再生成・共有',
+        require_submission: true,
+        submission_prompt: '本選演奏順の反映と集合時刻周知の完了を報告してください'
+      },
+      {
+        key: 'ncon_f_midday',
+        phase: 'phase1',
+        phase_label: '本選・中1日緊急対応',
+        title: '【顧問】中日（水曜）の練習会場・外部伴奏者の本選日程/謝礼追加確定',
+        offset_days: -2,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '予選講評を踏まえた中日練習メニュー・会場と伴奏者の当日動線を最終確定',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '本選伴奏謝礼・交通費追加分' }
+      },
+      {
+        key: 'ncon_f_annex2',
+        phase: 'phase1',
+        phase_label: '本選・中1日緊急対応',
+        title: '【顧問】別紙2（高 本選シート）の複製・演奏順更新・A4印刷（予備含め2部）',
+        offset_days: -1,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'in_person',
+        note: '大会運用パックの「予選データを本選用へ複製」で作成し、変更有無を確認して印刷',
+        require_submission: false
+      },
+      {
+        key: 'ncon_f_day',
+        phase: 'phase1',
+        phase_label: '本選・中1日緊急対応',
+        title: '【顧問】県本選当日：受付で別紙2（本選用）提出・結果/講評回収・アーカイブ保存',
+        offset_days: 0,
+        due_time: '12:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'in_person',
+        note: 'ブロック進出時は「🏆 県本選突破（ブロックタスクを展開）」を実行',
+        require_submission: false
+      }
+    ]
+  },
+  {
+    key: 'ncon_kanto_block',
+    group: 'event',
+    pack_type: 'ncon',
+    stage: 'block',
+    label: 'Nコン（関東甲信越ブロックコンクール進出パッケージ）',
+    category: 'コンクール',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['ブロックコンクール', '関東甲信越ブロック'],
+    items: [
+      {
+        key: 'ncon_b_docs',
+        phase: 'phase1',
+        phase_label: 'ブロック大会準備',
+        title: '【顧問】ブロックコンクール出場書類・音源/楽譜等の追加提出手続き',
+        offset_days: -30,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'mail',
+        note: '提出期限・部数・書式・公印要否を確認し郵送控えを保存',
+        require_submission: false
+      },
+      {
+        key: 'ncon_b_trip',
+        phase: 'phase1',
+        phase_label: 'ブロック大会準備',
+        title: '【顧問】遠征交通手段（貸切バス/鉄道）・旅費予算・保護者会会計・校内決裁',
+        offset_days: -25,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '引率出張申請・生徒公欠・遠征費見積りと会計調整を完了',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'ブロック遠征・交通費予算' }
+      },
+      {
+        key: 'ncon_b_acc',
+        phase: 'phase1',
+        phase_label: 'ブロック大会準備',
+        title: '【顧問】外部伴奏者のブロック大会日程・合わせ・謝礼/交通費手配',
+        offset_days: -25,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '遠征時の宿泊/交通費条件も含めて事前合意',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'ブロック伴奏謝礼・交通費' }
+      },
+      {
+        key: 'ncon_b_hall',
+        phase: 'phase2',
+        phase_label: '強化練習・当日運用',
+        title: '【幹部】夏休み後半ホール練習確保＆強化スケジュール編成',
+        offset_days: -20,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: 'お盆・学校閉庁日を避けて練習会場・パート合わせ計画を組む',
+        require_submission: false
+      },
+      {
+        key: 'ncon_b_guide',
+        phase: 'phase2',
+        phase_label: '強化練習・当日運用',
+        title: '【幹部】ブロック大会当日しおり作成・保護者案内配信',
+        offset_days: -5,
+        due_time: '09:00',
+        owner_role: 'leader',
+        action_type: 'day_schedule',
+        note: '集合・移動・食事・衣装・緊急連絡フローをまとめて配信',
+        require_submission: true,
+        submission_prompt: '当日しおりの公開・保護者案内完了を報告してください'
+      },
+      {
+        key: 'ncon_b_day',
+        phase: 'phase2',
+        phase_label: '強化練習・当日運用',
+        title: '【幹部】ブロック大会当日運営・講評回収・アーカイブ記録',
+        offset_days: 0,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '録音・講評・振り返り練習ログを大会アーカイブへ保存',
+        require_submission: false
+      }
+    ]
+  },
+  {
+    key: 'kanagawa_coral_fest',
+    group: 'event',
+    pack_type: 'coral_fest',
+    label: 'かながわジュニア＆ユース・コーラルフェスト（第2部ユース）',
+    category: '演奏会・依頼演奏',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['コーラルフェスト', 'ジュニア合唱祭', 'ジュニア＆ユース', 'ジュニアコーラル'],
+    items: [
+      {
+        key: 'cf_p1_watch',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：初回要項ウォッチ・申込み・合同曲手配',
+        title: '【顧問】県合唱連盟HP・メール「初回参加要項」公開ウォッチ＆公開日/講師/合同曲記録',
+        offset_days: -105,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '開催日・今年の招聘講師・ユース合同合唱曲・申込締切を確認し、大会運用パックへ「初回要項公開日」と変数を記録',
+        require_submission: false
+      },
+      {
+        key: 'cf_p1_apply',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：初回要項ウォッチ・申込み・合同曲手配',
+        title: '【顧問】出演申込みフォーム送信（第2部ユース・5〜7分枠）＆外部伴奏者終日拘束打診',
+        offset_days: -75,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'form',
+        note: '編成・人数・演奏時間枠を申告し、フォーム控えURLを添付。外部伴奏者へ終日拘束を打診',
+        require_submission: false
+      },
+      {
+        key: 'cf_p1_score_route',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：初回要項ウォッチ・申込み・合同曲手配',
+        title: '【顧問】ユース合同合唱曲の楽譜手配・発注ルート確認（要項とフォーム差異注意）',
+        offset_days: -60,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '講師・出版社により「出版社直送・到着後振込」「各校コピー特例」など毎年変更あり。要項とGoogleフォームの記載食い違いを確認し年度変数へメモ',
+        require_submission: false,
+        accounting_meta: { payee_type: 'publisher', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '合同曲楽譜手配（参加費口座と別管理）' }
+      },
+      {
+        key: 'cf_p1_plan',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：初回要項ウォッチ・申込み・合同曲手配',
+        title: '【幹部】合同合唱曲の譜読み・パート練習計画への組み込み',
+        offset_days: -45,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '合同曲の練習マイルストーンを設定し、日々の練習計画・パート練習へ組み込む',
+        require_submission: false
+      },
+      {
+        key: 'cf_p2_final_guide',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【顧問】「出演要項・タイムテーブル」到着重点チェック＆出演順/リハ/バス時刻更新',
+        offset_days: -35,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '例年11月中旬発出→11月末聴講締切まで約2週間しかないため注意。到着次第「出演要項発出日」とリハ移動タイミングを変数欄へ記録',
+        require_submission: false
+      },
+      {
+        key: 'cf_p2_entry_fee',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【顧問】参加費の振込手続き（事務局口座）',
+        offset_days: -32,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '参考実績：混声20名で18,000円（※毎年の要項金額を確認）。楽譜代金・聴講料との口座混同に注意',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: 18000, paid: false, refund_check: false, refund_done: false, memo: '参加費（事務局口座・参考目安）' }
+      },
+      {
+        key: 'cf_p2_score_pay',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【顧問】合同曲楽譜の到着確認＆指定口座（出版社等）への代金振込',
+        offset_days: -30,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '参加費口座との混同・二重振込厳禁。振込控えを保管し精算フラグを更新',
+        require_submission: false,
+        accounting_meta: { payee_type: 'publisher', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '合同曲楽譜代金（出版社口座）' }
+      },
+      {
+        key: 'cf_p2_ticket_start',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【幹部】保護者・家族の聴講希望調査＆部内集金開始（聴講券カウンター連動）',
+        offset_days: -30,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '参考単価：保護者・一般1,000円／中高生500円／小学生0円／未就学児0円（2階席のみ）。大会運用パックの「聴講券カウンター」で枚数・合計を集計',
+        require_submission: false
+      },
+      {
+        key: 'cf_p2_ticket_close',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【幹部】聴講希望調査・部内集金の部内締切＆集計確定',
+        offset_days: -23,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '希望枚数と集金現金の一致を確認し、顧問の事務局報告・振込タスクへ合計額を連携',
+        require_submission: true,
+        submission_prompt: '区分別希望枚数と集金合計額を報告してください'
+      },
+      {
+        key: 'cf_p2_ticket_pay',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【顧問・厳守】保護者聴講者数の事務局メール報告＆聴講料一括振込（11月末目安）',
+        offset_days: -20,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'email',
+        note: '聴講券カウンターの合計額と突合してから一括振込。誤振込時は当日受付返金確認フラグをONにする',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: true, refund_done: false, memo: '保護者聴講料一括振込' }
+      },
+      {
+        key: 'cf_p2_bus',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：出演要項到着・聴講券集金・各種振込',
+        title: '【顧問】当日の交通手段確認（大船駅バス利用周知／自家用バス時のみ事務局連絡）',
+        offset_days: -20,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: 'JR大船駅南改札西口3番バス乗場約7分・230円（4人揃えばタクシー推奨）。自家用バス利用時のみサイズを事務局へメール連絡',
+        require_submission: false
+      },
+      {
+        key: 'cf_p3_lecturer_score',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・講師用出版譜・生徒係分担',
+        title: '【顧問・図書】講師提出用楽譜の準備（原則書き込みのない出版譜・団体名明記・付箋）',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'leader',
+        submit_method: 'in_person',
+        note: '表紙に団体名を明記し、演奏曲を開きやすいよう付箋を貼付。当日朝1部受付へ提出する現物を確認',
+        require_submission: true,
+        submission_prompt: '講師用出版譜の部数・書き込みなし・付箋貼付の確認結果を報告してください'
+      },
+      {
+        key: 'cf_p3_mc',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・講師用出版譜・生徒係分担',
+        title: '【幹部】ステージ整列中マイクアナウンス原稿（学校紹介・定演PR等）作成＆代表MC決定',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '曲紹介・今後の定期演奏会等の案内時間を調整し原稿URLまたは本文を共有',
+        require_submission: true,
+        submission_prompt: 'MC原稿と担当者を報告してください'
+      },
+      {
+        key: 'cf_p3_ticket_dist',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・講師用出版譜・生徒係分担',
+        title: '【顧問・幹部】事務局送付「聴講券」の受領確認・集金リスト突合・各部員配布',
+        offset_days: -10,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '券種・枚数を確認し、未配布ゼロをチェック',
+        require_submission: false
+      },
+      {
+        key: 'cf_p3_stage_cam',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・講師用出版譜・生徒係分担',
+        title: '【幹部】山台立ち位置表の最終確認＆録画係（三脚・カメラ／2団体前から待機）手配',
+        offset_days: -7,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '山台：1段目10cm(180cm×7枚)・2段目35cm(180cm×6枚)・ピアノ下手固定。会場内撮影禁止（自校のみ録画席で三脚撮影可・本番2団体前から準備）',
+        require_submission: false
+      },
+      {
+        key: 'cf_p3_guide',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・講師用出版譜・生徒係分担',
+        title: '【幹部】当日のしおり全体配信（バス時刻・上履き必須・ビニールシート・移動ルール）',
+        offset_days: -3,
+        due_time: '09:00',
+        owner_role: 'leader',
+        action_type: 'day_schedule',
+        note: '往路/復路バス時刻、地下リハ室用の上履き必須、昼食場所とビニールシート持参、後半休憩開始時の移動と出演前着席ルールを周知',
+        require_submission: true,
+        submission_prompt: '当日しおりの配信完了を報告してください'
+      },
+      {
+        key: 'cf_p4_day_advisor',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：当日運用・事後処理',
+        title: '【顧問】当日朝：1部受付へ「講師用楽譜」提出＆返金等がある場合の受付精算確認',
+        offset_days: 0,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'in_person',
+        note: '誤振込・人数変更等による返金精算がある場合は受付で受取・記録し返金確認フラグを更新',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: true, refund_done: false, memo: '当日受付返金・精算確認' }
+      },
+      {
+        key: 'cf_p4_day_leader',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：当日運用・事後処理',
+        title: '【幹部】当日昼〜本番：ステージ自由利用確認・講堂座席で上履き履替→地下リハ室移動',
+        offset_days: 0,
+        due_time: '12:00',
+        owner_role: 'leader',
+        note: '客席→下手階段入場→演奏→上手階段より元の客席へ。録画係は2団体前から準備',
+        require_submission: false
+      },
+      {
+        key: 'cf_p4_review',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：当日運用・事後処理',
+        title: '【幹部】講師からの公開講評（3〜4分）メモ・自校録画の大会アーカイブ保存＆振り返り',
+        offset_days: 2,
+        due_time: '09:00',
+        owner_role: 'leader',
+        note: '講評メモと録画URLを大会記録・練習日誌へ紐付けて保存',
+        require_submission: false
+      },
+      {
+        key: 'cf_p4_settle',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：当日運用・事後処理',
+        title: '【顧問】外部伴奏者への謝礼・交通費精算＆全領収書・振込控え会計処理完了',
+        offset_days: 5,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '全領収書・振込控えを会計管理へ記帳し完了確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'コーラルフェスト伴奏謝礼・交通費' }
+      }
+    ]
+  },
   {
     key: 'shinkan',
     group: 'event',
@@ -770,17 +1526,38 @@ function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
   const ownerRole = VALID_ADMIN_TASK_OWNER_ROLES.has(String(raw?.owner_role || ''))
     ? String(raw.owner_role)
     : 'member';
+  const advisorOnly = Boolean(raw?.advisor_only);
+  const visibility = advisorOnly
+    ? 'advisor_only'
+    : (['advisor', 'leader', 'conductor', 'partLeader'].includes(ownerRole) ? 'leader' : 'member');
   const reqSub = Boolean(raw?.require_submission);
   const actionType = raw?.action_type === 'day_schedule' ? 'day_schedule' : '';
+  const isEventDay = offsetDays === 0;
+  const dueTime = normalizeTemplateDueTime(raw?.due_time, { isEventDay, defaultWhenEmpty: '' });
+  const submitMethod = VALID_SUBMIT_METHODS.has(String(raw?.submit_method || '')) ? String(raw.submit_method) : '';
+  const docStatus = VALID_DOC_STATUSES.has(String(raw?.doc_status || ''))
+    ? String(raw.doc_status)
+    : (submitMethod ? 'not_started' : '');
+  const refUrl = sanitizeTemplateRefUrl(raw?.ref_url);
+  const accountingMeta = normalizeTemplateAccountingMeta(raw?.accounting_meta);
   return {
     key: String(raw?.key || `item_${idx + 1}`).trim() || `item_${idx + 1}`,
+    phase: String(raw?.phase || '').trim(),
+    phase_label: String(raw?.phase_label || '').trim(),
     title,
     offset_days: offsetDays,
+    due_time: dueTime,
     owner_role: ownerRole,
+    advisor_only: advisorOnly,
+    visibility,
     action_type: actionType,
     note: String(raw?.note || '').trim(),
     require_submission: reqSub,
-    submission_prompt: reqSub ? String(raw?.submission_prompt || '').trim() : ''
+    submission_prompt: reqSub ? String(raw?.submission_prompt || '').trim() : '',
+    submit_method: submitMethod,
+    doc_status: docStatus,
+    ref_url: refUrl,
+    accounting_meta: accountingMeta
   };
 }
 
@@ -822,6 +1599,8 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
   return {
     key,
     group,
+    pack_type: ['ncon', 'coral_fest'].includes(String(raw?.pack_type || '')) ? String(raw.pack_type) : '',
+    stage: ['prelim', 'final', 'block'].includes(String(raw?.stage || '')) ? String(raw.stage) : '',
     monthHint: '',
     label: String(raw?.label || '').trim() || '無題テンプレート',
     category: String(raw?.category || '日常運営').trim() || '日常運営',
@@ -1147,6 +1926,9 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
   const includeCommon = opts.includeCommon !== undefined ? Boolean(opts.includeCommon) : Boolean(tpl.includeCommonDefault);
   const autoAssignByRole = opts.autoAssignByRole !== false;
   const presetSubmission = opts.presetSubmission !== false;
+  const includeAdvisorOnly = opts.includeAdvisorOnly !== undefined
+    ? Boolean(opts.includeAdvisorOnly)
+    : (typeof isAdvisor === 'function' ? isAdvisor() : false);
   const activeMembers = Array.isArray(opts.activeMembers) ? opts.activeMembers : [];
   const commonItems = getEffectiveAdminTaskCommonItems();
 
@@ -1160,8 +1942,13 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
     rawItems.push({ ...item, is_common: false });
   });
 
+  // 非顧問ユーザーにはアイテム単位の advisor_only 項目を返却しない（fail-closed）
+  const filteredItems = includeAdvisorOnly
+    ? rawItems
+    : rawItems.filter(it => !Boolean(it.advisor_only));
+
   // offset_days 昇順（期限なしは元の順序維持）
-  const indexed = rawItems.map((it, idx) => ({ it, idx }));
+  const indexed = filteredItems.map((it, idx) => ({ it, idx }));
   indexed.sort((a, b) => {
     const oa = a.it.offset_days === null || a.it.offset_days === undefined ? 99999 : Number(a.it.offset_days);
     const ob = b.it.offset_days === null || b.it.offset_days === undefined ? 99999 : Number(b.it.offset_days);
@@ -1171,22 +1958,35 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
 
   return indexed.map(({ it }, i) => {
     const dueDate = tpl.dateMode === 'none' ? '' : computeTemplateOffsetDate(baseDateStr, it.offset_days);
+    const isEventDay = Number(it.offset_days) === 0;
+    const dueTime = normalizeTemplateDueTime(it.due_time, { isEventDay, defaultWhenEmpty: '' });
     const assigneeIds = autoAssignByRole ? resolveTemplateRoleAssigneeIds(it.owner_role, activeMembers) : [];
     const roleLabel = ADMIN_TASK_OWNER_ROLE_LABELS[it.owner_role] || '担当者';
+    const isItemAdvOnly = Boolean(tpl.advisor_only) || Boolean(it.advisor_only);
     return {
       idx: i,
+      key: it.key || `item_${i + 1}`,
       checked: true,
+      phase: it.phase || '',
+      phase_label: it.phase_label || '',
       title: it.title,
       offset_days: it.offset_days,
       due_date: dueDate,
+      due_time: dueTime,
       owner_role: it.owner_role || 'member',
       owner_role_label: roleLabel,
+      advisor_only: includeAdvisorOnly ? isItemAdvOnly : false,
+      visibility: isItemAdvOnly ? 'advisor_only' : (it.visibility || 'leader'),
       action_type: it.action_type === 'day_schedule' ? 'day_schedule' : '',
       assignee_ids: assigneeIds,
       note: it.note || '',
       is_common: Boolean(it.is_common),
       require_submission: presetSubmission ? Boolean(it.require_submission) : false,
-      submission_prompt: presetSubmission && it.require_submission ? (it.submission_prompt || '') : ''
+      submission_prompt: presetSubmission && it.require_submission ? (it.submission_prompt || '') : '',
+      submit_method: it.submit_method || '',
+      doc_status: it.doc_status || (it.submit_method ? 'not_started' : ''),
+      ref_url: it.ref_url || '',
+      accounting_meta: includeAdvisorOnly && it.accounting_meta ? { ...it.accounting_meta } : null
     };
   });
 }
@@ -1194,6 +1994,11 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
 window.ADMIN_TASK_EVENT_TEMPLATES = ADMIN_TASK_EVENT_TEMPLATES;
 window.ADMIN_TASK_COMMON_ITEMS = ADMIN_TASK_COMMON_ITEMS;
 window.ADMIN_TASK_OWNER_ROLE_LABELS = ADMIN_TASK_OWNER_ROLE_LABELS;
+window.ADMIN_TASK_SUBMIT_METHOD_LABELS = ADMIN_TASK_SUBMIT_METHOD_LABELS;
+window.ADMIN_TASK_DOC_STATUS_LABELS = ADMIN_TASK_DOC_STATUS_LABELS;
+window.ADMIN_TASK_PAYEE_TYPE_LABELS = ADMIN_TASK_PAYEE_TYPE_LABELS;
+window.normalizeTemplateDueTime = normalizeTemplateDueTime;
+window.normalizeTemplateAccountingMeta = normalizeTemplateAccountingMeta;
 window.RESERVED_ADVISOR_TEMPLATE_KEYS = RESERVED_ADVISOR_TEMPLATE_KEYS;
 window.getDefaultAdminTaskTemplatesConfig = getDefaultAdminTaskTemplatesConfig;
 window.normalizeAdminTaskTemplateDef = normalizeAdminTaskTemplateDef;

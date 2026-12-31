@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.142 -->
+<!-- ChoirLog Web Application v20.143 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.142">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.143">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
@@ -424,6 +424,41 @@
     /* ==================== 年間指導計画・月別練習予定表：管理職提出用 A4帳票・印刷専用スタイル ==================== */
     #annual-plan-print-root {
       display: none;
+    }
+    .ncon-annex2-sheet {
+      color: #0f172a;
+      font-size: 10.5pt;
+      line-height: 1.5;
+    }
+    .ncon-a2-head {
+      text-align: center;
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 8px;
+      margin-bottom: 14px;
+    }
+    .ncon-a2-sub { font-size: 9pt; font-weight: 700; margin: 0 0 2px; }
+    .ncon-a2-title { font-size: 15pt; font-weight: 800; margin: 0; }
+    .ncon-a2-event { font-size: 9.5pt; margin: 4px 0 0; color: #334155; }
+    .ncon-a2-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    .ncon-a2-table th,
+    .ncon-a2-table td {
+      border: 1px solid #0f172a;
+      padding: 8px 10px;
+      vertical-align: middle;
+    }
+    .ncon-a2-table th {
+      background: #f1f5f9;
+      font-weight: 800;
+      text-align: center;
+    }
+    .ncon-a2-num {
+      text-align: center;
+      font-size: 12pt;
+      font-weight: 800;
     }
     .ap-a4-page {
       width: 794px;
@@ -1168,11 +1203,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.142"></script>
-  <script src="js/memo_tags.js?v=20.142"></script>
-  <script src="js/today_plans.js?v=20.142"></script>
-  <script src="js/notify.js?v=20.142"></script>
-  <script src="js/tutorial.js?v=20.142"></script>
-  <script src="js/app.js?v=20.142"></script>
+  <script src="js/core.js?v=20.143"></script>
+  <script src="js/memo_tags.js?v=20.143"></script>
+  <script src="js/today_plans.js?v=20.143"></script>
+  <script src="js/notify.js?v=20.143"></script>
+  <script src="js/tutorial.js?v=20.143"></script>
+  <script src="js/app.js?v=20.143"></script>
 </body>
 </html>

@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.142';
+const CHOIR_APP_VERSION = '20.143';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -102,6 +102,9 @@ function createInitialDb() {
     milestonesLoaded: false,
     songAttrs: {},
     events: [],
+    eventOperationPacks: {},
+    eventAdvisorSecrets: {},
+    _eventOpsMigrationMissing: false,
     venues: [],
     eventsInitialized: false,
     voiceLibrary: [],
@@ -149,8 +152,8 @@ function createInitialDb() {
     annualPlans: {},
     calendarSyncItems: [],
     googleSyncConfig: null,
-    _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false },
-    _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null },
+    _lazyLoaded: { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false, eventOps: false },
+    _lazyInFlight: { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null, eventOps: null },
     _lazyRetryAfter: {},
     _lazyErrors: {}
   };
@@ -1753,9 +1756,9 @@ async function loadAllData(options = {}) {
 }
 
 const LAZY_TAB_GROUPS = {
-  events: ['competition', 'postExtras'],
+  events: ['competition', 'postExtras', 'eventOps'],
   manageEvents: ['competition', 'postExtras'],
-  stageHistory: ['competition', 'postExtras'],
+  stageHistory: ['competition', 'postExtras', 'eventOps'],
   venues: ['competition', 'postExtras'],
   repertoire: ['competition'],
   record: ['competition', 'postExtras'],
@@ -1765,13 +1768,13 @@ const LAZY_TAB_GROUPS = {
   library: ['voiceCatalog'],
   createExercise: ['voiceCatalog'],
   createPart: ['voiceCatalog'],
-  adminTasks: ['adminTaskTemplates']
+  adminTasks: ['adminTaskTemplates', 'eventOps']
 };
 
 async function loadLazyGroupOnce(group, force = false) {
   if (!sb || !group) return false;
-  if (!db._lazyLoaded) db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
-  if (!db._lazyInFlight) db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null };
+  if (!db._lazyLoaded) db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false, eventOps: false };
+  if (!db._lazyInFlight) db._lazyInFlight = { competition: null, postExtras: null, voiceCatalog: null, adminTaskTemplates: null, eventOps: null };
   if (!db._lazyRetryAfter) db._lazyRetryAfter = {};
 
   if (!force && db._lazyLoaded[group]) return false;
@@ -1850,6 +1853,36 @@ async function loadLazyGroupOnce(group, force = false) {
           if (error) throw error;
           db.adminTaskTemplatesCustom = (data && data.value && typeof data.value === 'object') ? data.value : null;
           db.adminTaskTemplatesAdvisorCustom = null;
+        }
+      } else if (group === 'eventOps') {
+        const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+        const isMissing = err => /42P01|PGRST205|does not exist|event_operation_packs|event_advisor_secrets/i.test(`${err?.code || ''} ${err?.message || ''}`);
+        const [packsRes, secretsRes] = await Promise.all([
+          sb.from('event_operation_packs').select('*').limit(500),
+          isAdv ? sb.from('event_advisor_secrets').select('*').limit(500) : Promise.resolve({ data: [], error: null })
+        ]);
+        if (packsRes?.error) {
+          if (isMissing(packsRes.error)) {
+            db._eventOpsMigrationMissing = true;
+          } else {
+            throw packsRes.error;
+          }
+        } else if (Array.isArray(packsRes?.data)) {
+          const map = {};
+          packsRes.data.forEach(r => { if (r && r.event_id) map[String(r.event_id)] = r; });
+          db.eventOperationPacks = map;
+          db._eventOpsMigrationMissing = false;
+        }
+        if (isAdv && secretsRes?.error) {
+          if (isMissing(secretsRes.error)) {
+            db._eventOpsMigrationMissing = true;
+          } else {
+            throw secretsRes.error;
+          }
+        } else if (isAdv && Array.isArray(secretsRes?.data)) {
+          const smap = {};
+          secretsRes.data.forEach(r => { if (r && r.event_id) smap[String(r.event_id)] = r; });
+          db.eventAdvisorSecrets = smap;
         }
       }
       db._lazyLoaded[group] = true;

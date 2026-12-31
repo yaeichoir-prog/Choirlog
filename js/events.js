@@ -450,6 +450,9 @@ function renderEventsView() {
         <!-- 当日スケジュール・経路・配布資料 -->
         ${renderEventScheduleSectionHTML(ev, isPast)}
 
+        <!-- 大会運用・年度変数パック -->
+        ${typeof renderEventOpsSummaryBarHTML === 'function' ? renderEventOpsSummaryBarHTML(ev) : ''}
+
         <!-- 下部アクション＆折りたたみバー（準備タスク・関連日誌・大会記録/講評をコンパクト集約） -->
         <div class="pt-2.5 border-t border-slate-100 space-y-2">
           <div class="flex items-center justify-between gap-1.5 flex-wrap">
@@ -844,6 +847,10 @@ function bindEventsEvents() {
 
   if (typeof window.bindEventDayScheduleActions === 'function') {
     window.bindEventDayScheduleActions(document);
+  }
+
+  if (typeof window.bindEventOpsActions === 'function') {
+    window.bindEventOpsActions(document);
   }
 
   document.querySelectorAll('.ev-toggle-records-btn').forEach(b => b.addEventListener('click', () => {

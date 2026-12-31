@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.142';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.143';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -19,17 +19,17 @@ const TAB_SCRIPT_DEPS = {
   voices: ['js/venues.js', 'js/record_diary.js'],
   diary: ['js/venues.js', 'js/absence_advisor.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/record_diary.js'],
   songs: ['js/events.js', 'js/song_database.js', 'js/tasks.js', 'js/record_diary.js', 'js/songs_events.js'],
-  events: ['js/venues.js', 'js/event_records.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/stage_history.js', 'js/events.js'],
-  dayScheduleBuilder: ['js/venues.js', 'js/concert_sheet.js', 'js/admin_tasks.js', 'js/event_schedule_builder.js'],
+  events: ['js/venues.js', 'js/event_records.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/event_ops_pack.js', 'js/stage_history.js', 'js/events.js'],
+  dayScheduleBuilder: ['js/venues.js', 'js/concert_sheet.js', 'js/admin_tasks.js', 'js/event_ops_pack.js', 'js/event_schedule_builder.js'],
   manageEvents: ['js/venues.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/song_database.js', 'js/events.js'],
-  stageHistory: ['js/venues.js', 'js/event_records.js', 'js/events.js', 'js/song_database.js', 'js/stage_history.js'],
+  stageHistory: ['js/venues.js', 'js/event_records.js', 'js/events.js', 'js/song_database.js', 'js/event_ops_pack.js', 'js/stage_history.js'],
   venues: ['js/events.js', 'js/venues.js'],
   repertoire: ['js/events.js', 'js/songs_events.js', 'js/song_database.js'],
   library: ['js/library.js'],
   createExercise: ['js/library.js', 'js/exercise_part.js'],
   createPart: ['js/exercise_part.js'],
   tasks: ['js/songs_events.js', 'js/tasks.js'],
-  adminTasks: ['js/events.js', 'js/admin_task_templates.js', 'js/admin_tasks.js'],
+  adminTasks: ['js/events.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/event_ops_pack.js'],
   annualPlan: ['js/events.js', 'js/admin_task_templates.js', 'js/admin_tasks.js', 'js/annual_plan.js'],
   absence: ['js/absence_advisor.js'],
   advisorBox: ['js/absence_advisor.js'],
@@ -46,6 +46,7 @@ const TODAY_ENHANCEMENT_SCRIPTS = [
   'js/event_schedule_builder.js',
   'js/admin_task_templates.js',
   'js/admin_tasks.js',
+  'js/event_ops_pack.js',
   'js/events.js',
   'js/annual_plan.js',
   'js/record_diary.js'

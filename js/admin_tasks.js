@@ -339,6 +339,24 @@ function normalizeAdminTask(raw) {
           verified_at: s.verified_at || null,
           advisor_comment: String(s.advisor_comment || ''),
           advisor_only: Boolean(s.advisor_only),
+          phase: String(s.phase || ''),
+          phase_label: String(s.phase_label || ''),
+          due_time: String(s.due_time || ''),
+          doc_status: ['not_started', 'in_progress', 'reviewed', 'submitted'].includes(String(s.doc_status || '')) ? String(s.doc_status) : '',
+          submit_method: ['email', 'mail', 'in_person', 'form'].includes(String(s.submit_method || '')) ? String(s.submit_method) : '',
+          ref_url: String(s.ref_url || ''),
+          accounting_meta: (canSeeAdv && s.accounting_meta && typeof s.accounting_meta === 'object')
+            ? {
+                payee_type: ['organizer', 'publisher', 'lecturer'].includes(String(s.accounting_meta.payee_type || '')) ? String(s.accounting_meta.payee_type) : 'organizer',
+                expected_amount: (s.accounting_meta.expected_amount !== null && s.accounting_meta.expected_amount !== undefined && s.accounting_meta.expected_amount !== '' && Number.isFinite(Number(s.accounting_meta.expected_amount)))
+                  ? Math.trunc(Number(s.accounting_meta.expected_amount))
+                  : null,
+                paid: Boolean(s.accounting_meta.paid),
+                refund_check: Boolean(s.accounting_meta.refund_check),
+                refund_done: Boolean(s.accounting_meta.refund_done),
+                memo: String(s.accounting_meta.memo || '')
+              }
+            : null,
           action_type: s.action_type === 'day_schedule' ? 'day_schedule' : '',
           schedule_target_type: ['event', 'plan'].includes(s.schedule_target_type) ? s.schedule_target_type : '',
           schedule_target_date: s.schedule_target_date ? String(s.schedule_target_date).slice(0, 10) : '',
@@ -2228,6 +2246,62 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
       ${renderSubmissionBoxHTML(targetObj, false)}
       ${renderVerificationBarHTML(t, isSub ? st : null)}
 
+      ${(isSub && (st.phase_label || st.due_time || st.submit_method || st.doc_status || st.ref_url)) ? `
+        <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${st.phase_label ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(st.phase_label)}</span>` : ''}
+            ${st.due_time ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-[10px] font-extrabold">🕘 ${esc(st.due_time)}〜</span>` : ''}
+            ${st.submit_method ? `<span class="px-2 py-0.5 rounded-lg bg-sky-100 text-sky-900 text-[10px] font-extrabold">${esc((window.ADMIN_TASK_SUBMIT_METHOD_LABELS || {})[st.submit_method] || st.submit_method)}</span>` : ''}
+          </div>
+          ${(st.submit_method || st.doc_status) ? `
+            <div class="flex items-center gap-2 flex-wrap">
+              <label for="atd-doc-status-sel" class="text-[11px] font-extrabold text-slate-600 shrink-0">提出物ステータス</label>
+              <select id="atd-doc-status-sel" ${(!canToggle || isPastMode) ? 'disabled' : ''}
+                class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-xs font-extrabold text-slate-800">
+                <option value="" ${!st.doc_status ? 'selected' : ''}>未設定</option>
+                <option value="not_started" ${st.doc_status === 'not_started' ? 'selected' : ''}>未着手</option>
+                <option value="in_progress" ${st.doc_status === 'in_progress' ? 'selected' : ''}>作成・準備中</option>
+                <option value="reviewed" ${st.doc_status === 'reviewed' ? 'selected' : ''}>確認済</option>
+                <option value="submitted" ${st.doc_status === 'submitted' ? 'selected' : ''}>提出・送付完了</option>
+              </select>
+            </div>
+          ` : ''}
+          ${(typeof safeHttpUrl === 'function' && safeHttpUrl(st.ref_url)) ? `
+            <a href="${esc(safeHttpUrl(st.ref_url))}" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 text-[11px] font-extrabold text-indigo-700 underline break-all">
+              ↗ 関連URL・フォーム控えを開く
+            </a>
+          ` : ''}
+        </div>
+      ` : ''}
+
+      ${(isSub && isAdvUser && st.accounting_meta) ? `
+        <div class="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="font-extrabold text-emerald-950">💴 会計連動メタ（顧問専用）</span>
+            <span class="px-2 py-0.5 rounded bg-white border border-emerald-200 text-[10px] font-extrabold text-emerald-900">
+              ${esc((window.ADMIN_TASK_PAYEE_TYPE_LABELS || {})[st.accounting_meta.payee_type] || st.accounting_meta.payee_type)}
+            </span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[10px] font-bold text-emerald-900 mb-0.5">予定金額（円）</label>
+              <input id="atd-acc-amount" type="number" min="0" value="${st.accounting_meta.expected_amount !== null ? st.accounting_meta.expected_amount : ''}"
+                class="w-full min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-xl bg-white border border-emerald-300 text-xs font-extrabold">
+            </div>
+            <div class="flex flex-col justify-center gap-1.5 text-[11px] font-bold text-emerald-950">
+              <label class="inline-flex items-center gap-1.5"><input id="atd-acc-paid" type="checkbox" ${st.accounting_meta.paid ? 'checked' : ''} class="rounded text-emerald-600"><span>振込・精算完了</span></label>
+              <label class="inline-flex items-center gap-1.5"><input id="atd-acc-refund-done" type="checkbox" ${st.accounting_meta.refund_done ? 'checked' : ''} class="rounded text-rose-600"><span>返金確認済${st.accounting_meta.refund_check ? '（要確認）' : ''}</span></label>
+            </div>
+          </div>
+          ${st.accounting_meta.memo ? `<p class="text-[10px] text-emerald-900">${esc(st.accounting_meta.memo)}</p>` : ''}
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" id="atd-acc-save-btn" class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">💾 会計メタ保存</button>
+            <button type="button" id="atd-acc-jump-btn" class="min-h-[44px] sm:min-h-[32px] px-3 py-1 rounded-xl bg-white border border-emerald-300 text-emerald-900 text-[11px] font-extrabold">会計管理を開く ›</button>
+          </div>
+        </div>
+      ` : ''}
+
       <div class="space-y-2 pt-1">
         ${dsMeta.show ? `
           <button type="button" id="atd-daybuilder-btn"
@@ -2322,6 +2396,43 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
 
     root.querySelector('#atd-submit-btn')?.addEventListener('click', () => {
       openAdminTaskSubmitModal(t, isSub ? st : null);
+    });
+
+    root.querySelector('#atd-doc-status-sel')?.addEventListener('change', async e => {
+      if (!isSub) return;
+      const nextStatus = e.target.value;
+      try {
+        await updateAdminSubtaskAtomic(t.id, st.id, { doc_status: nextStatus });
+        renderView();
+        showToast('提出物ステータスを更新しました', 'success');
+      } catch (err) {
+        showToast(`更新エラー：${err?.message || err}`, 'error');
+      }
+    });
+
+    root.querySelector('#atd-acc-save-btn')?.addEventListener('click', async () => {
+      if (!isSub || !isAdvUser || !st.accounting_meta) return;
+      const amtRaw = root.querySelector('#atd-acc-amount')?.value ?? '';
+      const amtVal = amtRaw === '' ? null : Math.max(0, Math.trunc(Number(amtRaw) || 0));
+      const nextMeta = {
+        ...st.accounting_meta,
+        expected_amount: amtVal,
+        paid: Boolean(root.querySelector('#atd-acc-paid')?.checked),
+        refund_done: Boolean(root.querySelector('#atd-acc-refund-done')?.checked)
+      };
+      try {
+        await updateAdminSubtaskAtomic(t.id, st.id, { accounting_meta: nextMeta });
+        renderView();
+        showToast('💴 会計連動メタを保存しました', 'success');
+      } catch (err) {
+        showToast(`保存エラー：${err?.message || err}`, 'error');
+      }
+    });
+
+    root.querySelector('#atd-acc-jump-btn')?.addEventListener('click', () => {
+      closeModal();
+      ui.tab = 'accounting';
+      renderView();
     });
 
     root.querySelector('#atd-advisor-only-btn')?.addEventListener('click', async e => {
@@ -3906,12 +4017,19 @@ async function openAdminTaskTemplateModal(opts = {}) {
         return;
       }
 
+      let lastPhaseLbl = '';
+      const submitLabels = window.ADMIN_TASK_SUBMIT_METHOD_LABELS || {};
       listEl.innerHTML = currentItems.map((it, i) => {
+        const phaseHeader = (it.phase_label && it.phase_label !== lastPhaseLbl)
+          ? `<div class="pt-2 pb-0.5 px-1 text-[10px] font-extrabold text-indigo-800 border-b border-indigo-100">${esc(it.phase_label)}</div>`
+          : '';
+        if (it.phase_label) lastPhaseLbl = it.phase_label;
         const offsetText = formatTemplateOffsetLabel(it.offset_days);
         const assigneeNames = (it.assignee_ids || [])
           .map(uid => resolveMemberDisplayName(uid, ''))
           .filter(Boolean);
         return `
+          ${phaseHeader}
           <div class="p-2.5 rounded-2xl border ${it.checked ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/60 opacity-55'} space-y-1.5 transition" data-tpl-row="${i}">
             <div class="flex flex-col sm:flex-row sm:items-center gap-2">
               <div class="flex items-start gap-2 min-w-0 flex-1">
@@ -3919,8 +4037,11 @@ async function openAdminTaskTemplateModal(opts = {}) {
                 <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex items-center gap-1 flex-wrap">
                     <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${it.is_common ? 'bg-slate-100 text-slate-700' : 'bg-indigo-100 text-indigo-900'}">${it.is_common ? '共通' : '固有'}</span>
+                    ${(isAdvUser && it.advisor_only) ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 text-[9px] font-extrabold">🔒 顧問のみ</span>' : ''}
                     <span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[9px] font-extrabold">👤 ${esc(it.owner_role_label)}${assigneeNames.length ? `（${esc(assigneeNames.slice(0, 2).join('・'))}${assigneeNames.length > 2 ? `ほか${assigneeNames.length - 2}` : ''}）` : ''}</span>
-                    <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offsetText)}</span>
+                    <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offsetText)}${it.due_time ? ` ${esc(it.due_time)}` : ''}</span>
+                    ${it.submit_method ? `<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[9px] font-extrabold">${esc(submitLabels[it.submit_method] || it.submit_method)}</span>` : ''}
+                    ${(isAdvUser && it.accounting_meta) ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">💴 会計連動</span>' : ''}
                     ${it.action_type === 'day_schedule' ? '<span class="px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 text-[9px] font-extrabold">🗓️ 当日予定作成と連携</span>' : ''}
                     ${it.require_submission ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 text-[9px] font-extrabold">📝 提出必須</span>' : ''}
                   </div>
@@ -3963,6 +4084,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
         includeCommon: tpl.dateMode === 'event' ? optCommon.checked : false,
         autoAssignByRole: optAutoAssign.checked,
         presetSubmission: optSubmission.checked,
+        includeAdvisorOnly: isAdvUser,
         activeMembers
       });
       renderPreviewRows();
@@ -4083,7 +4205,14 @@ async function openAdminTaskTemplateModal(opts = {}) {
           verified_by: '',
           verified_at: null,
           advisor_comment: '',
-          advisor_only: isAdvOnlyTpl,
+          advisor_only: isAdvUser ? (isAdvOnlyTpl || Boolean(it.advisor_only)) : false,
+          phase: it.phase || '',
+          phase_label: it.phase_label || '',
+          due_time: it.due_time || '',
+          submit_method: it.submit_method || '',
+          doc_status: it.doc_status || (it.submit_method ? 'not_started' : ''),
+          ref_url: it.ref_url || '',
+          ...(isAdvUser && it.accounting_meta ? { accounting_meta: { ...it.accounting_meta } } : {}),
           action_type: isDsAction ? 'day_schedule' : '',
           schedule_target_type: dsTargetType,
           schedule_target_date: dsTargetType === 'plan' ? (baseDate || '') : '',
@@ -5968,6 +6097,109 @@ window.ChoirViews.adminTasks = {
   render: renderAdminTasksView,
   bind: bindAdminTasksView
 };
+
+// 大会運用パックからの動的タスク注入（コンプライアンス許諾・複製シール等）
+async function injectDynamicAdminSubtasksForEvent(eventId, items = [], { baseDate = '', eventName = '' } = {}) {
+  if (!eventId || !Array.isArray(items) || !items.length) return 0;
+  if (!canManageAdminTasks()) {
+    showToast('事務タスクの追加権限がありません', 'error');
+    return 0;
+  }
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  const existingTask = (db.adminTasks || []).find(t =>
+    t && t.status === 'open' && isAdminTaskLinkedToEvent(t, eventId)
+  );
+  const makeSub = it => {
+    const due = (baseDate && typeof computeTemplateOffsetDate === 'function' && it.offset_days !== null && it.offset_days !== undefined)
+      ? computeTemplateOffsetDate(baseDate, it.offset_days)
+      : '';
+    return {
+      id: genId('sub'),
+      title: String(it.title || '').trim(),
+      description: String(it.note || '').trim(),
+      due_date: due,
+      offset_days: Number.isFinite(Number(it.offset_days)) ? Math.trunc(Number(it.offset_days)) : null,
+      due_time: String(it.due_time || '09:00'),
+      done: false,
+      assignee_ids: [],
+      assignee_id: '',
+      done_by: '',
+      done_at: null,
+      require_submission: false,
+      submission_prompt: '',
+      submission_note: '',
+      submission_url: '',
+      verified_by: '',
+      verified_at: null,
+      advisor_comment: '',
+      advisor_only: isAdvUser ? Boolean(it.advisor_only) : false,
+      submit_method: String(it.submit_method || ''),
+      doc_status: it.submit_method ? 'not_started' : ''
+    };
+  };
+
+  if (existingTask) {
+    const curSubs = Array.isArray(existingTask.subtasks) ? existingTask.subtasks : [];
+    const existingTitles = new Set(curSubs.map(s => String(s?.title || '').trim()));
+    const toAdd = items.filter(it => it.title && !existingTitles.has(String(it.title).trim()) && (isAdvUser || !it.advisor_only)).map(makeSub);
+    if (!toAdd.length) {
+      showToast('該当の緊急タスクは既に登録されています', 'info');
+      return 0;
+    }
+    const nextSubs = sortSubtasksByDueDate([...curSubs, ...toAdd]);
+    await saveAdminTaskRow({ ...existingTask, subtasks: nextSubs }, false);
+    if (typeof renderView === 'function') renderView();
+    showToast(`🚨 緊急タスク ${toAdd.length}件を「${existingTask.title}」へ追加しました`, 'success');
+    return toAdd.length;
+  }
+
+  const toAdd = items.filter(it => it.title && (isAdvUser || !it.advisor_only)).map(makeSub);
+  if (!toAdd.length) return 0;
+  await saveAdminTaskRow({
+    title: `${eventName || 'コンクール'} 緊急コンプライアンス対応`,
+    description: '自由曲規定チェックから自動追加されたタスク',
+    category: 'コンクール',
+    event_ids: [eventId],
+    event_id: eventId,
+    fiscal_year: getFiscalYearFromDateStr(baseDate),
+    due_date: baseDate || null,
+    priority: 'high',
+    assignee_ids: [],
+    subtasks: sortSubtasksByDueDate(toAdd),
+    advisor_only: isAdvUser && toAdd.every(s => s.advisor_only),
+    status: 'open'
+  }, true);
+  if (typeof renderView === 'function') renderView();
+  showToast(`🚨 緊急タスク ${toAdd.length}件を新規作成しました`, 'success');
+  return toAdd.length;
+}
+window.injectDynamicAdminSubtasksForEvent = injectDynamicAdminSubtasksForEvent;
+
+// 聴講券集金カウンターの合計金額をイベントに紐づく顧問の振込タスクへ反映
+async function updateEventAccountingSubtaskAmount(eventId, amountYen, summaryText = '') {
+  if (!eventId || !(typeof isAdvisor === 'function' && isAdvisor())) {
+    showToast('この操作は顧問アカウントのみ実行できます', 'error');
+    return false;
+  }
+  const tasks = (db.adminTasks || []).filter(t => t && isAdminTaskLinkedToEvent(t, eventId));
+  for (const t of tasks) {
+    const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
+    const targetSub = subs.find(s => s && /聴講料|聴講券/.test(String(s.title || '')) && s.accounting_meta);
+    if (targetSub) {
+      const nextMeta = {
+        ...targetSub.accounting_meta,
+        expected_amount: Math.max(0, Math.trunc(Number(amountYen) || 0)),
+        memo: [summaryText, targetSub.accounting_meta.memo].filter(Boolean).join(' ／ ').slice(0, 300)
+      };
+      await updateAdminSubtaskAtomic(t.id, targetSub.id, { accounting_meta: nextMeta });
+      showToast(`📋「${targetSub.title}」へ ¥${nextMeta.expected_amount.toLocaleString()} を反映しました`, 'success');
+      return true;
+    }
+  }
+  showToast('反映対象の「聴講料振込」サブタスクが見つかりませんでした（先にテンプレからタスクを作成してください）', 'warn');
+  return false;
+}
+window.updateEventAccountingSubtaskAmount = updateEventAccountingSubtaskAmount;
 
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {

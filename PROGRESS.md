@@ -426,3 +426,6 @@
 - 完了(2026-12-31 v20.142): 保護者総会資料の点検指摘を一括修正（会計取込の副作用除去/0円反映/予算取込/繰越誤上書き防止、プレビュー高さ追従＆リスナー解放、出力チェック双方向同期、決算A4溢れ防止＆ロゴ印刷待ち＆表記統一、表紙/決算/予算編集UI補完、名簿全角数字/0件ガード、役員空括弧抑止、年度送り継承、未保存確認、公開テストの個人情報リテラル除去：`js/accounting.js`, `js/advisor_docs.js`, `js/parent_assembly.js`, `tests/pure.test.mjs`, `css/tailwind.css`・版数`20.142`同期、`npm test` 全64件PASS・DB変更なし・未コミット）。
 - 次: ① v20.142 をユーザー確認後に `git commit & push` し公開URL（`?v=20.142`）で保護者総会資料を実機確認。
   ② 次期大型タスク「Nコン業務の完全統合・機能追加・タスクテンプレート化」（仕様書全文: `local_private/ncon_implementation_spec.md`）を Step 0（既存コード/DB全件調査→統合設計サマリー提示・承認取得）から着手（公開コードへの実在校名・外部連絡先ハードコード禁止）。
+
+- 完了(2026-12-31 v20.143・未push): `v20.142` (`64f75eb`) を `origin/main` へ反映後、大会・行事テンプレート＆年度変数管理（Nコン予選/本選/ブロック・コーラルフェスト、コンプライアンス＆動的タスク注入、別紙2ビルダー＆A4印刷、12分刻み進行＆しおり逆算、聴講券カウンター、提出物4段階＆会計メタ、顧問機密分離テーブル）を実装（`20261231040000_v20_143_event_ops_templates.sql`, `js/event_ops_pack.js`, `js/admin_task_templates.js`, `js/admin_tasks.js`, `js/events.js`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`, `tests/pure.test.mjs`）。
+- 次: Supabase SQL Editor で `supabase/migrations/20261231040000_v20_143_event_ops_templates.sql` を適用してから `v20.143` を `git commit & push` し、公開URLで動作・A4印刷を確認する。

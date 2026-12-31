@@ -440,5 +440,5 @@
 - 次: 承認済の Step A-後半（`v20.147`：①新規SQLマイグレーション［`save_admin_task_atomic` 上書き消失・`classroom_keywords` 保護・日程同期GUC復元・`admin_tasks`/`event_operation_packs`/`choir_events` 非顧問遮断・`enqueue_muse_task_request` 列修正・旧テーブル閉鎖・`retired` 制限統一］、②`muse-api` 案A［`muse_tokens` SHA-256照合＋環境変数フォールバック接続］）を実装。
 
 - 完了(2026-12-31 v20.147): テンプレ見直し機能修正（`splitAdminTaskTemplatesConfigForStorage`分離保存・顧問専用/拡張保護マージ・差分表示・見送り連打ロック・到着通知・二重承認防止・混在親完了保護）・`muse-api` `muse_tokens`認証統一・重複統合（`concours`→県連盟コンクール17項目/`fureai_youth`→ふれあい専用）・ホール練習(10項目)/高文連(16項目)補完・伴奏半年前(-180日)・進行中タスク一括照合＆既存期限保持マージ・ダブルタップ拡大抑止(`index.html`)を実装。
-- 反映済(2026-12-31 v20.148): `AUDIT_REPORT.md` Step A-後半DBセキュリティ/整合性修正10項目を実装・本番適用（`v20_147`・`v20_148` SQL、`muse-api`再デプロイ＆無認証401、非破壊検証全PASS、`npm test` 70/70 PASS）。
-- 次: 公開URL（`?v=20.148`）非破壊実機確認後、`AUDIT_REPORT.md` Step B（`assertAffectedRows`・`openConfirmDialog`統一・DB統合ベースライン等）へ進む。
+- 反映・確認済(2026-12-31 v20.148 / `f2c6068`): `AUDIT_REPORT.md` Step A-後半DB修正10項目＋`v20_147` SQL本番適用、`muse-api`再デプロイ＆無認証401、`npm test` 70/70 PASS。公開URL（`?v=20.148`・SW更新・顧問ログイン）でコンソール/HTTPエラー0・3大検索全PASS・テンプレ一括照合＆Museトークン管理UI・モバイル390x844横はみ出し0を確認済（DB無変更）。
+- 次: `AUDIT_REPORT.md` Step B（`assertAffectedRows`導入・`openConfirmDialog` 41箇所統一・DB統合ベースライン再整備・事務タスク拡張基盤正規化等）へ進む。

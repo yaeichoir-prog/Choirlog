@@ -1508,7 +1508,7 @@ function bindSongsEvents(opts = {}) {
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  if (!subtabOnly) document.getElementById('song-quick-record-btn')?.addEventListener('click', jumpToRecordForSong);
+  subRoot.querySelector('#song-quick-record-btn')?.addEventListener('click', jumpToRecordForSong);
   subRoot.querySelectorAll('.song-quick-record-trigger').forEach(b => b.addEventListener('click', jumpToRecordForSong));
 
   // 曲ページ内での録音・動画プレイヤー開閉（参考音源との二重再生を防止）

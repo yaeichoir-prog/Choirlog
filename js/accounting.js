@@ -137,6 +137,7 @@ function resetAccountingState() {
   ACC_STATE.filterPayment = 'all';
   ACC_STATE.filterKeyword = '';
   ACC_STATE.signedUrlCache.clear();
+  if (typeof window !== 'undefined') delete window.__ADV_DOC_PREFILL__;
 }
 
 // ----------------------------------------------------------------------------
@@ -2841,6 +2842,24 @@ if (typeof window !== 'undefined') {
     const idSet = new Set(ids);
     ACC_STATE.transactions = ACC_STATE.transactions.filter(t => !idSet.has(String(t?.id || '')));
     return ids.length;
+  };
+  window.updatePlannedAccountingTransactionForAdvisorDocs = async (txId, patch = {}) => {
+    if (!ensureAdvisorAccessForAccounting() || !sb) throw new Error('顧問権限が必要です');
+    const id = String(txId || '').trim();
+    if (!id) return null;
+    const safePatch = {};
+    if (patch.amount !== undefined) safePatch.amount = Math.max(0, Math.round(Number(patch.amount) || 0));
+    if (patch.summary !== undefined) safePatch.summary = String(patch.summary || '').trim();
+    const { data, error } = await sb
+      .from('accounting_transactions')
+      .update(safePatch)
+      .eq('id', id)
+      .eq('status', 'planned')
+      .select()
+      .maybeSingle();
+    if (error) throw error;
+    if (data) upsertLocalAccountingTx(data);
+    return data;
   };
   window.getAccountingSnapshotForAdvisorDocs = async (fy) => {
     if (!ensureAdvisorAccessForAccounting() || !sb) return null;

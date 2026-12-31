@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.145';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.148';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -2604,8 +2604,10 @@ function clearSensitiveClientStorageOnLogout(uid) {
       if (!k) continue;
       if (
         k.startsWith(PROFILE_CACHE_PREFIX)
+        || k.startsWith('choirlog_rep_cache')
         || k.startsWith('choirlog_repertoire_cache')
-        || k.startsWith('choirlog_daily_task_rem_')
+        || k.startsWith('choirlog_daily_task_rem')
+        || k.startsWith('choirlog_draft_')
         || k === 'choirlog_default_origin'
       ) {
         keysToRemove.push(k);
@@ -2614,6 +2616,16 @@ function clearSensitiveClientStorageOnLogout(uid) {
     keysToRemove.forEach(k => localStorage.removeItem(k));
   } catch (_) {}
   try { sessionStorage.clear(); } catch (_) {}
+  try {
+    if (typeof window !== 'undefined') delete window.__ADV_DOC_PREFILL__;
+  } catch (_) {}
+  try {
+    if (typeof window !== 'undefined' && typeof window.clearAllPendingRecordingBackups === 'function') {
+      window.clearAllPendingRecordingBackups();
+    } else if (typeof indexedDB !== 'undefined' && indexedDB && typeof indexedDB.deleteDatabase === 'function') {
+      indexedDB.deleteDatabase('choirlog_rec_backup_db');
+    }
+  } catch (_) {}
   try {
     if (navigator && 'clearAppBadge' in navigator && typeof navigator.clearAppBadge === 'function') {
       navigator.clearAppBadge().catch(() => {});
@@ -2626,7 +2638,16 @@ function closeAllOverlaysOnSignOut() {
   if (typeof closeDrawer === 'function') closeDrawer();
   if (typeof closeNotifPanel === 'function') closeNotifPanel();
   if (typeof closePushGuideModal === 'function') closePushGuideModal({ withCooldown: false });
-  document.getElementById('confirm-sheet-overlay')?.remove();
+  const promptEl = document.getElementById('prompt-sheet-overlay');
+  if (promptEl) {
+    if (typeof promptEl._confirmCancel === 'function') promptEl._confirmCancel();
+    else promptEl.remove();
+  }
+  const confirmEl = document.getElementById('confirm-sheet-overlay');
+  if (confirmEl) {
+    if (typeof confirmEl._confirmCancel === 'function') confirmEl._confirmCancel();
+    else confirmEl.remove();
+  }
   document.getElementById('memo-editor-overlay')?.remove();
   document.getElementById('ven-sheet-backdrop')?.remove();
   if (typeof ui === 'object' && ui) ui.modalStack = [];
@@ -2703,6 +2724,7 @@ function attachAuthStateListener() {
 }
 
 function isAnyOverlayPopupOpen() {
+  if (document.getElementById('prompt-sheet-overlay') || document.getElementById('confirm-sheet-overlay')) return true;
   const modalOverlay = document.getElementById('modal-overlay');
   if (modalOverlay && !modalOverlay.classList.contains('hidden')) return true;
   if (document.getElementById('push-guide-modal')) return true;
@@ -2910,7 +2932,8 @@ function bindAuthEvents() {
     const k = document.getElementById('cfg-key')?.value.trim() || '';
     const errEl = document.getElementById('cfg-err');
     if (errEl) errEl.classList.add('hidden');
-    if ((u && !/^https?:\/\//i.test(u)) || (Boolean(u) !== Boolean(k))) {
+    const isUrlAllowed = typeof isAllowedSupabaseUrl === 'function' ? isAllowedSupabaseUrl(u) : /^https:\/\//i.test(u);
+    if ((u && !isUrlAllowed) || (Boolean(u) !== Boolean(k))) {
       if (errEl) {
         errEl.textContent = 'https:// から始まるURLとキーを両方入力してください（空欄で保存すると初期接続先に戻ります）';
         errEl.classList.remove('hidden');

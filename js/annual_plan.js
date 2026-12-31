@@ -37,7 +37,9 @@ const DEFAULT_GOOGLE_SYNC_CONFIG = {
 };
 
 const HTML2CANVAS_CDN_URL = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+const HTML2CANVAS_CDN_SRI = 'sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H';
 const JSPDF_CDN_URL = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
+const JSPDF_CDN_SRI = 'sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk';
 let _pdfLibsLoadPromise = null;
 let _gcalSyncInFlight = false;
 let _autoSyncCheckedAt = 0;
@@ -564,7 +566,7 @@ function resolveEventSummaryForAnnualPlan(ev) {
   const venueObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
   const venueName = String(venueObj?.name || ev.venue || '').trim();
   const compRec = (db.competitionRecords || []).find(r => r && String(r.event_id) === String(ev.id)) || null;
-  const awardText = String(compRec?.award || compRec?.result_summary || ev.result || '').trim();
+  const awardText = String(compRec?.award_label || compRec?.rank_label || compRec?.summary || compRec?.award || compRec?.result_summary || ev.result || '').trim();
   const typeMeta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(ev) : { icon: '🎤', shortLabel: '本番' };
   const songs = typeof getEventSongs === 'function' ? getEventSongs(ev).map(s => s.title).filter(Boolean) : [];
   const manualSongs = Array.isArray(ev.manualSongs)
@@ -969,7 +971,7 @@ function openGoogleSyncSettingModal(preservedCfg = null) {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label for="gsync-cls-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">連携 Classroom 名（任意）</label>
-            <input id="gsync-cls-name" type="text" value="${esc(cfg.classroomName)}" placeholder="例: ${esc(formatWarekiFiscalYear(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear()))} 合唱部"
+            <input id="gsync-cls-name" type="text" value="${esc(cfg.classroomName)}" placeholder="例: ${esc(formatWarekiFiscalYear(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear()).short)} 合唱部"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
           </div>
           <div>
@@ -982,7 +984,7 @@ function openGoogleSyncSettingModal(preservedCfg = null) {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label for="gsync-cal-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">取り込む Googleカレンダー 名（部分一致・空白揺れOK）</label>
-            <input id="gsync-cal-name" type="text" value="${esc(cfg.calendarName)}" placeholder="例: ${esc(formatWarekiFiscalYear(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear()))} 合唱部 ${esc(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear())}"
+            <input id="gsync-cal-name" type="text" value="${esc(cfg.calendarName)}" placeholder="例: ${esc(formatWarekiFiscalYear(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear()).short)} 合唱部 ${esc(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear())}"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
           </div>
           <div>
@@ -2189,7 +2191,7 @@ function buildAnnualPlanPdfFilename(fy, clubName) {
   return `${wareki.fileTag}_${safeClub}_年間指導計画.pdf`;
 }
 
-function loadScriptExternalOnce(src, checkReady) {
+function loadScriptExternalOnce(src, checkReady, integrity = '') {
   if (checkReady()) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
@@ -2201,6 +2203,10 @@ function loadScriptExternalOnce(src, checkReady) {
     }
     const script = document.createElement('script');
     script.src = src;
+    if (integrity) {
+      script.integrity = integrity;
+      script.crossOrigin = 'anonymous';
+    }
     script.async = true;
     script.onload = () => {
       if (checkReady()) resolve();
@@ -2224,8 +2230,8 @@ function loadPdfLibsOnce() {
   if (_pdfLibsLoadPromise) return _pdfLibsLoadPromise;
 
   _pdfLibsLoadPromise = Promise.all([
-    loadScriptExternalOnce(HTML2CANVAS_CDN_URL, () => typeof window.html2canvas === 'function'),
-    loadScriptExternalOnce(JSPDF_CDN_URL, () => Boolean((window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function'))
+    loadScriptExternalOnce(HTML2CANVAS_CDN_URL, () => typeof window.html2canvas === 'function', HTML2CANVAS_CDN_SRI),
+    loadScriptExternalOnce(JSPDF_CDN_URL, () => Boolean((window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function'), JSPDF_CDN_SRI)
   ]).then(() => {
     const libs = getLibs();
     if (!libs) {
@@ -4015,9 +4021,11 @@ function bindAnnualPlanViewEvents() {
     if (btn.disabled) return;
     btn.disabled = true;
     try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
       const { data, error } = await sb.rpc('reclassify_promo_calendar_items');
       if (error) throw error;
-      showToast(`🧹 誤練習判定を再整理しました${data?.reclassified ? `（${data.reclassified}件）` : ''}`, 'success');
+      const cnt = Number(data?.reclassifiedCount ?? data?.reclassified ?? 0) || 0;
+      showToast(`🧹 誤練習判定を再整理しました${cnt ? `（${cnt}件）` : ''}`, 'success');
       await ensureAnnualPlanYearDataLoaded(fy, true);
       if (ui.tab === 'annualPlan') renderView();
     } catch (err) {

@@ -389,13 +389,7 @@ Deno.serve(async (req: Request) => {
   };
 
   try {
-    // 1. 環境変数トークン検証（Fail-closed: 未設定または32文字未満は即座に500遮断）
-    const primaryToken = (Deno.env.get("MUSE_API_TOKEN") || "").trim();
-    const previousToken = (Deno.env.get("MUSE_API_TOKEN_PREVIOUS") || "").trim();
-    if (!primaryToken || primaryToken.length < 32) {
-      return await respondErr(500, "internal_error", "Server token configuration is incomplete.");
-    }
-
+    // 1. Bearer トークン検証（muse_tokens SHA-256 照合優先 → 環境変数トークンへフォールバック）
     const authHeader = req.headers.get("authorization") || "";
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
     const rawToken = match ? match[1].trim() : "";
@@ -403,16 +397,57 @@ Deno.serve(async (req: Request) => {
       return await respondErr(401, "unauthorized", "Missing or invalid bearer token.");
     }
 
-    const isPrimaryValid = await verifyTokenConstantTime(primaryToken, rawToken);
-    const isPreviousValid = !isPrimaryValid && previousToken.length >= 32
-      ? await verifyTokenConstantTime(previousToken, rawToken)
-      : false;
+    const tokenDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawToken));
+    const tokenHashHex = Array.from(new Uint8Array(tokenDigest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
 
-    if (!isPrimaryValid && !isPreviousValid) {
-      return await respondErr(401, "unauthorized", "Invalid or revoked token.");
+    let scopes = FIXED_MUSE_SCOPES;
+    let authenticatedByDbToken = false;
+
+    const { data: tokRow, error: tokErr } = await admin
+      .from("muse_tokens")
+      .select("id, scopes, revoked_at, expires_at")
+      .eq("token_hash", tokenHashHex)
+      .maybeSingle();
+
+    if (!tokErr && tokRow) {
+      const rec = tokRow as TokenRecord;
+      if (rec.revoked_at) {
+        return await respondErr(401, "unauthorized", "Token has been revoked.");
+      }
+      if (rec.expires_at && new Date(rec.expires_at).getTime() <= Date.now()) {
+        return await respondErr(401, "unauthorized", "Token has expired.");
+      }
+      tokenId = rec.id;
+      if (Array.isArray(rec.scopes) && rec.scopes.length > 0) {
+        const filtered = rec.scopes.map((s) => String(s || "").trim()).filter((s) => FIXED_MUSE_SCOPES.has(s));
+        if (filtered.length > 0) scopes = new Set(filtered);
+      }
+      authenticatedByDbToken = true;
+      runBackground(
+        Promise.resolve(
+          admin.from("muse_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", rec.id),
+        ).catch(() => {}),
+      );
     }
 
-    const scopes = FIXED_MUSE_SCOPES;
+    if (!authenticatedByDbToken) {
+      const primaryToken = (Deno.env.get("MUSE_API_TOKEN") || "").trim();
+      const previousToken = (Deno.env.get("MUSE_API_TOKEN_PREVIOUS") || "").trim();
+      if (!primaryToken || primaryToken.length < 32) {
+        return await respondErr(500, "internal_error", "Server token configuration is incomplete.");
+      }
+
+      const isPrimaryValid = await verifyTokenConstantTime(primaryToken, rawToken);
+      const isPreviousValid = !isPrimaryValid && previousToken.length >= 32
+        ? await verifyTokenConstantTime(previousToken, rawToken)
+        : false;
+
+      if (!isPrimaryValid && !isPreviousValid) {
+        return await respondErr(401, "unauthorized", "Invalid or revoked token.");
+      }
+    }
 
     // 低頻度（約2%）で30日超の古い監査・配信ログを非同期クリーンアップ（waitUntilで完遂保証）
     if (Math.random() < 0.02) {

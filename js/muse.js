@@ -648,6 +648,51 @@ function museGetPendingTemplateReviews() {
   });
 }
 
+function museNormalizeMatchTitle(str) {
+  return String(str || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/^(\s*【[^】]+】)+/g, '')
+    .replace(/^t[-+]\d+日[〜~]当日[｜|]/i, '')
+    .replace(/[\s・／/、,，。()（）［］[\]「」『』:：｜|_-]+/g, '')
+    .trim();
+}
+
+function museStripIncomingSensitiveFields(it) {
+  if (!it || typeof it !== 'object') return {};
+  const copy = { ...it };
+  copy.advisor_only = false;
+  copy.visibility = 'all';
+  delete copy.accounting_meta;
+  delete copy.classroom_keywords;
+  return copy;
+}
+
+function museMergeExtendedPropsFromBase(baseIt, incomingIt) {
+  if (!baseIt) return incomingIt;
+  const merged = { ...incomingIt };
+  const preserveKeys = [
+    'key', 'item_key', 'phase', 'phase_label', 'due_time',
+    'submit_method', 'doc_status_mode', 'doc_status',
+    'completion_criteria', 'attachment_location', 'attachment_target',
+    'is_conditional', 'condition_type', 'assignee_roles',
+    'recommended_role_label', 'action_type'
+  ];
+  for (const k of preserveKeys) {
+    const incVal = incomingIt[k];
+    const isIncEmpty = incVal === undefined || incVal === null || incVal === '' || (Array.isArray(incVal) && incVal.length === 0);
+    const baseVal = baseIt[k];
+    const isBasePresent = baseVal !== undefined && baseVal !== null && baseVal !== '' && !(Array.isArray(baseVal) && baseVal.length === 0);
+    if (isIncEmpty && isBasePresent) {
+      merged[k] = Array.isArray(baseVal) ? [...baseVal] : baseVal;
+    }
+  }
+  if ((!Array.isArray(incomingIt.checklist) || incomingIt.checklist.length === 0) && Array.isArray(baseIt.checklist) && baseIt.checklist.length > 0) {
+    merged.checklist = baseIt.checklist.map(c => ({ ...c }));
+  }
+  return merged;
+}
+
 function museParseTemplateProposal(reqRow) {
   const res = (reqRow?.result && typeof reqRow.result === 'object') ? reqRow.result : {};
   const payload = (reqRow?.payload && typeof reqRow.payload === 'object') ? reqRow.payload : {};
@@ -672,34 +717,117 @@ function museParseTemplateProposal(reqRow) {
     ? res.add_items
     : (Array.isArray(res.added_items) ? res.added_items : null);
 
-  let nextItems = [];
-  let modeLabel = '項目更新';
   const normItem = (it, idx) => (typeof normalizeAdminTaskTemplateItem === 'function'
     ? normalizeAdminTaskTemplateItem(it, idx, dateMode)
     : {
-        key: String(it?.key || `item_${idx + 1}`),
+        key: String(it?.key || it?.item_key || `item_${idx + 1}`),
+        item_key: String(it?.item_key || it?.key || `item_${idx + 1}`),
         title: String(it?.title || '').trim(),
         offset_days: it?.offset_days != null && it?.offset_days !== '' ? Number(it.offset_days) : null,
         owner_role: String(it?.owner_role || 'leader'),
         note: String(it?.note || it?.description || '').trim(),
         require_submission: Boolean(it?.require_submission),
-        submission_prompt: String(it?.submission_prompt || '').trim()
+        submission_prompt: String(it?.submission_prompt || '').trim(),
+        advisor_only: Boolean(it?.advisor_only) || String(it?.visibility || '') === 'advisor_only',
+        visibility: (Boolean(it?.advisor_only) || String(it?.visibility || '') === 'advisor_only') ? 'advisor_only' : 'all'
       });
 
+  const existingAll = Array.isArray(matchedTpl?.items)
+    ? matchedTpl.items.map((it, i) => normItem(it, i)).filter(it => it.title)
+    : [];
+  const advisorOnlyBaseItems = existingAll.filter(it => Boolean(it.advisor_only) || it.visibility === 'advisor_only');
+  const publicBaseItems = existingAll.filter(it => !(Boolean(it.advisor_only) || it.visibility === 'advisor_only'));
+
+  const findMatchingPublicBase = (cand, usedKeys) => {
+    const ck = String(cand?.item_key || cand?.key || '').trim();
+    if (ck) {
+      const byKey = publicBaseItems.find(b => !usedKeys.has(b.key) && String(b.item_key || b.key || '').trim() === ck);
+      if (byKey) return byKey;
+    }
+    const cNorm = museNormalizeMatchTitle(cand?.title);
+    if (!cNorm) return null;
+    return publicBaseItems.find(b => !usedKeys.has(b.key) && museNormalizeMatchTitle(b.title) === cNorm) || null;
+  };
+
+  let nextPublicItems = [];
+  let modeLabel = '項目更新';
+  const usedBaseKeys = new Set();
+  const added = [];
+  const modified = [];
+  const removed = [];
+  const itemChangeMap = new Map();
+
+  const recordChange = (item, baseIt) => {
+    if (!baseIt) {
+      added.push(item);
+      itemChangeMap.set(item.key || item.title, { kind: 'added', note: '新規追加' });
+      return;
+    }
+    const changes = [];
+    if (String(baseIt.title || '').trim() !== String(item.title || '').trim()) changes.push('タイトル変更');
+    const bOff = baseIt.offset_days == null ? null : Number(baseIt.offset_days);
+    const nOff = item.offset_days == null ? null : Number(item.offset_days);
+    if (bOff !== nOff) changes.push(`日数 ${bOff ?? 'なし'} → ${nOff ?? 'なし'}`);
+    if (String(baseIt.owner_role || '') !== String(item.owner_role || '')) changes.push(`担当 ${baseIt.owner_role || '-'} → ${item.owner_role || '-'}`);
+    if (Boolean(baseIt.require_submission) !== Boolean(item.require_submission)) changes.push(item.require_submission ? '提出必須ON' : '提出必須OFF');
+    if (changes.length) {
+      modified.push({ before: baseIt, after: item, changes });
+      itemChangeMap.set(item.key || item.title, { kind: 'modified', note: changes.join(' / ') });
+    }
+  };
+
   if (fullItemsRaw && fullItemsRaw.length) {
-    nextItems = fullItemsRaw.map((it, i) => normItem(it, i)).filter(it => it.title);
-    modeLabel = `全${nextItems.length}項目に更新`;
+    nextPublicItems = fullItemsRaw
+      .map((rawIt, i) => {
+        const cleanRaw = museStripIncomingSensitiveFields(rawIt);
+        const baseIt = findMatchingPublicBase(cleanRaw, usedBaseKeys);
+        if (baseIt) usedBaseKeys.add(baseIt.key);
+        const mergedRaw = museMergeExtendedPropsFromBase(baseIt, cleanRaw);
+        const normalized = normItem(mergedRaw, i);
+        normalized.advisor_only = false;
+        normalized.visibility = 'all';
+        delete normalized.accounting_meta;
+        delete normalized.classroom_keywords;
+        if (normalized.title) recordChange(normalized, baseIt);
+        return normalized;
+      })
+      .filter(it => it.title);
+    for (const b of publicBaseItems) {
+      if (!usedBaseKeys.has(b.key)) removed.push(b);
+    }
+    modeLabel = `公開${nextPublicItems.length}件更新${advisorOnlyBaseItems.length ? `＋顧問専用${advisorOnlyBaseItems.length}件保護` : ''}`;
   } else if (addItemsRaw && addItemsRaw.length) {
-    const baseItems = Array.isArray(matchedTpl?.items) ? matchedTpl.items.map((it, i) => normItem(it, i)) : [];
-    const merged = [...baseItems];
-    addItemsRaw.map((it, i) => normItem(it, baseItems.length + i)).filter(it => it.title).forEach(addIt => {
-      const existIdx = merged.findIndex(x => x.title === addIt.title);
-      if (existIdx >= 0) merged[existIdx] = { ...merged[existIdx], ...addIt, key: merged[existIdx].key };
-      else merged.push(addIt);
-    });
-    nextItems = merged;
-    modeLabel = `${addItemsRaw.length}項目を追加・反映`;
+    nextPublicItems = publicBaseItems.map(b => ({ ...b }));
+    addItemsRaw
+      .map((rawIt, i) => {
+        const cleanRaw = museStripIncomingSensitiveFields(rawIt);
+        const baseIt = findMatchingPublicBase(cleanRaw, usedBaseKeys);
+        if (baseIt) usedBaseKeys.add(baseIt.key);
+        const mergedRaw = museMergeExtendedPropsFromBase(baseIt, cleanRaw);
+        const normalized = normItem(mergedRaw, publicBaseItems.length + i);
+        normalized.advisor_only = false;
+        normalized.visibility = 'all';
+        delete normalized.accounting_meta;
+        delete normalized.classroom_keywords;
+        return { normalized, baseIt };
+      })
+      .filter(x => x.normalized.title)
+      .forEach(({ normalized, baseIt }) => {
+        if (baseIt) {
+          const idx = nextPublicItems.findIndex(x => x.key === baseIt.key);
+          if (idx >= 0) nextPublicItems[idx] = { ...nextPublicItems[idx], ...normalized, key: nextPublicItems[idx].key };
+          recordChange(normalized, baseIt);
+        } else {
+          nextPublicItems.push(normalized);
+          recordChange(normalized, null);
+        }
+      });
+    modeLabel = `${addItemsRaw.length}項目を追加・反映${advisorOnlyBaseItems.length ? `（顧問専用${advisorOnlyBaseItems.length}件保護）` : ''}`;
   }
+
+  let nextItems = (fullItemsRaw?.length || addItemsRaw?.length)
+    ? [...nextPublicItems, ...advisorOnlyBaseItems.map(a => ({ ...a }))]
+    : [];
 
   if (typeof sortAdminTaskTemplateItemsByOffset === 'function') {
     nextItems = sortAdminTaskTemplateItemsByOffset(nextItems, dateMode);
@@ -715,6 +843,13 @@ function museParseTemplateProposal(reqRow) {
     rationale: String(res.rationale || res.reason || '').trim(),
     nextItems,
     modeLabel,
+    diff: {
+      added,
+      modified,
+      removed,
+      keptAdvisorCount: advisorOnlyBaseItems.length,
+      itemChangeMap
+    },
     canApplyDirectly: Boolean(matchedTpl && nextItems.length > 0)
   };
 }
@@ -722,7 +857,8 @@ function museParseTemplateProposal(reqRow) {
 async function museApplyTemplateProposal(reqId) {
   if (!sb || !isAdvisor() || !reqId) return;
   MUSE.applyingTplIds = MUSE.applyingTplIds || new Set();
-  if (MUSE.applyingTplIds.has(reqId)) return;
+  MUSE.rejectingTplIds = MUSE.rejectingTplIds || new Set();
+  if (MUSE.applyingTplIds.has(reqId) || MUSE.rejectingTplIds.has(reqId)) return;
   const reqRow = (MUSE.requests || []).find(r => r.id === reqId);
   if (!reqRow) return;
   MUSE.applyingTplIds.add(reqId);
@@ -748,9 +884,16 @@ async function museApplyTemplateProposal(reqId) {
     }
     const curCount = Array.isArray(target.items) ? target.items.length : 0;
     const nextCount = Array.isArray(parsed.nextItems) ? parsed.nextItems.length : 0;
+    const d = parsed.diff || {};
+    const diffSummary = [
+      d.added?.length ? `追加${d.added.length}件` : '',
+      d.modified?.length ? `変更${d.modified.length}件` : '',
+      d.removed?.length ? `削除${d.removed.length}件` : '',
+      d.keptAdvisorCount ? `顧問専用${d.keptAdvisorCount}件保護` : ''
+    ].filter(Boolean).join(' / ');
     const okApply = await openConfirmDialog({
       title: 'テンプレート更新案の反映',
-      message: `テンプレート「${parsed.templateLabel}」の項目（現在 ${curCount}件 → 更新案 ${nextCount}件）を反映しますか？\n※手動編集した項目を個別に見比べる場合はキャンセルして「テンプレ編集画面」をご確認ください。`,
+      message: `テンプレート「${parsed.templateLabel}」（現在 ${curCount}件 → 更新案 ${nextCount}件${diffSummary ? `：${diffSummary}` : ''}）を反映しますか？\n※顧問専用サブタスクと拡張設定は自動保護されます。`,
       confirmLabel: '反映する',
       cancelLabel: 'キャンセル',
       tone: 'primary',
@@ -760,18 +903,32 @@ async function museApplyTemplateProposal(reqId) {
     target.items = parsed.nextItems;
     if (typeof markLocalWrite === 'function') markLocalWrite();
 
+    if (typeof splitAdminTaskTemplatesConfigForStorage !== 'function') {
+      throw new Error('テンプレート分離保存ヘルパーが読み込まれていません。ページを再読み込みしてください。');
+    }
+    const splitPublic = splitAdminTaskTemplatesConfigForStorage(cfg, {
+      includeAdvisorOnly: isAdvisor(),
+      nowIso: new Date().toISOString(),
+      uid: currentUser?.id || null
+    });
+
     let atomicUsed = false;
-    const splitPublic = typeof splitAdminTaskTemplatesConfigForStorage === 'function'
-      ? splitAdminTaskTemplatesConfigForStorage(cfg)
-      : { publicConfig: cfg, advisorConfig: null };
     try {
       const rpcRes = await sb.rpc('apply_muse_template_proposal_atomic', {
         p_request_id: reqId,
         p_config: splitPublic.publicConfig,
         p_advisor_only_config: splitPublic.advisorConfig || null
       });
-      if (!rpcRes.error && rpcRes.data && rpcRes.data.ok !== false) {
+      if (!rpcRes.error && rpcRes.data) {
+        if (rpcRes.data.ok === false) {
+          throw new Error(rpcRes.data.error || 'テンプレ更新の原子保存に失敗しました');
+        }
         atomicUsed = true;
+        if (rpcRes.data.alreadyReviewed) {
+          showToast('このテンプレ更新案は既に処理済みです', 'info');
+          await museLoadAll();
+          return;
+        }
         if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
           await ensureAdminTaskTemplatesLoaded(true);
         }
@@ -815,8 +972,12 @@ async function museApplyTemplateProposal(reqId) {
 
 async function museRejectTemplateProposal(reqId) {
   if (!sb || !isAdvisor() || !reqId) return;
+  MUSE.applyingTplIds = MUSE.applyingTplIds || new Set();
+  MUSE.rejectingTplIds = MUSE.rejectingTplIds || new Set();
+  if (MUSE.applyingTplIds.has(reqId) || MUSE.rejectingTplIds.has(reqId)) return;
   const reqRow = (MUSE.requests || []).find(r => r.id === reqId);
   if (!reqRow) return;
+  MUSE.rejectingTplIds.add(reqId);
   try {
     const nowIso = new Date().toISOString();
     const nextResult = {
@@ -834,6 +995,9 @@ async function museRejectTemplateProposal(reqId) {
     await museLoadAll();
   } catch (err) {
     showToast(`更新に失敗しました: ${err?.message || err}`, 'error');
+  } finally {
+    MUSE.rejectingTplIds.delete(reqId);
+    museRerender();
   }
 }
 
@@ -875,16 +1039,29 @@ function museRenderTemplateReviewCardsHTML(tplReviews) {
                 ${p.summary ? `<div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-xs font-bold text-indigo-950 leading-relaxed">${esc(p.summary)}</div>` : ''}
                 ${p.rationale ? `<p class="text-[11px] text-slate-600 leading-relaxed"><span class="font-extrabold text-slate-700">提案理由:</span> ${esc(p.rationale)}</p>` : ''}
 
+                ${p.diff ? `
+                  <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-extrabold">
+                    ${p.diff.added?.length ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">＋追加 ${p.diff.added.length}件</span>` : ''}
+                    ${p.diff.modified?.length ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">✏️変更 ${p.diff.modified.length}件</span>` : ''}
+                    ${p.diff.removed?.length ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800">－削除 ${p.diff.removed.length}件</span>` : ''}
+                    ${p.diff.keptAdvisorCount ? `<span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800">🔒顧問専用 ${p.diff.keptAdvisorCount}件保護</span>` : ''}
+                  </div>
+                ` : ''}
+
                 ${p.nextItems.length ? `
-                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 max-h-52 overflow-y-auto">
-                    <p class="text-[10px] font-extrabold text-slate-600">📋 提案されたテンプレート固有項目（${p.nextItems.length}件）</p>
+                  <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 max-h-56 overflow-y-auto">
+                    <p class="text-[10px] font-extrabold text-slate-600">📋 反映後のテンプレート項目（${p.nextItems.length}件）</p>
                     ${p.nextItems.map(it => {
                       const offText = typeof formatTemplateOffsetLabel === 'function'
                         ? formatTemplateOffsetLabel(it.offset_days)
                         : (it.offset_days == null ? '期限なし' : `${it.offset_days}日`);
+                      const chg = p.diff?.itemChangeMap?.get(it.key || it.title) || null;
+                      const isAdvIt = Boolean(it.advisor_only || it.visibility === 'advisor_only');
                       return `
-                        <div class="p-2 rounded-xl bg-white border border-slate-200 space-y-0.5">
+                        <div class="p-2 rounded-xl bg-white border ${chg?.kind === 'added' ? 'border-emerald-300' : (chg?.kind === 'modified' ? 'border-amber-300' : 'border-slate-200')} space-y-0.5">
                           <div class="flex items-center gap-1.5 flex-wrap">
+                            ${isAdvIt ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 text-[9px] font-extrabold">🔒 顧問専用保護</span>' : ''}
+                            ${chg ? `<span class="px-1.5 py-0.5 rounded ${chg.kind === 'added' ? 'bg-emerald-100 text-emerald-900' : 'bg-amber-100 text-amber-900'} text-[9px] font-extrabold">${esc(chg.note)}</span>` : ''}
                             <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 text-[9px] font-extrabold">⏱️ ${esc(offText)}</span>
                             <span class="px-1.5 py-0.5 rounded bg-violet-50 text-violet-800 text-[9px] font-extrabold">👤 ${esc(roleLabels[it.owner_role] || '担当者')}</span>
                             ${it.require_submission ? '<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[9px] font-extrabold">📝 提出</span>' : ''}
@@ -894,6 +1071,12 @@ function museRenderTemplateReviewCardsHTML(tplReviews) {
                         </div>
                       `;
                     }).join('')}
+                    ${p.diff?.removed?.length ? `
+                      <div class="pt-1.5 border-t border-rose-200/80 space-y-1">
+                        <p class="text-[10px] font-extrabold text-rose-700">削除される公開項目（${p.diff.removed.length}件）</p>
+                        ${p.diff.removed.map(rem => `<p class="text-[10px] text-rose-600 line-through break-words">・${esc(rem.title)}</p>`).join('')}
+                      </div>
+                    ` : ''}
                   </div>
                 ` : `
                   <pre class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-[10px] text-slate-700 overflow-x-auto whitespace-pre-wrap">${esc(JSON.stringify(r.result, null, 2))}</pre>
@@ -1278,21 +1461,29 @@ window.ChoirViews.muse = {
       btn.addEventListener('click', async () => {
         const act = btn.dataset.museTplAct;
         const rid = btn.dataset.rid || '';
+        MUSE.applyingTplIds = MUSE.applyingTplIds || new Set();
+        MUSE.rejectingTplIds = MUSE.rejectingTplIds || new Set();
         if (act === 'apply' && rid) {
+          if (MUSE.applyingTplIds.has(rid) || MUSE.rejectingTplIds.has(rid)) return;
           btn.disabled = true;
           try { await museApplyTemplateProposal(rid); } finally { if (btn.isConnected) btn.disabled = false; }
         } else if (act === 'reject' && rid) {
-          const ok = await openConfirmDialog({
-            title: 'テンプレ更新案を見送る',
-            message: 'このテンプレート更新案を見送りますか？',
-            confirmLabel: '見送る',
-            cancelLabel: 'キャンセル',
-            tone: 'danger',
-            stackButtons: true
-          });
-          if (!ok) return;
+          if (MUSE.applyingTplIds.has(rid) || MUSE.rejectingTplIds.has(rid)) return;
           btn.disabled = true;
-          try { await museRejectTemplateProposal(rid); } finally { if (btn.isConnected) btn.disabled = false; }
+          try {
+            const ok = await openConfirmDialog({
+              title: 'テンプレ更新案を見送る',
+              message: 'このテンプレート更新案を見送りますか？',
+              confirmLabel: '見送る',
+              cancelLabel: 'キャンセル',
+              tone: 'danger',
+              stackButtons: true
+            });
+            if (!ok) return;
+            await museRejectTemplateProposal(rid);
+          } finally {
+            if (btn.isConnected) btn.disabled = false;
+          }
         } else if (act === 'editor') {
           const tplKey = btn.dataset.tplKey || '';
           if (typeof openAdminTaskTemplateEditorModal === 'function') {

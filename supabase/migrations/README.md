@@ -33,6 +33,8 @@
 25. `20261231040000_v20_143_event_ops_templates.sql`（v20.143：`event_operation_packs`・顧問限定 `event_advisor_secrets` 新設、`admin_tasks` サブタスクの `accounting_meta` 非顧問遮断＆提出物ステータス/時刻更新対応）
 26. `20261231050000_v20_144_kobunren_and_club_trial.sql`（v20.144：高文連合唱スコア/順位/順位点・講評PDF/曲別振り返り拡張、部活動体験パック・人数顧問保護トリガー、`checklist` 更新＆未完了のみ期限再計算対応）
 27. `20261231060000_v20_145_audit_fixes.sql`（v20.145：`guard_event_operation_packs_fields` の `pack_type` 変更バイパス防止・`ncon_box_recording_url` 除去、`save_admin_task_atomic` の `checklist`/`doc_status`/`ref_url` 消失防止）
+28. `20261231070000_v20_147_template_review_and_muse_auth.sql`（v20.147：テンプレ見直し機能修正・二重承認防止・提案到着通知・混在親タスク保護）
+29. `20261231080000_v20_148_step_a_db_security_fixes.sql`（v20.148：Step A-後半 DBセキュリティ・整合性修正10項目［`classroom_keywords` 復元・`save_admin_task_atomic` 明示更新保護・`app.choirlog_date_sync` 復元・`has_advisor_only_subtasks` 強化・`admin_tasks_update`/`event_operation_packs_delete` 顧問限定化・`choir_events` 削除保護・`enqueue_muse_task_request` 列修正・旧テーブル閉鎖・`is_active_approved_member()` 統一］）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

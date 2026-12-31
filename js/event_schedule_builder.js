@@ -2749,6 +2749,7 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     const kt = deriveDayKeyTimes(draft.timeline);
     draft.gatherTime = kt.gatherTime || '';
     draft.gatherPlace = kt.gatherPlace || '';
+    draft.openTime = kt.openTime || '';
     draft.mustArriveTime = kt.mustArriveTime || '';
     draft.mustArrivePlace = kt.mustArrivePlace || '';
     draft.stageTime = kt.stageTime || '';

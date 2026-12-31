@@ -4201,17 +4201,18 @@ test('v20.144: 高文連合唱（業務テンプレ＆大会記録連携）＋�
   vm.runInNewContext(eopJs, ctxObj, { filename: 'js/event_ops_pack.js' });
   const P = ctxObj.ChoirPure;
 
-  // 1. 高文連合唱テンプレート（全10項目・条件フラグ・12:00期限・非顧問遮断）
+  // 1. 高文連合唱テンプレート（全16項目・条件フラグ・12:00期限・非顧問遮断）
   const kbAdv = ctxObj.buildAdminTaskTemplateItems('kobunren_chorus', '2026-12-20', {
     includeAdvisorOnly: true,
     enabledConditions: { dispatch: true, award: true }
   });
-  assert.equal(kbAdv.length, 10, '高文連テンプレートは全10項目');
+  assert.equal(kbAdv.length, 16, '高文連テンプレートは全16項目');
   const kbKeys = new Set(kbAdv.map(x => x.item_key));
   for (const k of [
-    'entry_confirm', 'stage_form_intro', 'briefing_meeting', 'flyer_check',
-    'dispatch_scores', 'score_ranking_record', 'critique_message_share',
-    'song_reflection_post', 'award_report', 'award_arrangement'
+    'accompanist_booking', 'original_scores_order', 'entry_confirm', 'stage_form_intro',
+    'entry_fee_koushutsu', 'briefing_meeting', 'stage_flow_rehearsal', 'day_schedule_guide',
+    'flyer_check', 'dispatch_scores', 'score_ranking_record', 'critique_message_share',
+    'song_reflection_post', 'post_accounting_settle', 'award_report', 'award_arrangement'
   ]) {
     assert.ok(kbKeys.has(k), `高文連必須キー ${k} が含まれること`);
   }
@@ -4227,7 +4228,7 @@ test('v20.144: 高文連合唱（業務テンプレ＆大会記録連携）＋�
     includeAdvisorOnly: false,
     enabledConditions: { dispatch: true, award: true }
   });
-  assert.equal(kbStu.length, 8, '非顧問には表彰対応2項目が返らないこと');
+  assert.equal(kbStu.length, 10, '非顧問には顧問専用6項目が返らないこと');
   assert.ok(kbStu.every(x => !x.advisor_only && x.visibility === 'all'));
 
   // 既定（条件未指定）では条件付き項目は checked: false
@@ -4519,4 +4520,373 @@ test('v20.145: 点検修正一式（機密分離・テンプレ誤マージ・�
   ]) {
     assert.ok(migSql.includes(sym), `v20.145 SQL に ${sym} が含まれること`);
   }
+});
+
+test('v20.146: Step A フロント緊急パッチ一式', () => {
+  const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const coreJs = read('js/core.js');
+  const recJs = read('js/record_diary.js');
+  const songDbJs = read('js/song_database.js');
+  const stageHistJs = read('js/stage_history.js');
+  const venuesJs = read('js/venues.js');
+  const accJs = read('js/accounting.js');
+  const docsJs = read('js/advisor_docs.js');
+  const appJs = read('js/app.js');
+  const annualJs = read('js/annual_plan.js');
+  const absJs = read('js/absence_advisor.js');
+  const songsEvJs = read('js/songs_events.js');
+  const todayJs = read('js/today_plans.js');
+  const eopJs = read('js/event_ops_pack.js');
+  const dsbJs = read('js/event_schedule_builder.js');
+
+  // 1. bindImeSafeSearchInput: 位置引数呼び出し残存0件 & 両形式互換
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+  for (const f of jsFiles) {
+    const src = read(`js/${f}`);
+    assert.doesNotMatch(src, /bindImeSafeSearchInput\([^,]+,\s*[a-zA-Z_$][\w$]*\s*,\s*\d+\s*\)/, `${f} に旧位置引数の bindImeSafeSearchInput 呼び出しが残っていないこと`);
+  }
+  assert.ok(recJs.includes('bindImeSafeSearchInput(archQ, { debounceMs: 120, onSearch: updateResultsOnly })'));
+  assert.ok(songDbJs.includes('bindImeSafeSearchInput(searchIn, { debounceMs: 120, onSearch: updateResultsOnly })'));
+  assert.ok(stageHistJs.includes('bindImeSafeSearchInput(shKw, { debounceMs: 150, onSearch: updateResultsOnly })'));
+
+  const bindMatch = coreJs.match(/function bindImeSafeSearchInput\([\s\S]*?\n\}/);
+  assert.ok(bindMatch);
+  const imeCtx = { setTimeout: fn => { fn(); return 1; }, clearTimeout: () => {} };
+  vm.runInNewContext(bindMatch[0], imeCtx);
+  const makeFakeEl = () => {
+    const handlers = {};
+    return {
+      value: '',
+      addEventListener: (ev, fn) => { handlers[ev] = fn; },
+      emit: (ev, payload) => handlers[ev]?.(payload),
+      getAttribute: () => null,
+      setAttribute: () => {},
+      focus: () => {}
+    };
+  };
+  const el1 = makeFakeEl();
+  const seenObj = [];
+  imeCtx.bindImeSafeSearchInput(el1, { debounceMs: 0, onSearch: v => seenObj.push(v) });
+  el1.emit('input', { target: { value: 'abc' }, isComposing: false });
+  assert.deepEqual(seenObj, ['abc']);
+  const el2 = makeFakeEl();
+  const seenPos = [];
+  imeCtx.bindImeSafeSearchInput(el2, v => seenPos.push(v), 0);
+  el2.emit('input', { target: { value: 'xyz' }, isComposing: false });
+  assert.deepEqual(seenPos, ['xyz']);
+
+  // 2. planLecturerSourceTxSettlement: 全額削除・部分精算残額更新・共有領収書保護
+  const D = loadChoirPureContext();
+  const fullPlan = D.planLecturerSourceTxSettlement({
+    lecturerName: '講師A',
+    sourceLecturerName: '講師A',
+    normalRate: 4500,
+    concertRate: 10000,
+    sourcePlannedTxIds: ['p1'],
+    sourceTxMeta: { p1: { sessionCount: 1, amount: 4500, tokens: ['12/1'] } },
+    sessions: [{ dateLabel: '12/1', kind: 'normal', sourceTxId: 'p1' }]
+  }, [{ id: 'p1', amount: 4500, summary: '特別講師 謝礼 講師A 12/1' }], [], '');
+  assert.deepEqual(Array.from(fullPlan.deleteIds), ['p1']);
+  assert.equal(fullPlan.partialUpdates.length, 0);
+  assert.equal(fullPlan.skippedIds.length, 0);
+
+  const partialPlan = D.planLecturerSourceTxSettlement({
+    lecturerName: '講師A',
+    sourceLecturerName: '講師A',
+    normalRate: 4500,
+    concertRate: 10000,
+    sourcePlannedTxIds: ['p2'],
+    sourceTxMeta: { p2: { sessionCount: 2, amount: 9000, tokens: ['12/1', '12/10'] } },
+    sessions: [{ dateLabel: '12/1', kind: 'normal', sourceTxId: 'p2' }]
+  }, [{ id: 'p2', amount: 9000, summary: '特別講師 謝礼 講師A 12/1, 12/10' }], [], '');
+  assert.equal(partialPlan.deleteIds.length, 0);
+  assert.equal(partialPlan.partialUpdates.length, 1);
+  assert.equal(partialPlan.partialUpdates[0].id, 'p2');
+  assert.equal(partialPlan.partialUpdates[0].amount, 4500);
+  assert.ok(partialPlan.partialUpdates[0].summary.includes('12/10'));
+  assert.ok(!partialPlan.partialUpdates[0].summary.includes('12/1,'));
+
+  const sharedPlan = D.planLecturerSourceTxSettlement({
+    lecturerName: '講師A',
+    sourceLecturerName: '講師A',
+    normalRate: 4500,
+    concertRate: 10000,
+    sourcePlannedTxIds: ['p3'],
+    sourceTxMeta: { p3: { sessionCount: 2, amount: 9000, tokens: ['12/1', '12/10'] } },
+    sessions: [{ dateLabel: '12/1', kind: 'normal', sourceTxId: 'p3' }]
+  }, [{ id: 'p3', amount: 9000, summary: '特別講師 謝礼 講師A 12/1, 12/10' }], [
+    { id: 'doc_other', doc_type: 'lecturer_receipt', payload: { sourcePlannedTxIds: ['p3'] } }
+  ], 'doc_self');
+  assert.equal(sharedPlan.deleteIds.length, 0);
+  assert.deepEqual(Array.from(sharedPlan.skippedIds), ['p3']);
+  assert.ok(accJs.includes('window.updatePlannedAccountingTransactionForAdvisorDocs'));
+  assert.ok(docsJs.includes('planLecturerSourceTxSettlement(d, ADV_STATE.plannedLecturerTxs'));
+
+  // 3. isAllowedSupabaseUrl: https:// 及び localhost/127.0.0.1 のみ許可
+  const urlFnMatch = coreJs.match(/function isAllowedSupabaseUrl\([\s\S]*?\n\}/);
+  assert.ok(urlFnMatch);
+  const urlCtx = { URL };
+  vm.runInNewContext(urlFnMatch[0], urlCtx);
+  assert.equal(urlCtx.isAllowedSupabaseUrl('https://hcqthvfcmbhyrhqacqwx.supabase.co'), true);
+  assert.equal(urlCtx.isAllowedSupabaseUrl('http://localhost:54321'), true);
+  assert.equal(urlCtx.isAllowedSupabaseUrl('http://127.0.0.1:54321'), true);
+  assert.equal(urlCtx.isAllowedSupabaseUrl('http://example.com'), false);
+  assert.equal(urlCtx.isAllowedSupabaseUrl('javascript:alert(1)'), false);
+
+  // 4. record_diary.js: TDZ解消・失敗添付保持・全バックアップ消去・venues.js 永久ロック解消
+  const recFormSrc = recJs.slice(recJs.indexOf("getElementById('record-form')"));
+  assert.ok(recFormSrc.indexOf("let attachWarn = '';") >= 0 && recFormSrc.indexOf("let attachWarn = '';") < recFormSrc.indexOf("from('post_event_links')"), 'attachWarn は record-form 内の post_event_links より前に宣言されること');
+  assert.ok(recJs.includes('ui.recPendingFiles = failedPendingDocs;'));
+  assert.ok(recJs.includes('window.clearAllPendingRecordingBackups = clearAllPendingRecordingBackups;'));
+  assert.ok(venuesJs.indexOf('if (bookingUrl && !/^https?:\\/\\//i.test(bookingUrl))') < venuesJs.indexOf('_venFormSaving = true;'), '_venFormSaving = true はバリデーション通過後に設定されること');
+
+  // 5. ログアウト掃除・#prompt-sheet-overlay・SRI・即効UI修正
+  assert.ok(appJs.includes("k.startsWith('choirlog_rep_cache')") && appJs.includes("k.startsWith('choirlog_daily_task_rem')") && appJs.includes("k.startsWith('choirlog_draft_')"));
+  assert.ok(appJs.includes('clearAllPendingRecordingBackups') && appJs.includes("document.getElementById('prompt-sheet-overlay')"));
+  assert.ok(accJs.includes('delete window.__ADV_DOC_PREFILL__;'));
+  assert.ok(coreJs.includes("clearInterval(window._todayNowSlotTicker)") && coreJs.includes("const promptEl = document.getElementById('prompt-sheet-overlay')") && coreJs.includes("const promptBox = document.getElementById('prompt-sheet-box')"));
+  assert.ok(annualJs.includes('sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H') && annualJs.includes('sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk'));
+  assert.ok(annualJs.includes("script.crossOrigin = 'anonymous'") && annualJs.includes('compRec?.award_label') && annualJs.includes('data?.reclassifiedCount'));
+  assert.ok(absJs.includes("if (ui.tab === 'advisorBox') renderView();") && !absJs.includes("canViewAbsenceNote(a) ? a.note : '') : a.note"));
+  assert.ok(absJs.indexOf("document.getElementById('adv-reset-filter-btn')") > absJs.indexOf('function bindAdvisorBoxEvents()'));
+  assert.ok(songsEvJs.includes("subRoot.querySelector('#song-quick-record-btn')?.addEventListener('click', jumpToRecordForSong);"));
+  assert.ok(todayJs.includes("localStorage.removeItem(`choirlog_draft_plan_${curDate}`)"));
+  assert.ok(eopJs.includes("gatherTime: rows[0]?.time || '',") && !eopJs.includes("assemblyTime: rows[0]?.time || '',"));
+  assert.ok(dsbJs.includes("draft.openTime = kt.openTime || '';"));
+});
+
+test('v20.147: テンプレ見直し機能修正・重複統合・不足補完・伴奏半年前・既存期限保持マージ・Muse認証統一', () => {
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const museJs = fs.readFileSync(path.join(ROOT, 'js/muse.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const museTs = fs.readFileSync(path.join(ROOT, 'supabase/functions/muse-api/index.ts'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231070000_v20_147_template_review_and_muse_auth.sql'), 'utf8');
+
+  // 1. admin_task_templates.js 実実行
+  const tplCtx = {
+    window: {},
+    globalThis: {},
+    db: { adminTaskTemplatesCustom: null, adminTaskTemplatesAdvisorCustom: null },
+    isAdvisor: () => true
+  };
+  vm.runInNewContext(tplJs, tplCtx, { filename: 'js/admin_task_templates.js' });
+  const T = tplCtx.window;
+
+  // splitAdminTaskTemplatesConfigForStorage の公開/顧問分離
+  const defCfg = T.getDefaultAdminTaskTemplatesConfig();
+  const splitAdv = T.splitAdminTaskTemplatesConfigForStorage(defCfg, { includeAdvisorOnly: true, nowIso: '2026-12-31T00:00:00Z', uid: 'adv1' });
+  assert.equal(splitAdv.publicConfig.templates.some(t => t.advisor_only || t.group === 'advisor'), false);
+  const pubNcon = splitAdv.publicConfig.templates.find(t => t.key === 'ncon_kanagawa_prelim');
+  assert.ok(pubNcon.items.every(it => !it.advisor_only && !Object.prototype.hasOwnProperty.call(it, 'accounting_meta')));
+  assert.ok(splitAdv.advisorConfig.public_template_advisor_items.ncon_kanagawa_prelim.length > 0);
+  const splitStu = T.splitAdminTaskTemplatesConfigForStorage(defCfg, { includeAdvisorOnly: false });
+  assert.equal(splitStu.advisorConfig, null);
+
+  // 重複解消・推定精度・伴奏者半年前 (-180日)
+  assert.equal(T.inferAdminTaskTemplateKey('Nコン予選'), 'ncon_kanagawa_prelim');
+  assert.equal(T.inferAdminTaskTemplateKey('神奈川県合唱連盟コンクール'), 'concours');
+  assert.equal(T.inferAdminTaskTemplateKey('ユースコーラルフェスト'), 'kanagawa_coral_fest');
+  assert.equal(T.inferAdminTaskTemplateKey('ふれあいコンサート'), 'fureai_youth');
+
+  const concItems = T.buildAdminTaskTemplateItems('concours', '2027-08-20', { includeAdvisorOnly: true });
+  assert.equal(concItems.length, 17, '神奈川県合唱連盟コンクールは17項目');
+  assert.equal(concItems.find(x => x.item_key === 'renmei_accompanist')?.offset_days, -180);
+
+  const hallItems = T.buildAdminTaskTemplateItems('hall_practice', '2027-07-20', { includeAdvisorOnly: true });
+  assert.equal(hallItems.length, 10, 'ホール練習は10項目');
+  assert.equal(hallItems.find(x => x.item_key === 'hall_accompanist')?.offset_days, -180);
+
+  const kbItems = T.buildAdminTaskTemplateItems('kobunren_chorus', '2026-12-20', { includeAdvisorOnly: true });
+  assert.equal(kbItems.length, 16, '高文連は16項目');
+  assert.equal(kbItems.find(x => x.item_key === 'accompanist_booking')?.offset_days, -180);
+  assert.ok(kbItems.some(x => x.action_type === 'day_schedule'));
+
+  const nconItems = T.buildAdminTaskTemplateItems('ncon_kanagawa_prelim', '2027-07-27', { includeAdvisorOnly: true });
+  assert.equal(nconItems.find(x => x.item_key === 'ncon_p1_accompanist')?.offset_days, -180);
+  const cfItems = T.buildAdminTaskTemplateItems('kanagawa_coral_fest', '2027-12-19', { includeAdvisorOnly: true });
+  assert.equal(cfItems.find(x => x.item_key === 'cf_p0_accompanist')?.offset_days, -180);
+  assert.equal(T.getDefaultAdminTaskTemplatesConfig().common_items.find(x => x.key === 'common_accompanist_booking')?.offset_days, -180);
+
+  // 旧カスタム保存済み concours / fureai_youth の自動マイグレーション
+  const migratedCfg = T.normalizeAdminTaskTemplatesConfig({
+    common_items: [],
+    templates: [
+      { key: 'concours', group: 'event', label: 'Nコン・連盟コンクール', keywords: ['nコン'], items: [{ title: '独自メモ項目', offset_days: -5, owner_role: 'leader' }] },
+      { key: 'fureai_youth', group: 'event', label: 'ふれあいコンサート／ユースコーラルフェスタ', keywords: ['ユース'], items: [{ title: '出演順確認', offset_days: -10, owner_role: 'leader' }] }
+    ]
+  }, { includeAdvisorOnly: true });
+  const migConc = migratedCfg.templates.find(t => t.key === 'concours');
+  assert.equal(migConc.label, '神奈川県合唱連盟コンクール（全日本合唱コンクール県大会）');
+  assert.ok(!migConc.keywords.includes('nコン') && migConc.items.some(x => x.title === '独自メモ項目') && migConc.items.length >= 18);
+  const migFureai = migratedCfg.templates.find(t => t.key === 'fureai_youth');
+  assert.equal(migFureai.label, 'ふれあいコンサート');
+  assert.ok(!migFureai.keywords.includes('ユース'));
+
+  // 2. muse.js: museParseTemplateProposal が顧問専用項目・拡張属性を保護しつつ差分を算出
+  const museParseMatch = museJs.match(/function museNormalizeMatchTitle\([\s\S]*?\nfunction museParseTemplateProposal\([\s\S]*?\n\}\n\nasync function museApplyTemplateProposal/);
+  assert.ok(museParseMatch);
+  const museCtx = {
+    getEffectiveAdminTaskTemplates: () => T.getEffectiveAdminTaskTemplates(),
+    inferAdminTaskTemplateKey: T.inferAdminTaskTemplateKey,
+    normalizeAdminTaskTemplateItem: T.normalizeAdminTaskTemplateItem,
+    sortAdminTaskTemplateItemsByOffset: T.sortAdminTaskTemplateItemsByOffset
+  };
+  vm.runInNewContext(museParseMatch[0].replace(/\n\nasync function museApplyTemplateProposal$/, ''), museCtx);
+  const parsedProp = museCtx.museParseTemplateProposal({
+    id: 'req_1',
+    payload: { template_key: 'kobunren_chorus', task: { title: '高文連準備' } },
+    result: {
+      template_key: 'kobunren_chorus',
+      summary: 'しおり期限を前倒し',
+      proposed_items: [
+        { item_key: 'day_schedule_guide', title: '当日スケジュール・集合時刻・経路・持ち物しおりの作成と周知', offset_days: -10, owner_role: 'leader', advisor_only: true, accounting_meta: { expected_amount: 99999 } },
+        { title: '集合写真撮影の担当決め', offset_days: -2, owner_role: 'member' }
+      ]
+    }
+  });
+  assert.equal(parsedProp.diff.keptAdvisorCount, 6, '高文連の顧問専用6項目が保護されること');
+  assert.equal(parsedProp.diff.added.length, 1);
+  assert.equal(parsedProp.diff.modified.length, 1);
+  const dsAfter = parsedProp.nextItems.find(x => x.item_key === 'day_schedule_guide');
+  assert.equal(dsAfter.action_type, 'day_schedule', '拡張属性 action_type が保持されること');
+  assert.equal(dsAfter.advisor_only, false, '外部入力の advisor_only 注入が無効化されること');
+  assert.equal(Object.prototype.hasOwnProperty.call(dsAfter, 'accounting_meta'), false, '外部入力の accounting_meta 注入が無効化されること');
+  assert.ok(museJs.includes("splitAdminTaskTemplatesConfigForStorage(cfg,"));
+  assert.ok(museJs.includes("MUSE.rejectingTplIds"));
+
+  // 3. planTemplateTaskMerge: 既存期限保持（recalcUndoneDates デフォルト false）と伴奏者重複防止
+  const mergeMatch = adminJs.match(/function getSubtaskDedupKey\([\s\S]*?\nfunction planTemplateTaskMerge\([\s\S]*?\n\}\n\nfunction canSeeKobunrenSeasonalPrompt/);
+  assert.ok(mergeMatch);
+  const mergeCtx = {
+    Set, Array, String, Number, Boolean, Math,
+    computeTemplateOffsetDate: T.computeTemplateOffsetDate,
+    applyObonClosureShiftISO: T.applyObonClosureShiftISO,
+    shiftDateISOByDays: (d, n) => T.computeTemplateOffsetDate(d, n),
+    sortSubtasksByDueDate: list => list
+  };
+  vm.runInNewContext(mergeMatch[0].replace(/\n\nfunction canSeeKobunrenSeasonalPrompt$/, ''), mergeCtx);
+  const mergedRes = mergeCtx.planTemplateTaskMerge({
+    existingTask: {
+      id: 't_ex',
+      due_date: '2027-07-20',
+      subtasks: [
+        { id: 's_acc', title: '伴奏者依頼', due_date: '2026-09-15', offset_days: -60, done: false }
+      ]
+    },
+    candidateSubtasks: [
+      { item_key: 'hall_accompanist', title: '【顧問】外部伴奏者・外部講師の依頼・日程確保（半年前目安）', due_date: '2027-01-21', offset_days: -180 },
+      { item_key: 'hall_lottery_pay', title: '【顧問】ホール抽選申込・本予約確定・施設利用料の納付手続き', due_date: '2027-04-21', offset_days: -90 }
+    ],
+    newBaseDate: '2027-07-20'
+  });
+  assert.equal(mergedRes.addedCount, 1, '伴奏者依頼が重複スキップされ抽選納付のみ追加されること');
+  assert.equal(mergedRes.recalculatedCount, 0, 'デフォルトで既存未完了タスクの期限を再計算しないこと');
+  assert.equal(mergedRes.mergedSubtasks.find(s => s.id === 's_acc').due_date, '2026-09-15', '既に入っている期限が100%保持されること');
+  assert.equal(mergedRes.toInsert[0].item_key, 'hall_lottery_pay');
+
+  // 4. filterVisibleAdminTaskRow: has_undone_advisor_subtasks 付与
+  const fvMatch = coreJs.match(/function filterVisibleAdminTaskRow\([\s\S]*?\n\}/);
+  const fvCtx = {};
+  vm.runInNewContext(fvMatch[0], fvCtx);
+  const masked = fvCtx.filterVisibleAdminTaskRow({
+    id: 't_mix',
+    advisor_only: false,
+    subtasks: [
+      { id: 'p1', title: '公開', advisor_only: false, done: true },
+      { id: 'a1', title: '顧問のみ', advisor_only: true, done: false }
+    ]
+  }, false);
+  assert.equal(masked.subtasks.length, 1);
+  assert.equal(masked.has_undone_advisor_subtasks, true);
+
+  // 5. SQLマイグレーション・muse-api 認証統一検証
+  for (const sym of [
+    'notify_on_muse_template_proposal_ready',
+    'alreadyReviewed',
+    'actual_offset_days',
+    'has_undone_advisor_subtasks',
+    'app.choirlog_date_sync',
+    "NOTIFY pgrst, 'reload schema';"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.147 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(museTs.includes('.from("muse_tokens")') && museTs.includes('.eq("token_hash", tokenHashHex)'));
+  assert.ok(adminJs.includes('function openInProgressTasksTemplateAuditModal()'));
+});
+
+test('v20.148: Step A-後半 DBセキュリティ・整合性修正10項目と _preserve_sub_exec_fields 契約', () => {
+  const sql = fs.readFileSync(
+    path.join(ROOT, 'supabase', 'migrations', '20261231080000_v20_148_step_a_db_security_fixes.sql'),
+    'utf8'
+  );
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js', 'admin_tasks.js'), 'utf8');
+  const readme = fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', 'README.md'), 'utf8');
+
+  // 1. preserve_advisor_only_subtasks: classroom_keywords と accounting_meta の両方復元
+  assert.ok(sql.includes("CASE WHEN o.elem ? 'accounting_meta' THEN jsonb_build_object('accounting_meta', o.elem -> 'accounting_meta')"));
+  assert.ok(sql.includes("CASE WHEN o.elem ? 'classroom_keywords' THEN jsonb_build_object('classroom_keywords', o.elem -> 'classroom_keywords')"));
+
+  // 2. save_admin_task_atomic: _preserve_sub_exec_fields と未指定キーのみ保護 + has_undone_advisor_subtasks
+  assert.ok(sql.includes("v_preserve_exec boolean := COALESCE((p_task ->> '_preserve_sub_exec_fields')::boolean, false);"));
+  assert.ok(sql.includes("IF (v_preserve_exec OR NOT (v_new_sub ? 'checklist')) AND (v_old_sub ? 'checklist') THEN"));
+  assert.ok(sql.includes("IF (v_preserve_exec OR NOT (v_new_sub ? 'doc_status')) AND (v_old_sub ? 'doc_status') THEN"));
+  assert.ok(sql.includes("IF (v_preserve_exec OR NOT (v_new_sub ? 'ref_url')) AND (v_old_sub ? 'ref_url') THEN"));
+  assert.ok(sql.includes("IF NOT (v_new_sub ? 'submit_method') AND (v_old_sub ? 'submit_method') THEN"));
+  assert.ok(sql.includes("IF NOT (v_new_sub ? 'due_time') AND (v_old_sub ? 'due_time') THEN"));
+  assert.ok(sql.includes("IF NOT (v_new_sub ? 'accounting_meta') AND (v_old_sub ? 'accounting_meta') THEN"));
+  assert.ok(sql.includes("IF NOT (v_new_sub ? 'classroom_keywords') AND (v_old_sub ? 'classroom_keywords') THEN"));
+  assert.ok(adminJs.includes('_preserve_sub_exec_fields: true'));
+  assert.ok(adminJs.includes('preserveSubExecFields: !isNew'));
+
+  // 3. sync_admin_tasks_for_event_date_atomic: p_only_undone 維持 + app.choirlog_date_sync 復元
+  assert.ok(sql.includes('p_only_undone boolean DEFAULT true'));
+  assert.ok(sql.includes("PERFORM set_config('app.choirlog_date_sync', '1', true);"));
+  assert.ok(sql.includes("PERFORM set_config('app.choirlog_date_sync', '', true);"));
+
+  // 4. has_advisor_only_subtasks: accounting_meta / classroom_keywords 検査
+  assert.ok(sql.includes("OR (elem ? 'accounting_meta')"));
+  assert.ok(sql.includes("OR (elem ? 'classroom_keywords')"));
+
+  // 5. admin_tasks_update 顧問限定 & guard_admin_tasks_verification service_role/後発列/差戻し禁止
+  assert.ok(/CREATE POLICY admin_tasks_update ON public\.admin_tasks[\s\S]*?USING \(public\.is_advisor\(\)\)[\s\S]*?WITH CHECK \(public\.is_advisor\(\)\);/.test(sql));
+  assert.ok(sql.includes('NEW.event_ids := OLD.event_ids;'));
+  assert.ok(sql.includes('NEW.template_key := OLD.template_key;'));
+  assert.ok(sql.includes('NEW.due_offset_days := OLD.due_offset_days;'));
+  assert.ok(sql.includes('NEW.comments := OLD.comments;'));
+  assert.ok(sql.includes('IF (SELECT auth.uid()) IS NULL THEN\n    RETURN NEW;\n  END IF;'));
+
+  // 6. event_operation_packs_delete 顧問限定 & updated_by 強制 & service_role バイパス
+  assert.ok(/CREATE POLICY event_operation_packs_delete ON public\.event_operation_packs[\s\S]*?USING \(public\.is_advisor\(\)\);/.test(sql));
+  assert.ok(sql.includes('NEW.updated_by := v_uid;'));
+
+  // 7. choir_events BEFORE DELETE 顧問従属保護トリガー
+  assert.ok(sql.includes('CREATE TRIGGER trg_guard_choir_events_delete_advisor_records'));
+  assert.ok(sql.includes("public.event_advisor_secrets"));
+  assert.ok(sql.includes("public.competition_judges"));
+
+  // 8. enqueue_muse_task_request 実カラム修正
+  assert.ok(sql.includes("'award_label', COALESCE(cr.award_label, '')"));
+  assert.ok(sql.includes("'total_score', cr.total_score"));
+  assert.ok(sql.includes("'rank_points', cr.rank_points"));
+  assert.ok(!sql.includes('cr.award,') && !sql.includes('cr.total_points') && !sql.includes('cr.next_stage_result'));
+
+  // 9. 旧残骸非破壊閉鎖
+  assert.ok(sql.includes('REVOKE ALL ON TABLE public.event_results FROM PUBLIC, anon, authenticated;'));
+  assert.ok(sql.includes('REVOKE ALL ON TABLE public.event_judge_scores FROM PUBLIC, anon, authenticated;'));
+  assert.ok(sql.includes('DROP POLICY IF EXISTS judge_scans_select ON storage.objects;'));
+  assert.ok(sql.includes('DROP POLICY IF EXISTS judge_scans_insert ON storage.objects;'));
+  assert.ok(sql.includes('DROP POLICY IF EXISTS judge_scans_delete ON storage.objects;'));
+
+  // 10. is_active_approved_member 統一 & IS NULL 許容削除 & retired 除外
+  assert.ok(!/author_id = \(SELECT auth\.uid\(\)\)\)\) OR \(author_id IS NULL\)/.test(sql));
+  assert.ok(!sql.includes('uploaded_by IS NULL'));
+  assert.ok(!sql.includes('linked_by IS NULL'));
+  assert.ok(sql.includes("AND COALESCE(p.member_status, 'active'::text) <> 'retired'::text"));
+  assert.ok(sql.includes('IF NOT (public.is_active_approved_member() AND public.can_manage_events()) THEN'));
+  assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"));
+
+  // README 追記確認
+  assert.ok(readme.includes('20261231070000_v20_147_template_review_and_muse_auth.sql'));
+  assert.ok(readme.includes('20261231080000_v20_148_step_a_db_security_fixes.sql'));
 });

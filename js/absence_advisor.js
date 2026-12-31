@@ -631,11 +631,6 @@ function bindAbsenceEvents() {
     ui.absenceVisibleLimit = (Number(ui.absenceVisibleLimit) || 50) + 50;
     renderView();
   });
-  document.getElementById('adv-reset-filter-btn')?.addEventListener('click', () => {
-    ui.advisorFilter = 'all';
-    ui.advBoxVisibleLimit = 50;
-    renderView();
-  });
   document.getElementById('abs-range-end')?.addEventListener('change', () => syncAbsDraftFromDOM());
   document.getElementById('abs-skip-off')?.addEventListener('change', () => syncAbsDraftFromDOM());
   document.getElementById('abs-add-range-btn')?.addEventListener('click', () => {
@@ -928,7 +923,7 @@ function bindAbsenceEvents() {
         typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name,
         String(a.target_date || '').slice(0, 10).replace(/-/g, '/'),
         a.absence_type,
-        (typeof canViewAbsenceNote === 'function' ? (canViewAbsenceNote(a) ? a.note : '') : a.note)
+        (typeof canViewAbsenceNote === 'function' ? (canViewAbsenceNote(a) ? a.note : '') : '')
       ].map(csvEsc).join(','))
     ];
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
@@ -1163,6 +1158,11 @@ function bindAdvisorBoxEvents() {
     ui.advBoxVisibleLimit = (Number(ui.advBoxVisibleLimit) || 50) + 50;
     renderView();
   });
+  document.getElementById('adv-reset-filter-btn')?.addEventListener('click', () => {
+    ui.advisorFilter = 'all';
+    ui.advBoxVisibleLimit = 50;
+    renderView();
+  });
 
   const syncAdvStudentDraftFromDOM = () => {
     const catEl = document.getElementById('adv-cat');
@@ -1289,7 +1289,7 @@ function bindAdvisorBoxEvents() {
       if (ui.advIntDrafts) delete ui.advIntDrafts[id];
       const badgeEl = card?.querySelector('[data-adv-int-badge]');
       if (badgeEl) badgeEl.classList.toggle('hidden', !memo);
-      if (ui.tab === 'advisor') renderView();
+      if (ui.tab === 'advisorBox') renderView();
       showToast('🔒 顧問専用メモを保存しました', 'success');
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');

@@ -2210,7 +2210,7 @@ function bindRepertoireEvents() {
       resultsWrap.innerHTML = renderRepertoireResultsSectionHTML();
     };
     if (typeof bindImeSafeSearchInput === 'function') {
-      bindImeSafeSearchInput(searchIn, updateResultsOnly, 120);
+      bindImeSafeSearchInput(searchIn, { debounceMs: 120, onSearch: updateResultsOnly });
     } else {
       searchIn.addEventListener('input', e => updateResultsOnly(e.target.value));
     }

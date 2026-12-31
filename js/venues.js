@@ -362,7 +362,6 @@ function openVenueFormModal(existing = null, onSaved = null, modalOpts = {}) {
   document.getElementById('venue-form')?.addEventListener('submit', async e => {
     e.preventDefault();
     if (!sb || _venFormSaving) { if (!sb) showToast('データベース未接続です', 'error'); return; }
-    _venFormSaving = true;
     const name = document.getElementById('ven-name')?.value.trim() || '';
     if (!name) { showToast('会場名を入力してください', 'warn'); return; }
     const mapUrl = document.getElementById('ven-map-url')?.value.trim() || '';
@@ -392,6 +391,7 @@ function openVenueFormModal(existing = null, onSaved = null, modalOpts = {}) {
     };
     if (!isEdit) row.created_by = currentUser?.id || null;
 
+    _venFormSaving = true;
     const btn = document.getElementById('ven-save-btn');
     if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
     try {

@@ -200,6 +200,111 @@ function getActiveSourcePlannedTxIds(draft = {}) {
     : [];
 }
 
+function buildLecturerSourceTxMeta(txs = [], sessions = []) {
+  const meta = {};
+  const list = Array.isArray(txs) ? txs : [];
+  const sessList = Array.isArray(sessions) ? sessions : [];
+  for (const tx of list) {
+    if (!tx || !tx.id) continue;
+    const id = String(tx.id);
+    const tokens = String(tx.summary || '').match(/\d{1,2}\/\d{1,2}(?:[（(][^）)]+[）)])?/g) || [];
+    const sessCount = sessList.filter(s => String(s?.sourceTxId || '') === id).length;
+    meta[id] = {
+      sessionCount: sessCount || tokens.length || 1,
+      amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
+      tokens
+    };
+  }
+  return meta;
+}
+
+function planLecturerSourceTxSettlement(draft = {}, plannedTxs = [], otherDocuments = [], currentDocId = '') {
+  const srcIds = getActiveSourcePlannedTxIds(draft);
+  const deleteIds = [];
+  const partialUpdates = [];
+  const skippedIds = [];
+  if (!srcIds.length) return { deleteIds, partialUpdates, skippedIds };
+
+  const curId = String(currentDocId || '');
+  const otherDocsUsingSrc = (Array.isArray(otherDocuments) ? otherDocuments : []).filter(doc =>
+    doc && (doc.doc_type === 'lecturer_receipt' || doc.doc_type === 'lecturer') &&
+    String(doc.id || '') !== curId &&
+    Array.isArray(doc.payload?.sourcePlannedTxIds)
+  );
+  const txById = new Map(
+    (Array.isArray(plannedTxs) ? plannedTxs : [])
+      .filter(t => t && t.id)
+      .map(t => [String(t.id), t])
+  );
+  const sourceTxMeta = (draft?.sourceTxMeta && typeof draft.sourceTxMeta === 'object') ? draft.sourceTxMeta : {};
+  const sessions = Array.isArray(draft?.sessions) ? draft.sessions : [];
+  const nRate = parseNonNegRate(draft?.normalRate, 4500);
+  const cRate = parseNonNegRate(draft?.concertRate, 10000);
+  const sessionFee = s => {
+    if (s?.kind === 'concert') return cRate;
+    if (s?.kind === 'custom') return Math.max(0, Math.round(Number(s?.customAmount) || 0));
+    return nRate;
+  };
+
+  for (const srcId of srcIds) {
+    if (otherDocsUsingSrc.some(doc => doc.payload.sourcePlannedTxIds.map(String).includes(srcId))) {
+      skippedIds.push(srcId);
+      continue;
+    }
+    const sessForSrc = sessions.filter(s => String(s?.sourceTxId || '') === srcId);
+    const txObj = txById.get(srcId) || null;
+    const meta = sourceTxMeta[srcId] || null;
+    const origAmount = txObj
+      ? Math.max(0, Math.round(Number(txObj.amount) || 0))
+      : (meta ? Math.max(0, Math.round(Number(meta.amount) || 0)) : 0);
+    const origSummary = String(txObj?.summary || '').trim();
+    const origTokens = (origSummary.match(/\d{1,2}\/\d{1,2}(?:[（(][^）)]+[）)])?/g) || []);
+    const refTokens = (Array.isArray(meta?.tokens) && meta.tokens.length) ? meta.tokens : origTokens;
+    const origSessionCount = Number(meta?.sessionCount) || refTokens.length || 0;
+    const settledAmount = sessForSrc.reduce((acc, s) => acc + sessionFee(s), 0);
+
+    const isPartialByCount = origSessionCount > 0 && sessForSrc.length > 0 && sessForSrc.length < origSessionCount;
+    const isPartialByFlag = Boolean(draft?._hasPartialSourceTx);
+    const isPartialByAmount = origSessionCount > 1 && origAmount > 0 && settledAmount > 0 && settledAmount < origAmount;
+
+    if (isPartialByCount || isPartialByFlag || isPartialByAmount) {
+      const remainAmount = origAmount > 0 ? origAmount - settledAmount : 0;
+      if (remainAmount > 0) {
+        const settledLabels = sessForSrc.map(s => String(s?.dateLabel || '').trim()).filter(Boolean);
+        const pool = [...settledLabels];
+        const remainTokens = [];
+        for (const tok of refTokens) {
+          const cleanTok = tok.replace(/[（(][^）)]+[）)]/g, '').trim();
+          const hitIdx = pool.indexOf(cleanTok);
+          if (hitIdx >= 0) {
+            pool.splice(hitIdx, 1);
+          } else {
+            remainTokens.push(tok);
+          }
+        }
+        let nextSummary = origSummary;
+        if (remainTokens.length > 0) {
+          if (origSummary) {
+            const firstIdx = origSummary.search(/\d{1,2}\/\d{1,2}/);
+            const prefix = firstIdx > 0 ? origSummary.slice(0, firstIdx).trim() : origSummary.replace(/\d{1,2}\/\d{1,2}(?:[（(][^）)]+[）)])?/g, '').trim();
+            nextSummary = prefix ? `${prefix} ${remainTokens.join(', ')}`.trim() : remainTokens.join(', ');
+          } else {
+            nextSummary = remainTokens.join(', ');
+          }
+        }
+        partialUpdates.push({ id: srcId, amount: remainAmount, summary: nextSummary });
+      } else {
+        skippedIds.push(srcId);
+      }
+      continue;
+    }
+
+    deleteIds.push(srcId);
+  }
+
+  return { deleteIds, partialUpdates, skippedIds };
+}
+
 function normalizeLecturerProfiles(settings = {}, members = []) {
   const defNormal = parseNonNegRate(settings?.default_lecturer_rate, 4500);
   const defConcert = parseNonNegRate(settings?.default_concert_rate, 10000);
@@ -1107,6 +1212,7 @@ function applyAdvisorDocPrefillIfAny() {
       lecturerName: pf.counterparty || '',
       sourceLecturerName: isPlanned ? cpTrim : '',
       sourcePlannedTxIds: (isPlanned && pf.linkedTxId) ? [String(pf.linkedTxId)] : [],
+      sourceTxMeta: (isPlanned && pf.linkedTxId) ? buildLecturerSourceTxMeta([{ id: pf.linkedTxId, summary: raw, amount: pf.amount }], sessions) : {},
       sourceSessionLinked: Boolean(isPlanned && pf.linkedTxId),
       purposeLabel: '特別講習交通費として',
       normalRate,
@@ -3058,6 +3164,7 @@ function bindAdvisorDocsView() {
         const cRate = parseNonNegRate(lp?.concertRate, defC);
         const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         ADV_STATE.lecturerDocId = '';
+        const builtSessions = buildLecturerSessionsFromTransactions(g.items, nRate, cRate);
         ADV_STATE.lecturerDraft = Object.assign(createDefaultLecturerDraft(s), {
           docDate: todayIso,
           dateText: toWarekiDateText(todayIso, { blankDay: true }),
@@ -3066,8 +3173,9 @@ function bindAdvisorDocsView() {
           normalRate: nRate,
           concertRate: cRate,
           travelExtra: 0,
-          sessions: buildLecturerSessionsFromTransactions(g.items, nRate, cRate),
+          sessions: builtSessions,
           sourcePlannedTxIds: g.items.map(x => x.id).filter(Boolean),
+          sourceTxMeta: buildLecturerSourceTxMeta(g.items, builtSessions),
           sourceSessionLinked: true,
           linkedTxId: null
         });
@@ -3221,23 +3329,38 @@ function bindAdvisorDocsView() {
         let cleanupErr = null;
         if (srcIds.length) {
           try {
-            // 1つのsourceTxIdに複数日が合算されている場合、未精算セッションが残る可能性があれば自動削除せず警告
-            const otherDocsUsingSrc = (ADV_STATE.documents || []).filter(doc =>
-              doc && doc.doc_type === 'lecturer' && doc.id !== ADV_STATE.lecturerDocId && doc.payload?.sourcePlannedTxIds
-            );
-            const allSessCount = Array.isArray(d.sessions) ? d.sessions.length : 0;
-            const linkedSessCount = Array.isArray(d.sessions) ? d.sessions.filter(s => s?.sourceTxId).length : 0;
-            const partialMultiDay = srcIds.length === 1 && allSessCount > 0 && linkedSessCount > 0 && (ADV_STATE.lecturerDraft?._hasPartialSourceTx || otherDocsUsingSrc.some(doc => (doc.payload.sourcePlannedTxIds || []).includes(srcIds[0])));
-            if (partialMultiDay) {
-              cleanupErr = new Error('複数日合算の未払い予定が一部のみ精算されたため、未精算分の保護として自動削除をスキップしました。会計画面で残額をご確認ください。');
-            } else {
+            // 1つのsourceTxIdに複数日が合算されている場合や他領収書と共有されている場合は全額削除せず残額更新または保護
+            const plan = planLecturerSourceTxSettlement(d, ADV_STATE.plannedLecturerTxs, ADV_STATE.documents, ADV_STATE.lecturerDocId);
+            if (plan.deleteIds.length) {
               if (typeof window.deletePlannedAccountingTransactionsForAdvisorDocs === 'function') {
-                await window.deletePlannedAccountingTransactionsForAdvisorDocs(srcIds);
+                await window.deletePlannedAccountingTransactionsForAdvisorDocs(plan.deleteIds);
               } else {
-                const { error: delErr } = await sb.from('accounting_transactions').delete().in('id', srcIds).eq('status', 'planned');
+                const { error: delErr } = await sb.from('accounting_transactions').delete().in('id', plan.deleteIds).eq('status', 'planned');
                 if (delErr) throw delErr;
               }
+            }
+            for (const upd of plan.partialUpdates) {
+              if (typeof window.updatePlannedAccountingTransactionForAdvisorDocs === 'function') {
+                await window.updatePlannedAccountingTransactionForAdvisorDocs(upd.id, upd);
+              } else {
+                const patch = { amount: upd.amount };
+                if (upd.summary) patch.summary = upd.summary;
+                const { error: updErr } = await sb.from('accounting_transactions').update(patch).eq('id', upd.id).eq('status', 'planned');
+                if (updErr) throw updErr;
+              }
+            }
+            const clearedSet = new Set([...plan.deleteIds, ...plan.partialUpdates.map(u => u.id)]);
+            if (plan.skippedIds.length) {
+              d.sourcePlannedTxIds = plan.skippedIds;
+              if (Array.isArray(d.sessions)) {
+                d.sessions.forEach(sess => {
+                  if (sess && sess.sourceTxId && clearedSet.has(String(sess.sourceTxId))) delete sess.sourceTxId;
+                });
+              }
+              cleanupErr = new Error('他領収書と共有または残額確認が必要な未払い予定があるため、一部自動削除をスキップしました。会計画面で残額をご確認ください。');
+            } else {
               d.sourcePlannedTxIds = [];
+              d.sourceTxMeta = {};
               d.sourceLecturerName = '';
               d.sourceSessionLinked = false;
               if (Array.isArray(d.sessions)) {
@@ -3453,6 +3576,8 @@ if (typeof globalThis !== 'undefined') {
     normalizeCalendarMatchText,
     findLecturerProfileByName,
     getActiveSourcePlannedTxIds,
+    buildLecturerSourceTxMeta,
+    planLecturerSourceTxSettlement,
     applyAdvisorDocPrefillIfAny,
     enqueueLecturerVisitToCalendar,
     detectLecturerVisitsFromCalendar,

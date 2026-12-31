@@ -432,3 +432,13 @@
 - 完了・修正済(2026-12-31 v20.145 / `5a965ea`): 点検修正一式（説明会録画URLの顧問機密隔離・公開テンプレ/Muse/`filterVisibleAdminTaskRow` の `advisor_only`/`accounting_meta`/`classroom_keywords` 除去・削除キー保持・複数回開催/別イベント誤マージ防止・別紙2自由曲欄/段階アンロック保存/上書き確認/`mailto:`検証・手動曲`t::`＆`v20.144` SQL未適用フォールバック・`v20.145` SQLトリガー/RPC保護拡張、`npm test` 67/67 PASS）。
 - 反映・確認済(2026-12-31 v20.145): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）の `v20.143`/`v20.144` 適用済確認＋`20261231060000_v20_145_audit_fixes.sql` 適用＆全検証PASS、`muse-api` 再デプロイ＆無認証 `401` 確認、公開URL（`?v=20.145`・SW `choirlog-cache-v20.145`・全テーブルHTTP 200・エラー0件・別紙2自由曲伴奏/譜めくり・高文連/部活動体験/Nコンテンプレ表示・390x844横はみ出し0）の非破壊実機検証完了。
 - 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。
+
+- 完了(2026-12-31 全量コード監査): 全ファイル・SQL・Edge Functions・GASの網羅監査を実施し `AUDIT_REPORT.md` を出力（Critical 4 / High 20 / Medium 13 / Low 2 の計39件、Step A〜C ロードマップ策定、既存コード/DB無変更、`npm test` 67/67 PASS）。
+- 次: `AUDIT_REPORT.md` 推奨順に従い Step A 前半（フロント緊急パッチ `v20.146`：3大検索復旧・TDZ/永久ロック/講師部分精算・ログアウト掃除・SRI/`https`・即効UI修正）→ Step A 後半（DB/RLS/RPC & `muse-api` 認証統一 `v20.147`）→ Step B → Step C を順次実装。
+
+- 完了(2026-12-31 v20.146 Step A-前半): フロント緊急パッチ一式を実装（3大検索 `bindImeSafeSearchInput` 復旧、つぶやき送信TDZ解消＆添付失敗保持、会場保存永久ロック解除、講師領収書の部分精算残額更新、ログアウト時下書き/IndexedDB/プリフィル/`#prompt-sheet-overlay`/タイマー掃除、`html2canvas`/`jspdf` SRI付与＆接続先 `https://` 強制、顧問BOX/曲詳細/年間計画/予定リセット/しおり時刻修正、版数 `20.146` 同期・`npm test` 全68件PASS・DB無変更）。
+- 次: 承認済の Step A-後半（`v20.147`：①新規SQLマイグレーション［`save_admin_task_atomic` 上書き消失・`classroom_keywords` 保護・日程同期GUC復元・`admin_tasks`/`event_operation_packs`/`choir_events` 非顧問遮断・`enqueue_muse_task_request` 列修正・旧テーブル閉鎖・`retired` 制限統一］、②`muse-api` 案A［`muse_tokens` SHA-256照合＋環境変数フォールバック接続］）を実装。
+
+- 完了(2026-12-31 v20.147): テンプレ見直し機能修正（`splitAdminTaskTemplatesConfigForStorage`分離保存・顧問専用/拡張保護マージ・差分表示・見送り連打ロック・到着通知・二重承認防止・混在親完了保護）・`muse-api` `muse_tokens`認証統一・重複統合（`concours`→県連盟コンクール17項目/`fureai_youth`→ふれあい専用）・ホール練習(10項目)/高文連(16項目)補完・伴奏半年前(-180日)・進行中タスク一括照合＆既存期限保持マージ・ダブルタップ拡大抑止(`index.html`)を実装。
+- 反映済(2026-12-31 v20.148): `AUDIT_REPORT.md` Step A-後半DBセキュリティ/整合性修正10項目を実装・本番適用（`v20_147`・`v20_148` SQL、`muse-api`再デプロイ＆無認証401、非破壊検証全PASS、`npm test` 70/70 PASS）。
+- 次: 公開URL（`?v=20.148`）非破壊実機確認後、`AUDIT_REPORT.md` Step B（`assertAffectedRows`・`openConfirmDialog`統一・DB統合ベースライン等）へ進む。

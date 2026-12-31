@@ -54,7 +54,9 @@ const BUILTIN_AUTO_SUPPLEMENT_TEMPLATE_KEYS = new Set([
   'ncon_kanagawa_prelim',
   'ncon_kanagawa_final',
   'ncon_kanto_block',
-  'kanagawa_coral_fest'
+  'kanagawa_coral_fest',
+  'concours',
+  'hall_practice'
 ]);
 
 function computeMusicDeptCohortsForFiscalYear(fy) {
@@ -223,6 +225,14 @@ function normalizeTemplateAccountingMeta(raw) {
 // 全イベント共通タスク（本番日から逆算）
 const ADMIN_TASK_COMMON_ITEMS = [
   {
+    key: 'common_accompanist_booking',
+    title: '外部伴奏者・外部指導者の依頼・日程確保',
+    offset_days: -180,
+    owner_role: 'advisor',
+    note: '本番半年前に外部伴奏者・外部指導者の出演可否を確認して日程を押さえる（目安：6か月前）',
+    require_submission: false
+  },
+  {
     key: 'common_song_part',
     title: '曲決め・パート割り',
     offset_days: -75,
@@ -357,12 +367,12 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         key: 'ncon_p1_accompanist',
         phase: 'phase1',
         phase_label: 'フェーズ1：要項確認・エントリー',
-        title: '【顧問】外部伴奏者の日程確定（予選・本選・ブロック）＆ホール練習抽選',
-        offset_days: -75,
+        title: '【顧問】外部伴奏者の依頼・日程確定（予選・本選・ブロック・半年前目安）＆ホール練習抽選確認',
+        offset_days: -180,
         due_time: '09:00',
         owner_role: 'advisor',
         advisor_only: true,
-        note: '予選〜中1日本選（7月下旬）とブロック（9月上旬）の仮押さえを打診し、7月ホール練習会場の抽選申込・予算確認',
+        note: '予選〜中1日本選（7月下旬）とブロック（9月上旬）の仮押さえを半年前目安で打診し、7月ホール練習会場の抽選申込・予算確認を進める',
         require_submission: false,
         accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '外部伴奏者謝礼・交通費予定' }
       },
@@ -741,6 +751,19 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
     keywords: ['コーラルフェスト', 'ジュニア合唱祭', 'ジュニア＆ユース', 'ジュニアコーラル'],
     items: [
       {
+        key: 'cf_p0_accompanist',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：初回要項ウォッチ・申込み・合同曲手配',
+        title: '【顧問】外部伴奏者の依頼・終日拘束日程の確保（半年前目安）',
+        offset_days: -180,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '半年前に外部伴奏者へ出演・終日拘束を打診して日程を押さえる',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '外部伴奏者謝礼・交通費予定' }
+      },
+      {
         key: 'cf_p1_watch',
         phase: 'phase1',
         phase_label: 'フェーズ1：初回要項ウォッチ・申込み・合同曲手配',
@@ -1016,33 +1039,249 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'concours',
     group: 'event',
-    label: 'Nコン・連盟コンクール',
+    label: '神奈川県合唱連盟コンクール（全日本合唱コンクール県大会）',
     category: 'コンクール',
     dateMode: 'event',
-    includeCommonDefault: true,
-    keywords: ['nコン', 'nhk', '連盟', 'コンクール', '全日本'],
+    includeCommonDefault: false,
+    keywords: ['神奈川県合唱連盟', '県合唱連盟', '合唱連盟コンクール', '連盟コンクール', '全日本合唱コンクール', '県大会', '合唱コンクール'],
     items: [
       {
-        title: '参加校説明会資料・当日スケジュール・自由曲一覧の確認と共有',
-        offset_days: -21,
+        key: 'renmei_accompanist',
+        item_key: 'renmei_accompanist',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：伴奏手配・連盟加盟・選曲',
+        title: '【顧問】外部伴奏者の依頼・日程確保（県大会・関東大会日程含む／半年前目安）',
+        offset_days: -180,
+        due_time: '09:00',
         owner_role: 'advisor',
-        note: '説明会資料の要点・集合・リハーサル動線・自由曲表記を確認して全体共有',
-        require_submission: true,
-        submission_prompt: '資料共有完了と要確認事項を報告してください'
+        advisor_only: true,
+        note: '半年前に県大会・関東大会候補日を含めて外部伴奏者の出演可否を確認・確保する',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '連盟コンクール伴奏謝礼・交通費予定' }
       },
       {
-        title: '予選→本選の結果共有・審査員傾向分析を含む振り返り',
-        offset_days: 2,
-        owner_role: 'conductor',
-        note: '講評・審査員の傾向分析をまとめ、次のステージへ活かす',
-        require_submission: false
+        key: 'renmei_affiliation_watch',
+        item_key: 'renmei_affiliation_watch',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：伴奏手配・連盟加盟・選曲',
+        title: '【顧問】県合唱連盟 加盟登録・大会要項確認＆加盟費振込手続き',
+        offset_days: -105,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '神奈川県合唱連盟HP等で年度加盟手続き・大会要項・申込締切を確認し、加盟費振込控えを保管',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '県合唱連盟加盟費' }
       },
       {
-        title: '写真購入案内の共有',
-        offset_days: 14,
+        key: 'renmei_score_copyright',
+        item_key: 'renmei_score_copyright',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：伴奏手配・連盟加盟・選曲',
+        title: '【顧問】全日本課題曲集・自由曲原本楽譜（人数＋審査提出分）発注＆著作権・改変許諾確認',
+        offset_days: -90,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '人数分＋審査員提出用原本を手配し、改変・移調・コピー有無と許諾書要否を確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'publisher', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '全日本課題曲集・自由曲原本楽譜' }
+      },
+      {
+        key: 'renmei_song_time',
+        item_key: 'renmei_song_time',
+        phase: 'phase1',
+        phase_label: 'フェーズ1：伴奏手配・連盟加盟・選曲',
+        title: '【幹部・学指揮】課題曲・自由曲の決定と演奏時間計測（曲間込み規定時間厳守）・パート割確定',
+        offset_days: -75,
+        due_time: '09:00',
         owner_role: 'leader',
-        note: '業者からの案内・申込期限を全体へ共有',
+        advisor_only: false,
+        note: '部門規定の演奏時間上限を曲間込みで計測し、パート割と練習計画を確定',
         require_submission: false
+      },
+      {
+        key: 'renmei_entry_seal',
+        item_key: 'renmei_entry_seal',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：参加申込・抽選会・入場券集金',
+        title: '【顧問】参加申込書作成・学校長公印決裁・提出＆参加費振込（控え保存）',
+        offset_days: -50,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'mail',
+        note: '表記ミス確認・校内起案・公印押印後に提出し、参加費振込控えと申込書PDF控えを保存',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '県大会参加費' }
+      },
+      {
+        key: 'renmei_lottery_briefing',
+        item_key: 'renmei_lottery_briefing',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：参加申込・抽選会・入場券集金',
+        title: '【顧問】代表者会議・演奏順抽選会出席（または結果確認）＆出演順・進行表の部内共有',
+        offset_days: -35,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '決定した出演順・集合/受付時刻・会場動線を部内・伴奏者・保護者へ共有',
+        require_submission: false
+      },
+      {
+        key: 'renmei_ticket_survey',
+        item_key: 'renmei_ticket_survey',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：参加申込・抽選会・入場券集金',
+        title: '【幹部】入場券（保護者・部員分）の希望枚数調査・部内集金',
+        offset_days: -30,
+        due_time: '09:00',
+        owner_role: 'leader',
+        advisor_only: false,
+        note: '区分別希望枚数と集金現金の一致を確認し、顧問の振込手続きへ連携',
+        require_submission: true,
+        submission_prompt: '保護者・部員分の入場券希望枚数と集金合計額を報告してください'
+      },
+      {
+        key: 'renmei_ticket_pay',
+        item_key: 'renmei_ticket_pay',
+        phase: 'phase2',
+        phase_label: 'フェーズ2：参加申込・抽選会・入場券集金',
+        title: '【顧問】入場券枚数報告・代金振込＆受領後の部内配布確認',
+        offset_days: -21,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '参加費口座との混同に注意して一括購入手続きを行い、受領チケットの未配布ゼロを確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '入場券一括購入代金' }
+      },
+      {
+        key: 'renmei_koushutsu',
+        item_key: 'renmei_koushutsu',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・審査譜・当日しおり',
+        title: '【顧問】出張申請・生徒公欠届・引率計画の校内手続き',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '校内決裁・公欠届・引率体制の事前確認を完了',
+        require_submission: false
+      },
+      {
+        key: 'renmei_judge_scores',
+        item_key: 'renmei_judge_scores',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・審査譜・当日しおり',
+        title: '【幹部・楽譜係】審査提出用楽譜（規定部数・原本・団体名明記・付箋）の準備確認',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'leader',
+        advisor_only: false,
+        submit_method: 'in_person',
+        note: 'コピー不可の原本規定部数・演奏曲の付箋・団体名表記・許諾書添付を確認',
+        require_submission: true,
+        submission_prompt: '審査提出用原本楽譜の規定部数・団体名明記・付箋貼付の確認結果を報告してください'
+      },
+      {
+        key: 'renmei_stage_rehearsal',
+        item_key: 'renmei_stage_rehearsal',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・審査譜・当日しおり',
+        title: '【学指揮・幹部】ステージ立ち位置表・入退場込み規定時間通し計測',
+        offset_days: -10,
+        due_time: '09:00',
+        owner_role: 'conductor',
+        advisor_only: false,
+        note: '並び順・ピアノ配置・入退場・曲間込みのタイム計測結果を共有',
+        require_submission: true,
+        submission_prompt: 'ステージ配置図と入退場・曲間込みの通し計測タイムを報告してください'
+      },
+      {
+        key: 'renmei_day_schedule',
+        item_key: 'renmei_day_schedule',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・審査譜・当日しおり',
+        title: '【幹部】当日スケジュール・集合時刻・経路・持ち物しおりの作成と周知',
+        offset_days: -5,
+        due_time: '09:00',
+        owner_role: 'leader',
+        advisor_only: false,
+        action_type: 'day_schedule',
+        note: '「🗓️ 当日予定・経路をつくる」から集合時刻・移動ルート・服装・持ち物を作成し保護者案内と合わせて周知',
+        require_submission: true,
+        submission_prompt: '当日しおりの公開完了と保護者案内を報告してください'
+      },
+      {
+        key: 'renmei_fee_prep',
+        item_key: 'renmei_fee_prep',
+        phase: 'phase3',
+        phase_label: 'フェーズ3：直前準備・審査譜・当日しおり',
+        title: '【顧問】外部伴奏者の当日動線共有・謝礼/交通費/領収書準備',
+        offset_days: -3,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '当日受付集合時刻・控室動線・謝礼封筒・領収書用紙を最終確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '県大会伴奏謝礼・交通費' }
+      },
+      {
+        key: 'renmei_event_day',
+        item_key: 'renmei_event_day',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：大会当日・関東対応・事後処理',
+        title: '【顧問】大会当日：受付提出（審査用楽譜等）・本番録音/撮影確認・講評/審査結果回収',
+        offset_days: 0,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        submit_method: 'in_person',
+        note: '受付締切時刻厳守。審査用原本楽譜提出・講評用紙・結果の回収を確認',
+        require_submission: false
+      },
+      {
+        key: 'renmei_review_record',
+        item_key: 'renmei_review_record',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：大会当日・関東対応・事後処理',
+        title: '【学指揮・幹部】審査結果・講評の大会記録保存と審査員傾向分析を含む振り返り',
+        offset_days: 2,
+        due_time: '09:00',
+        owner_role: 'conductor',
+        advisor_only: false,
+        note: '講評・録音・審査員傾向分析を大会記録と練習日誌へ保存し次のステージへ活かす',
+        require_submission: false
+      },
+      {
+        key: 'renmei_kanto_advance',
+        item_key: 'renmei_kanto_advance',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：大会当日・関東対応・事後処理',
+        title: '【顧問・条件付】関東合唱コンクール推薦時：出場申込・遠征交通/バス手配・伴奏者日程確定',
+        offset_days: 3,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        is_conditional: true,
+        condition_type: 'kanto_advance',
+        note: '関東大会進出時のみ実施。出場書類・バス/鉄道手配・宿泊有無・出張/公欠・伴奏者日程を即時調整',
+        require_submission: false
+      },
+      {
+        key: 'renmei_photo_settle',
+        item_key: 'renmei_photo_settle',
+        phase: 'phase4',
+        phase_label: 'フェーズ4：大会当日・関東対応・事後処理',
+        title: '【顧問】写真・録音購入案内の部内共有＆伴奏謝礼・交通費等の会計精算完了',
+        offset_days: 10,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '業者案内・申込期限を部内共有し、全領収書・振込控えを会計管理へ確定記帳',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '連盟コンクール事後精算確認' }
       }
     ]
   },
@@ -1056,6 +1295,38 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
     includeCommonDefault: false,
     keywords: ['高文連', '県高等学校合唱祭', '神奈川県高等学校合唱祭', '高等学校合唱祭', '高総文祭', '派遣選考'],
     items: [
+      {
+        key: 'accompanist_booking',
+        item_key: 'accompanist_booking',
+        phase: 'kobunren_prep',
+        phase_label: '事前申込・説明会',
+        title: '【顧問】外部伴奏者の依頼・日程確保（半年前目安）',
+        offset_days: -180,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'advisor_only',
+        advisor_only: true,
+        note: '半年前に外部伴奏者の出演可否を確認して日程を押さえる',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '高文連伴奏者謝礼予定' }
+      },
+      {
+        key: 'original_scores_order',
+        item_key: 'original_scores_order',
+        phase: 'kobunren_prep',
+        phase_label: '事前申込・説明会',
+        title: '【顧問】演奏曲の原本楽譜手配・著作権確認（派遣選考時は購入原本3部必須）',
+        offset_days: -45,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'advisor_only',
+        advisor_only: true,
+        note: 'コピー譜不可。派遣選考エントリー時は購入原本3部を含めて余裕を持って手配する',
+        require_submission: false,
+        accounting_meta: { payee_type: 'publisher', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '高文連原本楽譜（派遣選考時は原本3部）' }
+      },
       {
         key: 'entry_confirm',
         item_key: 'entry_confirm',
@@ -1110,6 +1381,54 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         attachment_target: 'event_records',
         note: '更衣不可・メッセージカード用筆記用具持参・後方指定席2名のみの撮影許可証ルール・ネット公開非許諾申出を徹底周知',
         require_submission: false
+      },
+      {
+        key: 'entry_fee_koushutsu',
+        item_key: 'entry_fee_koushutsu',
+        phase: 'kobunren_prep',
+        phase_label: '事前申込・説明会',
+        title: '【顧問】参加費振込・出張申請・生徒公欠届（引率計画）の校内手続き',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'advisor_only',
+        advisor_only: true,
+        note: '参加費振込控え保管と、出張申請・生徒公欠届・引率計画の校内決裁を完了',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '高文連参加費' }
+      },
+      {
+        key: 'stage_flow_rehearsal',
+        item_key: 'stage_flow_rehearsal',
+        phase: 'kobunren_day',
+        phase_label: '直前・当日',
+        title: 'ステージ立ち位置・入退場動線・演奏時間通し確認',
+        offset_days: -7,
+        due_time: '09:00',
+        owner_role: 'conductor',
+        assignee_roles: ['conductor', 'leader'],
+        visibility: 'all',
+        advisor_only: false,
+        note: '舞台配置・入退場・曲間込みの演奏時間を通しで確認',
+        require_submission: false
+      },
+      {
+        key: 'day_schedule_guide',
+        item_key: 'day_schedule_guide',
+        phase: 'kobunren_day',
+        phase_label: '直前・当日',
+        title: '当日スケジュール・集合時刻・経路・持ち物しおりの作成と周知',
+        offset_days: -5,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['president', 'vicePresident'],
+        visibility: 'all',
+        advisor_only: false,
+        action_type: 'day_schedule',
+        note: '「🗓️ 当日予定・経路をつくる」から集合時刻・乗換経路・更衣不可・筆記用具持参・撮影ルールを周知',
+        require_submission: true,
+        submission_prompt: '当日しおり（集合時刻・経路・持ち物・撮影ルール）の公開完了を報告してください'
       },
       {
         key: 'flyer_check',
@@ -1203,6 +1522,22 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         attachment_target: 'event_timeline',
         note: '演奏曲ごとに指摘事項と次への課題を大会記録タイムラインへ投稿',
         require_submission: false
+      },
+      {
+        key: 'post_accounting_settle',
+        item_key: 'post_accounting_settle',
+        phase: 'kobunren_post',
+        phase_label: '大会記録・振り返り',
+        title: '【顧問】外部伴奏者謝礼・交通費・参加費等の会計精算完了',
+        offset_days: 5,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'advisor_only',
+        advisor_only: true,
+        note: '全領収書・振込控えを会計管理へ確定記帳して完了確認',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: '高文連伴奏謝礼・参加費精算確認' }
       },
       {
         key: 'award_report',
@@ -1911,11 +2246,11 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'fureai_youth',
     group: 'event',
-    label: 'ふれあいコンサート／ユースコーラルフェスタ',
+    label: 'ふれあいコンサート',
     category: '演奏会・依頼演奏',
     dateMode: 'event',
     includeCommonDefault: true,
-    keywords: ['ふれあい', 'ユース', 'コーラルフェスタ', 'フェスタ'],
+    keywords: ['ふれあい', 'ふれあいコンサート'],
     items: [
       {
         title: '出演順の確認と全体共有',
@@ -2083,6 +2418,30 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
     keywords: ['ホール練習', 'ホール練', '外部練習', '外部練', '外部会場', '会場練'],
     items: [
       {
+        key: 'hall_accompanist',
+        item_key: 'hall_accompanist',
+        title: '【顧問】外部伴奏者・外部講師の依頼・日程確保（半年前目安）',
+        offset_days: -180,
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: 'ホール練習日の半年前を目安に外部伴奏者・外部講師の出演可否を確認して日程を押さえる',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'ホール練伴奏・講師謝礼予定' }
+      },
+      {
+        key: 'hall_lottery_pay',
+        item_key: 'hall_lottery_pay',
+        title: '【顧問】ホール抽選申込・本予約確定・施設利用料の納付手続き',
+        offset_days: -90,
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: 'ホールの抽選申込・本予約手続き・施設利用料の支払期限を確認し、支払控えを保管',
+        require_submission: false,
+        accounting_meta: { payee_type: 'organizer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'ホール施設利用料' }
+      },
+      {
+        key: 'hall_facility_check',
+        item_key: 'hall_facility_check',
         title: 'ホール予約内容・利用区分・付帯設備（ピアノ・反響板・譜面台）の確認',
         offset_days: -14,
         owner_role: 'advisor',
@@ -2091,6 +2450,18 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         submission_prompt: '利用区分・使用設備・入退館ルールの確認結果を報告してください'
       },
       {
+        key: 'hall_school_approval',
+        item_key: 'hall_school_approval',
+        title: '【顧問】校外活動届・出張申請（引率計画）の校内手続き',
+        offset_days: -14,
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '校外活動届・引率出張申請・緊急連絡体制の校内決裁を完了',
+        require_submission: false
+      },
+      {
+        key: 'hall_day_schedule',
+        item_key: 'hall_day_schedule',
         title: '当日スケジュール・集合時刻・乗換経路・持ち物の作成と周知',
         offset_days: -7,
         owner_role: 'leader',
@@ -2100,13 +2471,28 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         submission_prompt: '「🗓️ 当日予定・経路をつくる」で当日予定を公開し、完了報告してください'
       },
       {
-        title: 'ホール練習の時間割（曲目配分・セッティング・休憩）作成',
+        key: 'hall_timetable_equip',
+        item_key: 'hall_timetable_equip',
+        title: 'ホール練習の時間割（曲目配分・セッティング・休憩）作成＆録音機材・備品持参担当決め',
         offset_days: -3,
         owner_role: 'conductor',
-        note: '設営・撤収時間を除いた実練習時間で曲目配分・立ち位置確認メニューを作成',
+        note: '設営・撤収時間を除いた実練習時間で曲目配分・立ち位置確認メニューを作成し、録音機材・譜面台等備品の持参担当を確定',
         require_submission: false
       },
       {
+        key: 'hall_fee_prep',
+        item_key: 'hall_fee_prep',
+        title: '【顧問】外部伴奏者・講師への当日入館案内と謝礼・交通費・領収書準備',
+        offset_days: -3,
+        owner_role: 'advisor',
+        advisor_only: true,
+        note: '楽屋口・集合時刻・入館手順を共有し、謝礼封筒と領収書用紙を準備',
+        require_submission: false,
+        accounting_meta: { payee_type: 'lecturer', expected_amount: null, paid: false, refund_check: false, refund_done: false, memo: 'ホール練伴奏・講師謝礼当日準備' }
+      },
+      {
+        key: 'hall_remind_1d',
+        item_key: 'hall_remind_1d',
         title: '前日リマインド（集合場所・交通系ICチャージ・遅刻連絡ルール・持ち物）',
         offset_days: -1,
         owner_role: 'leader',
@@ -2114,10 +2500,21 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         require_submission: false
       },
       {
+        key: 'hall_cleanup_day',
+        item_key: 'hall_cleanup_day',
         title: '退館前の原状復帰・忘れ物チェック・鍵返却／精算確認',
         offset_days: 0,
         owner_role: 'leader',
         note: '備品返却・ゴミ持ち帰り・控室と舞台の忘れ物ゼロ確認',
+        require_submission: false
+      },
+      {
+        key: 'hall_review_settle',
+        item_key: 'hall_review_settle',
+        title: 'ホール練習の録音共有・響き/バランス振り返り＆付帯設備等の精算記録',
+        offset_days: 3,
+        owner_role: 'conductor',
+        note: '録音を共有して響き・バランス・立ち位置の課題を整理し、付帯設備費や謝礼の精算完了を確認',
         require_submission: false
       }
     ]
@@ -2364,7 +2761,7 @@ function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
     ? String(raw.attachment_target)
     : '';
   const isConditional = Boolean(raw?.is_conditional);
-  const conditionType = ['dispatch', 'award'].includes(String(raw?.condition_type || '')) ? String(raw.condition_type) : '';
+  const conditionType = ['dispatch', 'award', 'kanto_advance'].includes(String(raw?.condition_type || '')) ? String(raw.condition_type) : '';
   const checklist = normalizeTemplateChecklist(raw?.checklist);
   const classroomKeywords = Array.isArray(raw?.classroom_keywords)
     ? raw.classroom_keywords.map(k => String(k || '').trim()).filter(Boolean)
@@ -2516,6 +2913,42 @@ function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
       k = `${tpl.key}_${suffix}`;
     }
     seenKeys.add(k);
+    // 旧未編集の concours / fureai_youth を最新定義へ自動マイグレーション
+    if (k === 'concours' && tpl.label === 'Nコン・連盟コンクール') {
+      const defConc = fallback.templates.find(d => d.key === 'concours');
+      if (defConc) {
+        const baseItems = Array.isArray(tpl.items) ? [...tpl.items] : [];
+        const existingTitles = new Set(baseItems.map(it => String(it?.title || '').trim()));
+        const existingItemKeys = new Set(baseItems.map(it => String(it?.item_key || it?.key || '').trim()).filter(Boolean));
+        const defItems = includeAdvisorOnly ? defConc.items : stripAdvisorOnlyFromTemplateItems(defConc.items);
+        defItems.forEach(dit => {
+          const dk = String(dit?.item_key || dit?.key || '').trim();
+          if ((dk && existingItemKeys.has(dk)) || existingTitles.has(String(dit?.title || '').trim())) return;
+          baseItems.push(dit);
+          if (dk) existingItemKeys.add(dk);
+          existingTitles.add(String(dit?.title || '').trim());
+        });
+        return {
+          ...tpl,
+          key: k,
+          label: defConc.label,
+          keywords: [...defConc.keywords],
+          includeCommonDefault: false,
+          items: sortAdminTaskTemplateItemsByOffset(baseItems, tpl.dateMode || 'event')
+        };
+      }
+    }
+    if (k === 'fureai_youth' && tpl.label === 'ふれあいコンサート／ユースコーラルフェスタ') {
+      const defFureai = fallback.templates.find(d => d.key === 'fureai_youth');
+      if (defFureai) {
+        return {
+          ...tpl,
+          key: k,
+          label: defFureai.label,
+          keywords: [...defFureai.keywords]
+        };
+      }
+    }
     return { ...tpl, key: k };
   });
   // カスタム保存済み環境でも組み込みの顧問専用・主要新規テンプレートが欠落していれば自動補完する（意図的削除済みキーは復活させない）
@@ -2668,16 +3101,21 @@ async function ensureAdminTaskTemplatesLoaded(force = false) {
   return getEffectiveAdminTaskTemplatesConfig();
 }
 
-async function saveAdminTaskTemplatesConfig(rawConfig) {
-  if (!sb) throw new Error('データベース未接続です');
-  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
-  const normalized = normalizeAdminTaskTemplatesConfig(rawConfig, { includeAdvisorOnly: isAdv });
+function splitAdminTaskTemplatesConfigForStorage(rawConfig, opts = {}) {
+  const includeAdvisorOnly = opts?.includeAdvisorOnly !== undefined
+    ? Boolean(opts.includeAdvisorOnly)
+    : (typeof isAdvisor === 'function' && isAdvisor());
+  const nowIso = opts?.nowIso || new Date().toISOString();
+  const uid = opts?.uid !== undefined
+    ? opts.uid
+    : ((typeof currentUser !== 'undefined' && currentUser?.id) ? currentUser.id : null);
+  const normalized = normalizeAdminTaskTemplatesConfig(rawConfig, { includeAdvisorOnly });
   const rawPublicTemplates = normalized.templates.filter(t => !t.advisor_only && t.group !== 'advisor' && !RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
   const advisorTemplates = normalized.templates.filter(t => t.advisor_only || t.group === 'advisor' || RESERVED_ADVISOR_TEMPLATE_KEYS.has(t.key));
   const publicTemplateAdvisorItems = {};
   const publicTemplates = rawPublicTemplates.map(tpl => {
     const items = Array.isArray(tpl.items) ? tpl.items : [];
-    if (isAdv) {
+    if (includeAdvisorOnly) {
       const advOnlyItems = items.filter(it => Boolean(it?.advisor_only) || String(it?.visibility || '') === 'advisor_only');
       publicTemplateAdvisorItems[tpl.key] = advOnlyItems;
     }
@@ -2686,9 +3124,7 @@ async function saveAdminTaskTemplatesConfig(rawConfig) {
       items: stripAdvisorOnlyFromTemplateItems(items)
     };
   });
-  const nowIso = new Date().toISOString();
-  const uid = (typeof currentUser !== 'undefined' && currentUser?.id) ? currentUser.id : null;
-  const publicPayload = {
+  const publicConfig = {
     version: 1,
     common_items: stripAdvisorOnlyFromTemplateItems(normalized.common_items),
     templates: publicTemplates,
@@ -2696,21 +3132,35 @@ async function saveAdminTaskTemplatesConfig(rawConfig) {
     updated_at: nowIso,
     updated_by: uid
   };
+  const advisorConfig = includeAdvisorOnly
+    ? {
+        version: 1,
+        templates: advisorTemplates,
+        public_template_advisor_items: publicTemplateAdvisorItems,
+        ...(normalized.deleted_advisor_keys?.length ? { deleted_advisor_keys: normalized.deleted_advisor_keys } : {}),
+        updated_at: nowIso,
+        updated_by: uid
+      }
+    : null;
+  return { normalized, publicConfig, advisorConfig };
+}
+
+async function saveAdminTaskTemplatesConfig(rawConfig) {
+  if (!sb) throw new Error('データベース未接続です');
+  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+  const nowIso = new Date().toISOString();
+  const uid = (typeof currentUser !== 'undefined' && currentUser?.id) ? currentUser.id : null;
+  const { normalized, publicConfig: publicPayload, advisorConfig: advisorPayload } = splitAdminTaskTemplatesConfigForStorage(rawConfig, {
+    includeAdvisorOnly: isAdv,
+    nowIso,
+    uid
+  });
   const { error } = await sb
     .from('app_meta')
     .upsert({ key: 'admin_task_templates', value: publicPayload, updated_at: nowIso }, { onConflict: 'key' });
   if (error) throw error;
 
-  let advisorPayload = null;
-  if (isAdv) {
-    advisorPayload = {
-      version: 1,
-      templates: advisorTemplates,
-      public_template_advisor_items: publicTemplateAdvisorItems,
-      ...(normalized.deleted_advisor_keys?.length ? { deleted_advisor_keys: normalized.deleted_advisor_keys } : {}),
-      updated_at: nowIso,
-      updated_by: uid
-    };
+  if (isAdv && advisorPayload) {
     const { error: advErr } = await sb
       .from('app_meta')
       .upsert({ key: 'admin_task_templates_advisor', value: advisorPayload, updated_at: nowIso }, { onConflict: 'key' });
@@ -3002,8 +3452,10 @@ window.normalizeTemplateAccountingMeta = normalizeTemplateAccountingMeta;
 window.RESERVED_ADVISOR_TEMPLATE_KEYS = RESERVED_ADVISOR_TEMPLATE_KEYS;
 window.getDefaultAdminTaskTemplatesConfig = getDefaultAdminTaskTemplatesConfig;
 window.stripAdvisorOnlyFromTemplateItems = stripAdvisorOnlyFromTemplateItems;
+window.normalizeAdminTaskTemplateItem = normalizeAdminTaskTemplateItem;
 window.normalizeAdminTaskTemplateDef = normalizeAdminTaskTemplateDef;
 window.normalizeAdminTaskTemplatesConfig = normalizeAdminTaskTemplatesConfig;
+window.splitAdminTaskTemplatesConfigForStorage = splitAdminTaskTemplatesConfigForStorage;
 window.hasCustomAdminTaskTemplates = hasCustomAdminTaskTemplates;
 window.getEffectiveAdminTaskTemplatesConfig = getEffectiveAdminTaskTemplatesConfig;
 window.getEffectiveAdminTaskCommonItems = getEffectiveAdminTaskCommonItems;
@@ -3032,7 +3484,9 @@ if (typeof globalThis !== 'undefined') {
     applyObonClosureShiftISO,
     normalizeTemplateChecklist,
     stripAdvisorOnlyFromTemplateItems,
+    normalizeAdminTaskTemplateItem,
     normalizeAdminTaskTemplatesConfig,
+    splitAdminTaskTemplatesConfigForStorage,
     resolveTemplateAssigneeIdsFromRoles,
     buildAdminTaskTemplateItems,
     inferAdminTaskTemplateKey,

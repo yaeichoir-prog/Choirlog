@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.145';
+const CHOIR_APP_VERSION = '20.148';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -392,6 +392,16 @@ function resetSessionState() {
   if (typeof teardownRealtimeSync === 'function') teardownRealtimeSync();
   if (typeof window !== 'undefined' && typeof window.resetAccountingState === 'function') window.resetAccountingState();
   if (typeof window !== 'undefined' && typeof window.resetAdvisorDocsState === 'function') window.resetAdvisorDocsState();
+  if (typeof window !== 'undefined' && window._todayNowSlotTicker) {
+    clearInterval(window._todayNowSlotTicker);
+    window._todayNowSlotTicker = null;
+  }
+  if (typeof window !== 'undefined') {
+    delete window.__ADV_DOC_PREFILL__;
+    if (typeof window.clearAllPendingRecordingBackups === 'function') {
+      window.clearAllPendingRecordingBackups();
+    }
+  }
   clearInterval(ui.recTimer);
   ui.recTimer = null;
   if (ui.mediaRecorder) {
@@ -436,6 +446,22 @@ function resetSessionState() {
 // 3. Supabase 接続・データ一括ロード・共通メタ保存
 // ----------------------------------------------------------------------------
 
+function isAllowedSupabaseUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return false;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+if (typeof window !== 'undefined') {
+  window.isAllowedSupabaseUrl = isAllowedSupabaseUrl;
+}
+
 /**
  * 保存済みのSupabase接続先を取得する（未設定・不正値の場合はデフォルト接続先にフォールバック）
  */
@@ -443,7 +469,7 @@ function getStoredConfig() {
   try {
     const savedUrl = (localStorage.getItem(CFG_URL_KEY) || '').trim();
     const savedKey = (localStorage.getItem(CFG_ANON_KEY) || '').trim();
-    const url = /^https?:\/\//i.test(savedUrl) ? savedUrl : DEFAULT_SUPABASE_URL;
+    const url = isAllowedSupabaseUrl(savedUrl) ? savedUrl : DEFAULT_SUPABASE_URL;
     const key = savedKey || DEFAULT_SUPABASE_KEY;
     return { url, key };
   } catch (_) {
@@ -1260,10 +1286,12 @@ function filterVisibleAdminTaskRow(row, canSeeAdvisorOnly = (typeof isAdvisor ==
   if (!row || typeof row !== 'object') return null;
   if (!canSeeAdvisorOnly && Boolean(row.advisor_only)) return null;
   if (!canSeeAdvisorOnly && Array.isArray(row.subtasks)) {
+    const hasUndoneAdv = Boolean(row.has_undone_advisor_subtasks || row.subtasks.some(s => Boolean(s && s.advisor_only && !s.done)));
     const hasHiddenOrMeta = row.subtasks.some(s => Boolean(s && (s.advisor_only || Object.prototype.hasOwnProperty.call(s, 'accounting_meta') || Object.prototype.hasOwnProperty.call(s, 'classroom_keywords'))));
-    if (hasHiddenOrMeta) {
+    if (hasHiddenOrMeta || hasUndoneAdv) {
       return {
         ...row,
+        has_undone_advisor_subtasks: hasUndoneAdv,
         subtasks: row.subtasks
           .filter(s => !(s && s.advisor_only))
           .map(s => {
@@ -5151,7 +5179,11 @@ function openPromptDialog({
 /**
  * [#11] 日本語IME変換を途切れさせず結果領域のみを部分更新する共通検索バインダー
  */
-function bindImeSafeSearchInput(inputEl, { clearBtnEl = null, debounceMs = 100, onSearch } = {}) {
+function bindImeSafeSearchInput(inputEl, optsOrFn = {}, legacyDebounceMs) {
+  const opts = typeof optsOrFn === 'function'
+    ? { onSearch: optsOrFn, debounceMs: Number.isFinite(Number(legacyDebounceMs)) ? Number(legacyDebounceMs) : 100 }
+    : (optsOrFn && typeof optsOrFn === 'object' ? optsOrFn : {});
+  const { clearBtnEl = null, debounceMs = 100, onSearch } = opts;
   if (!inputEl || typeof onSearch !== 'function') return;
   let isComposing = false;
   let timer = null;
@@ -5194,6 +5226,12 @@ function ensureModalA11yKeyListener() {
   _modalA11yKeybound = true;
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
+      const promptEl = document.getElementById('prompt-sheet-overlay');
+      if (promptEl && typeof promptEl._confirmCancel === 'function') {
+        e.preventDefault();
+        promptEl._confirmCancel();
+        return;
+      }
       const confirmEl = document.getElementById('confirm-sheet-overlay');
       if (confirmEl && typeof confirmEl._confirmCancel === 'function') {
         e.preventDefault();
@@ -5235,6 +5273,7 @@ function ensureModalA11yKeyListener() {
     }
 
     if (e.key === 'Tab') {
+      const promptBox = document.getElementById('prompt-sheet-box');
       const confirmBox = document.getElementById('confirm-sheet-box');
       const memoEdEl = document.getElementById('memo-editor-overlay');
       const memoEdBox = memoEdEl ? (memoEdEl.querySelector('[role="dialog"]') || memoEdEl) : null;
@@ -5245,7 +5284,8 @@ function ensureModalA11yKeyListener() {
       const modalOverlay = document.getElementById('modal-overlay');
       const drawerOverlay = document.getElementById('drawer-overlay');
       const drawerAside = (drawerOverlay && !drawerOverlay.classList.contains('hidden')) ? drawerOverlay.querySelector('aside') : null;
-      const activeDialog = confirmBox
+      const activeDialog = promptBox
+        || confirmBox
         || memoEdBox
         || pushModalBox
         || notifPanelBox

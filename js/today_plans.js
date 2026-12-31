@@ -2418,6 +2418,11 @@ function bindCreatePlanEvents() {
       if (!ok) return;
     }
     const curDate = getSelectedPlanDate();
+    if (_planDraftSaveTimer) {
+      clearTimeout(_planDraftSaveTimer);
+      _planDraftSaveTimer = null;
+    }
+    try { localStorage.removeItem(`choirlog_draft_plan_${curDate}`); } catch (_) {}
     if (ui.planDraftsByDate) delete ui.planDraftsByDate[curDate];
     ui.planDraft = null;
     renderView();
@@ -3135,6 +3140,10 @@ function bindCreatePlanEvents() {
       db.dailyPlans[today] = effectiveSaved;
       if (ui.planDraftsByDate) delete ui.planDraftsByDate[today];
       ui.planDraft = null;
+      if (_planDraftSaveTimer) {
+        clearTimeout(_planDraftSaveTimer);
+        _planDraftSaveTimer = null;
+      }
       try { localStorage.removeItem(`choirlog_draft_plan_${today}`); } catch (_) {}
       renderView();
       const finalStatus = String(effectiveSaved.status || mode);

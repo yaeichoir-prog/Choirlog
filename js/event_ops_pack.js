@@ -1513,7 +1513,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
       const nextDs = {
         ...(ev.daySchedule && typeof ev.daySchedule === 'object' ? ev.daySchedule : {}),
         timeline: rows,
-        assemblyTime: rows[0]?.time || '',
+        gatherTime: rows[0]?.time || '',
         stageTime: calc.stageStart,
         dismissTime: rows[rows.length - 1]?.time || ''
       };

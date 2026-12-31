@@ -541,6 +541,38 @@ async function clearPendingRecordingBackup(targetId = '') {
   }
 }
 
+async function clearAllPendingRecordingBackups() {
+  if (_liveRecState?.idb) {
+    try { _liveRecState.idb.close(); } catch (_) {}
+    _liveRecState.idb = null;
+  }
+  if (_recDraftSaveTimer) {
+    clearTimeout(_recDraftSaveTimer);
+    _recDraftSaveTimer = null;
+  }
+  ui.recBackupSessionId = '';
+  ui.pendingRecBackupMeta = null;
+  ui.pendingRecBackups = [];
+  let idb = null;
+  try {
+    idb = await openRecBackupIDB();
+    if (!idb) return;
+    await new Promise((resolve, reject) => {
+      const tx = idb.transaction(REC_BACKUP_STORE, 'readwrite');
+      tx.objectStore(REC_BACKUP_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {} finally {
+    if (idb) {
+      try { idb.close(); } catch (_) {}
+    }
+  }
+}
+if (typeof window !== 'undefined') {
+  window.clearAllPendingRecordingBackups = clearAllPendingRecordingBackups;
+}
+
 function triggerBlobLocalDownload(blob, ext = 'm4a') {
   if (!blob) return;
   const dlUrl = URL.createObjectURL(blob);
@@ -2450,6 +2482,9 @@ function bindRecordEvents() {
         return;
       }
 
+      let attachWarn = '';
+      const failedPendingDocs = [];
+
       // 関連本番リンク（post_event_links）を全生成行へ引き継いで保存
       if (targetEventIds.length && rows.length) {
         const linkPayloads = [];
@@ -2477,11 +2512,11 @@ function bindRecordEvents() {
       }
 
       // 添付PDF・画像を非公開Storageへ1回ずつアップロードし、同時投稿された全行（rows）へ post_attachments を紐づけ
-      let attachWarn = '';
       if (pendingDocs.length && rows.length) {
         const hostMemoId = rows[0].id;
         const safeMemo = String(hostMemoId).replace(/[^a-zA-Z0-9_-]/g, '_');
         const uploadedAtts = [];
+        const attachErrMsgs = [];
         for (const f of pendingDocs) {
           try {
             const mime = typeof resolveAttachmentMime === 'function' ? resolveAttachmentMime(f) : (f.type || 'application/octet-stream');
@@ -2504,8 +2539,13 @@ function bindRecordEvents() {
             if (attErr) throw new Error(attErr.message);
             if (Array.isArray(attRows) && attRows.length) uploadedAtts.push(...attRows);
           } catch (attFail) {
-            attachWarn = attFail?.message || '一部ファイルの添付に失敗しました';
+            failedPendingDocs.push(f);
+            attachErrMsgs.push(`${f?.name || '添付ファイル'}: ${attFail?.message || '添付失敗'}`);
           }
+        }
+        if (attachErrMsgs.length) {
+          const msg = `添付失敗(${attachErrMsgs.length}件): ${attachErrMsgs.join(' / ')}`;
+          attachWarn = attachWarn ? `${attachWarn} / ${msg}` : msg;
         }
         if (uploadedAtts.length) {
           db.postAttachments = [...(db.postAttachments || []), ...uploadedAtts];
@@ -2529,8 +2569,12 @@ function bindRecordEvents() {
       ui.recLinkedEventId = '';
       ui.recIsDedicatedEventMemo = false;
       ui.recordTargets = (ui.recordTargets || []).filter(t => !String(t).startsWith('__event__'));
-      ui.recPendingFiles = [];
+      ui.recPendingFiles = failedPendingDocs;
       ui.recAiEventSuggestions = [];
+      if (_recDraftSaveTimer) {
+        clearTimeout(_recDraftSaveTimer);
+        _recDraftSaveTimer = null;
+      }
       try { localStorage.removeItem('choirlog_draft_record_text'); } catch (_) {}
       const sentBackupId = ui.recBackupSessionId;
       ui.recBlob = null;
@@ -4101,7 +4145,7 @@ function bindDiaryAndSearchEvents() {
       bindArchiveResultActions(resultsWrap);
     };
     if (typeof bindImeSafeSearchInput === 'function') {
-      bindImeSafeSearchInput(archQ, updateResultsOnly, 120);
+      bindImeSafeSearchInput(archQ, { debounceMs: 120, onSearch: updateResultsOnly });
     } else {
       archQ.addEventListener('input', e => updateResultsOnly(e.target.value));
     }

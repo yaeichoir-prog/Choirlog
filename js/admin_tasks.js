@@ -363,7 +363,7 @@ function preserveExtendedSubtaskFields(src, { isClone = false, isAdvUser = false
     ...(s.attachment_location ? { attachment_location: String(s.attachment_location).trim() } : {}),
     ...(s.attachment_target && ['event_records', 'event_scores', 'event_timeline', 'event_ops', 'task_memo'].includes(String(s.attachment_target)) ? { attachment_target: String(s.attachment_target) } : {}),
     ...(s.is_conditional ? { is_conditional: true } : {}),
-    ...(s.condition_type && ['dispatch', 'award'].includes(String(s.condition_type)) ? { condition_type: String(s.condition_type) } : {}),
+    ...(s.condition_type && ['dispatch', 'award', 'kanto_advance'].includes(String(s.condition_type)) ? { condition_type: String(s.condition_type) } : {}),
     ...(assigneeRoles.length ? { assignee_roles: assigneeRoles } : {}),
     ...(s.recommended_role_label ? { recommended_role_label: String(s.recommended_role_label).trim() } : {}),
     ...(classroomKeywords.length ? { classroom_keywords: classroomKeywords } : {})
@@ -376,11 +376,68 @@ function getSubtaskDedupKey(s) {
   return `title:${String(s?.title || '').normalize('NFKC').trim().toLowerCase()}`;
 }
 
+function normalizeSubtaskMatchTitle(str) {
+  return String(str || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/^(\s*【[^】]+】)+/g, '')
+    .replace(/^t[-+]\d+日[〜~]当日[｜|]/i, '')
+    .replace(/[\s・／/、,，。()（）［］[\]「」『』:：｜|_-]+/g, '')
+    .trim();
+}
+
+function getSubtaskSemanticTopicKey(s) {
+  if (!s) return '';
+  if (s.action_type === 'day_schedule') return 'day_schedule';
+  const t = String(s.title || '').normalize('NFKC');
+  if (/伴奏/.test(t) && /(依頼|打診|日程確定|日程確保|調整|手配|拘束|決定)/.test(t) && !/(精算|領収書|当日動線)/.test(t)) {
+    return 'accompanist_booking';
+  }
+  if (/伴奏/.test(t) && /(領収書|当日動線)/.test(t) && !/精算完了/.test(t)) {
+    return 'accompanist_fee_prep';
+  }
+  if (/(当日スケジュール|当日のしおり|当日しおり|当日タイムテーブル)/.test(t)) {
+    return 'day_schedule';
+  }
+  return '';
+}
+
+function findMatchingExistingSubtask(candidate, existingSubs, usedIds = new Set()) {
+  const subs = Array.isArray(existingSubs) ? existingSubs : [];
+  if (!candidate || !subs.length) return null;
+  const getKey = s => String(s?.id || s?.item_key || s?.title || '');
+  const candIk = String(candidate?.item_key || '').trim();
+  if (candIk) {
+    const byKey = subs.find(s => !usedIds.has(getKey(s)) && String(s?.item_key || '').trim() === candIk);
+    if (byKey) return byKey;
+  }
+  const candNorm = normalizeSubtaskMatchTitle(candidate?.title);
+  if (candNorm) {
+    const byExact = subs.find(s => !usedIds.has(getKey(s)) && normalizeSubtaskMatchTitle(s?.title) === candNorm);
+    if (byExact) return byExact;
+    if (candNorm.length >= 8) {
+      const bySub = subs.find(s => {
+        if (usedIds.has(getKey(s))) return false;
+        const exNorm = normalizeSubtaskMatchTitle(s?.title);
+        if (exNorm.length < 8) return false;
+        return exNorm.includes(candNorm) || candNorm.includes(exNorm);
+      });
+      if (bySub) return bySub;
+    }
+  }
+  const candTopic = getSubtaskSemanticTopicKey(candidate);
+  if (candTopic) {
+    const byTopicUnused = subs.find(s => !usedIds.has(getKey(s)) && getSubtaskSemanticTopicKey(s) === candTopic);
+    if (byTopicUnused) return byTopicUnused;
+  }
+  return null;
+}
+
 function planTemplateTaskMerge({
   existingTask = null,
   candidateSubtasks = [],
   newBaseDate = '',
-  recalcUndoneDates = true,
+  recalcUndoneDates = false,
   obonShift = false
 } = {}) {
   const candidates = Array.isArray(candidateSubtasks) ? candidateSubtasks : [];
@@ -396,7 +453,6 @@ function planTemplateTaskMerge({
     };
   }
   const existingSubs = Array.isArray(existingTask.subtasks) ? existingTask.subtasks : [];
-  const existingKeys = new Set(existingSubs.map(getSubtaskDedupKey));
   const hasBase = /^\d{4}-\d{2}-\d{2}$/.test(String(newBaseDate || '').slice(0, 10));
   const baseISO = hasBase ? String(newBaseDate).slice(0, 10) : '';
   let recalculatedCount = 0;
@@ -420,14 +476,22 @@ function planTemplateTaskMerge({
     return s;
   });
 
+  const usedExistingIds = new Set();
+  const seenCandidateKeys = new Set();
   const toAdd = [];
   const skippedKeys = [];
   for (const c of candidates) {
-    const k = getSubtaskDedupKey(c);
-    if (existingKeys.has(k)) {
-      skippedKeys.push(String(c?.item_key || c?.title || k));
+    const ck = getSubtaskDedupKey(c);
+    if (seenCandidateKeys.has(ck)) {
+      skippedKeys.push(String(c?.item_key || c?.title || ck));
+      continue;
+    }
+    const matched = findMatchingExistingSubtask(c, updatedExisting, usedExistingIds);
+    if (matched) {
+      usedExistingIds.add(String(matched?.id || matched?.item_key || matched?.title || ''));
+      skippedKeys.push(String(c?.item_key || c?.title || ck));
     } else {
-      existingKeys.add(k);
+      seenCandidateKeys.add(ck);
       toAdd.push(c);
     }
   }
@@ -594,6 +658,7 @@ function normalizeAdminTask(raw) {
     verified_at: raw.verified_at || null,
     advisor_comment: String(raw.advisor_comment || ''),
     advisor_only: Boolean(raw.advisor_only),
+    has_undone_advisor_subtasks: Boolean(raw.has_undone_advisor_subtasks),
     created_by: raw.created_by || null,
     created_at: raw.created_at || '',
     updated_at: raw.updated_at || ''
@@ -1314,7 +1379,8 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
     ...payload,
     ...(opts.baseTitle !== undefined ? { _base_title: String(opts.baseTitle || '') } : {}),
     ...(opts.baseDueDate !== undefined ? { _base_due_date: String(opts.baseDueDate || '') } : {}),
-    ...(Number.isInteger(opts.baseSubtaskCount) ? { _base_subtask_count: opts.baseSubtaskCount } : {})
+    ...(Number.isInteger(opts.baseSubtaskCount) ? { _base_subtask_count: opts.baseSubtaskCount } : {}),
+    ...(opts.preserveSubExecFields ? { _preserve_sub_exec_fields: true } : {})
   };
 
   // アトミックRPC優先（親編集中の subtasks 完了状態・提出内容・顧問確認の巻き戻り防止＋楽観ロック）
@@ -1381,9 +1447,9 @@ async function saveAdminTaskRow(row, isNew = false, opts = {}) {
         verified_by: liveSub.verified_by || '',
         verified_at: liveSub.verified_at || null,
         advisor_comment: liveSub.advisor_comment || '',
-        ...(Object.prototype.hasOwnProperty.call(liveSub, 'checklist') ? { checklist: liveSub.checklist } : {}),
-        ...(Object.prototype.hasOwnProperty.call(liveSub, 'doc_status') ? { doc_status: liveSub.doc_status } : {}),
-        ...(Object.prototype.hasOwnProperty.call(liveSub, 'ref_url') ? { ref_url: liveSub.ref_url } : {}),
+        ...((opts.preserveSubExecFields || !Object.prototype.hasOwnProperty.call(st, 'checklist')) && Object.prototype.hasOwnProperty.call(liveSub, 'checklist') ? { checklist: liveSub.checklist } : {}),
+        ...((opts.preserveSubExecFields || !Object.prototype.hasOwnProperty.call(st, 'doc_status')) && Object.prototype.hasOwnProperty.call(liveSub, 'doc_status') ? { doc_status: liveSub.doc_status } : {}),
+        ...((opts.preserveSubExecFields || !Object.prototype.hasOwnProperty.call(st, 'ref_url')) && Object.prototype.hasOwnProperty.call(liveSub, 'ref_url') ? { ref_url: liveSub.ref_url } : {}),
         advisor_only: isAdvSave ? Boolean(st.advisor_only) : Boolean(liveSub.advisor_only)
       };
       if (!isAdvSave) {
@@ -2126,6 +2192,14 @@ function openAdminTaskAddMenuModal() {
           </div>
           <span class="text-slate-400 font-bold shrink-0">›</span>
         </button>
+        <button type="button" id="atask-menu-audit"
+          class="w-full p-3.5 rounded-2xl bg-white hover:bg-emerald-50 border border-emerald-200 text-left flex items-center justify-between gap-3 transition">
+          <div class="min-w-0">
+            <p class="text-sm font-extrabold text-emerald-950">🔍 進行中タスクとテンプレを一括照合</p>
+            <p class="text-xs text-slate-500 mt-0.5">既存の期限はそのまま残し、不足している項目だけを追加</p>
+          </div>
+          <span class="text-slate-400 font-bold shrink-0">›</span>
+        </button>
         <button type="button" id="atask-menu-bulk"
           class="w-full p-3.5 rounded-2xl bg-white hover:bg-indigo-50 border border-slate-200 text-left flex items-center justify-between gap-3 transition">
           <div class="min-w-0">
@@ -2144,6 +2218,10 @@ function openAdminTaskAddMenuModal() {
     root.querySelector('#atask-menu-tpl')?.addEventListener('click', () => {
       closeModal();
       openAdminTaskTemplateModal();
+    });
+    root.querySelector('#atask-menu-audit')?.addEventListener('click', () => {
+      closeModal();
+      openInProgressTasksTemplateAuditModal();
     });
     root.querySelector('#atask-menu-bulk')?.addEventListener('click', () => {
       closeModal();
@@ -2629,6 +2707,12 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
         ` : ''}
         ${canManage ? `
           <div class="space-y-2 pt-2 border-t border-slate-100">
+            ${!isPastMode && t.status === 'open' ? `
+              <button type="button" id="atd-tpl-merge-btn"
+                class="w-full min-h-[40px] py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">
+                🧩 テンプレ照合・不足項目を追加（既存期限保持）
+              </button>
+            ` : ''}
             <div class="flex items-center gap-2">
               ${!isPastMode ? `
                 <button type="button" id="atd-edit-btn"
@@ -2825,7 +2909,15 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
     root.querySelector('#atd-toggle-btn')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       if (!isDone && reqSub) {
+        if (!isSub && !(typeof isAdvisor === 'function' && isAdvisor()) && t.has_undone_advisor_subtasks) {
+          showToast('顧問専用の事務手続きが残っているため、親タスクの最終完了は顧問が行います', 'info');
+          return;
+        }
         openAdminTaskSubmitModal(t, isSub ? st : null);
+        return;
+      }
+      if (!isSub && t.status === 'open' && !(typeof isAdvisor === 'function' && isAdvisor()) && t.has_undone_advisor_subtasks) {
+        showToast('顧問専用の事務手続きが残っているため、親タスクの最終完了は顧問が行います', 'info');
         return;
       }
       btn.disabled = true;
@@ -2913,6 +3005,20 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
       }
     }));
 
+    root.querySelector('#atd-tpl-merge-btn')?.addEventListener('click', () => {
+      const evIds = getAdminTaskEventIds(t);
+      const inferredKey = t.template_key
+        || (typeof inferAdminTaskTemplateKey === 'function'
+            ? inferAdminTaskTemplateKey(`${t.title || ''} ${t.category || ''}`, { includeAdvisorOnly: isAdvUser })
+            : '');
+      openAdminTaskTemplateModal({
+        targetTaskId: t.id,
+        templateKey: inferredKey,
+        eventIds: evIds,
+        eventId: evIds[0] || '',
+        baseDate: t.due_date || ''
+      });
+    });
     root.querySelector('#atd-edit-btn')?.addEventListener('click', () => {
       openAdminTaskEditorModal(raw, { isClone: false });
     });
@@ -3126,7 +3232,9 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
     ? (Number.isInteger(t.due_offset_days) ? shiftDateISOByDays(linkedEvDate, t.due_offset_days) : linkedEvDate)
     : '';
   const hasEventDateMismatch = !isDone && !isPastMode && Boolean(expectedParentDue) && Boolean(t.due_date) && String(t.due_date).slice(0, 10) !== expectedParentDue && canManage;
-  const allSubsDoneNeedsParent = !isDone && !isPastMode && t.subtasks.length > 0 && t.subtasks.every(s => s.done) && !(ui.dismissedParentDonePrompt && ui.dismissedParentDonePrompt[t.id]);
+  const isAdvUserNow = typeof isAdvisor === 'function' && isAdvisor();
+  const hasHiddenUndoneAdv = !isAdvUserNow && Boolean(t.has_undone_advisor_subtasks);
+  const allSubsDoneNeedsParent = !isDone && !isPastMode && !hasHiddenUndoneAdv && t.subtasks.length > 0 && t.subtasks.every(s => s.done) && !(ui.dismissedParentDonePrompt && ui.dismissedParentDonePrompt[t.id]);
   const linkedTrialInfo = getLinkedClubTrialPackForTask(t);
   const trialSummaryBarHtml = (linkedTrialInfo && typeof computeClubTrialPrintSummary === 'function') ? (() => {
     const pSum = computeClubTrialPrintSummary(linkedTrialInfo.pack?.variable_fields || {});
@@ -3988,7 +4096,8 @@ function openAdminTaskEditorModal(existingTask = null, { isClone = false } = {})
           expectedUpdatedAt: base?.updated_at || null,
           baseTitle: base?.title || '',
           baseDueDate: base?.due_date || '',
-          baseSubtaskCount: Array.isArray(base?.subtasks) ? base.subtasks.length : 0
+          baseSubtaskCount: Array.isArray(base?.subtasks) ? base.subtasks.length : 0,
+          preserveSubExecFields: !isNew
         });
         ui.beforeModalClose = null;
         closeModal(true);
@@ -4268,16 +4377,25 @@ async function openAdminTaskTemplateModal(opts = {}) {
   const advisorTemplates = visibleTemplates.filter(t => t.group === 'advisor');
   const isCustomized = typeof hasCustomAdminTaskTemplates === 'function' && hasCustomAdminTaskTemplates();
 
+  const openExistingTasks = (db.adminTasks || [])
+    .map(normalizeAdminTask)
+    .filter(t => t && t.status === 'open' && (isAdvUser || !t.advisor_only));
+  const initTargetTask = opts.targetTaskId
+    ? (openExistingTasks.find(t => t.id === opts.targetTaskId) || null)
+    : null;
+
   const initEventIdsArr = Array.isArray(opts.eventIds)
     ? opts.eventIds.map(String).filter(Boolean)
-    : (opts.eventId ? [String(opts.eventId)] : []);
+    : (opts.eventId ? [String(opts.eventId)] : (initTargetTask ? getAdminTaskEventIds(initTargetTask) : []));
   const selectedEventIds = new Set(initEventIdsArr);
   const initEv = initEventIdsArr[0] ? events.find(e => e.id === initEventIdsArr[0]) : null;
   const initEventName = String(opts.eventName || initEv?.name || '').trim();
   const rawInitKey = opts.templateKey
+    || initTargetTask?.template_key
+    || (initTargetTask ? inferAdminTaskTemplateKey(`${initTargetTask.title || ''} ${initTargetTask.category || ''}`, { includeAdvisorOnly: isAdvUser }) : '')
     || (initEventName ? inferAdminTaskTemplateKey(initEventName, { includeAdvisorOnly: isAdvUser }) : 'regular_concert');
   const initTpl = visibleTemplates.find(t => t.key === rawInitKey) || visibleTemplates[0] || getAdminTaskTemplateByKey('regular_concert');
-  const initBaseDateRaw = String(opts.baseDate || initEv?.date || '').slice(0, 10);
+  const initBaseDateRaw = String(opts.baseDate || initTargetTask?.due_date || initEv?.date || '').slice(0, 10);
   const initBaseDate = initBaseDateRaw || (
     initTpl.key === 'kobunren_chorus' && typeof suggestKobunrenDefaultDateISO === 'function'
       ? suggestKobunrenDefaultDateISO(getCurrentFiscalYear())
@@ -4286,27 +4404,40 @@ async function openAdminTaskTemplateModal(opts = {}) {
   const initCohortsLabel = typeof formatMusicDeptCohortsLabel === 'function'
     ? formatMusicDeptCohortsLabel(getFiscalYearFromDateStr(initBaseDate))
     : '7・8・9期生';
-  const initTitle = selectedEventIds.size > 1
-    ? `${initTpl.label} 準備`
-    : (initEventName
-        ? `${initEventName} 準備`
-        : (initTpl.dateMode === 'none' ? initTpl.label : `${initTpl.label} 準備`));
+  const initTitle = initTargetTask
+    ? initTargetTask.title
+    : (selectedEventIds.size > 1
+        ? `${initTpl.label} 準備`
+        : (initEventName
+            ? `${initEventName} 準備`
+            : (initTpl.dateMode === 'none' ? initTpl.label : `${initTpl.label} 準備`)));
 
   openModal(`
     <form id="atask-tpl-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
         <div>
-          <h3 class="text-sm font-extrabold text-slate-900">🧩 イベント別テンプレートから一括作成</h3>
-          <p class="text-[10px] font-bold text-slate-500 mt-0.5">本番日（または実施日）から逆算した期限付きサブタスクをまとめて作成します</p>
+          <h3 class="text-sm font-extrabold text-slate-900">🧩 イベント別テンプレートから一括作成・照合追加</h3>
+          <p class="text-[10px] font-bold text-slate-500 mt-0.5">新規作成、または進行中タスクと照合して既存期限を残したまま不足項目のみ追加できます</p>
         </div>
         <button type="button" data-close-modal="1" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 font-bold shrink-0">×</button>
       </div>
 
+      ${openExistingTasks.length ? `
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-700 mb-1">🔗 照合・追加先の進行中タスク（任意）</label>
+          <select id="tpl-target-task-sel" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="">＋ 新規の親タスクとして作成（自動照合あり）</option>
+            <option value="__force_new__">＋ 強制的に新規タスクとして作成</option>
+            ${openExistingTasks.map(tk => `<option value="${esc(tk.id)}" ${initTargetTask?.id === tk.id ? 'selected' : ''}>♻️ ${esc(tk.title)}${tk.due_date ? `（基準日: ${esc(tk.due_date)}）` : ''}［子${tk.subtasks.length}件］</option>`).join('')}
+          </select>
+        </div>
+      ` : ''}
+
       <div id="tpl-existing-banner" class="hidden p-2.5 rounded-2xl bg-amber-50 border border-amber-300 space-y-1.5 text-[11px]">
         <p class="font-extrabold text-amber-950" id="tpl-existing-banner-text"></p>
         <label class="flex items-center gap-2 font-bold text-amber-900 cursor-pointer">
-          <input id="tpl-opt-recalc-undone" type="checkbox" checked class="rounded text-amber-600">
-          <span>本番日変更に伴い、既存の「未完了」タスクの期限のみ再計算する（完了済は保持）</span>
+          <input id="tpl-opt-recalc-undone" type="checkbox" class="rounded text-amber-600">
+          <span>本番日変更時のみ：既存の「未完了」サブタスクの期限もテンプレ日数で再計算する（通常はOFF＝既に入っている期限をそのまま使う）</span>
         </label>
       </div>
 
@@ -4428,6 +4559,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
     </form>
   `, root => {
     const typeSel = root.querySelector('#tpl-type-sel');
+    const targetTaskSel = root.querySelector('#tpl-target-task-sel');
     const titleInp = root.querySelector('#tpl-title');
     const dateWrap = root.querySelector('#tpl-date-wrap');
     const dateLabel = root.querySelector('#tpl-date-label');
@@ -4463,23 +4595,57 @@ async function openAdminTaskTemplateModal(opts = {}) {
     };
 
     const findExistingTaskForTemplate = (tplKey, baseDate, evIds) => {
+      const explicitId = targetTaskSel ? String(targetTaskSel.value || '') : '';
+      if (explicitId === '__force_new__') return null;
+      if (explicitId) {
+        return openExistingTasks.find(t => t.id === explicitId) || null;
+      }
       const fy = getFiscalYearFromDateStr(baseDate);
       const list = (db.adminTasks || []).map(normalizeAdminTask).filter(Boolean);
-      return findExistingTemplateTask(list, tplKey, fy, evIds);
+      const byKey = findExistingTemplateTask(list, tplKey, fy, evIds);
+      if (byKey) return byKey;
+      // template_key 未設定の進行中タスクでもタイトル/カテゴリ推定キーが一致すれば照合候補にする
+      if (typeof inferAdminTaskTemplateKey === 'function') {
+        const openNoKey = list.filter(t => t && t.status === 'open' && !t.template_key && (isAdvUser || !t.advisor_only));
+        const evIdSet = new Set((evIds || []).map(String));
+        if (evIdSet.size > 0) {
+          const evMatch = openNoKey.find(t => getAdminTaskEventIds(t).some(eid => evIdSet.has(eid)));
+          if (evMatch) return evMatch;
+        }
+        return openNoKey.find(t =>
+          Number(t.fiscal_year) === Number(fy) &&
+          inferAdminTaskTemplateKey(`${t.title || ''} ${t.category || ''}`, { includeAdvisorOnly: isAdvUser }) === tplKey
+        ) || null;
+      }
+      return null;
+    };
+
+    const getMatchMapForExisting = existingTask => {
+      const map = new Map();
+      if (!existingTask) return map;
+      const usedIds = new Set();
+      for (const it of currentItems) {
+        const matched = findMatchingExistingSubtask(it, existingTask.subtasks || [], usedIds);
+        if (matched) {
+          map.set(it.idx, matched);
+          usedIds.add(String(matched?.id || matched?.item_key || matched?.title || ''));
+        }
+      }
+      return map;
     };
 
     const updateCount = () => {
       const existingTask = findExistingTaskForTemplate(typeSel.value, baseDateInp.value, [...selectedEventIds]);
-      const existingKeySet = existingTask ? new Set((existingTask.subtasks || []).map(getSubtaskDedupKey)) : new Set();
-      const newCount = currentItems.filter(it => it.checked && !existingKeySet.has(getSubtaskDedupKey(it))).length;
-      if (countEl) countEl.textContent = String(currentItems.filter(it => it.checked).length);
+      const matchMap = getMatchMapForExisting(existingTask);
+      const newCount = currentItems.filter(it => it.checked && !matchMap.has(it.idx)).length;
+      if (countEl) countEl.textContent = String(currentItems.filter(it => it.checked && !matchMap.has(it.idx)).length);
       if (submitBtn) {
         if (existingTask) {
           const canRun = newCount > 0 || Boolean(optRecalcUndone?.checked && baseDateInp.value);
           submitBtn.disabled = !canRun;
           submitBtn.textContent = newCount > 0
-            ? `♻️ 未登録の ${newCount}件を追加マージ（重複スキップ）`
-            : '📅 既存未完了タスクの期限を再計算';
+            ? `♻️ 未登録の ${newCount}件を追加マージ（既存期限保持）`
+            : (optRecalcUndone?.checked && baseDateInp.value ? '📅 既存未完了タスクの期限を再計算' : '追加できる未登録項目はありません');
         } else {
           submitBtn.disabled = currentItems.filter(it => it.checked).length === 0;
           submitBtn.textContent = '🧩 この内容で事務タスクを作成';
@@ -4498,11 +4664,11 @@ async function openAdminTaskTemplateModal(opts = {}) {
       if (optObonWrap) optObonWrap.classList.toggle('hidden', !tpl.supportsObonShift);
 
       const existingTask = findExistingTaskForTemplate(tpl.key, baseDateInp.value, [...selectedEventIds]);
-      const existingKeySet = existingTask ? new Set((existingTask.subtasks || []).map(getSubtaskDedupKey)) : new Set();
+      const matchMap = getMatchMapForExisting(existingTask);
       if (existingBanner && existingBannerText) {
         if (existingTask) {
           existingBanner.classList.remove('hidden');
-          existingBannerText.textContent = `♻️ 既存の同テンプレートタスク「${existingTask.title}」（${existingTask.fiscal_year}年度）が見つかりました。重複項目はスキップし、未登録項目のみ追加します。`;
+          existingBannerText.textContent = `♻️ 進行中タスク「${existingTask.title}」（${existingTask.fiscal_year}年度）と照合中。登録済み項目は既存期限をそのまま保持し、未登録項目のみ追加します。`;
         } else {
           existingBanner.classList.add('hidden');
         }
@@ -4531,7 +4697,9 @@ async function openAdminTaskTemplateModal(opts = {}) {
       let lastPhaseLbl = '';
       const submitLabels = window.ADMIN_TASK_SUBMIT_METHOD_LABELS || {};
       listEl.innerHTML = currentItems.map((it, i) => {
-        const isDupExisting = existingKeySet.has(getSubtaskDedupKey(it));
+        const matchedSub = matchMap.get(it.idx) || null;
+        const isDupExisting = Boolean(matchedSub);
+        const matchedDueText = matchedSub ? (matchedSub.due_date || '期限未設定') : '';
         const phaseHeader = (it.phase_label && it.phase_label !== lastPhaseLbl)
           ? `<div class="pt-2 pb-0.5 px-1 text-[10px] font-extrabold text-indigo-800 border-b border-indigo-100">${esc(it.phase_label)}</div>`
           : '';
@@ -4545,11 +4713,11 @@ async function openAdminTaskTemplateModal(opts = {}) {
           <div class="p-2.5 rounded-2xl border ${(it.checked && !isDupExisting) ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/60 opacity-60'} space-y-1.5 transition" data-tpl-row="${i}">
             <div class="flex flex-col sm:flex-row sm:items-center gap-2">
               <div class="flex items-start gap-2 min-w-0 flex-1">
-                <input type="checkbox" data-tpl-chk="${i}" ${it.checked ? 'checked' : ''} ${isDupExisting ? 'disabled' : ''} class="tpl-item-chk mt-1 w-4 h-4 rounded text-indigo-600 shrink-0">
+                <input type="checkbox" data-tpl-chk="${i}" ${it.checked && !isDupExisting ? 'checked' : ''} ${isDupExisting ? 'disabled' : ''} class="tpl-item-chk mt-1 w-4 h-4 rounded text-indigo-600 shrink-0">
                 <div class="min-w-0 flex-1 space-y-1">
                   <div class="flex items-center gap-1 flex-wrap">
                     <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${it.is_common ? 'bg-slate-100 text-slate-700' : 'bg-indigo-100 text-indigo-900'}">${it.is_common ? '共通' : '固有'}</span>
-                    ${isDupExisting ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[9px] font-extrabold">登録済（スキップ）</span>' : ''}
+                    ${isDupExisting ? `<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 text-[9px] font-extrabold">登録済（既存期限: ${esc(matchedDueText)} を保持）</span>` : ''}
                     ${it.is_conditional ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 text-[9px] font-extrabold">条件付</span>' : ''}
                     ${it.obon_shifted ? `<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[9px] font-extrabold">📅 閉庁前倒し（元 ${esc(it.original_due_date)}）</span>` : ''}
                     ${(isAdvUser && it.advisor_only) ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 text-[9px] font-extrabold">🔒 顧問のみ</span>' : ''}
@@ -4650,6 +4818,26 @@ async function openAdminTaskTemplateModal(opts = {}) {
     });
 
     baseDateInp.addEventListener('change', () => {
+      syncCohortsLabelIfAuto();
+      rebuildItems();
+    });
+    targetTaskSel?.addEventListener('change', () => {
+      const val = String(targetTaskSel.value || '');
+      const picked = val && val !== '__force_new__' ? openExistingTasks.find(t => t.id === val) : null;
+      if (picked) {
+        if (picked.due_date) baseDateInp.value = String(picked.due_date).slice(0, 10);
+        const keyGuess = picked.template_key
+          || (typeof inferAdminTaskTemplateKey === 'function'
+              ? inferAdminTaskTemplateKey(`${picked.title || ''} ${picked.category || ''}`, { includeAdvisorOnly: isAdvUser })
+              : '');
+        if (keyGuess && visibleTemplates.some(t => t.key === keyGuess)) {
+          typeSel.value = keyGuess;
+          const tpl = getAdminTaskTemplateByKey(keyGuess);
+          optCommon.checked = Boolean(tpl?.includeCommonDefault);
+        }
+        titleInp.value = picked.title;
+        userEditedTitle = true;
+      }
       syncCohortsLabelIfAuto();
       rebuildItems();
     });
@@ -4819,12 +5007,9 @@ async function openAdminTaskTemplateModal(opts = {}) {
             closeModal(true);
             return;
           }
-          const nextDueDate = (optRecalcUndone?.checked && baseDate && tpl.dateMode !== 'none')
-            ? baseDate
-            : (existingTask.due_date || null);
-          const nextFy = (optRecalcUndone?.checked && baseDate && tpl.dateMode !== 'none')
-            ? fy
-            : (existingTask.fiscal_year || fy);
+          const shouldRecalcParent = Boolean(optRecalcUndone?.checked && baseDate && tpl.dateMode !== 'none');
+          const nextDueDate = shouldRecalcParent ? baseDate : (existingTask.due_date || null);
+          const nextFy = shouldRecalcParent ? fy : (existingTask.fiscal_year || fy);
           const mergedEventIds = [...new Set([...getAdminTaskEventIds(existingTask), ...pickedEventIds])];
           const mergedAssignees = [...new Set([
             ...(existingTask.assignee_ids || []),
@@ -4851,7 +5036,7 @@ async function openAdminTaskTemplateModal(opts = {}) {
           }
           renderView();
           showToast(
-            `♻️ 「${existingTask.title}」へ新規 ${plan.addedCount}件追加（重複 ${plan.skippedCount}件スキップ${plan.recalculatedCount ? `・未完了 ${plan.recalculatedCount}件の期限再計算` : ''}）`,
+            `♻️ 「${existingTask.title}」へ新規 ${plan.addedCount}件追加（既存 ${plan.skippedCount}件の期限保持${plan.recalculatedCount ? `・未完了 ${plan.recalculatedCount}件再計算` : ''}）`,
             'success'
           );
           return;
@@ -5174,10 +5359,16 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
             </p>
             <span id="tpled-sort-hint" class="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 text-[9px] font-extrabold">📅 日数順で自動整列</span>
           </div>
-          <button type="button" id="tpled-add-item-btn"
-            class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
-            ＋ 項目を追加
-          </button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="tpled-import-defaults-btn"
+              class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">
+              📥 標準の不足項目を取り込む
+            </button>
+            <button type="button" id="tpled-add-item-btn"
+              class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">
+              ＋ 項目を追加
+            </button>
+          </div>
         </div>
         <div id="tpled-items-list" class="space-y-2"></div>
       </div>
@@ -5696,6 +5887,43 @@ async function openAdminTaskTemplateEditorModal(opts = {}) {
       root.querySelector('#tpled-meta-label')?.select();
     });
 
+    root.querySelector('#tpled-import-defaults-btn')?.addEventListener('click', () => {
+      if (typeof getDefaultAdminTaskTemplatesConfig !== 'function') return;
+      const defCfg = getDefaultAdminTaskTemplatesConfig();
+      const tpl = getActiveTpl();
+      const defList = selectedKey === '__common__'
+        ? (defCfg.common_items || [])
+        : ((defCfg.templates || []).find(t => t.key === tpl?.key)?.items || []);
+      const visibleDefList = isAdvUser
+        ? defList
+        : (typeof stripAdvisorOnlyFromTemplateItems === 'function' ? stripAdvisorOnlyFromTemplateItems(defList) : defList.filter(x => !x.advisor_only));
+      if (!visibleDefList.length) {
+        showToast('このテンプレートに対応する標準項目はありません', 'info');
+        return;
+      }
+      const list = getActiveList();
+      const usedIds = new Set();
+      let added = 0;
+      for (const dit of visibleDefList) {
+        const matched = findMatchingExistingSubtask(dit, list, usedIds);
+        if (matched) {
+          usedIds.add(String(matched?.id || matched?.item_key || matched?.title || ''));
+          continue;
+        }
+        list.push(JSON.parse(JSON.stringify(dit)));
+        added += 1;
+      }
+      if (added === 0) {
+        showToast('すべての標準項目は既に取り込まれています', 'info');
+        return;
+      }
+      isDirty = true;
+      sortActiveListByDate();
+      updateSingleTargetOptionLabel(selectedKey);
+      renderItems();
+      showToast(`📥 標準の不足項目を ${added}件取り込みました（「変更を保存」で確定）`, 'success');
+    });
+
     root.querySelector('#tpled-add-item-btn')?.addEventListener('click', () => {
       const list = getActiveList();
       const tpl = getActiveTpl();
@@ -5947,7 +6175,10 @@ function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilte
     }
 
     if (!hasAnyVisibleUndone && t.status === 'open' && subs.every(s => s.done)) {
-      if (tab !== 'mine' || (typeof canToggleAdminTask === 'function' ? canToggleAdminTask(t) : isUserAssignedToAdminTask(t, myUid))) {
+      const canSeeAdvNow = typeof isAdvisor === 'function' && isAdvisor();
+      if (!canSeeAdvNow && t.has_undone_advisor_subtasks) {
+        // 顧問専用の未完了サブタスクが残っているため、非顧問への完了促進カードを出さない
+      } else if (tab !== 'mine' || (typeof canToggleAdminTask === 'function' ? canToggleAdminTask(t) : isUserAssignedToAdminTask(t, myUid))) {
         activeUnits.push({ kind: 'parent_finish', task: t, sub: null, dueDate: t.due_date || '', isDone: false });
       }
     }
@@ -6468,7 +6699,15 @@ function bindAdminTasksListActions(scopeEl) {
       if (!t || !canToggleAdminTask(t)) return;
       const nextDone = t.status === 'open';
       if (nextDone && t.require_submission) {
+        if (!(typeof isAdvisor === 'function' && isAdvisor()) && t.has_undone_advisor_subtasks) {
+          showToast('顧問専用の事務手続きが残っているため、親タスクの最終完了は顧問が行います', 'info');
+          return;
+        }
         openAdminTaskSubmitModal(t, null);
+        return;
+      }
+      if (nextDone && !(typeof isAdvisor === 'function' && isAdvisor()) && t.has_undone_advisor_subtasks) {
+        showToast('顧問専用の事務手続きが残っているため、親タスクの最終完了は顧問が行います', 'info');
         return;
       }
       toggleBtn.disabled = true;
@@ -7036,6 +7275,224 @@ async function mergeConditionalTemplateSubtasksForEvent(eventId, { dispatch = fa
 }
 window.mergeConditionalTemplateSubtasksForEvent = mergeConditionalTemplateSubtasksForEvent;
 
+async function openInProgressTasksTemplateAuditModal() {
+  if (!canManageAdminTasks()) return;
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  if (typeof ensureAdminTaskTemplatesLoaded === 'function') {
+    try { await ensureAdminTaskTemplatesLoaded(); } catch (_) {}
+  }
+  const templates = (typeof getEffectiveAdminTaskTemplates === 'function' ? getEffectiveAdminTaskTemplates() : [])
+    .filter(t => isAdvUser || !t.advisor_only);
+  const activeMembers = getActiveAssignableMembers();
+  const openTasks = (db.adminTasks || [])
+    .map(normalizeAdminTask)
+    .filter(t => t && t.status === 'open' && (isAdvUser || !t.advisor_only));
+
+  if (!openTasks.length) {
+    showToast('照合対象の進行中タスクはありません', 'info');
+    return;
+  }
+
+  const guessTplKeyForTask = t => {
+    if (t.template_key && templates.some(x => x.key === t.template_key)) return t.template_key;
+    if (typeof inferAdminTaskTemplateKey === 'function') {
+      const k = inferAdminTaskTemplateKey(`${t.title || ''} ${t.category || ''}`, { includeAdvisorOnly: isAdvUser });
+      if (k && templates.some(x => x.key === k)) return k;
+    }
+    return templates[0]?.key || '';
+  };
+
+  const taskSelectedTpl = new Map(openTasks.map(t => [t.id, guessTplKeyForTask(t)]));
+
+  const computeAuditForTask = (t, tplKey) => {
+    const tpl = templates.find(x => x.key === tplKey) || templates[0];
+    if (!tpl) return { tpl: null, existingCount: t.subtasks.length, missing: [], skippedCount: 0 };
+    const baseDate = String(t.due_date || '').slice(0, 10);
+    const items = buildAdminTaskTemplateItems(tpl.key, baseDate, {
+      includeCommon: Boolean(tpl.includeCommonDefault),
+      autoAssignByRole: true,
+      presetSubmission: true,
+      includeAdvisorOnly: isAdvUser,
+      activeMembers
+    }).filter(it => !it.is_conditional);
+    const plan = planTemplateTaskMerge({
+      existingTask: t,
+      candidateSubtasks: items,
+      newBaseDate: baseDate,
+      recalcUndoneDates: false
+    });
+    return {
+      tpl,
+      existingCount: t.subtasks.length,
+      missing: plan.toInsert,
+      skippedCount: plan.skippedCount
+    };
+  };
+
+  openModal(`
+    <div id="atask-audit-root" class="space-y-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div>
+          <h3 class="text-sm font-extrabold text-slate-900">🔍 進行中タスク × テンプレート一括照合</h3>
+          <p class="text-[10px] font-bold text-slate-500 mt-0.5">既に入っている期限（伴奏者手配など）は一切上書きせず、不足項目のみ安全に追加できます</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+      <div id="atask-audit-list" class="space-y-2.5 max-h-[60vh] overflow-y-auto pr-0.5"></div>
+      <div class="flex justify-end pt-2 border-t border-slate-100">
+        <button type="button" data-close-modal="1" class="px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+      </div>
+    </div>
+  `, root => {
+    const listEl = root.querySelector('#atask-audit-list');
+    const renderAuditList = () => {
+      const freshOpen = (db.adminTasks || [])
+        .map(normalizeAdminTask)
+        .filter(t => t && t.status === 'open' && (isAdvUser || !t.advisor_only));
+      listEl.innerHTML = freshOpen.map(t => {
+        const curKey = taskSelectedTpl.get(t.id) || guessTplKeyForTask(t);
+        const info = computeAuditForTask(t, curKey);
+        return `
+          <div class="p-3 rounded-2xl bg-white border border-slate-200 space-y-2" data-audit-task="${esc(t.id)}">
+            <div class="flex items-start justify-between gap-2 flex-wrap">
+              <div class="min-w-0 flex-1">
+                <p class="text-xs font-extrabold text-slate-900 break-words">${esc(t.title)}</p>
+                <p class="text-[10px] font-bold text-slate-500">基準日: ${esc(t.due_date || '未設定')} ／ 既存サブタスク: ${info.existingCount}件（一致 ${info.skippedCount}件）</p>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold ${info.missing.length ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'} shrink-0">
+                ${info.missing.length ? `不足 ${info.missing.length}件` : '充足済'}
+              </span>
+            </div>
+            <select data-audit-tpl-sel="${esc(t.id)}" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+              ${templates.map(tp => `<option value="${esc(tp.key)}" ${tp.key === curKey ? 'selected' : ''}>${esc(tp.label)}</option>`).join('')}
+            </select>
+            ${info.missing.length ? `
+              <ul class="space-y-0.5 pl-2 border-l-2 border-amber-200 max-h-28 overflow-y-auto">
+                ${info.missing.slice(0, 6).map(m => `<li class="text-[10px] text-slate-700 break-words">＋ ${esc(m.title)}${m.due_date ? `（${esc(m.due_date)}）` : ''}</li>`).join('')}
+                ${info.missing.length > 6 ? `<li class="text-[10px] font-bold text-slate-500">…ほか ${info.missing.length - 6}件</li>` : ''}
+              </ul>
+            ` : ''}
+            <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <button type="button" data-audit-open-tpl="${esc(t.id)}"
+                class="flex-1 min-h-[38px] px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">
+                📋 照合して選択追加
+              </button>
+              ${info.missing.length ? `
+                <button type="button" data-audit-quick-add="${esc(t.id)}"
+                  class="flex-1 min-h-[38px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm">
+                  ⚡ 不足 ${info.missing.length}件を追加（期限保持）
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-audit-tpl-sel]').forEach(sel => sel.addEventListener('change', () => {
+        taskSelectedTpl.set(sel.dataset.auditTplSel, sel.value);
+        renderAuditList();
+      }));
+
+      listEl.querySelectorAll('[data-audit-open-tpl]').forEach(btn => btn.addEventListener('click', () => {
+        const tid = btn.dataset.auditOpenTpl;
+        const t = freshOpen.find(x => x.id === tid);
+        if (!t) return;
+        const curKey = taskSelectedTpl.get(tid) || guessTplKeyForTask(t);
+        const evIds = getAdminTaskEventIds(t);
+        openAdminTaskTemplateModal({
+          targetTaskId: t.id,
+          templateKey: curKey,
+          eventIds: evIds,
+          eventId: evIds[0] || '',
+          baseDate: t.due_date || ''
+        });
+      }));
+
+      listEl.querySelectorAll('[data-audit-quick-add]').forEach(btn => btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        const tid = btn.dataset.auditQuickAdd;
+        const t = freshOpen.find(x => x.id === tid);
+        if (!t) return;
+        const curKey = taskSelectedTpl.get(tid) || guessTplKeyForTask(t);
+        const info = computeAuditForTask(t, curKey);
+        if (!info.missing.length) return;
+        btn.disabled = true;
+        btn.textContent = '追加中...';
+        try {
+          const evIds = getAdminTaskEventIds(t);
+          const candidateSubs = info.missing.map(it => {
+            const asgIds = Array.isArray(it.assignee_ids) ? it.assignee_ids : [];
+            const rolePrefix = asgIds.length ? '' : `【担当目安：${it.owner_role_label}】`;
+            const desc = [rolePrefix, it.note].filter(Boolean).join(' ');
+            const isDsAction = it.action_type === 'day_schedule';
+            const dsTargetType = isDsAction ? (evIds.length > 0 ? 'event' : 'plan') : '';
+            return {
+              id: genId('sub'),
+              title: it.title,
+              description: desc,
+              due_date: it.due_date || '',
+              offset_days: (it.offset_days !== null && it.offset_days !== undefined && it.offset_days !== '' && Number.isFinite(Number(it.offset_days)))
+                ? Math.trunc(Number(it.offset_days))
+                : null,
+              done: false,
+              assignee_ids: asgIds,
+              assignee_id: asgIds[0] || '',
+              done_by: '',
+              done_at: null,
+              require_submission: Boolean(it.require_submission),
+              submission_prompt: it.submission_prompt || '',
+              submission_note: '',
+              submission_url: '',
+              verified_by: '',
+              verified_at: null,
+              advisor_comment: '',
+              advisor_only: isAdvUser ? Boolean(it.advisor_only) : false,
+              ...preserveExtendedSubtaskFields(it, { isClone: false, isAdvUser }),
+              action_type: isDsAction ? 'day_schedule' : '',
+              schedule_target_type: dsTargetType,
+              schedule_target_date: dsTargetType === 'plan' ? (t.due_date || '') : '',
+              schedule_target_event_id: (dsTargetType === 'event' && evIds.length === 1) ? evIds[0] : ''
+            };
+          });
+          const plan = planTemplateTaskMerge({
+            existingTask: t,
+            candidateSubtasks: candidateSubs,
+            newBaseDate: t.due_date || '',
+            recalcUndoneDates: false
+          });
+          if (plan.addedCount === 0) {
+            showToast('追加対象の不足項目はありませんでした', 'info');
+            renderAuditList();
+            return;
+          }
+          const mergedAssignees = [...new Set([
+            ...(t.assignee_ids || []),
+            ...plan.toInsert.flatMap(s => s.assignee_ids || [])
+          ])];
+          await saveAdminTaskRow({
+            ...t,
+            assignee_ids: mergedAssignees,
+            subtasks: plan.mergedSubtasks
+          }, false, {
+            expectedUpdatedAt: t.updated_at || null,
+            baseTitle: t.title || '',
+            baseDueDate: t.due_date || '',
+            baseSubtaskCount: Array.isArray(t.subtasks) ? t.subtasks.length : 0
+          });
+          renderView();
+          renderAuditList();
+          showToast(`⚡「${t.title}」へ不足 ${plan.addedCount}件を追加しました（既存期限は保持）`, 'success');
+        } catch (err) {
+          if (btn.isConnected) { btn.disabled = false; btn.textContent = '⚡ 不足を追加（期限保持）'; }
+          showToast(`追加エラー：${err?.message || err}`, 'error');
+        }
+      }));
+    };
+    renderAuditList();
+  }, { wide: true });
+}
+window.openInProgressTasksTemplateAuditModal = openInProgressTasksTemplateAuditModal;
+
 const ANNUAL_SINGLETON_TEMPLATE_KEYS = new Set([
   'regular_concert',
   'ncon_kanagawa_prelim',
@@ -7046,7 +7503,11 @@ const ANNUAL_SINGLETON_TEMPLATE_KEYS = new Set([
   'club_trial_summer',
   'club_trial_autumn',
   'shinkan',
-  'summer_camp',
+  'cultural_festival',
+  'ensemble',
+  'concours',
+  'fureai_youth',
+  'internal_concours',
   'advisor_year_end_accounting',
   'advisor_parent_meeting'
 ]);
@@ -7092,6 +7553,9 @@ if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     normalizeSeasonalTaskKey,
     summarizeAdminTasks,
+    normalizeSubtaskMatchTitle,
+    getSubtaskSemanticTopicKey,
+    findMatchingExistingSubtask,
     planTemplateTaskMerge,
     getSubtaskDedupKey,
     ANNUAL_SINGLETON_TEMPLATE_KEYS,

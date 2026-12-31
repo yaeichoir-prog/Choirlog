@@ -782,7 +782,7 @@ function bindStageHistoryView() {
   };
   if (shKw) {
     if (typeof bindImeSafeSearchInput === 'function') {
-      bindImeSafeSearchInput(shKw, updateResultsOnly, 150);
+      bindImeSafeSearchInput(shKw, { debounceMs: 150, onSearch: updateResultsOnly });
     } else {
       shKw.addEventListener('input', e => updateResultsOnly(e.target.value));
     }

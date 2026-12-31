@@ -248,22 +248,23 @@ function renderAbsenceView() {
             ` : `
               <div class="p-2.5 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-2">
                 ${selectedProxyMember ? `
-                  <div class="px-2.5 py-1.5 rounded-xl bg-white border border-indigo-300 flex items-center justify-between gap-2">
-                    <span class="text-xs font-extrabold text-indigo-950">
+                  <div class="px-2.5 py-2 rounded-xl bg-white border border-indigo-300 flex items-center justify-between gap-2">
+                    <span class="text-xs font-extrabold text-indigo-950 min-w-0 truncate">
                       ✅ ${esc(selectedProxyMember.nickname || '部員')}${selectedProxyMember.cohort ? `（${esc(selectedProxyMember.cohort)}期${selectedProxyMember.part ? `・${esc(selectedProxyMember.part)}` : ''}）` : ''}
                     </span>
-                    <button type="button" id="abs-clear-proxy-member" class="text-[10px] font-extrabold text-indigo-600 hover:underline shrink-0">変更</button>
+                    <button type="button" id="abs-clear-proxy-member" class="min-h-[40px] px-2.5 rounded-lg text-[11px] font-extrabold text-indigo-600 hover:bg-indigo-50 shrink-0">変更</button>
                   </div>
                 ` : `
+                  <label for="abs-proxy-search" class="sr-only">部員名・パート・期で検索</label>
                   <input id="abs-proxy-search" type="search" value="${esc(proxyQuery)}" placeholder="🔍 部員名・パート・期で検索して選択..."
-                    class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
-                  <div class="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                    class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
+                  <div id="abs-proxy-candidates" class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-0.5">
                     ${proxyCandidates.length ? proxyCandidates.map(m => `
                       <button type="button" data-abs-pick-member="${esc(m.id)}"
-                        class="abs-pick-member-btn px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-[10px] font-extrabold text-slate-800">
-                        ${esc(m.nickname || '部員')}${m.cohort ? `<span class="text-slate-400 font-normal ml-0.5">(${esc(m.cohort)}期${m.part ? `・${esc(m.part.slice(0, 1))}` : ''})</span>` : ''}
+                        class="abs-pick-member-btn min-h-[40px] px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-[11px] font-extrabold text-slate-800">
+                        ${esc(m.nickname || '部員')}${m.cohort ? `<span class="text-slate-500 font-normal ml-0.5">(${esc(m.cohort)}期${m.part ? `・${esc(m.part.slice(0, 1))}` : ''})</span>` : ''}
                       </button>
-                    `).join('') : '<span class="text-[10px] text-slate-400 px-1">該当する現役部員が見つかりません</span>'}
+                    `).join('') : '<span class="text-[11px] text-slate-500 px-1 py-2">該当する現役部員が見つかりません</span>'}
                   </div>
                 `}
               </div>
@@ -289,19 +290,27 @@ function renderAbsenceView() {
               </button>
             </div>
 
-            <div class="flex gap-1.5 items-center">
+            <div class="flex gap-1.5 items-center flex-wrap">
               <input id="abs-date" type="date" value="${esc(curAbsDate)}"
-                class="flex-1 min-w-0 max-w-full box-border px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm sm:text-xs font-bold text-slate-900">
+                class="flex-1 min-w-[150px] max-w-full min-h-[44px] box-border px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm sm:text-xs font-bold text-slate-900">
               ${isMultiMode ? `
-                <button type="button" id="abs-add-date-btn" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0 whitespace-nowrap">＋ 日を追加</button>
+                <button type="button" id="abs-add-date-btn" class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0 whitespace-nowrap">＋ 日を追加</button>
               ` : ''}
             </div>
+            ${(() => {
+              const isPast = Boolean(curAbsDate && curAbsDate < today);
+              const curFy = typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : null;
+              const selFy = typeof getFiscalYearFromISO === 'function' ? getFiscalYearFromISO(curAbsDate) : curFy;
+              const isOtherFy = Boolean(curFy && selFy && selFy !== curFy);
+              if (!isPast && !isOtherFy) return '';
+              return `<p class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-950">${isOtherFy ? `⚠️ 今年度（${curFy}年度）以外の日付（${selFy}年度）が選択されています。` : '⚠️ 過去の日付が選択されています（登録後はデフォルトの「今日以降」には表示されません）。'}</p>`;
+            })()}
             <div class="flex flex-wrap gap-1.5 pt-0.5">
               ${quickDates.map(q => {
                 const active = curAbsDates.includes(q.iso);
                 return `
                   <button type="button" data-abs-qdate="${esc(q.iso)}"
-                    class="abs-qdate-btn px-2.5 py-1 rounded-xl border text-[10px] font-extrabold transition ${active ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-slate-50 hover:bg-rose-50 text-slate-700 border-slate-200'}">
+                    class="abs-qdate-btn min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${active ? 'bg-rose-600 text-white border-rose-600 shadow-sm' : 'bg-slate-50 hover:bg-rose-50 text-slate-700 border-slate-200'}">
                     ${active ? '✓ ' : ''}${q.label ? `${esc(q.label)} ` : ''}${esc(q.short)}
                   </button>
                 `;
@@ -309,22 +318,23 @@ function renderAbsenceView() {
             </div>
 
             ${isMultiMode ? `
-              <div id="abs-selected-dates" class="flex flex-wrap gap-1.5 p-2 rounded-2xl bg-slate-50 border border-slate-200/80 min-h-[38px] items-center">
+              <div id="abs-selected-dates" class="flex flex-wrap gap-1.5 p-2 rounded-2xl bg-slate-50 border border-slate-200/80 min-h-[44px] items-center">
                 ${curAbsDates.length ? curAbsDates.map(d => {
                   const isOff = typeof isRegularOffDay === 'function' && isRegularOffDay(d);
                   return `
-                    <span class="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-lg border text-[10px] font-extrabold ${isOff ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-rose-200 text-slate-800'}">
+                    <button type="button" data-abs-rm="${esc(d)}" aria-label="${esc(d)}を解除"
+                      class="abs-rm-date-btn min-h-[40px] inline-flex items-center gap-1.5 pl-3 pr-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold ${isOff ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-rose-200 text-slate-800 hover:bg-rose-50'}">
                       <span>${esc(formatShortDateWithDay(d))}${isOff ? '(定休)' : ''}</span>
-                      <button type="button" data-abs-rm="${esc(d)}" aria-label="${esc(d)}を削除" class="abs-rm-date-btn w-4 h-4 rounded-full hover:bg-rose-100 text-slate-400 hover:text-rose-700 flex items-center justify-center leading-none">×</button>
-                    </span>
+                      <span class="text-rose-600 font-bold">×</span>
+                    </button>
                   `;
-                }).join('') : '<span class="text-[10px] text-slate-400 px-1">上のカレンダーやボタンから日付を追加してください</span>'}
+                }).join('') : '<span class="text-[10px] text-slate-500 px-1">上のカレンダーやボタンから日付を追加してください</span>'}
               </div>
               <details class="rounded-xl bg-slate-50/80 border border-slate-200/80 px-2.5 py-1.5">
                 <summary class="text-[10px] font-extrabold text-slate-600 cursor-pointer select-none">📅 連続期間でまとめて追加（例：〇日〜〇日）</summary>
                 <div class="mt-2 space-y-2">
                   <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="text-[10px] font-bold text-slate-500">終了日：</span>
+                    <label for="abs-range-end" class="text-[10px] font-bold text-slate-500">終了日：</label>
                     <input id="abs-range-end" type="date" value="${esc(curAbsRangeEnd)}"
                       class="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900">
                     <button type="button" id="abs-add-range-btn" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold shrink-0">期間を追加</button>
@@ -342,17 +352,17 @@ function renderAbsenceView() {
               💡 本日${todayWd ? `（${esc(todayWd)}）` : ''}は練習休みの予定のため、次回練習日（${esc(formatShortDateWithDay(defaultAbsDate))}）を初期表示しています（例外練習がある日は日付を変更できます）
             </p>
           ` : ''}
-          <div class="grid grid-cols-2 gap-2">
-            <div>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div class="sm:col-span-4">
               <label for="abs-type" class="block text-[10px] font-extrabold text-slate-600 mb-1">種別</label>
-              <select id="abs-type" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <select id="abs-type" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 ${absTypes.map(tp => `<option value="${esc(tp)}" ${curAbsType === tp ? 'selected' : ''}>${esc(tp)}</option>`).join('')}
               </select>
             </div>
-            <div>
+            <div class="sm:col-span-8">
               <label for="abs-note" class="block text-[10px] font-extrabold text-slate-600 mb-1">備考（理由・時間など 🔒役職・顧問限定）</label>
-              <input id="abs-note" type="text" maxlength="80" value="${esc(curAbsNote)}" placeholder="例：7限のため16:35参加 / 16:30早退 / 通院"
-                class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <textarea id="abs-note" data-autogrow="1" rows="2" maxlength="80" placeholder="例：7限のため16:35参加 / 16:30早退 / 通院"
+                class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(curAbsNote)}</textarea>
             </div>
           </div>
           <p class="text-[10px] text-slate-500 leading-relaxed">※プライバシー保護のため、住所・電話番号・詳しい病名や医療情報などは入力せず、簡潔に記載してください。</p>
@@ -374,34 +384,45 @@ function renderAbsenceView() {
           </div>
         </div>
         <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl">
-          <button type="button" data-abs-f="upcoming" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'upcoming' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">今日以降 (${upcomingCount})</button>
-          <button type="button" data-abs-f="today" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'today' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600'}">今日 (${todayCount})</button>
-          <button type="button" data-abs-f="all" class="abs-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'all' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600'}">すべて (${all.length})</button>
+          <button type="button" data-abs-f="upcoming" class="abs-f-btn min-h-[44px] py-1.5 px-1 rounded-xl text-[11px] font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center sm:gap-1 ${f === 'upcoming' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}"><span>今後</span><span class="text-[10px] opacity-85">(${upcomingCount})</span></button>
+          <button type="button" data-abs-f="today" class="abs-f-btn min-h-[44px] py-1.5 px-1 rounded-xl text-[11px] font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center sm:gap-1 ${f === 'today' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-600'}"><span>今日</span><span class="text-[10px] opacity-85">(${todayCount})</span></button>
+          <button type="button" data-abs-f="all" class="abs-f-btn min-h-[44px] py-1.5 px-1 rounded-xl text-[11px] font-extrabold leading-tight flex flex-col sm:flex-row items-center justify-center sm:gap-1 ${f === 'all' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600'}"><span>全件</span><span class="text-[10px] opacity-85">(${all.length})</span></button>
         </div>
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-2">
-          ${shown.length ? shown.map(a => {
-            const canDel = isActiveMemberProfile() && (Boolean(a.member_id && currentUser?.id && a.member_id === currentUser.id) || canEditPlan() || canEditPartPlan() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()));
-            const showNote = typeof canViewAbsenceNote === 'function' ? canViewAbsenceNote(a) : false;
-            const isProxyRow = Boolean(a.reported_by && a.member_id && a.reported_by !== a.member_id);
-            const proxyReporterName = (isProxyRow && showNote && typeof resolveMemberDisplayName === 'function')
-              ? resolveMemberDisplayName(a.reported_by, '')
-              : '';
-            return `
-              <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
-                <div class="min-w-0 flex-1 space-y-0.5">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold shrink-0">${esc(formatShortDateWithDay(a.target_date))}</span>
-                    ${absenceTypeBadgeHTML(a.absence_type)}
-                    <span class="text-xs font-extrabold text-slate-900 break-words">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name)}</span>
-                    ${getMemberMetaBadgeHTML(a.member_id)}
-                    ${isProxyRow ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold shrink-0">代理${proxyReporterName ? `:${esc(proxyReporterName)}` : ''}</span>` : ''}
+          ${shown.length ? (() => {
+            const absLimit = Math.max(50, Number(ui.absenceVisibleLimit) || 50);
+            const absSlice = shown.slice(0, absLimit);
+            const absRemain = Math.max(0, shown.length - absSlice.length);
+            return absSlice.map(a => {
+              const canDel = isActiveMemberProfile() && (Boolean(a.member_id && currentUser?.id && a.member_id === currentUser.id) || canEditPlan() || canEditPartPlan() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks()));
+              const showNote = typeof canViewAbsenceNote === 'function' ? canViewAbsenceNote(a) : false;
+              const isProxyRow = Boolean(a.reported_by && a.member_id && a.reported_by !== a.member_id);
+              const proxyReporterName = (isProxyRow && showNote && typeof resolveMemberDisplayName === 'function')
+                ? resolveMemberDisplayName(a.reported_by, '')
+                : '';
+              return `
+                <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+                  <div class="min-w-0 flex-1 space-y-0.5">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-[10px] font-extrabold shrink-0">${esc(formatShortDateWithDay(a.target_date))}</span>
+                      ${absenceTypeBadgeHTML(a.absence_type)}
+                      <span class="text-xs font-extrabold text-slate-900 break-words">${esc(typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(a.member_id, a.member_name) : a.member_name)}</span>
+                      ${getMemberMetaBadgeHTML(a.member_id)}
+                      ${isProxyRow ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold shrink-0">代理${proxyReporterName ? `:${esc(proxyReporterName)}` : ''}</span>` : ''}
+                    </div>
+                    ${(showNote && a.note) ? `<p class="text-[11px] text-slate-600 break-words">${esc(a.note)}</p>` : ''}
                   </div>
-                  ${(showNote && a.note) ? `<p class="text-[11px] text-slate-600 break-words">${esc(a.note)}</p>` : ''}
+                  ${canDel ? `<button type="button" data-del-abs="${esc(a.id)}" class="del-abs-btn min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold shrink-0 whitespace-nowrap">削除</button>` : ''}
                 </div>
-                ${canDel ? `<button type="button" data-del-abs="${esc(a.id)}" class="del-abs-btn px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0 whitespace-nowrap">削除</button>` : ''}
+              `;
+            }).join('') + (absRemain > 0 ? `
+              <div class="xl:col-span-2 pt-1 text-center">
+                <button type="button" id="abs-show-more-btn" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+                  ▼ さらに${Math.min(50, absRemain)}件を表示（残り ${absRemain}件）
+                </button>
               </div>
-            `;
-          }).join('') : '<p class="xl:col-span-2 text-center text-xs text-slate-400 py-5">該当する欠席・遅刻予定はありません</p>'}
+            ` : '');
+          })() : '<div class="xl:col-span-2 text-center py-5 space-y-2"><p class="text-xs font-bold text-slate-500">該当する欠席・遅刻予定はありません</p><button type="button" id="abs-empty-open-btn" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold">＋ 欠席を連絡する</button></div>'}
         </div>
       </section>
     </div>
@@ -452,14 +473,30 @@ function bindAbsenceEvents() {
     };
   };
 
-  document.getElementById('abs-toggle-form-btn')?.addEventListener('click', () => {
-    const nextOpen = !Boolean(ui.absFormOpen || (ui.absDraft && ui.absDraft.baseToday === today));
+  const confirmDiscardAbsDraft = async () => {
+    const hasDraftNote = String(document.getElementById('abs-note')?.value || ui.absDraft?.note || '').trim().length > 0;
+    if (!hasDraftNote) return true;
+    return openConfirmDialog({
+      title: '入力中の内容を破棄しますか？',
+      message: '備考欄に入力された内容がまだ送信されていません。フォームを閉じますか？',
+      confirmLabel: '破棄して閉じる',
+      cancelLabel: '入力を続ける',
+      tone: 'danger',
+      stackButtons: true
+    });
+  };
+
+  document.getElementById('abs-toggle-form-btn')?.addEventListener('click', async () => {
+    const isOpen = Boolean(ui.absFormOpen || (ui.absDraft && ui.absDraft.baseToday === today));
+    if (isOpen && !(await confirmDiscardAbsDraft())) return;
+    const nextOpen = !isOpen;
     ui.absFormOpen = nextOpen;
     if (!nextOpen) ui.absDraft = null;
     renderView();
   });
 
-  document.getElementById('abs-close-form-btn')?.addEventListener('click', () => {
+  document.getElementById('abs-close-form-btn')?.addEventListener('click', async () => {
+    if (!(await confirmDiscardAbsDraft())) return;
     ui.absFormOpen = false;
     ui.absDraft = null;
     renderView();
@@ -482,33 +519,45 @@ function bindAbsenceEvents() {
     renderView();
   });
 
+  const bindPickMemberButtons = (scopeEl) => {
+    (scopeEl || document).querySelectorAll('.abs-pick-member-btn').forEach(b => b.addEventListener('click', () => {
+      const mid = b.dataset.absPickMember || '';
+      const mem = (db.members || []).find(m => m && m.id === mid);
+      if (!mem) return;
+      syncAbsDraftFromDOM(undefined, { isProxy: true, memberId: mem.id, name: mem.nickname || '', proxyQuery: '' });
+      renderView();
+    }));
+  };
+
   const proxySearchIn = document.getElementById('abs-proxy-search');
   if (proxySearchIn) {
-    let composing = false;
-    proxySearchIn.addEventListener('compositionstart', () => { composing = true; });
-    proxySearchIn.addEventListener('compositionend', e => {
-      composing = false;
-      syncAbsDraftFromDOM(undefined, { proxyQuery: e.target.value });
-      renderView();
-      const refocused = document.getElementById('abs-proxy-search');
-      if (refocused) { refocused.focus(); refocused.setSelectionRange(refocused.value.length, refocused.value.length); }
-    });
-    proxySearchIn.addEventListener('input', e => {
-      if (composing || e.isComposing) return;
-      syncAbsDraftFromDOM(undefined, { proxyQuery: e.target.value });
-      renderView();
-      const refocused = document.getElementById('abs-proxy-search');
-      if (refocused) { refocused.focus(); refocused.setSelectionRange(refocused.value.length, refocused.value.length); }
-    });
+    const updateProxyCandidatesOnly = (qRaw) => {
+      const q = String(qRaw || '').trim().toLowerCase();
+      syncAbsDraftFromDOM(undefined, { proxyQuery: qRaw });
+      const wrap = document.getElementById('abs-proxy-candidates');
+      if (!wrap) return;
+      const pool = (db.members || []).filter(m => m && m.is_approved !== false && (typeof isRetiredMember !== 'function' || !isRetiredMember(m)) && (!currentUser?.id || m.id !== currentUser.id));
+      const matched = pool.filter(m => {
+        if (!q) return true;
+        const hay = `${m.nickname || ''} ${m.part || ''} ${m.cohort ? `${m.cohort}期` : ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+      wrap.innerHTML = matched.length ? matched.map(m => `
+        <button type="button" data-abs-pick-member="${esc(m.id)}"
+          class="abs-pick-member-btn min-h-[40px] px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-[11px] font-extrabold text-slate-800">
+          ${esc(m.nickname || '部員')}${m.cohort ? `<span class="text-slate-400 font-normal ml-0.5">(${esc(m.cohort)}期${m.part ? `・${esc(m.part.slice(0, 1))}` : ''})</span>` : ''}
+        </button>
+      `).join('') : '<span class="text-[11px] text-slate-400 px-1 py-2">該当する現役部員が見つかりません</span>';
+      bindPickMemberButtons(wrap);
+    };
+    if (typeof bindImeSafeSearchInput === 'function') {
+      bindImeSafeSearchInput(proxySearchIn, { debounceMs: 80, onSearch: updateProxyCandidatesOnly });
+    } else {
+      proxySearchIn.addEventListener('input', e => updateProxyCandidatesOnly(e.target.value));
+    }
   }
 
-  document.querySelectorAll('.abs-pick-member-btn').forEach(b => b.addEventListener('click', () => {
-    const mid = b.dataset.absPickMember || '';
-    const mem = (db.members || []).find(m => m && m.id === mid);
-    if (!mem) return;
-    syncAbsDraftFromDOM(undefined, { isProxy: true, memberId: mem.id, name: mem.nickname || '', proxyQuery: '' });
-    renderView();
-  }));
+  bindPickMemberButtons(document);
 
   document.querySelectorAll('.abs-mode-btn').forEach(b => b.addEventListener('click', () => {
     const toMulti = b.dataset.absMode === 'multi';
@@ -573,6 +622,20 @@ function bindAbsenceEvents() {
     syncAbsDraftFromDOM(nextDates, { multiMode: true });
     renderView();
   }));
+  document.getElementById('abs-empty-open-btn')?.addEventListener('click', () => {
+    ui.absFormOpen = true;
+    renderView();
+    requestAnimationFrame(() => document.getElementById('abs-date')?.focus());
+  });
+  document.getElementById('abs-show-more-btn')?.addEventListener('click', () => {
+    ui.absenceVisibleLimit = (Number(ui.absenceVisibleLimit) || 50) + 50;
+    renderView();
+  });
+  document.getElementById('adv-reset-filter-btn')?.addEventListener('click', () => {
+    ui.advisorFilter = 'all';
+    ui.advBoxVisibleLimit = 50;
+    renderView();
+  });
   document.getElementById('abs-range-end')?.addEventListener('change', () => syncAbsDraftFromDOM());
   document.getElementById('abs-skip-off')?.addEventListener('change', () => syncAbsDraftFromDOM());
   document.getElementById('abs-add-range-btn')?.addEventListener('click', () => {
@@ -617,6 +680,7 @@ function bindAbsenceEvents() {
   document.querySelectorAll('.abs-f-btn').forEach(b => b.addEventListener('click', () => {
     syncAbsDraftFromDOM();
     ui.absenceFilter = b.dataset.absF;
+    ui.absenceVisibleLimit = 50;
     renderView();
   }));
 
@@ -677,7 +741,13 @@ function bindAbsenceEvents() {
       const dupDates = targetDates.filter(d => existingByDate.has(d));
       let updateDuplicates = false;
       if (dupDates.length > 0) {
-        updateDuplicates = window.confirm(`${dupDates.map(d => formatShortDateWithDay(d)).join('、')} は既に連絡が登録されています。\n既存の予定を新しい内容で上書き更新しますか？（キャンセルすると重複日を除いて登録します）`);
+        updateDuplicates = await openConfirmDialog({
+          title: '重複する連絡の更新確認',
+          message: `${dupDates.map(d => formatShortDateWithDay(d)).join('、')} は既に連絡が登録されています。\n既存の予定を新しい内容で上書き更新しますか？\n（キャンセルすると重複日を除いて登録します）`,
+          confirmLabel: '上書き更新する',
+          cancelLabel: '重複日を除く',
+          tone: 'primary'
+        });
       }
       const reporterUid = currentUser?.id || null;
       if (typeof markLocalWrite === 'function') markLocalWrite();
@@ -740,15 +810,23 @@ function bindAbsenceEvents() {
     }
   });
 
-  // 誤タップ削除を防ぐ2段階確認（confirm()不使用）
+  // 誤タップ削除を防ぐ2段階確認（4.5秒で自動リセット）
   document.querySelectorAll('.del-abs-btn').forEach(b => b.addEventListener('click', async () => {
     if (!sb) return;
     if (b.dataset.confirmStep !== '1') {
       b.dataset.confirmStep = '1';
       b.textContent = '本当に削除？';
-      b.className = 'del-abs-btn px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-extrabold shrink-0';
+      b.className = 'del-abs-btn min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shrink-0';
+      if (b._resetTimer) clearTimeout(b._resetTimer);
+      b._resetTimer = setTimeout(() => {
+        if (!b.isConnected || b.disabled) return;
+        b.dataset.confirmStep = '';
+        b.textContent = '削除';
+        b.className = 'del-abs-btn min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold shrink-0 whitespace-nowrap';
+      }, 4500);
       return;
     }
+    if (b._resetTimer) clearTimeout(b._resetTimer);
     const id = b.dataset.delAbs;
     b.disabled = true;
     try {
@@ -767,40 +845,68 @@ function bindAbsenceEvents() {
     }
   }));
 
-  document.getElementById('abs-purge-notes-btn')?.addEventListener('click', async e => {
-    const btn = e.currentTarget;
-    if (!isAdvisor() || !sb || btn.disabled) return;
+  document.getElementById('abs-purge-notes-btn')?.addEventListener('click', () => {
+    if (!isAdvisor() || !sb) return;
     const nowJst = new Date(Date.now() + 9 * 3600000);
     const defaultFyEndYear = (nowJst.getUTCMonth() + 1) >= 4 ? nowJst.getUTCFullYear() : (nowJst.getUTCFullYear() - 1);
     const defaultCutoff = `${defaultFyEndYear}-03-31`;
-    const inputDate = prompt(
-      '【年度末プライバシー整理】\n指定日以前の「欠席・遅刻理由（自由記述）」のみを一括消去します。\n（日付・欠席区分などの出欠記録はそのまま残ります）\n\n消去する基準日（YYYY-MM-DD）を入力してください：',
-      defaultCutoff
-    );
-    if (!inputDate) return;
-    const cleanDate = String(inputDate).trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
-      showToast('日付は YYYY-MM-DD 形式で入力してください', 'warn');
-      return;
-    }
-    if (!confirm(`${cleanDate} 以前の欠席理由テキストを完全に消去します。よろしいですか？（元に戻せません）`)) return;
-    btn.disabled = true;
-    try {
-      if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { data, error } = await sb.rpc('purge_sensitive_absence_notes_before', { p_before_date: cleanDate });
-      if (error) throw new Error(error.message);
-      if (data && data.ok === false) throw new Error(data.error || '消去に失敗しました');
-      const cnt = Number(data?.deleted_count || 0);
-      (db.absences || []).forEach(a => {
-        if (String(a.target_date || '').slice(0, 10) <= cleanDate) a.note = '';
+    openModal(`
+      <form id="abs-purge-form" class="space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="text-sm font-extrabold text-rose-800">🧹 年度末プライバシー整理（過去理由の消去）</h3>
+          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold flex items-center justify-center shrink-0">×</button>
+        </div>
+        <p class="text-xs text-slate-700 leading-relaxed">
+          指定日以前の「欠席・遅刻理由（自由記述）」のみを一括消去します。<br>
+          （日付・欠席区分などの出欠記録はそのまま残ります／元に戻せません）
+        </p>
+        <div>
+          <label for="abs-purge-date-in" class="block text-[11px] font-extrabold text-slate-700 mb-1">消去する基準日（この日以前を消去）</label>
+          <input id="abs-purge-date-in" type="date" required value="${esc(defaultCutoff)}"
+            class="w-full min-h-[44px] px-3 py-2 rounded-2xl bg-slate-50 border border-slate-300 text-sm font-bold">
+        </div>
+        <div class="flex flex-col-reverse gap-2.5 pt-1">
+          <button type="button" data-close-modal="1" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">キャンセル</button>
+          <button type="submit" id="abs-purge-exec-btn" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">🧹 確認へ進む</button>
+        </div>
+      </form>
+    `, mRoot => {
+      mRoot.querySelector('#abs-purge-form')?.addEventListener('submit', async ev => {
+        ev.preventDefault();
+        const cleanDate = String(mRoot.querySelector('#abs-purge-date-in')?.value || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+          showToast('日付を正しく選択してください', 'warn');
+          return;
+        }
+        const ok = await openConfirmDialog({
+          title: '最終確認：過去理由の完全消去',
+          message: `${cleanDate} 以前の欠席理由テキストを完全に消去します。\n本当に実行しますか？（元に戻せません）`,
+          confirmLabel: '🧹 完全に消去する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!ok) return;
+        const execBtn = mRoot.querySelector('#abs-purge-exec-btn');
+        if (execBtn) { execBtn.disabled = true; execBtn.textContent = '消去中…'; }
+        try {
+          if (typeof markLocalWrite === 'function') markLocalWrite();
+          const { data, error } = await sb.rpc('purge_sensitive_absence_notes_before', { p_before_date: cleanDate });
+          if (error) throw new Error(error.message);
+          if (data && data.ok === false) throw new Error(data.error || '消去に失敗しました');
+          const cnt = Number(data?.deleted_count || 0);
+          (db.absences || []).forEach(a => {
+            if (String(a.target_date || '').slice(0, 10) <= cleanDate) a.note = '';
+          });
+          closeModal(true);
+          if (ui.tab === 'absence') renderView();
+          showToast(`🧹 ${cleanDate} 以前の欠席理由 ${cnt}件 を消去しました`, 'success');
+        } catch (err) {
+          if (execBtn && execBtn.isConnected) { execBtn.disabled = false; execBtn.textContent = '🧹 確認へ進む'; }
+          showToast(`消去エラー: ${err?.message || err}`, 'error');
+        }
       });
-      if (ui.tab === 'absence') renderView();
-      showToast(`🧹 ${cleanDate} 以前の欠席理由 ${cnt}件 を消去しました`, 'success');
-    } catch (err) {
-      showToast(`消去エラー: ${err?.message || err}`, 'error');
-    } finally {
-      if (btn.isConnected) btn.disabled = false;
-    }
+    });
   });
 
   document.getElementById('abs-csv-btn')?.addEventListener('click', () => {
@@ -861,7 +967,11 @@ function renderAdvisorBoxView() {
           <button type="button" data-adv-f="replied" class="adv-f-btn py-1.5 rounded-xl text-[11px] font-extrabold whitespace-nowrap ${f === 'replied' ? 'bg-emerald-600 text-white' : 'text-slate-600'}">返信済(${allMsgs.length - unrepliedCount})</button>
         </div>
         <div class="space-y-2">
-          ${shown.length ? shown.map(m => {
+          ${shown.length ? (() => {
+            const advLimit = Math.max(50, Number(ui.advBoxVisibleLimit) || 50);
+            const advSlice = shown.slice(0, advLimit);
+            const advRemain = Math.max(0, shown.length - advSlice.length);
+            return advSlice.map(m => {
             const isOpen = expandedId === m.id;
             const authorName = typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(m.author_id, m.author_name) : m.author_name;
             const hasInternal = Boolean((db.internalMemos?.[m.id] || '').trim());
@@ -877,14 +987,14 @@ function renderAdvisorBoxView() {
                       <span class="text-xs font-extrabold text-slate-900 truncate">${esc(authorName)}</span>
                       ${getMemberMetaBadgeHTML(m.author_id)}
                       <span class="text-[10px] font-extrabold text-indigo-700">・${esc(m.category)}</span>
-                      ${hasInternal ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-extrabold">🔒メモ</span>' : ''}
+                      <span data-adv-int-badge="${esc(m.id)}" class="${hasInternal ? '' : 'hidden '}px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-extrabold">🔒メモ</span>
                       ${hasDraft ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-extrabold">✏️下書</span>' : ''}
                     </div>
                     <p class="text-[11px] text-slate-600 truncate">${esc(snippet)}</p>
                   </div>
                   <div class="shrink-0 flex flex-col items-end gap-0.5">
-                    <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(formatAdvisorMsgTime(m.time_label, m.created_at))}</span>
-                    <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
+                    <span class="text-[10px] text-slate-500 whitespace-nowrap">${esc(formatAdvisorMsgTime(m.time_label, m.created_at))}</span>
+                    <span class="text-xs font-extrabold text-slate-500">${isOpen ? '▴' : '▾'}</span>
                   </div>
                 </button>
                 ${isOpen ? `
@@ -896,18 +1006,25 @@ function renderAdvisorBoxView() {
                           ${m.reply ? `✅ 返信済${m.reply_time ? `（${esc(m.reply_time)}）` : ''}` : '⏳ 未返信'}
                         </span>
                       </div>
-                      <textarea data-adv-reply-in="${esc(m.id)}" rows="2" placeholder="生徒への返信を入力..." class="w-full p-2.5 rounded-xl bg-white border border-indigo-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.advReplyDrafts || {}, m.id) ? ui.advReplyDrafts[m.id] : (m.reply || ''))}</textarea>
+                      <textarea data-adv-reply-in="${esc(m.id)}" aria-label="生徒への返信" rows="2" placeholder="生徒への返信を入力..." class="w-full p-2.5 rounded-xl bg-white border border-indigo-200 text-xs leading-relaxed">${esc(Object.prototype.hasOwnProperty.call(ui.advReplyDrafts || {}, m.id) ? ui.advReplyDrafts[m.id] : (m.reply || ''))}</textarea>
                       <button type="button" data-adv-reply="${esc(m.id)}" class="adv-reply-btn w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold transition">📨 返信を保存</button>
                     </div>
                     <div class="flex gap-1.5 pt-1 border-t border-slate-200/70">
-                      <input type="text" data-adv-int-in="${esc(m.id)}" value="${esc(Object.prototype.hasOwnProperty.call(ui.advIntDrafts || {}, m.id) ? ui.advIntDrafts[m.id] : (db.internalMemos?.[m.id] || ''))}" placeholder="🔒 顧問専用メモ（生徒非表示）" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-amber-50/60 border border-amber-200 text-xs">
-                      <button type="button" data-adv-int="${esc(m.id)}" class="adv-int-btn px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[10px] font-extrabold shrink-0 whitespace-nowrap">保存</button>
+                      <input type="text" data-adv-int-in="${esc(m.id)}" aria-label="顧問専用メモ" value="${esc(Object.prototype.hasOwnProperty.call(ui.advIntDrafts || {}, m.id) ? ui.advIntDrafts[m.id] : (db.internalMemos?.[m.id] || ''))}" placeholder="🔒 顧問専用メモ（生徒非表示）" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-amber-50/60 border border-amber-200 text-xs">
+                      <button type="button" data-adv-int="${esc(m.id)}" class="adv-int-btn px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shrink-0 whitespace-nowrap">保存</button>
                     </div>
                   </div>
                 ` : ''}
               </article>
             `;
-          }).join('') : '<p class="text-center text-xs text-slate-400 py-8 bg-white rounded-3xl border border-slate-200">該当する相談はありません</p>'}
+          }).join('') + (advRemain > 0 ? `
+              <div class="pt-1 text-center">
+                <button type="button" id="adv-show-more-btn" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+                  ▼ さらに${Math.min(50, advRemain)}件を表示（残り ${advRemain}件）
+                </button>
+              </div>
+            ` : '');
+          })() : '<div class="text-center py-8 bg-white rounded-3xl border border-slate-200 space-y-2.5"><p class="text-xs font-bold text-slate-500">該当する相談はありません</p><button type="button" id="adv-reset-filter-btn" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">フィルタを解除</button></div>'}
         </div>
       </div>
     `;
@@ -939,9 +1056,11 @@ function renderAdvisorBoxView() {
           <p class="text-[10px] text-slate-500 mt-0.5">他の部員には見えず、顧問の先生だけに届きます</p>
         </div>
         <form id="adv-form" class="space-y-2.5">
+          <label for="adv-cat" class="sr-only">相談カテゴリ</label>
           <select id="adv-cat" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
             ${advCategories.map(c => `<option value="${esc(c.val)}" ${curAdvCat === c.val ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
           </select>
+          <label for="adv-body" class="sr-only">相談内容</label>
           <textarea id="adv-body" rows="4" required placeholder="顧問の先生へ伝えたいことを入力..." class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curAdvBody)}</textarea>
           <p class="text-[10px] text-slate-500 leading-relaxed">※住所・電話番号・詳細な診断名などの機微情報は入力せず、必要に応じて直接顧問へご相談ください。</p>
           <button type="submit" id="adv-submit-btn" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md transition">📨 顧問へ送信する</button>
@@ -953,7 +1072,11 @@ function renderAdvisorBoxView() {
           <h3 class="text-xs font-extrabold text-slate-700">📩 あなたの送信履歴（${myMsgs.length}件）</h3>
           ${myMsgs.length ? '<span class="text-[10px] text-slate-400">タップで詳細・返信を表示</span>' : ''}
         </div>
-        ${myMsgs.length ? myMsgs.map(m => {
+        ${myMsgs.length ? (() => {
+          const stuLimit = Math.max(50, Number(ui.advBoxVisibleLimit) || 50);
+          const stuSlice = myMsgs.slice(0, stuLimit);
+          const stuRemain = Math.max(0, myMsgs.length - stuSlice.length);
+          return stuSlice.map(m => {
           const isOpen = stuExpandedId === m.id;
           const snippet = String(m.body || '').replace(/\s+/g, ' ').trim();
           return `
@@ -988,7 +1111,14 @@ function renderAdvisorBoxView() {
               ` : ''}
             </article>
           `;
-        }).join('') : '<p class="text-center text-xs text-slate-400 py-5 bg-white rounded-3xl border border-slate-200">送信履歴はありません</p>'}
+        }).join('') + (stuRemain > 0 ? `
+            <div class="pt-1 text-center">
+              <button type="button" id="adv-show-more-btn" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+                ▼ さらに${Math.min(50, stuRemain)}件を表示（残り ${stuRemain}件）
+              </button>
+            </div>
+          ` : '');
+        })() : '<p class="text-center text-xs text-slate-400 py-5 bg-white rounded-3xl border border-slate-200">送信履歴はありません</p>'}
       </section>
     </div>
   `;
@@ -1026,8 +1156,13 @@ function bindAdvisorBoxEvents() {
 
   document.querySelectorAll('.adv-f-btn').forEach(b => b.addEventListener('click', () => {
     ui.advisorFilter = b.dataset.advF;
+    ui.advBoxVisibleLimit = 50;
     renderView();
   }));
+  document.getElementById('adv-show-more-btn')?.addEventListener('click', () => {
+    ui.advBoxVisibleLimit = (Number(ui.advBoxVisibleLimit) || 50) + 50;
+    renderView();
+  });
 
   const syncAdvStudentDraftFromDOM = () => {
     const catEl = document.getElementById('adv-cat');
@@ -1152,6 +1287,8 @@ function bindAdvisorBoxEvents() {
       db.internalMemos = db.internalMemos || {};
       db.internalMemos[id] = memo;
       if (ui.advIntDrafts) delete ui.advIntDrafts[id];
+      const badgeEl = card?.querySelector('[data-adv-int-badge]');
+      if (badgeEl) badgeEl.classList.toggle('hidden', !memo);
       if (ui.tab === 'advisor') renderView();
       showToast('🔒 顧問専用メモを保存しました', 'success');
     } catch (err) {

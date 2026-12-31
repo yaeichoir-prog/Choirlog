@@ -12,9 +12,9 @@ const FISCAL_MONTHS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3];
 const DEFAULT_EXCLUDE_KEYWORDS_TEXT = '通知,課題,提出,締切,締め切り,アンケート,申込,申し込み,集金,回収,調査票,リマインド';
 
 const DEFAULT_GOOGLE_SYNC_CONFIG = {
-  classroomName: 'R.8年度 合唱部',
+  classroomName: '',
   classroomId: '',
-  calendarName: 'R.8年度　合唱部 2026',
+  calendarName: '',
   calendarId: '',
   autoSyncOnOpen: true,
   ignorePastEvents: true,
@@ -86,14 +86,19 @@ function canEditAnnualPlan() {
   return Boolean(profile?.is_approved && isAdvisor());
 }
 
+function getDefaultGoogleSyncConfig() {
+  return { ...DEFAULT_GOOGLE_SYNC_CONFIG };
+}
+
 function getGoogleSyncConfig() {
   const raw = (db.googleSyncConfig && typeof db.googleSyncConfig === 'object') ? db.googleSyncConfig : {};
+  const defaults = getDefaultGoogleSyncConfig();
   return {
-    ...DEFAULT_GOOGLE_SYNC_CONFIG,
+    ...defaults,
     ...raw,
-    classroomName: String(raw.classroomName ?? DEFAULT_GOOGLE_SYNC_CONFIG.classroomName),
+    classroomName: String(raw.classroomName ?? defaults.classroomName),
     classroomId: String(raw.classroomId ?? ''),
-    calendarName: String(raw.calendarName ?? DEFAULT_GOOGLE_SYNC_CONFIG.calendarName),
+    calendarName: String(raw.calendarName ?? defaults.calendarName),
     calendarId: String(raw.calendarId ?? ''),
     autoSyncOnOpen: raw.autoSyncOnOpen !== false,
     ignorePastEvents: raw.ignorePastEvents !== false,
@@ -228,7 +233,7 @@ function openGcalEventsCleanupModal() {
             <h2 class="text-sm font-extrabold text-slate-900">🧹 カレンダーから自動取込された本番予定の整理</h2>
             <p class="text-[11px] text-slate-500">ここで削除した予定は「再取込対象外」にロックされ、15分おきの自動同期でも復活しません。</p>
           </div>
-          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
 
         ${curEvents.length ? `
@@ -241,7 +246,7 @@ function openGcalEventsCleanupModal() {
             <span id="gcal-cln-count" class="text-xs font-extrabold text-rose-700">選択中: ${selectedIds.size} / ${curEvents.length}件</span>
           </div>
 
-          <div class="space-y-1.5 max-h-[70vh] overflow-y-auto pr-0.5">
+          <div class="space-y-1.5 pr-0.5">
             ${curEvents.map(ev => {
               const id = String(ev.id);
               const isPast = typeof daysUntil === 'function' ? daysUntil(ev.date) < 0 : false;
@@ -319,7 +324,14 @@ function openGcalEventsCleanupModal() {
       const msg = hasProtectedSelected
         ? `選択した ${ids.length}件（曲または記録が紐づいている本番を含みます）を本番予定から削除し、今後カレンダーから再取込しないようにしますか？`
         : `選択した ${ids.length}件 のカレンダー取込予定を本番予定から削除し、再取込対象外にしますか？`;
-      if (!confirm(msg)) return;
+      const ok = await openConfirmDialog({
+        title: '取込予定の削除・再取込ブロック',
+        message: msg,
+        okLabel: '削除してブロック',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
 
       const btn = e.currentTarget;
       btn.disabled = true;
@@ -449,10 +461,12 @@ function isAnnualPlanDirty(fy) {
 // 2. 年度データ・カレンダー同期データのオンデマンド取得
 // ----------------------------------------------------------------------------
 const _loadedFiscalYears = new Set();
+const _loadingFiscalYearPromises = new Map();
 let _annualPlanSchemaMissing = false;
 
 function resetAnnualPlanSessionState() {
   _loadedFiscalYears.clear();
+  _loadingFiscalYearPromises.clear();
   _annualPlanSchemaMissing = false;
   _autoSyncCheckedAt = 0;
 }
@@ -462,6 +476,10 @@ async function ensureAnnualPlanYearDataLoaded(fy, force = false) {
   if (!sb || !isAdvisor()) return false;
   const y = Number(fy) || getCurrentFiscalYear();
   if (!force && _loadedFiscalYears.has(y)) return false;
+  if (!force && _loadingFiscalYearPromises.has(y)) {
+    return _loadingFiscalYearPromises.get(y);
+  }
+  const loadPromise = (async () => {
 
   const { startIso, endIso } = getFiscalYearDateRange(y);
   try {
@@ -527,6 +545,15 @@ async function ensureAnnualPlanYearDataLoaded(fy, force = false) {
   } catch (err) {
     console.warn('[AnnualPlan load warning]', err);
     return false;
+  }
+  })();
+  _loadingFiscalYearPromises.set(y, loadPromise);
+  try {
+    return await loadPromise;
+  } finally {
+    if (_loadingFiscalYearPromises.get(y) === loadPromise) {
+      _loadingFiscalYearPromises.delete(y);
+    }
   }
 }
 
@@ -868,18 +895,19 @@ window.maybeAutoCheckGoogleCalendarSync = maybeAutoCheckGoogleCalendarSync;
 // ----------------------------------------------------------------------------
 // 5. Classroom & Googleカレンダー連携設定モーダル（認証情報は画面・ログに一切出さない）
 // ----------------------------------------------------------------------------
-function openGoogleSyncSettingModal() {
+function openGoogleSyncSettingModal(preservedCfg = null) {
   if (!canEditAnnualPlan()) {
     showToast('連携設定は顧問・運営幹部のみ開けます', 'warn');
     return;
   }
-  const cfg = getGoogleSyncConfig();
+  const cfg = preservedCfg ? { ...getGoogleSyncConfig(), ...preservedCfg } : getGoogleSyncConfig();
   const advisorMode = isAdvisor();
   const isPushConfigured = cfg.bridgeConfigured && cfg.syncMode === 'push';
   const isPullConfigured = cfg.bridgeConfigured && cfg.syncMode === 'pull';
   let authMode = isPullConfigured ? 'pull' : 'push';
   let fetchedCourses = [];
   let fetchedCalendars = [];
+  let clearCredTimer = null;
   let clearCredConfirm = false;
 
   openModal(`
@@ -941,7 +969,7 @@ function openGoogleSyncSettingModal() {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label for="gsync-cls-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">連携 Classroom 名（任意）</label>
-            <input id="gsync-cls-name" type="text" value="${esc(cfg.classroomName)}" placeholder="例: R.8年度 合唱部"
+            <input id="gsync-cls-name" type="text" value="${esc(cfg.classroomName)}" placeholder="例: ${esc(formatWarekiFiscalYear(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear()))} 合唱部"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
           </div>
           <div>
@@ -954,7 +982,7 @@ function openGoogleSyncSettingModal() {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
             <label for="gsync-cal-name" class="block text-[10px] font-extrabold text-slate-700 mb-1">取り込む Googleカレンダー 名（部分一致・空白揺れOK）</label>
-            <input id="gsync-cal-name" type="text" value="${esc(cfg.calendarName)}" placeholder="例: R.8年度 合唱部"
+            <input id="gsync-cal-name" type="text" value="${esc(cfg.calendarName)}" placeholder="例: ${esc(formatWarekiFiscalYear(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear()))} 合唱部 ${esc(typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : new Date(Date.now() + 9 * 3600000).getUTCFullYear())}"
               class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900">
           </div>
           <div>
@@ -1052,23 +1080,27 @@ function openGoogleSyncSettingModal() {
                 ${cfg.bridgeConfigured ? '新しいシークレットトークン（12文字以上・更新する場合のみ入力）' : 'シークレットトークン（12文字以上・GAS側の SYNC_SECRET_TOKEN と同じ文字列）'}
               </label>
               <input id="gsync-secret-token" type="password" autocomplete="off"
-                placeholder="${cfg.bridgeConfigured ? '登録済み（変更時のみ12文字以上で入力）' : '12文字以上のランダム英数字（例: ChoirLogSync2026...）'}"
+                placeholder="${cfg.bridgeConfigured ? '登録済み（変更時のみ12文字以上で入力）' : '12文字以上のランダム英数字（例: ChoirLogSync...）'}"
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono">
             </div>
           </div>
 
-          <div class="flex items-center gap-2 flex-wrap">
-            <button type="button" id="gsync-save-secret-btn"
-              class="px-3 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-extrabold transition">
-              🔑 認証情報を秘匿保存
-            </button>
-            ${cfg.bridgeConfigured ? `
-              <button type="button" id="gsync-ping-btn"
-                class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">
-                📡 接続・状態テスト
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="gsync-save-secret-btn"
+                class="min-h-[44px] px-3 py-2 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-extrabold transition">
+                🔑 認証情報を秘匿保存
               </button>
+              ${cfg.bridgeConfigured ? `
+                <button type="button" id="gsync-ping-btn"
+                  class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">
+                  📡 接続・状態テスト
+                </button>
+              ` : ''}
+            </div>
+            ${cfg.bridgeConfigured ? `
               <button type="button" id="gsync-clear-secret-btn"
-                class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
+                class="min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold transition">
                 認証情報を削除
               </button>
             ` : ''}
@@ -1158,7 +1190,7 @@ function openGoogleSyncSettingModal() {
           syncMode: String(data.syncMode || authMode)
         };
         showToast('🔑 Google連携の認証情報を秘匿領域へ保存しました', 'success');
-        openGoogleSyncSettingModal();
+        openGoogleSyncSettingModal(readSection1Payload());
       } catch (err) {
         showMsg(`通信エラー：${err?.message || err}`, false);
       } finally {
@@ -1173,8 +1205,15 @@ function openGoogleSyncSettingModal() {
       if (!clearCredConfirm) {
         clearCredConfirm = true;
         btn.textContent = '本当に削除する？';
+        if (clearCredTimer) clearTimeout(clearCredTimer);
+        clearCredTimer = setTimeout(() => {
+          clearCredConfirm = false;
+          if (btn.isConnected) btn.textContent = '認証情報を削除';
+        }, 4500);
         return;
       }
+      if (clearCredTimer) { clearTimeout(clearCredTimer); clearCredTimer = null; }
+      clearCredConfirm = false;
       btn.disabled = true;
       try {
         const { data, error } = await sb.rpc('set_google_sync_credentials', {
@@ -1189,7 +1228,7 @@ function openGoogleSyncSettingModal() {
         }
         db.googleSyncConfig = { ...getGoogleSyncConfig(), bridgeConfigured: false, syncMode: '' };
         showToast('認証情報を削除しました', 'info');
-        openGoogleSyncSettingModal();
+        openGoogleSyncSettingModal(readSection1Payload());
       } catch (err) {
         showMsg(`通信エラー：${err?.message || err}`, false);
         btn.disabled = false;
@@ -1346,21 +1385,23 @@ function openGoogleSyncSettingModal() {
       showMsg('カレンダーID指定をクリアしました（カレンダー名で照合されます）', true);
     });
 
+    const readSection1Payload = () => ({
+      classroomName: (root.querySelector('#gsync-cls-name')?.value || '').trim(),
+      classroomId: (root.querySelector('#gsync-cls-id')?.value || '').trim(),
+      calendarName: (root.querySelector('#gsync-cal-name')?.value || '').trim(),
+      calendarId: (root.querySelector('#gsync-cal-id')?.value || '').trim(),
+      autoSyncOnOpen: Boolean(root.querySelector('#gsync-auto-open')?.checked),
+      ignorePastEvents: Boolean(root.querySelector('#gsync-ignore-past')?.checked),
+      autoCreateChoirEvents: Boolean(root.querySelector('#gsync-auto-create-ev')?.checked),
+      allowClassroomCalendarFallback: Boolean(root.querySelector('#gsync-allow-cls-cal')?.checked),
+      treatEmptyCalendarDaysAsOff: Boolean(root.querySelector('#gsync-empty-as-off')?.checked),
+      enablePushBackToCalendar: Boolean(root.querySelector('#gsync-push-back')?.checked),
+      defaultOriginPlace: (root.querySelector('#gsync-default-origin')?.value || '').trim(),
+      excludeKeywords: (root.querySelector('#gsync-exclude-kw')?.value || '').trim()
+    });
+
     const saveConfigPayload = async () => {
-      const payload = {
-        classroomName: (root.querySelector('#gsync-cls-name')?.value || '').trim() || DEFAULT_GOOGLE_SYNC_CONFIG.classroomName,
-        classroomId: (root.querySelector('#gsync-cls-id')?.value || '').trim(),
-        calendarName: (root.querySelector('#gsync-cal-name')?.value || '').trim() || DEFAULT_GOOGLE_SYNC_CONFIG.calendarName,
-        calendarId: (root.querySelector('#gsync-cal-id')?.value || '').trim(),
-        autoSyncOnOpen: Boolean(root.querySelector('#gsync-auto-open')?.checked),
-        ignorePastEvents: Boolean(root.querySelector('#gsync-ignore-past')?.checked),
-        autoCreateChoirEvents: Boolean(root.querySelector('#gsync-auto-create-ev')?.checked),
-        allowClassroomCalendarFallback: Boolean(root.querySelector('#gsync-allow-cls-cal')?.checked),
-        treatEmptyCalendarDaysAsOff: Boolean(root.querySelector('#gsync-empty-as-off')?.checked),
-        enablePushBackToCalendar: Boolean(root.querySelector('#gsync-push-back')?.checked),
-        defaultOriginPlace: (root.querySelector('#gsync-default-origin')?.value || '').trim(),
-        excludeKeywords: (root.querySelector('#gsync-exclude-kw')?.value || '').trim()
-      };
+      const payload = readSection1Payload();
       const { data, error } = await sb.rpc('save_google_sync_config', { p_config: payload });
       if (error || !data?.ok) {
         throw new Error(error?.message || data?.error || '設定の保存に失敗しました');
@@ -1376,7 +1417,7 @@ function openGoogleSyncSettingModal() {
       btn.disabled = true;
       try {
         await saveConfigPayload();
-        closeModal();
+        closeModal(true);
         renderView();
         showToast('📅 Classroom・カレンダー連携設定を保存しました', 'success');
       } catch (err) {
@@ -1393,7 +1434,7 @@ function openGoogleSyncSettingModal() {
       btn.textContent = '保存・取込中...';
       try {
         await saveConfigPayload();
-        closeModal();
+        closeModal(true);
         await runGoogleCalendarSync({ trigger: 'manual', fiscalYear: getSelectedAnnualFiscalYear() });
       } catch (err) {
         showMsg(err?.message || 'エラーが発生しました', false);
@@ -1550,14 +1591,16 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
               </button>
             ` : ''}
             ${canEdit && attentionItems.some(x => x.sync_state === 'calendar_deleted') ? `
-              <button type="button" id="rev-keep-all-deleted-btn"
-                class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
-                📌 削除済をすべて保持
-              </button>
-              <button type="button" id="rev-purge-all-deleted-btn"
-                class="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold shadow-sm">
-                🗑️ カレンダー削除済（${attentionItems.filter(x => x.sync_state === 'calendar_deleted').length}件）を一括削除
-              </button>
+              <div class="w-full flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-slate-200">
+                <button type="button" id="rev-keep-all-deleted-btn"
+                  class="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+                  📌 削除済をすべて保持
+                </button>
+                <button type="button" id="rev-purge-all-deleted-btn"
+                  class="min-h-[44px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold shadow-sm">
+                  🗑️ カレンダー削除済（${attentionItems.filter(x => x.sync_state === 'calendar_deleted').length}件）を一括削除
+                </button>
+              </div>
             ` : ''}
           </div>
         </div>
@@ -1581,7 +1624,7 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
           </div>
         ` : ''}
 
-        <div class="space-y-2 max-h-[70vh] overflow-y-auto pr-0.5">
+        <div class="space-y-2 pr-0.5">
           ${shown.length ? shown.map(it => `
             <div class="p-3 rounded-2xl border ${it.sync_state === 'calendar_deleted' ? 'bg-rose-50/70 border-rose-200' : (it.sync_state === 'updated' ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200')} space-y-1.5">
               <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -1619,14 +1662,16 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
                     </button>
                   ` : ''}
                   ${it.sync_state === 'calendar_deleted' ? `
-                    <button type="button" data-keep-id="${esc(it.id)}"
-                      class="keep-del-btn px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
-                      📌 ChoirLogの予定として残す
-                    </button>
-                    <button type="button" data-purge-id="${esc(it.id)}"
-                      class="purge-del-btn px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold">
-                      🗑️ ChoirLog側も削除（予定取消）
-                    </button>
+                    <div class="w-full flex items-center justify-between gap-2 flex-wrap">
+                      <button type="button" data-keep-id="${esc(it.id)}"
+                        class="keep-del-btn min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 text-[11px] font-extrabold">
+                        📌 ChoirLogの予定として残す
+                      </button>
+                      <button type="button" data-purge-id="${esc(it.id)}"
+                        class="purge-del-btn min-h-[44px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold">
+                        🗑️ ChoirLog側も削除（予定取消）
+                      </button>
+                    </div>
                   ` : ''}
                   ${it.sync_state === 'synced' ? `
                     ${it.item_kind === 'event' && !(it.linked_event_id && (db.events || []).some(e => String(e.id) === String(it.linked_event_id))) ? `
@@ -1747,7 +1792,12 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       const btn = e.currentTarget;
       const targets = attentionItems.filter(x => x.sync_state === 'calendar_deleted');
       if (!targets.length) return;
-      if (!confirm(`カレンダー側で削除された予定 ${targets.length}件 を、すべてChoirLog側の予定として保持し通知を消しますか？`)) return;
+      const ok = await openConfirmDialog({
+        title: '削除済予定を一括保持',
+        message: `カレンダー側で削除された予定 ${targets.length}件 を、すべてChoirLog側の予定として保持し通知を消しますか？`,
+        okLabel: 'すべて保持する'
+      });
+      if (!ok) return;
       btn.disabled = true;
       try {
         const ids = targets.map(x => x.id);
@@ -1769,7 +1819,14 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
     root.querySelector('#rev-purge-all-deleted-btn')?.addEventListener('click', async e => {
       const targets = attentionItems.filter(x => x.sync_state === 'calendar_deleted');
       if (!sb || !targets.length) return;
-      if (!confirm(`カレンダー側で削除された予定 ${targets.length}件 を一括で整理・削除しますか？\n（※現在「同期済」の必要な予定や年間指導計画、および曲・日誌・記録が入っている予定は一切消えません）`)) return;
+      const ok = await openConfirmDialog({
+        title: '削除済予定を一括整理・削除',
+        message: `カレンダー側で削除された予定 ${targets.length}件 を一括で整理・削除しますか？\n（※現在「同期済」の必要な予定や年間指導計画、および曲・日誌・記録が入っている予定は一切消えません）`,
+        okLabel: '一括削除する',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       const btn = e.currentTarget;
       const prevText = btn.textContent;
       btn.disabled = true;
@@ -1831,7 +1888,14 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       const id = b.dataset.purgeId;
       const target = (db.calendarSyncItems || []).find(x => x.id === id);
       if (!sb || !target) return;
-      if (!confirm(`「${formatJPDate(target.target_date)} ${target.summary}」をChoirLogの予定からも取り消しますか？\n（※すでに入力された練習日誌や大会記録がある場合は保護されます）`)) return;
+      const ok = await openConfirmDialog({
+        title: '予定の取り消し確認',
+        message: `「${formatJPDate(target.target_date)} ${target.summary}」をChoirLogの予定からも取り消しますか？\n（※すでに入力された練習日誌や大会記録がある場合は保護されます）`,
+        okLabel: '取り消す',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       b.disabled = true;
       try {
         await bulkPurgeCalendarDeletedSyncItems([target]);
@@ -1899,11 +1963,21 @@ function openCalendarSyncReviewModal(initialFilter = 'attention') {
       const id = b.dataset.ignoreId;
       const target = (db.calendarSyncItems || []).find(x => x.id === id);
       if (!sb || !id || !target) return;
+      const linkedEv = target.linked_event_id
+        ? (db.events || []).find(e => String(e.id) === String(target.linked_event_id))
+        : null;
+      if (linkedEv) {
+        const ok = await openConfirmDialog({
+          title: '本番予定から除外しますか？',
+          message: `「${linkedEv.name || target.summary || '本番予定'}」を本番予定から除外し、今後自動取込されないようにします。${isGcalImportedEvent(linkedEv) && !isProtectedUserEditedEvent(linkedEv) ? '\n（※ChoirLog側の本番予定からも削除されます）' : ''}`,
+          okLabel: '除外して削除',
+          danger: true,
+          stackButtons: true
+        });
+        if (!ok) return;
+      }
       b.disabled = true;
       try {
-        const linkedEv = target.linked_event_id
-          ? (db.events || []).find(e => String(e.id) === String(target.linked_event_id))
-          : null;
         if (linkedEv && isGcalImportedEvent(linkedEv) && !isProtectedUserEditedEvent(linkedEv)) {
           await purgeGcalImportedEvents([linkedEv.id]);
         } else {
@@ -2173,10 +2247,13 @@ function paginateSheetHtmlIntoA4Pages(sheetHtml) {
   const A4_INNER_WIDTH = 718; // 794 - 38 * 2
   const A4_INNER_MAX_H = 1040; // 1123 - 34 * 2 - 安全マージン
 
+  const measureWrap = document.createElement('div');
+  measureWrap.style.cssText = 'position:fixed;left:-10000px;top:0;width:0;height:0;overflow:hidden;pointer-events:none;';
   const measureHost = document.createElement('div');
-  measureHost.style.cssText = `position:fixed;left:0;top:0;width:${A4_INNER_WIDTH}px;visibility:hidden;pointer-events:none;z-index:-1;background:#ffffff;`;
+  measureHost.style.cssText = `width:${A4_INNER_WIDTH}px;visibility:hidden;pointer-events:none;background:#ffffff;`;
   measureHost.innerHTML = sheetHtml;
-  document.body.appendChild(measureHost);
+  measureWrap.appendChild(measureHost);
+  document.body.appendChild(measureWrap);
 
   const pagesHtml = [];
   try {
@@ -2271,7 +2348,7 @@ function paginateSheetHtmlIntoA4Pages(sheetHtml) {
     }
     flushPage();
   } finally {
-    measureHost.remove();
+    measureWrap.remove();
   }
 
   const totalPages = Math.max(1, pagesHtml.length);
@@ -2297,6 +2374,7 @@ async function exportA4PagesToPdf(pageHtmlList, fileName, btnEl = null, opts = {
     btnEl.textContent = '⏳ PDF生成中...';
   }
 
+  let stageOuter = null;
   let stageWrap = null;
   try {
     const { html2canvas, jsPDF } = await loadPdfLibsOnce();
@@ -2304,10 +2382,13 @@ async function exportA4PagesToPdf(pageHtmlList, fileName, btnEl = null, opts = {
       await document.fonts.ready.catch(() => {});
     }
 
+    stageOuter = document.createElement('div');
+    stageOuter.setAttribute('data-ap-pdf-stage', '1');
+    stageOuter.style.cssText = 'position:fixed;left:-10000px;top:0;width:0;height:0;overflow:hidden;pointer-events:none;';
     stageWrap = document.createElement('div');
-    stageWrap.setAttribute('data-ap-pdf-stage', '1');
-    stageWrap.style.cssText = 'position:absolute;left:0;top:0;width:794px;margin:0;padding:0;background:#ffffff;z-index:-1;pointer-events:none;opacity:0.001;';
-    document.body.appendChild(stageWrap);
+    stageWrap.style.cssText = 'width:794px;margin:0;padding:0;background:#ffffff;';
+    stageOuter.appendChild(stageWrap);
+    document.body.appendChild(stageOuter);
 
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
     const A4_W_MM = 210;
@@ -2372,7 +2453,8 @@ async function exportA4PagesToPdf(pageHtmlList, fileName, btnEl = null, opts = {
   } catch (err) {
     showToast(`PDF生成エラー：${err?.message || err}（「🖨️ A4印刷」からのPDF保存も利用できます）`, 'error');
   } finally {
-    if (stageWrap) stageWrap.remove();
+    if (stageOuter) stageOuter.remove();
+    else if (stageWrap) stageWrap.remove();
     if (btnEl) {
       btnEl.disabled = false;
       btnEl.textContent = prevLabel || '📄 PDF出力';
@@ -2423,23 +2505,31 @@ function openAnnualPlanPrintPreviewModal(fy) {
           <h2 class="text-sm font-extrabold text-slate-900">👁️ 管理職提出用 年間指導計画 A4プレビュー（全${pages.length}ページ）</h2>
           <p class="text-[11px] text-slate-500">出力ファイル名: <code>${esc(fileName)}</code></p>
         </div>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+        <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
-        <button type="button" id="ap-prev-pdf-btn" class="flex-1 py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+        <button type="button" id="ap-prev-pdf-btn" class="flex-1 min-h-[44px] py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
           📄 PDFをダウンロード
         </button>
-        <button type="button" id="ap-prev-print-btn" class="flex-1 py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm">
+        <button type="button" id="ap-prev-print-btn" class="flex-1 min-h-[44px] py-2.5 px-3 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold shadow-sm">
           🖨️ A4で印刷する
         </button>
       </div>
-      <div class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto max-h-[70vh] overflow-y-auto">
-        <div style="min-width:794px;">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <p class="sm:hidden text-[11px] font-bold text-slate-600">← 左右にスワイプして全体を確認 →</p>
+        <button type="button" id="ap-prev-fit-toggle" class="ml-auto min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">全体表示 / 100%</button>
+      </div>
+      <div id="ap-prev-stage" class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto">
+        <div data-a4-scale-inner="1" style="min-width:794px;">
           ${previewPagesHtml}
         </div>
       </div>
     </div>
   `, root => {
+    const stageEl = root.querySelector('#ap-prev-stage');
+    if (stageEl && typeof bindResponsiveA4Preview === 'function') {
+      bindResponsiveA4Preview(stageEl, { baseWidth: 794, toggleBtnEl: root.querySelector('#ap-prev-fit-toggle'), defaultFit: true });
+    }
     root.querySelector('#ap-prev-pdf-btn')?.addEventListener('click', e => {
       downloadAnnualPlanPdf(fy, e.currentTarget);
     });
@@ -2742,14 +2832,14 @@ function buildMonthlyPlanPrintHTML(fy, month, plan, scheduleDataArg = null) {
       : (isOff
           ? 'ap-monthly-row-off'
           : (r.wdIdx === 0 ? 'ap-monthly-row-sun' : (r.wdIdx === 6 ? 'ap-monthly-row-sat' : '')));
-    const wdColor = r.wdIdx === 0 ? 'color:#dc2626;font-weight:800;' : (r.wdIdx === 6 ? 'color:#2563eb;font-weight:800;' : '');
+    const wdCls = r.wdIdx === 0 ? 'ap-wd-sun' : (r.wdIdx === 6 ? 'ap-wd-sat' : '');
     const timeText = isOff ? '―' : (r.start && r.end ? `${r.start}〜${r.end}` : '―');
     const placeText = isOff ? (r.place || '―') : (r.place || '音楽室');
 
     return `
       <tr class="${rowCls}">
         <td class="ap-td-center ap-font-bold">${r.day}</td>
-        <td class="ap-td-center" style="${wdColor}">${esc(r.wd)}</td>
+        <td class="ap-td-center ${wdCls}">${esc(r.wd)}</td>
         <td class="ap-td-center ap-font-bold">${esc(r.kindLabel)}</td>
         <td class="ap-td-center">${esc(timeText)}</td>
         <td>${esc(placeText)}</td>
@@ -2764,12 +2854,12 @@ function buildMonthlyPlanPrintHTML(fy, month, plan, scheduleDataArg = null) {
       <div class="ap-print-sheet">
         <div class="ap-monthly-head-wrap">
           <div style="flex:1;min-width:0;">
-            <div style="font-size:8pt;color:#475569;display:flex;justify-content:space-between;gap:8px;">
+            <div class="ap-monthly-submeta">
               <span>${schoolName ? esc(schoolName) : '部活動 月間活動計画表'}</span>
               <span>作成日：${esc(todayStr)}</span>
             </div>
             <h1 class="ap-monthly-title">${esc(wareki.short)}（${data.year}年）${data.month}月　${esc(clubName)} 練習計画予定表</h1>
-            <div style="font-size:8.3pt;color:#1e293b;">
+            <div class="ap-monthly-meta">
               <b>部活動名：</b>${esc(clubName)}　／　<b>顧問：</b>${esc(advisorNames)}
             </div>
           </div>
@@ -2832,7 +2922,7 @@ function printMonthlyPlanSheet(fy, month) {
   window.print();
 }
 
-function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview') {
+function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview', modalOpts = {}) {
   let activeMonth = FISCAL_MONTHS.includes(Number(initialMonth))
     ? Number(initialMonth)
     : getSelectedMonthlySheetMonth(fy);
@@ -2859,22 +2949,22 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
             <h2 class="text-sm font-extrabold text-slate-900">📅 ${data.year}年${activeMonth}月 練習計画予定表（管理職提出用・A4 1枚）</h2>
             <p class="text-[11px] text-slate-500">カレンダー・練習計画・本番予定から自動作成。必要に応じて日別に微調整してPDF出力できます。</p>
           </div>
-          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
 
         <!-- 月切替・出力バー -->
         <div class="flex items-center justify-between gap-2 flex-wrap p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
           <div class="flex items-center gap-1.5">
-            <button type="button" id="mp-prev-month-btn" ${prevMonth ? '' : 'disabled'}
-              class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold ${prevMonth ? 'text-slate-800 hover:bg-slate-100' : 'text-slate-300'}">◀</button>
-            <select id="mp-month-select" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-extrabold text-slate-900">
+            <button type="button" id="mp-prev-month-btn" aria-label="前月へ" ${prevMonth ? '' : 'disabled'}
+              class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold ${prevMonth ? 'text-slate-800 hover:bg-slate-100' : 'text-slate-500 opacity-60'}">◀</button>
+            <select id="mp-month-select" aria-label="表示月を選択" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-extrabold text-slate-900">
               ${FISCAL_MONTHS.map(m => {
                 const yr = getCalendarYearForFiscalMonth(fy, m);
                 return `<option value="${m}" ${m === activeMonth ? 'selected' : ''}>${yr}年${m}月</option>`;
               }).join('')}
             </select>
-            <button type="button" id="mp-next-month-btn" ${nextMonth ? '' : 'disabled'}
-              class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold ${nextMonth ? 'text-slate-800 hover:bg-slate-100' : 'text-slate-300'}">▶</button>
+            <button type="button" id="mp-next-month-btn" aria-label="翌月へ" ${nextMonth ? '' : 'disabled'}
+              class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold ${nextMonth ? 'text-slate-800 hover:bg-slate-100' : 'text-slate-500 opacity-60'}">▶</button>
           </div>
 
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -2914,14 +3004,18 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
         </div>
 
         ${activeTab === 'preview' ? `
-          <p class="text-[11px] text-slate-500">出力ファイル名: <code>${esc(fileName)}</code></p>
-          <div class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto max-h-[70vh] overflow-y-auto">
-            <div style="min-width:794px;">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-[11px] text-slate-500">出力ファイル名: <code>${esc(fileName)}</code></p>
+            <button type="button" id="mp-prev-fit-toggle" class="min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">全体表示 / 100%</button>
+          </div>
+          <p class="sm:hidden text-[11px] font-bold text-slate-600">← 左右にスワイプして全体を確認 →</p>
+          <div id="mp-prev-stage" class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto">
+            <div data-a4-scale-inner="1" style="min-width:794px;">
               ${previewHtml}
             </div>
           </div>
         ` : `
-          <div class="space-y-3 max-h-[70vh] overflow-y-auto pr-0.5">
+          <div class="space-y-3 pr-0.5">
             <!-- 月共通設定＆考査休み一括設定 -->
             <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -2974,13 +3068,13 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
                 const isOff = r.kind === 'off' || r.kind === 'exam_off';
                 const wdCls = r.wdIdx === 0 ? 'text-rose-600' : (r.wdIdx === 6 ? 'text-indigo-600' : 'text-slate-700');
                 return `
-                  <div class="p-2 rounded-2xl border ${r.isOverridden ? 'bg-amber-50/60 border-amber-300' : (isOff ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200')} grid grid-cols-12 gap-1.5 items-center text-xs">
+                  <div class="p-2 rounded-2xl border ${r.isOverridden ? 'bg-amber-50/60 border-amber-300' : (isOff ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200')} grid grid-cols-2 sm:grid-cols-12 gap-1.5 items-center text-xs">
                     <div class="col-span-2 sm:col-span-1 flex items-center gap-1 font-extrabold ${wdCls}">
                       <span>${r.day}</span>
                       <span class="text-[10px]">(${esc(r.wd)})</span>
                     </div>
                     <div class="col-span-4 sm:col-span-2">
-                      <select data-mp-date="${esc(r.dateIso)}" data-mp-field="kind" ${canEdit ? '' : 'disabled'}
+                      <select data-mp-date="${esc(r.dateIso)}" data-mp-field="kind" aria-label="${r.day}日の区分" ${canEdit ? '' : 'disabled'}
                         class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-extrabold text-slate-800">
                         <option value="practice" ${r.kind === 'practice' ? 'selected' : ''}>🎵 練習</option>
                         <option value="event" ${r.kind === 'event' ? 'selected' : ''}>🎤 本番</option>
@@ -2989,30 +3083,38 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
                       </select>
                     </div>
                     <div class="col-span-6 sm:col-span-3 flex items-center gap-1">
-                      <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="start" value="${esc(r.start)}" ${canEdit && !isOff ? '' : 'disabled'}
-                        placeholder="15:35" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-center ${isOff ? 'opacity-40' : ''}">
-                      <span class="text-[10px] text-slate-400">〜</span>
-                      <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="end" value="${esc(r.end)}" ${canEdit && !isOff ? '' : 'disabled'}
-                        placeholder="17:00" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-center ${isOff ? 'opacity-40' : ''}">
+                      <input type="time" data-mp-date="${esc(r.dateIso)}" data-mp-field="start" value="${esc(r.start)}" ${canEdit && !isOff ? '' : 'disabled'}
+                        aria-label="${r.day}日の開始時刻" class="mp-day-input w-full min-h-[40px] px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-center ${isOff ? 'opacity-40' : ''}">
+                      <span class="text-[10px] text-slate-500">〜</span>
+                      <input type="time" data-mp-date="${esc(r.dateIso)}" data-mp-field="end" value="${esc(r.end)}" ${canEdit && !isOff ? '' : 'disabled'}
+                        aria-label="${r.day}日の終了時刻" class="mp-day-input w-full min-h-[40px] px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] text-center ${isOff ? 'opacity-40' : ''}">
                     </div>
                     <div class="col-span-5 sm:col-span-2">
                       <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="place" value="${esc(r.place)}" ${canEdit ? '' : 'disabled'}
-                        placeholder="場所" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                        aria-label="${r.day}日の場所" placeholder="場所" class="mp-day-input w-full min-h-[40px] px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
                     </div>
                     <div class="col-span-6 sm:col-span-3">
                       <input type="text" data-mp-date="${esc(r.dateIso)}" data-mp-field="content" value="${esc(r.content)}" ${canEdit ? '' : 'disabled'}
-                        placeholder="活動内容・行事" class="mp-day-input w-full px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
+                        aria-label="${r.day}日の活動内容・行事" placeholder="活動内容・行事" class="mp-day-input w-full min-h-[40px] px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px]">
                     </div>
                     <div class="col-span-1 flex justify-end">
                       ${canEdit && r.isOverridden ? `
-                        <button type="button" data-mp-reset-date="${esc(r.dateIso)}" title="自動取得値に戻す"
-                          class="mp-reset-day-btn px-1.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-800 text-[10px] font-extrabold">↺</button>
+                        <button type="button" data-mp-reset-date="${esc(r.dateIso)}" title="自動取得値に戻す" aria-label="${r.day}日を自動取得値に戻す"
+                          class="mp-reset-day-btn min-w-[44px] min-h-[44px] px-2 py-1 rounded-xl bg-white border border-amber-300 text-amber-800 text-xs font-extrabold flex items-center justify-center">↺</button>
                       ` : ''}
                     </div>
                   </div>
                 `;
               }).join('')}
             </div>
+            ${canEdit ? `
+              <div class="sticky bottom-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 bg-white border-t border-slate-200 flex items-center justify-end gap-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+                <button type="button" id="mp-save-sticky-btn"
+                  class="min-h-[44px] px-4 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+                  💾 変更を保存する
+                </button>
+              </div>
+            ` : ''}
           </div>
         `}
       </div>
@@ -3039,7 +3141,36 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
     root.querySelector('#mp-print-btn')?.addEventListener('click', () => {
       printMonthlyPlanSheet(fy, activeMonth);
     });
+    const mpPrevStage = root.querySelector('#mp-prev-stage');
+    if (mpPrevStage && typeof bindResponsiveA4Preview === 'function') {
+      bindResponsiveA4Preview(mpPrevStage, { baseWidth: 794, toggleBtnEl: root.querySelector('#mp-prev-fit-toggle'), defaultFit: true });
+    }
+    const validateMonthlyTimes = () => {
+      const curData = buildMonthlyDailyScheduleData(fy, activeMonth, draft);
+      const invalidRow = curData.rows.find(r => {
+        if (r.kind === 'off' || r.kind === 'exam_off') return false;
+        const s = String(r.start || '').trim();
+        const e = String(r.end || '').trim();
+        return s && e && e <= s;
+      });
+      if (invalidRow) {
+        showToast(`${activeMonth}月${invalidRow.day}日の終了時刻は開始時刻より後にしてください`, 'warn');
+        const badEl = root.querySelector(`input[data-mp-date="${invalidRow.dateIso}"][data-mp-field="end"]`);
+        if (badEl) {
+          badEl.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
+          badEl.focus();
+        }
+        return false;
+      }
+      return true;
+    };
     root.querySelector('#mp-save-btn')?.addEventListener('click', async e => {
+      if (!validateMonthlyTimes()) return;
+      await saveAnnualPlanToSupabase(fy, e.currentTarget);
+      renderBody(root);
+    });
+    root.querySelector('#mp-save-sticky-btn')?.addEventListener('click', async e => {
+      if (!validateMonthlyTimes()) return;
       await saveAnnualPlanToSupabase(fy, e.currentTarget);
       renderBody(root);
     });
@@ -3075,9 +3206,16 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
       showToast(`📚 ${activeMonth}月${sDay}日〜${eDay}日を「考査休み」に設定しました`, 'success');
     });
 
-    root.querySelector('#mp-reset-all-ov-btn')?.addEventListener('click', () => {
+    root.querySelector('#mp-reset-all-ov-btn')?.addEventListener('click', async () => {
       if (!Object.keys(cell.day_overrides || {}).length) return;
-      if (!confirm(`${activeMonth}月の手動修正をすべてリセットし、カレンダー・練習計画の自動値に戻しますか？`)) return;
+      const ok = await openConfirmDialog({
+        title: '手動修正をすべてリセット',
+        message: `${activeMonth}月の手動修正をすべてリセットし、カレンダー・練習計画の自動値に戻しますか？`,
+        okLabel: 'リセットする',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       cell.day_overrides = {};
       markAnnualPlanDirty(fy, true);
       renderBody(root);
@@ -3103,6 +3241,17 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
         }
         cell.day_overrides[dIso][field] = el.value;
         markAnnualPlanDirty(fy, true);
+        if (field === 'start' || field === 'end') {
+          const sVal = String(cell.day_overrides[dIso].start || '').trim();
+          const eVal = String(cell.day_overrides[dIso].end || '').trim();
+          const endIn = root.querySelector(`input[data-mp-date="${dIso}"][data-mp-field="end"]`);
+          if (endIn) {
+            const bad = Boolean(sVal && eVal && eVal <= sVal);
+            endIn.classList.toggle('border-rose-500', bad);
+            endIn.classList.toggle('ring-2', bad);
+            endIn.classList.toggle('ring-rose-200', bad);
+          }
+        }
         if (field === 'kind') {
           if (el.value === 'off' || el.value === 'exam_off') {
             cell.day_overrides[dIso].start = '';
@@ -3122,9 +3271,16 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
       });
     });
 
-    root.querySelectorAll('.mp-reset-day-btn').forEach(b => b.addEventListener('click', () => {
+    root.querySelectorAll('.mp-reset-day-btn').forEach(b => b.addEventListener('click', async () => {
       const dIso = b.dataset.mpResetDate;
       if (!dIso || !cell.day_overrides) return;
+      const ok = await openConfirmDialog({
+        title: '日別修正をリセット',
+        message: `${formatJPDate(dIso)} の手動修正を自動取得値に戻しますか？`,
+        okLabel: 'リセットする',
+        danger: true
+      });
+      if (!ok) return;
       delete cell.day_overrides[dIso];
       markAnnualPlanDirty(fy, true);
       renderBody(root);
@@ -3133,7 +3289,7 @@ function openMonthlyScheduleModal(fy, initialMonth = null, initialTab = 'preview
 
   openModal('<div id="mp-modal-wrap"></div>', root => {
     renderBody(root.querySelector('#mp-modal-wrap') || root);
-  }, { wide: true });
+  }, { wide: true, mobileFull: true, pushStack: modalOpts.pushStack });
 }
 window.openMonthlyScheduleModal = openMonthlyScheduleModal;
 
@@ -3219,7 +3375,7 @@ async function saveAnnualPlanToSupabase(fy, btnEl = null) {
   }
 }
 
-function copyPreviousYearAnnualPlan(targetFy) {
+async function copyPreviousYearAnnualPlan(targetFy) {
   const prevFy = Number(targetFy) - 1;
   const savedMap = db.annualPlans || {};
   let srcRow = savedMap[String(prevFy)] || null;
@@ -3248,7 +3404,13 @@ function copyPreviousYearAnnualPlan(targetFy) {
   );
 
   if (hasExistingInput) {
-    const ok = confirm(`${srcFyLabel} の計画内容を現在の ${formatWarekiFiscalYear(targetFy).short} のたたき台として複製（上書き）しますか？\n（※「計画を保存」を押すまでDBには確定しません）`);
+    const ok = await openConfirmDialog({
+      title: '前年度計画の複製（上書き）',
+      message: `${srcFyLabel} の計画内容を現在の ${formatWarekiFiscalYear(targetFy).short} のたたき台として複製（上書き）しますか？\n（※「計画を保存」を押すまでDBには確定しません）`,
+      okLabel: '複製して上書き',
+      danger: true,
+      stackButtons: true
+    });
     if (!ok) return;
   }
 
@@ -3370,14 +3532,14 @@ function openAnnualPlanMonthEditModal(fy, month) {
       if (nextM) openAnnualPlanMonthEditModal(fy, nextM);
     });
     root.querySelector('#apm-monthly-sheet-btn')?.addEventListener('click', () => {
-      openMonthlyScheduleModal(fy, m, 'preview');
+      openMonthlyScheduleModal(fy, m, 'preview', { pushStack: () => openAnnualPlanMonthEditModal(fy, m) });
     });
     root.querySelector('#apm-save-btn')?.addEventListener('click', async e => {
       const ok = await saveAnnualPlanToSupabase(fy, e.currentTarget);
-      if (ok) closeModal();
+      if (ok) closeModal(true);
     });
     root.querySelector('#apm-done-btn')?.addEventListener('click', () => {
-      closeModal();
+      closeModal(true);
       renderView();
     });
   });
@@ -3394,16 +3556,20 @@ function renderAnnualPlanView() {
   const attentionList = getAttentionSyncItems();
 
   // 初回オープン時のデータロード & 自動カレンダー更新確認
+  const isYearLoading = _loadingFiscalYearPromises.has(fy);
   if (!_loadedFiscalYears.has(fy) && !_annualPlanSchemaMissing) {
-    ensureAnnualPlanYearDataLoaded(fy).then(loaded => {
-      if (loaded && ui.tab === 'annualPlan') {
-        renderView();
-      }
-      maybeAutoCheckGoogleCalendarSync();
-    });
+    if (!isYearLoading) {
+      ensureAnnualPlanYearDataLoaded(fy).then(() => {
+        if (ui.tab === 'annualPlan' && Number(getSelectedAnnualFiscalYear()) === fy) {
+          renderView();
+        }
+        maybeAutoCheckGoogleCalendarSync();
+      });
+    }
   } else {
     maybeAutoCheckGoogleCalendarSync();
   }
+  const showYearSkeleton = _loadingFiscalYearPromises.has(fy) && !_loadedFiscalYears.has(fy);
 
   const draft = getAnnualPlanDraft(fy);
   const stats = computeFiscalYearStats(fy);
@@ -3431,6 +3597,12 @@ function renderAnnualPlanView() {
         </section>
       ` : ''}
 
+      ${showYearSkeleton ? `
+        <div role="status" class="p-4 rounded-3xl bg-white border border-indigo-200 shadow-sm text-center text-xs font-bold text-indigo-800">
+          <span class="inline-block w-4 h-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin mr-1.5 align-middle"></span>${esc(wareki.full)}の年間指導計画・カレンダーを読み込み中…
+        </div>
+      ` : ''}
+
       <!-- ヒーローヘッダー：年度切替・活動集計・ワンボタンPDF出力/印刷 -->
       <section class="p-4 sm:p-5 rounded-3xl bg-gradient-to-br from-navy-900 via-indigo-950 to-violet-950 text-white shadow-lg space-y-3.5">
         <div class="flex items-start justify-between gap-2 flex-wrap">
@@ -3443,8 +3615,8 @@ function renderAnnualPlanView() {
           </div>
 
           <div class="flex items-center gap-1.5 flex-wrap">
-            <select id="ap-fy-select" aria-label="対象年度"
-              class="px-3 py-1.5 rounded-xl bg-white text-slate-900 text-xs font-extrabold shadow-sm">
+            <select id="ap-fy-select" aria-label="対象年度" ${showYearSkeleton ? 'disabled' : ''}
+              class="px-3 py-1.5 rounded-xl bg-white text-slate-900 text-xs font-extrabold shadow-sm disabled:opacity-60">
               ${yearOptions.map(y => {
                 const w = formatWarekiFiscalYear(y);
                 const hasSaved = Boolean(db.annualPlans && db.annualPlans[String(y)]);
@@ -3618,19 +3790,19 @@ function renderAnnualPlanView() {
       <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <h3 class="text-xs sm:text-sm font-extrabold text-slate-900">🏫 1. 基本情報・年間目標・方針</h3>
-          <div class="flex items-center gap-1.5 flex-wrap">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
             ${canEdit && basicOpen ? `
               <button type="button" id="ap-copy-prev-btn"
-                class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold transition">
+                class="min-h-[44px] px-3 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold transition">
                 📋 前年度複製
               </button>
               <button type="button" id="ap-save-top-btn"
-                class="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
+                class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">
                 💾 保存
               </button>
             ` : ''}
             <button type="button" id="ap-toggle-basic-btn" aria-expanded="${basicOpen ? 'true' : 'false'}"
-              class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
+              class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold transition">
               ${basicOpen ? '▲ 閉じる' : (canEdit ? '✏️ 編集・表示 ▼' : '▼ 全文を見る')}
             </button>
           </div>
@@ -3768,8 +3940,8 @@ function renderAnnualPlanView() {
             const hasText = Boolean(String(cell.goal || '').trim() || String(cell.events_text || '').trim() || String(cell.focus || '').trim());
 
             return `
-              <div data-edit-ap-month="${m}" role="button" tabindex="0"
-                class="ap-month-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 cursor-pointer shadow-sm transition space-y-1.5">
+              <div data-edit-ap-month="${m}"
+                class="ap-month-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 shadow-sm transition space-y-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-1.5 min-w-0">
                     <span class="px-2 py-0.5 rounded-lg bg-navy-900 text-white text-xs font-extrabold shrink-0">${m}月</span>
@@ -3777,11 +3949,14 @@ function renderAnnualPlanView() {
                     <span class="text-[10px] font-bold text-slate-500 truncate">${esc(formatHoursFromMinutes(mStat.totalMinutes))}・休${mStat.offDays}日</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" data-edit-ap-month-btn="${m}"
+                      class="ap-edit-month-btn px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-extrabold transition">
+                      ✏️ 編集
+                    </button>
                     <button type="button" data-open-monthly="${m}"
                       class="ap-open-monthly-card-btn px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold transition">
                       📄 予定表
                     </button>
-                    <span class="text-slate-400 text-sm font-extrabold">›</span>
                   </div>
                 </div>
 
@@ -3791,8 +3966,8 @@ function renderAnnualPlanView() {
                   </p>
                 ` : ''}
 
-                <p class="text-xs ${hasText ? 'font-bold text-slate-800' : 'text-slate-400'} truncate">
-                  ${cell.goal ? `🎯 ${esc(cell.goal)}` : (cell.focus ? `📌 ${esc(cell.focus)}` : (cell.events_text ? `📅 ${esc(cell.events_text)}` : '未入力（タップして編集）'))}
+                <p class="text-xs ${hasText ? 'font-bold text-slate-800' : 'text-slate-500'} truncate">
+                  ${cell.goal ? `🎯 ${esc(cell.goal)}` : (cell.focus ? `📌 ${esc(cell.focus)}` : (cell.events_text ? `📅 ${esc(cell.events_text)}` : '未入力（「編集」から入力）'))}
                 </p>
               </div>
             `;
@@ -3882,24 +4057,40 @@ function bindAnnualPlanViewEvents() {
   });
 
   // 定型文挿入
-  document.getElementById('ap-fill-policy-btn')?.addEventListener('click', () => {
+  document.getElementById('ap-fill-policy-btn')?.addEventListener('click', async () => {
     const tpl = '・平日（月・火・水・金）：放課後 15:35〜17:00（7限日は 16:35〜18:00）\n・土曜日（または休日練習日）：09:30〜12:30\n・休養日：原則として週2日以上（木曜日・日曜日）を休養日とする。休日大会出場時は振替休養日を設定する。';
     const el = document.getElementById('ap-activity-policy');
-    if (el && (!el.value.trim() || confirm('活動日・休養日方針に標準定型文を挿入しますか？'))) {
-      el.value = tpl;
-      draft.activity_policy = tpl;
-      markAnnualPlanDirty(fy, true);
+    if (!el) return;
+    if (el.value.trim()) {
+      const ok = await openConfirmDialog({
+        title: '定型文を挿入しますか？',
+        message: '活動日・休養日方針の内容を標準定型文で上書きします。',
+        okLabel: '挿入する',
+        danger: true
+      });
+      if (!ok) return;
     }
+    el.value = tpl;
+    draft.activity_policy = tpl;
+    markAnnualPlanDirty(fy, true);
   });
 
-  document.getElementById('ap-fill-safety-btn')?.addEventListener('click', () => {
+  document.getElementById('ap-fill-safety-btn')?.addEventListener('click', async () => {
     const tpl = '・換気、室温管理・水分補給を徹底し、体調不良時は無理をさせず休養させる。\n・定期考査1週間前からは原則活動休止とし、学業との両立を図る。\n・外部会場での大会・練習時は交通ルール遵守と引率・連絡体制を徹底する。';
     const el = document.getElementById('ap-safety-note');
-    if (el && (!el.value.trim() || confirm('安全管理・配慮事項に標準定型文を挿入しますか？'))) {
-      el.value = tpl;
-      draft.safety_guidance_note = tpl;
-      markAnnualPlanDirty(fy, true);
+    if (!el) return;
+    if (el.value.trim()) {
+      const ok = await openConfirmDialog({
+        title: '定型文を挿入しますか？',
+        message: '安全管理・配慮事項の内容を標準定型文で上書きします。',
+        okLabel: '挿入する',
+        danger: true
+      });
+      if (!ok) return;
     }
+    el.value = tpl;
+    draft.safety_guidance_note = tpl;
+    markAnnualPlanDirty(fy, true);
   });
 
   // 保存・前年度複製
@@ -3964,17 +4155,16 @@ function bindAnnualPlanViewEvents() {
     renderView();
   });
 
+  document.querySelectorAll('.ap-edit-month-btn').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
+    const m = Number(b.dataset.editApMonthBtn);
+    if (FISCAL_MONTHS.includes(m)) openAnnualPlanMonthEditModal(fy, m);
+  }));
   document.querySelectorAll('.ap-month-card').forEach(card => {
-    const open = () => {
+    card.addEventListener('click', e => {
+      if (e.target.closest('button')) return;
       const m = Number(card.dataset.editApMonth);
       if (FISCAL_MONTHS.includes(m)) openAnnualPlanMonthEditModal(fy, m);
-    };
-    card.addEventListener('click', e => {
-      if (e.target.closest('.ap-open-monthly-card-btn')) return;
-      open();
-    });
-    card.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
     });
   });
 
@@ -4004,7 +4194,14 @@ function bindAnnualPlanViewEvents() {
   document.getElementById('ap-quick-purge-deleted-btn')?.addEventListener('click', async e => {
     const targets = (db.calendarSyncItems || []).filter(x => x && x.sync_state === 'calendar_deleted');
     if (!targets.length) return;
-    if (!confirm(`Googleカレンダー側で削除済の不要通知 ${targets.length}件 を一括で整理・消去しますか？\n（※現在「同期済」の必要な予定や直後の年間指導計画、および曲・日誌・記録がある予定は一切消えません）`)) return;
+    const ok = await openConfirmDialog({
+      title: '不要な削除済通知を一括整理',
+      message: `Googleカレンダー側で削除済の不要通知 ${targets.length}件 を一括で整理・消去しますか？\n（※現在「同期済」の必要な予定や直後の年間指導計画、および曲・日誌・記録がある予定は一切消えません）`,
+      okLabel: '一括整理する',
+      danger: true,
+      stackButtons: true
+    });
+    if (!ok) return;
     const btn = e.currentTarget;
     btn.disabled = true;
     btn.textContent = '一括整理中...';

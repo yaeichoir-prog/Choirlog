@@ -443,22 +443,29 @@ function computeCollectionStats(col = {}) {
   };
 }
 
-function getAdvisorDocPrintStylesHTML() {
+function getAdvisorDocPageRuleCSS() {
+  return `
+    @page {
+      size: A4 portrait;
+      margin: 14mm 16mm;
+      @top-left { content: " "; }
+      @top-center { content: " "; }
+      @top-right { content: " "; }
+      @bottom-left { content: " "; }
+      @bottom-center { content: " "; }
+      @bottom-right { content: " "; }
+    }
+  `;
+}
+
+function getAdvisorDocPrintStylesHTML(options = {}) {
+  const pageRule = options && options.includePageRule ? getAdvisorDocPageRuleCSS() : '';
   return `
     <style>
-      @page {
-        size: A4 portrait;
-        margin: 14mm 16mm;
-        @top-left { content: " "; }
-        @top-center { content: " "; }
-        @top-right { content: " "; }
-        @bottom-left { content: " "; }
-        @bottom-center { content: " "; }
-        @bottom-right { content: " "; }
-      }
+      ${pageRule}
       .adv-doc {
-        background: #ffffff;
-        color: #000000;
+        background: var(--color-surface, #ffffff);
+        color: var(--print-ink, #000000);
         font-family: "Hiragino Mincho ProN", "Yu Mincho", "MS PMincho", "Hiragino Kaku Gothic ProN", "Yu Gothic", serif;
         font-size: 10.5pt;
         line-height: 1.65;
@@ -478,8 +485,8 @@ function getAdvisorDocPrintStylesHTML() {
       }
       .adv-contact-box {
         display: inline-block;
-        border-left: 1.5px solid #000;
-        border-right: 1.5px solid #000;
+        border-left: 1.5px solid var(--print-border, #000000);
+        border-right: 1.5px solid var(--print-border, #000000);
         border-radius: 12px;
         padding: 6px 18px;
         text-align: left;
@@ -487,7 +494,7 @@ function getAdvisorDocPrintStylesHTML() {
         line-height: 1.55;
       }
       .adv-cut-line {
-        border-top: 1px dashed #000;
+        border-top: 1px dashed var(--print-border, #000000);
         margin: 18px 0 12px 0;
       }
       .adv-slip-grid {
@@ -498,7 +505,7 @@ function getAdvisorDocPrintStylesHTML() {
         font-size: 9.8pt;
       }
       .adv-slip-divider {
-        background: #000;
+        background: var(--print-border, #000000);
         height: 100%;
         min-height: 170px;
       }
@@ -508,18 +515,18 @@ function getAdvisorDocPrintStylesHTML() {
         font-size: 9.5pt;
       }
       .adv-tbl th, .adv-tbl td {
-        border: 1px solid #000;
+        border: 1px solid var(--print-border, #000000);
         padding: 5px 7px;
         vertical-align: middle;
       }
       .adv-tbl th {
-        background: #f1f5f9;
+        background: var(--print-surface, #f1f5f9);
         font-weight: 700;
         text-align: center;
       }
       .adv-circle-word {
         display: inline-block;
-        border: 1.5px solid #000;
+        border: 1.5px solid var(--print-border, #000000);
         border-radius: 9999px;
         padding: 0 7px;
         font-weight: 700;
@@ -1007,20 +1014,35 @@ async function loadAdvisorDocsData(force = false) {
     ADV_STATE.documents = Array.isArray(docRes.data) ? docRes.data : [];
     ADV_STATE.calendarItems = Array.isArray(calRes?.data) ? calRes.data : [];
 
-    // 当該年度の謝礼関連会計明細（未払い・既計上チェック用）を軽量取得
+    // 当該年度の全ブックから謝礼関連会計明細（未払い・既計上チェック用）をサーバー側絞り込みで取得
     ADV_STATE.lecturerAccTxs = [];
     ADV_STATE.plannedLecturerTxs = [];
     const books = Array.isArray(booksRes?.data) ? booksRes.data : [];
-    const openBooks = books.filter(b => !b.is_closed);
-    const mainBook = openBooks.find(b => b.book_type === 'parents') || openBooks[0] || books.find(b => b.book_type === 'parents') || books[0] || null;
-    if (mainBook) {
-      const [catRes, txRes] = await Promise.all([
-        sb.from('accounting_categories').select('id, type, name').eq('book_id', mainBook.id).then(r => r, () => ({ data: [] })),
-        sb.from('accounting_transactions').select('id, book_id, category_id, transaction_date, type, status, entry_kind, amount, summary, counterparty, memo').eq('book_id', mainBook.id).eq('type', 'expense').eq('entry_kind', 'normal').order('transaction_date', { ascending: true }).then(r => r, () => ({ data: [] }))
-      ]);
-      if (!ensureAdvisorAccessForDocs()) return;
-      const shareiIds = new Set((catRes?.data || []).filter(c => /謝礼/.test(String(c.name || ''))).map(c => String(c.id)));
-      const lecTxs = (txRes?.data || []).filter(t => shareiIds.has(String(t.category_id)) || /謝礼|講師/.test(String(t.summary || '')));
+    const bookIds = books.map(b => b?.id).filter(Boolean);
+    if (bookIds.length) {
+      const catRes = await sb
+        .from('accounting_categories')
+        .select('id, book_id, type, name')
+        .in('book_id', bookIds)
+        .then(r => r, () => ({ data: [] }));
+      if (!ensureAdvisorAccessForDocs() || seq !== _advLoadSeq) return;
+      const shareiIds = [...new Set((catRes?.data || [])
+        .filter(c => /謝礼/.test(String(c.name || '')))
+        .map(c => String(c.id))
+        .filter(Boolean))];
+      let txQuery = sb
+        .from('accounting_transactions')
+        .select('id, book_id, category_id, transaction_date, type, status, entry_kind, amount, summary, counterparty, memo')
+        .in('book_id', bookIds)
+        .eq('type', 'expense')
+        .eq('entry_kind', 'normal');
+      const orExpr = shareiIds.length
+        ? `category_id.in.(${shareiIds.join(',')}),summary.ilike.%謝礼%,summary.ilike.%講師%`
+        : 'summary.ilike.%謝礼%,summary.ilike.%講師%';
+      txQuery = txQuery.or(orExpr).order('transaction_date', { ascending: true }).limit(2000);
+      const txRes = await txQuery.then(r => r, () => ({ data: [] }));
+      if (!ensureAdvisorAccessForDocs() || seq !== _advLoadSeq) return;
+      const lecTxs = Array.isArray(txRes?.data) ? txRes.data : [];
       ADV_STATE.lecturerAccTxs = lecTxs;
       ADV_STATE.plannedLecturerTxs = lecTxs.filter(t => String(t.status || 'confirmed') === 'planned');
     }
@@ -1185,16 +1207,16 @@ function openAdvisorOfficeSettingsModal() {
   const defConcert = parseNonNegRate(s.default_concert_rate, 10000);
 
   const renderLecRow = (lp, idx) => `
-    <div class="adv-lp-row flex flex-wrap items-center gap-1.5 p-2 rounded-xl bg-slate-50 border border-slate-200" data-idx="${idx}">
-      <input type="text" class="adv-lp-name flex-1 min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(lp.name || '')}" placeholder="氏名（フルネーム）">
-      <input type="text" class="adv-lp-mark w-20 shrink-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(lp.calendarMark || '')}" placeholder="記号(例:☘)">
-      <input type="number" min="0" class="adv-lp-nrate w-20 shrink-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" value="${parseNonNegRate(lp.normalRate, defNormal)}" title="通常単価">
-      <input type="number" min="0" class="adv-lp-crate w-20 shrink-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" value="${parseNonNegRate(lp.concertRate, defConcert)}" title="本番単価">
-      <select class="adv-lp-pid min-w-0 px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold" title="アプリ会員連携">
+    <div class="adv-lp-row grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200" data-idx="${idx}">
+      <input type="text" class="adv-lp-name col-span-2 w-full sm:flex-1 sm:min-w-[140px] min-w-0 min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(lp.name || '')}" placeholder="氏名（フルネーム）">
+      <input type="text" class="adv-lp-mark w-full sm:w-20 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(lp.calendarMark || '')}" placeholder="記号(例:☘)">
+      <input type="number" min="0" class="adv-lp-nrate w-full sm:w-20 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" value="${parseNonNegRate(lp.normalRate, defNormal)}" title="通常単価">
+      <input type="number" min="0" class="adv-lp-crate w-full sm:w-20 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right" value="${parseNonNegRate(lp.concertRate, defConcert)}" title="本番単価">
+      <select class="adv-lp-pid col-span-2 w-full sm:w-auto sm:max-w-[200px] min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" title="アプリ会員連携">
         <option value="">アプリ未連携</option>
         ${allMembers.filter(m => m && m.nickname && (m.role === 'trainer' || m.role === 'accompanist' || m.id === lp.profileId)).map(m => `<option value="${esc(m.id)}" ${String(m.id) === String(lp.profileId || '') ? 'selected' : ''}>${esc(m.nickname)}${m.calendar_mark ? ` (${esc(m.calendar_mark)})` : ''}</option>`).join('')}
       </select>
-      <button type="button" class="adv-lp-del shrink-0 px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold">×</button>
+      <button type="button" aria-label="講師行を削除" class="adv-lp-del col-span-2 sm:col-span-1 justify-self-end sm:ml-auto min-w-[44px] min-h-[44px] px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center justify-center">×</button>
     </div>
   `;
 
@@ -1202,7 +1224,7 @@ function openAdvisorOfficeSettingsModal() {
     <form id="adv-set-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">⚙️ 顧問事務 基本設定（${ADV_STATE.selectedYear}年度）</h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+        <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       <div class="text-xs text-slate-500">ここで設定した学校名・校長名・顧問名・講師マスタは、保護者文書・領収書・カレンダー自動検知・会計連携へ反映されます（顧問専用DB保存）。</div>
 
@@ -1273,7 +1295,21 @@ function openAdvisorOfficeSettingsModal() {
     const listEl = root.querySelector('#adv-lp-list');
     const bindRowDel = () => {
       listEl?.querySelectorAll('.adv-lp-del').forEach(btn => {
-        btn.onclick = () => btn.closest('.adv-lp-row')?.remove();
+        btn.onclick = async () => {
+          const rowEl = btn.closest('.adv-lp-row');
+          if (!rowEl) return;
+          const nm = String(rowEl.querySelector('.adv-lp-name')?.value || '').trim();
+          if (nm) {
+            const ok = await openConfirmDialog({
+              title: '講師行を削除',
+              message: `「${nm}」を講師マスタから削除しますか？`,
+              okLabel: '削除する',
+              danger: true
+            });
+            if (!ok) return;
+          }
+          rowEl.remove();
+        };
       });
     };
     bindRowDel();
@@ -1406,7 +1442,7 @@ function openAdvisorOfficeSettingsModal() {
   }, { wide: true });
 }
 
-async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerName, kind = 'normal', amount, memo = '' }) {
+async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerName, kind = 'normal', amount, memo = '', skipReload = false }) {
   if (!ensureAdvisorAccessForDocs() || !sb) throw new Error('顧問権限が必要です');
   const fy = Number(fiscalYear) || ADV_STATE.selectedYear || getDefaultAdvisorFiscalYear();
   const md = formatShortMDFromIso(date);
@@ -1423,7 +1459,8 @@ async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerNam
       amount,
       summary,
       counterparty: lecturerName,
-      memo
+      memo,
+      skipReload
     });
   }
 
@@ -1525,7 +1562,8 @@ function openQuickLecturerVisitModal(s) {
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">来校日</label>
-          <input id="adv-qv-date" type="date" required value="${todayIso}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="adv-qv-date" type="date" required value="${todayIso}" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <p id="adv-qv-fy-preview" class="mt-1 text-[11px] font-bold text-indigo-800"></p>
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">区分</label>
@@ -1576,6 +1614,17 @@ function openQuickLecturerVisitModal(s) {
       else if (k === 'concert' && amtEl) amtEl.value = String(parseNonNegRate(selectedLp?.concertRate, 10000));
     };
     kindEl?.addEventListener('change', syncAmount);
+
+    const qvDateEl = root.querySelector('#adv-qv-date');
+    const qvFyPreviewEl = root.querySelector('#adv-qv-fy-preview');
+    const syncQvFyPreview = () => {
+      if (!qvFyPreviewEl) return;
+      const val = String(qvDateEl?.value || '').trim();
+      const targetFy = typeof getFiscalYearFromISO === 'function' ? (getFiscalYearFromISO(val) || ADV_STATE.selectedYear) : ADV_STATE.selectedYear;
+      qvFyPreviewEl.textContent = val ? `登録先：${targetFy}年度ブック` : '';
+    };
+    qvDateEl?.addEventListener('change', syncQvFyPreview);
+    syncQvFyPreview();
 
     root.querySelectorAll('.adv-qv-chip').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1788,7 +1837,13 @@ function openAdvisorRosterModal() {
     root.querySelectorAll('.adv-ros-del').forEach(btn => {
       btn.addEventListener('click', async () => {
         if (btn.disabled) return;
-        if (!confirm('名簿から削除しますか？')) return;
+        const ok = await openConfirmDialog({
+          title: '名簿から削除',
+          message: 'この生徒を名簿から削除しますか？',
+          okLabel: '削除する',
+          danger: true
+        });
+        if (!ok) return;
         btn.disabled = true;
         try {
           const { error } = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos);
@@ -1937,9 +1992,9 @@ function renderAdvisorDocsView() {
   }
   if (!ADV_STATE.loaded && !ADV_STATE.error) {
     return `
-      <div class="p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
-        <div class="text-sm font-extrabold text-slate-700">🔒 顧問事務データを読み込んでいます…</div>
-        <div class="text-xs text-slate-400">顧問専用RLSで保護されたデータを取得しています</div>
+      <div role="status" aria-live="polite" class="p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
+        <div class="text-sm font-extrabold text-slate-700"><span class="inline-block w-4 h-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin mr-1.5 align-middle"></span>🔒 顧問事務データを読み込んでいます…</div>
+        <div class="text-xs text-slate-500">顧問専用RLSで保護されたデータを取得しています</div>
       </div>
     `;
   }
@@ -1957,7 +2012,12 @@ function renderAdvisorDocsView() {
   ensureDraftsInitialized();
   const s = ADV_STATE.settings || {};
   const fy = Number(ADV_STATE.selectedYear) || getDefaultAdvisorFiscalYear();
-  const years = [...new Set([fy, getDefaultAdvisorFiscalYear(), 2026, 2025])].sort((a, b) => b - a);
+  const curFy = getDefaultAdvisorFiscalYear();
+  const existingDataFys = [
+    ...(ADV_STATE.collections || []).map(x => Number(x?.fiscal_year)),
+    ...(ADV_STATE.documents || []).map(x => Number(x?.fiscal_year))
+  ].filter(n => Number.isFinite(n) && n > 2000);
+  const years = [...new Set([fy, curFy + 1, curFy, curFy - 1, curFy - 2, ...existingDataFys])].sort((a, b) => b - a);
 
   return `
     <div class="space-y-3">
@@ -2010,14 +2070,17 @@ function renderCollectionsSubTab() {
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
-          <select id="adv-col-sel" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold">
+          <select id="adv-col-sel" class="w-full sm:flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold">
             ${cols.length === 0 ? '<option value="">（シートがありません）</option>' : cols.map(c => `<option value="${esc(c.id)}" ${cur && c.id === cur.id ? 'selected' : ''}>[${esc(ADV_DOC_KINDS[c.kind] || c.kind)}] ${esc(c.title)}</option>`).join('')}
           </select>
         </div>
         <button type="button" id="adv-col-new-btn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">＋ 新規シート</button>
       </div>
 
-      ${!cur ? '<div class="p-6 text-center text-xs text-slate-400">「＋ 新規シート」から集金・懇談会・公欠届の名簿を作成してください。</div>' : `
+      ${!cur ? `<div class="p-6 text-center space-y-2.5">
+        <p class="text-xs font-extrabold text-slate-700">まだ徴収・名簿シートがありません</p>
+        <p class="text-[11px] text-slate-500">${(ADV_STATE.roster || []).length === 0 ? '① 先に上部の「👥 名簿」から生徒名簿を登録 → ② 「＋ 新規シート」を作成してください。' : '「＋ 新規シート」から集金・懇談会・公欠届の名簿を作成できます。'}</p>
+      </div>` : `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div class="space-y-0.5 text-xs">
             <div class="font-extrabold text-slate-900">${esc(cur.title)} <span class="font-bold text-slate-500">（対象 ${stats.targetCount} 名${cur.unit_amount ? ` ／ 単価 ¥${advFmtYen(cur.unit_amount)}` : ''}）</span>${cur.linked_accounting_tx_id ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-extrabold">会計記帳済</span>' : ''}</div>
@@ -2037,8 +2100,8 @@ function renderCollectionsSubTab() {
               <button type="button" id="adv-col-to-acc-btn" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">💰 回収額を会計へ記帳</button>
               <button type="button" id="adv-col-to-doc-btn" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-extrabold">✉️ 保護者文書を作成</button>
             ` : ''}
-            <button type="button" id="adv-col-print-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🖨️ A4印刷</button>
-            <button type="button" id="adv-col-del-btn" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>
+            <button type="button" id="adv-col-print-btn" class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🖨️ A4印刷</button>
+            <button type="button" id="adv-col-del-btn" aria-label="シートを削除" class="ml-3 min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center">🗑️</button>
           </div>
         </div>
 
@@ -2046,8 +2109,8 @@ function renderCollectionsSubTab() {
           <table class="w-full text-xs border-collapse">
             <thead class="bg-slate-100 text-slate-700">
               <tr>
-                <th class="p-2 text-left whitespace-nowrap">年-組-番</th>
-                <th class="p-2 text-left whitespace-nowrap">氏名</th>
+                <th class="sticky left-0 z-20 bg-slate-100 border-r border-slate-200 p-2 text-left whitespace-nowrap">年-組-番</th>
+                <th class="sticky left-[56px] z-20 bg-slate-100 border-r border-slate-200 p-2 text-left whitespace-nowrap">氏名</th>
                 ${columns.map(c => `<th class="p-2 text-center whitespace-nowrap">${esc(c.label)}</th>`).join('')}
                 <th class="p-2 text-left">備考</th>
               </tr>
@@ -2055,11 +2118,11 @@ function renderCollectionsSubTab() {
             <tbody class="divide-y divide-slate-100">
               ${entries.map((e, idx) => `
                 <tr class="${e.paid ? 'bg-emerald-50/40' : ''}">
-                  <td class="p-2 font-mono text-slate-500 whitespace-nowrap">${e.grade ? `${esc(e.grade)}-${esc(e.class_no || '?')}-${esc(e.seat_no || '?')}` : '—'}</td>
-                  <td class="p-2 font-extrabold text-slate-900 whitespace-nowrap">${esc(e.full_name || '')}</td>
+                  <td class="sticky left-0 z-10 ${e.paid ? 'bg-emerald-50' : 'bg-white'} border-r border-slate-200 p-2 font-mono text-slate-500 whitespace-nowrap">${e.grade ? `${esc(e.grade)}-${esc(e.class_no || '?')}-${esc(e.seat_no || '?')}` : '—'}</td>
+                  <td class="sticky left-[56px] z-10 ${e.paid ? 'bg-emerald-50' : 'bg-white'} border-r border-slate-200 p-2 font-extrabold text-slate-900 whitespace-nowrap">${esc(e.full_name || '')}</td>
                   ${columns.map(c => {
                     if (c.type === 'bool') {
-                      return `<td class="p-2 text-center"><input type="checkbox" class="adv-col-chk w-4 h-4 accent-indigo-600" data-idx="${idx}" data-key="${esc(c.key)}" ${e[c.key] ? 'checked' : ''}></td>`;
+                      return `<td class="p-0 text-center"><label class="flex items-center justify-center min-w-[44px] min-h-[44px] cursor-pointer"><input type="checkbox" class="adv-col-chk w-5 h-5 accent-indigo-600" aria-label="${esc(e.full_name || '')}の${esc(c.label)}" data-idx="${idx}" data-key="${esc(c.key)}" ${e[c.key] ? 'checked' : ''}></label></td>`;
                     }
                     return `<td class="p-1.5"><input type="text" class="adv-col-txt w-20 px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs" data-idx="${idx}" data-key="${esc(c.key)}" value="${esc(e[c.key] || '')}"></td>`;
                   }).join('')}
@@ -2104,14 +2167,17 @@ function renderParentDocsSubTab(s) {
             <option value="">（保存済みから呼び出す…）</option>
             ${savedDocs.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.parentDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
-          ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-del" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>' : ''}
+          ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-del" aria-label="保存済み保護者文書を削除" class="ml-3 min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center shrink-0">🗑️</button>' : ''}
         </div>
       ` : ''}
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-0.5">日付表記</label>
-          <input id="adv-p-date" type="text" value="${esc(d.dateText || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <div class="flex items-center gap-1.5">
+            <input id="adv-p-date" type="text" value="${esc(d.dateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <input type="date" data-wareki-target="adv-p-date" aria-label="カレンダーから日付を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+          </div>
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-0.5">宛名</label>
@@ -2165,8 +2231,12 @@ function renderParentDocsSubTab(s) {
         </div>
       ` : ''}
 
-      <div class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
-        <div id="adv-parent-preview" class="mx-auto bg-white shadow-sm border border-slate-300 p-6" style="min-width:640px;max-width:794px;">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <p class="sm:hidden text-[11px] font-bold text-slate-600">← 左右にスワイプして全体を確認 →</p>
+        <button type="button" id="adv-parent-fit-toggle" class="ml-auto min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">全体表示 / 100%</button>
+      </div>
+      <div id="adv-parent-stage" class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
+        <div id="adv-parent-preview" data-a4-scale-inner="1" class="mx-auto bg-white shadow-sm border border-slate-300 p-6" style="min-width:640px;max-width:794px;">
           ${buildParentDocumentHTML(ADV_STATE.parentDocType, d, s)}
         </div>
       </div>
@@ -2250,7 +2320,7 @@ function renderLecturerSubTab(s) {
             <option value="">（保存済み領収書から呼び出す…）</option>
             ${saved.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.lecturerDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
-          ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-del" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>' : ''}
+          ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-del" aria-label="保存済み領収書を削除" class="ml-3 min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center shrink-0">🗑️</button>' : ''}
         </div>
       ` : ''}
 
@@ -2274,7 +2344,10 @@ function renderLecturerSubTab(s) {
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-600 mb-0.5">領収書日付</label>
-          <input id="adv-l-date" type="text" value="${esc(d.dateText || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <div class="flex items-center gap-1.5">
+            <input id="adv-l-date" type="text" value="${esc(d.dateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <input type="date" data-wareki-target="adv-l-date" aria-label="カレンダーから日付を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+          </div>
         </div>
       </div>
 
@@ -2308,8 +2381,12 @@ function renderLecturerSubTab(s) {
         </div>
       </div>
 
-      <div class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
-        <div id="adv-lecturer-preview" class="mx-auto bg-white shadow-sm border border-slate-300 p-6" style="min-width:640px;max-width:794px;">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <p class="sm:hidden text-[11px] font-bold text-slate-600">← 左右にスワイプして全体を確認 →</p>
+        <button type="button" id="adv-lecturer-fit-toggle" class="ml-auto min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">全体表示 / 100%</button>
+      </div>
+      <div id="adv-lecturer-stage" class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
+        <div id="adv-lecturer-preview" data-a4-scale-inner="1" class="mx-auto bg-white shadow-sm border border-slate-300 p-6" style="min-width:640px;max-width:794px;">
           ${buildLecturerReceiptHTML(d, s)}
         </div>
       </div>
@@ -2344,7 +2421,7 @@ function renderKianSubTab(s) {
             <option value="">（保存済みから呼び出す…）</option>
             ${savedKc.map(doc => `<option value="${esc(doc.id)}" ${doc.id === activeId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
-          ${activeId ? '<button type="button" id="adv-kc-del" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-bold">🗑️</button>' : ''}
+          ${activeId ? '<button type="button" id="adv-kc-del" aria-label="保存済み文書を削除" class="ml-3 min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center shrink-0">🗑️</button>' : ''}
         </div>
       ` : ''}
 
@@ -2352,15 +2429,21 @@ function renderKianSubTab(s) {
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-0.5">件名</label>
-            <input id="adv-k-subj" type="text" value="${esc(k.subject || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <input id="adv-k-subj" type="text" value="${esc(k.subject || '')}" class="w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-0.5">起案日</label>
-            <input id="adv-k-date" type="text" value="${esc(k.kianDateText || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <div class="flex items-center gap-1.5">
+              <input id="adv-k-date" type="text" value="${esc(k.kianDateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input type="date" data-wareki-target="adv-k-date" aria-label="カレンダーから起案日を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+            </div>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-0.5">処理期限</label>
-            <input id="adv-k-limit" type="text" value="${esc(k.deadlineDateText || '')}" placeholder="例：令和8年7月10日" class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <div class="flex items-center gap-1.5">
+              <input id="adv-k-limit" type="text" value="${esc(k.deadlineDateText || '')}" placeholder="例：令和8年7月10日" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input type="date" data-wareki-target="adv-k-limit" aria-label="カレンダーから処理期限を選択" title="日付を選択して和暦に変換" class="adv-wareki-picker w-11 min-h-[44px] shrink-0 px-1 rounded-xl bg-white border border-slate-300 text-xs cursor-pointer">
+            </div>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-0.5">対象（別紙を〜）</label>
@@ -2381,8 +2464,12 @@ function renderKianSubTab(s) {
           <label class="block text-xs font-bold text-slate-600 mb-0.5">添付資料リスト</label>
           <textarea id="adv-k-att" rows="3" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(k.attachments || '')}</textarea>
         </div>
-        <div class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
-          <div id="adv-kc-preview" class="mx-auto bg-white shadow-sm border border-slate-300 p-5" style="min-width:640px;max-width:794px;">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="sm:hidden text-[11px] font-bold text-slate-600">← 左右にスワイプして全体を確認 →</p>
+          <button type="button" id="adv-kc-fit-toggle" class="ml-auto min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">全体表示 / 100%</button>
+        </div>
+        <div id="adv-kc-stage" class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
+          <div id="adv-kc-preview" data-a4-scale-inner="1" class="mx-auto bg-white shadow-sm border border-slate-300 p-5" style="min-width:640px;max-width:794px;">
             ${buildKianDocumentHTML(k, s)}
           </div>
         </div>
@@ -2401,8 +2488,12 @@ function renderKianSubTab(s) {
           <label class="block text-xs font-bold text-slate-600 mb-0.5">回覧メッセージ</label>
           <textarea id="adv-c-msg" rows="3" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(c.message || '')}</textarea>
         </div>
-        <div class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
-          <div id="adv-kc-preview" class="mx-auto bg-white shadow-sm border border-slate-300 p-5" style="min-width:640px;max-width:794px;">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="sm:hidden text-[11px] font-bold text-slate-600">← 左右にスワイプして全体を確認 →</p>
+          <button type="button" id="adv-kc-fit-toggle" class="ml-auto min-h-[44px] px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">全体表示 / 100%</button>
+        </div>
+        <div id="adv-kc-stage" class="p-3 sm:p-5 rounded-2xl bg-slate-100 border border-slate-200 overflow-x-auto">
+          <div id="adv-kc-preview" data-a4-scale-inner="1" class="mx-auto bg-white shadow-sm border border-slate-300 p-5" style="min-width:640px;max-width:794px;">
             ${buildCirculationHTML(c, s)}
           </div>
         </div>
@@ -2417,6 +2508,17 @@ function bindAdvisorDocsView() {
     renderView();
     return;
   }
+  document.querySelectorAll('.adv-wareki-picker').forEach(picker => {
+    picker.addEventListener('change', () => {
+      const targetId = picker.dataset.warekiTarget;
+      const iso = String(picker.value || '').trim();
+      if (!targetId || !iso) return;
+      const targetIn = document.getElementById(targetId);
+      if (!targetIn) return;
+      targetIn.value = toWarekiDateText(iso);
+      targetIn.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  });
   if (!ADV_STATE.loaded && !ADV_STATE.loading && !ADV_STATE.error) {
     loadAdvisorDocsData(false).then(() => {
       if (ui.tab === 'advisorDocs') renderView();
@@ -2561,13 +2663,20 @@ function bindAdvisorDocsView() {
     });
     document.getElementById('adv-col-print-btn')?.addEventListener('click', () => {
       const html = buildCollectionPrintHTML(curCol, s);
-      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, curCol.title);
+      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, curCol.title, { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
     document.getElementById('adv-col-del-btn')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       if (btn.disabled) return;
-      if (!confirm(`シート「${curCol.title}」を削除しますか？`)) return;
+      const ok = await openConfirmDialog({
+        title: '集金シートを削除',
+        message: `シート「${curCol.title}」を削除しますか？`,
+        okLabel: '削除する',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       btn.disabled = true;
       try {
         const { error } = await sb.from('advisor_collections').delete().eq('id', curCol.id);
@@ -2586,7 +2695,12 @@ function bindAdvisorDocsView() {
       const stats = computeCollectionStats(curCol);
       if (stats.collectedTotal <= 0) { showToast('集金済みの金額が0円です', 'warn'); return; }
       const dupWarn = curCol.linked_accounting_tx_id ? '⚠️ このシートは既に会計へ記帳済みです。\n重複して追加記帳しますか？\n\n' : '';
-      if (!confirm(`${dupWarn}「${curCol.title}」の回収済合計 ¥${advFmtYen(stats.collectedTotal)}（${stats.paidCount}名分）を会計（雑収入）へ記帳しますか？`)) return;
+      const ok = await openConfirmDialog({
+        title: '回収額を会計へ記帳',
+        message: `${dupWarn}「${curCol.title}」の回収済合計 ¥${advFmtYen(stats.collectedTotal)}（${stats.paidCount}名分）を会計（雑収入）へ記帳しますか？`,
+        okLabel: '記帳する'
+      });
+      if (!ok) return;
       if (btn) btn.disabled = true;
       try {
         if (typeof window.quickInsertAccountingFromAdvisorDocs !== 'function') throw new Error('会計モジュールが未読込です');
@@ -2628,6 +2742,10 @@ function bindAdvisorDocsView() {
   // --- 2. 保護者文書タブ ---
   if (ADV_STATE.subTab === 'parent') {
     const d = ADV_STATE.parentDraft;
+    const parentStage = document.getElementById('adv-parent-stage');
+    if (parentStage && typeof bindResponsiveA4Preview === 'function') {
+      bindResponsiveA4Preview(parentStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-parent-fit-toggle'), defaultFit: true });
+    }
     const syncParentPreview = () => {
       const box = document.getElementById('adv-parent-preview');
       if (box) box.innerHTML = buildParentDocumentHTML(ADV_STATE.parentDocType, d, s);
@@ -2706,7 +2824,15 @@ function bindAdvisorDocsView() {
       renderView();
     });
     document.getElementById('adv-pdoc-del')?.addEventListener('click', async () => {
-      if (!ADV_STATE.parentDocId || !confirm('選択中の保存済み保護者文書を削除しますか？')) return;
+      if (!ADV_STATE.parentDocId) return;
+      const ok = await openConfirmDialog({
+        title: '保護者文書を削除',
+        message: '選択中の保存済み保護者文書を削除しますか？',
+        okLabel: '削除する',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.parentDocId);
       if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
       ADV_STATE.parentDocId = '';
@@ -2746,7 +2872,7 @@ function bindAdvisorDocsView() {
     });
     document.getElementById('adv-pdoc-print')?.addEventListener('click', () => {
       const html = buildParentDocumentHTML(ADV_STATE.parentDocType, d, s);
-      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, d.title || '保護者文書');
+      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, d.title || '保護者文書', { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
   }
@@ -2754,6 +2880,10 @@ function bindAdvisorDocsView() {
   // --- 3. 講師出勤簿兼領収書タブ ---
   if (ADV_STATE.subTab === 'lecturer') {
     const d = ADV_STATE.lecturerDraft;
+    const lecStage = document.getElementById('adv-lecturer-stage');
+    if (lecStage && typeof bindResponsiveA4Preview === 'function') {
+      bindResponsiveA4Preview(lecStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-lecturer-fit-toggle'), defaultFit: true });
+    }
     const syncLec = () => {
       const box = document.getElementById('adv-lecturer-preview');
       if (box) box.innerHTML = buildLecturerReceiptHTML(d, s);
@@ -2819,7 +2949,12 @@ function bindAdvisorDocsView() {
 
     document.getElementById('adv-lec-add-all-cal')?.addEventListener('click', async e => {
       if (!detectedNow.length) return;
-      if (!confirm(`カレンダー検知分 ${detectedNow.length}件 をまとめて会計（謝礼・未払い予定）へ計上しますか？`)) return;
+      const ok = await openConfirmDialog({
+        title: 'カレンダー検知分を会計へ計上',
+        message: `カレンダー検知分 ${detectedNow.length}件 をまとめて会計（謝礼・未払い予定）へ計上しますか？`,
+        okLabel: 'まとめて計上'
+      });
+      if (!ok) return;
       const btn = e.currentTarget;
       if (btn) btn.disabled = true;
       let succeeded = 0;
@@ -2831,15 +2966,22 @@ function bindAdvisorDocsView() {
             lecturerName: v.lecturerName,
             kind: v.kind,
             amount: v.amount,
-            memo: `カレンダー自動検知: ${v.eventTitle}`
+            memo: `カレンダー自動検知: ${v.eventTitle}`,
+            skipReload: true
           });
           succeeded += 1;
+        }
+        if (typeof window.loadAccountingData === 'function') {
+          await window.loadAccountingData(true, { fiscalYear: ADV_STATE.selectedYear }).catch(() => {});
         }
         await loadAdvisorDocsData(true);
         renderView();
         showToast(`${detectedNow.length}件 を未払い予定へ計上しました`, 'success');
       } catch (err) {
         if (succeeded > 0) {
+          if (typeof window.loadAccountingData === 'function') {
+            await window.loadAccountingData(true, { fiscalYear: ADV_STATE.selectedYear }).catch(() => {});
+          }
           await loadAdvisorDocsData(true);
           renderView();
           showToast(`${succeeded}件計上後に失敗：${err.message}`, 'error');
@@ -2946,7 +3088,15 @@ function bindAdvisorDocsView() {
       renderView();
     });
     document.getElementById('adv-lec-del')?.addEventListener('click', async () => {
-      if (!ADV_STATE.lecturerDocId || !confirm('選択中の保存済み領収書を削除しますか？')) return;
+      if (!ADV_STATE.lecturerDocId) return;
+      const ok = await openConfirmDialog({
+        title: '領収書を削除',
+        message: '選択中の保存済み領収書を削除しますか？',
+        okLabel: '削除する',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       const { error } = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.lecturerDocId);
       if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
       ADV_STATE.lecturerDocId = '';
@@ -2994,7 +3144,12 @@ function bindAdvisorDocsView() {
       const dupWarn = d.linkedTxId ? '⚠️ この領収書は既に会計明細と連携済みです。\n重複して追加記帳しますか？\n\n' : '';
       const srcIds = getActiveSourcePlannedTxIds(d);
       const srcNote = srcIds.length ? `\n（※元の未払い予定明細 ${srcIds.length}件 は自動的に整理されます）` : '';
-      if (!confirm(`${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ確定記帳しますか？${srcNote}`)) return;
+      const ok = await openConfirmDialog({
+        title: '講師謝礼を会計へ確定記帳',
+        message: `${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ確定記帳しますか？${srcNote}`,
+        okLabel: '確定記帳する'
+      });
+      if (!ok) return;
       if (btn) btn.disabled = true;
       try {
         if (typeof window.quickInsertAccountingFromAdvisorDocs !== 'function') throw new Error('会計モジュールが未読込です');
@@ -3064,7 +3219,7 @@ function bindAdvisorDocsView() {
     });
     document.getElementById('adv-lec-print')?.addEventListener('click', () => {
       const html = buildLecturerReceiptHTML(d, s);
-      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, `講師領収書_${d.lecturerName || ''}`);
+      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, `講師領収書_${d.lecturerName || ''}`, { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
   }
@@ -3077,6 +3232,10 @@ function bindAdvisorDocsView() {
         renderView();
       });
     });
+    const kcStage = document.getElementById('adv-kc-stage');
+    if (kcStage && typeof bindResponsiveA4Preview === 'function') {
+      bindResponsiveA4Preview(kcStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-kc-fit-toggle'), defaultFit: true });
+    }
     if (ADV_STATE.kianMode === 'kian') {
       const k = ADV_STATE.kianDraft;
       const syncK = () => {
@@ -3131,7 +3290,11 @@ function bindAdvisorDocsView() {
       renderView();
     });
     document.getElementById('adv-kc-new')?.addEventListener('click', () => {
-      if (ADV_STATE.kianMode === 'kian') {
+      const kcStage = document.getElementById('adv-kc-stage');
+    if (kcStage && typeof bindResponsiveA4Preview === 'function') {
+      bindResponsiveA4Preview(kcStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-kc-fit-toggle'), defaultFit: true });
+    }
+    if (ADV_STATE.kianMode === 'kian') {
         ADV_STATE.kianDocId = '';
         ADV_STATE.kianDraft = null;
       } else {
@@ -3143,7 +3306,15 @@ function bindAdvisorDocsView() {
     document.getElementById('adv-kc-del')?.addEventListener('click', async () => {
       const isKian = ADV_STATE.kianMode === 'kian';
       const targetId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
-      if (!targetId || !confirm('選択中の保存済み文書を削除しますか？')) return;
+      if (!targetId) return;
+      const ok = await openConfirmDialog({
+        title: '保存済み文書を削除',
+        message: '選択中の保存済み文書を削除しますか？',
+        okLabel: '削除する',
+        danger: true,
+        stackButtons: true
+      });
+      if (!ok) return;
       const { error } = await sb.from('advisor_documents').delete().eq('id', targetId);
       if (error) { showToast(`削除失敗：${error.message}`, 'error'); return; }
       if (isKian) {
@@ -3194,7 +3365,7 @@ function bindAdvisorDocsView() {
     document.getElementById('adv-kc-print')?.addEventListener('click', () => {
       const isKian = ADV_STATE.kianMode === 'kian';
       const html = isKian ? buildKianDocumentHTML(ADV_STATE.kianDraft, s) : buildCirculationHTML(ADV_STATE.circDraft, s);
-      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, isKian ? (ADV_STATE.kianDraft.subject || '起案用紙') : '顧問回覧表');
+      if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, isKian ? (ADV_STATE.kianDraft.subject || '起案用紙') : '顧問回覧表', { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
   }

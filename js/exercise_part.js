@@ -106,7 +106,7 @@ function renderCreateExerciseView() {
       ` : ''}
 
       <!-- モバイル・タブレット縦画面専用：ページ内切替タブ（メニュー作成 ⇔ 参考資料ライブラリ） -->
-      <div class="lg:hidden grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm sticky top-[3.65rem] z-20">
+      <div class="lg:hidden grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm sticky sticky-below-header z-20">
         <button type="button" data-cex-sub="edit"
           class="cex-subtab-btn py-2 px-2 rounded-xl text-xs font-extrabold transition ${subTab === 'edit' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
           🤸 メニュー作成 (${items.length}種目)
@@ -125,11 +125,11 @@ function renderCreateExerciseView() {
               <h2 class="text-sm font-extrabold text-slate-900 truncate">🤸 ${esc(dateWord)}の発声メニュー</h2>
               ${statusBadge(ex.status)}
             </div>
-            <div class="flex items-center gap-1 flex-wrap">
-              <button type="button" id="cex-copy-prev-btn" class="px-2 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold whitespace-nowrap">📋 前回</button>
-              <button type="button" id="ai-ex-btn" class="px-2 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold whitespace-nowrap">✨ 提案</button>
-              <button type="button" id="open-cat-btn" class="px-2 py-1 rounded-xl bg-slate-100 text-slate-700 text-[10px] font-extrabold whitespace-nowrap">⚙️ 種目</button>
-              <button type="button" id="cex-reset-btn" class="px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold whitespace-nowrap">↺ 戻す</button>
+            <div class="flex items-center gap-2 flex-wrap">
+              <button type="button" id="cex-copy-prev-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold whitespace-nowrap">📋 前回</button>
+              <button type="button" id="ai-ex-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold whitespace-nowrap">✨ 提案</button>
+              <button type="button" id="open-cat-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold whitespace-nowrap">⚙️ 種目</button>
+              <button type="button" id="cex-reset-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-extrabold whitespace-nowrap">↺ 戻す</button>
             </div>
           </div>
 
@@ -147,7 +147,7 @@ function renderCreateExerciseView() {
                   <div class="cex-card p-3 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-2">
                     <div class="flex items-center justify-between">
                       <span class="text-[10px] font-extrabold text-emerald-900">種目 #${idx + 1}</span>
-                      ${items.length > 1 ? `<button type="button" data-cex-del="${idx}" class="cex-del-btn text-[10px] font-extrabold text-rose-600">削除</button>` : ''}
+                      ${items.length > 1 ? `<button type="button" data-cex-del="${idx}" class="cex-del-btn min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-extrabold text-rose-700">削除</button>` : ''}
                     </div>
                     <select class="cex-menu w-full px-2.5 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-extrabold">
                       ${(!inCatalog && it.name) ? `<option value="__custom__:${esc(it.name)}" selected>📚 ${esc(it.name)}</option>` : ''}
@@ -166,7 +166,7 @@ function renderCreateExerciseView() {
 
             <div class="grid grid-cols-2 gap-2">
               <button type="submit" data-cexmode="draft" class="cex-sub-btn py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold">💾 下書き</button>
-              <button type="submit" data-cexmode="${canPublishDirectly() ? 'approved' : 'pending'}" class="cex-sub-btn py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-md">
+              <button type="submit" data-cexmode="${canPublishDirectly() ? 'approved' : 'pending'}" class="cex-sub-btn py-3 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-md">
                 ${canPublishDirectly() ? '✅ 承認・公開' : '📨 顧問へ申請'}
               </button>
             </div>
@@ -176,7 +176,7 @@ function renderCreateExerciseView() {
         <div class="${subTab !== 'library' ? 'hidden ' : ''}lg:block lg:col-span-6">
           ${typeof renderLibraryView === 'function'
             ? renderLibraryView({ embedded: true })
-            : '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">ライブラリモジュール（js/library.js）を読み込み中です…</div>'}
+            : '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-500 space-y-2"><p>ライブラリモジュール（js/library.js）を読み込み中です…</p><button type="button" id="cex-reload-lib-btn" class="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-extrabold">🔄 再読込</button></div>'}
         </div>
       </div>
     </div>
@@ -193,7 +193,7 @@ function openExerciseCatalogModal() {
       </div>
       <div class="flex gap-1.5">
         <input id="cat-new-label" type="text" placeholder="新しい種目名（例：🦄 ユニコーン）" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-        <button type="button" id="cat-add-btn" class="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold shrink-0">＋追加</button>
+        <button type="button" id="cat-add-btn" class="px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shrink-0">＋追加</button>
       </div>
       <div id="cat-list-wrap" class="space-y-1.5 max-h-60 overflow-y-auto"></div>
     </div>
@@ -219,12 +219,21 @@ function openExerciseCatalogModal() {
       wrap.innerHTML = catalog.map((c, idx) => `
         <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
           <span class="text-xs font-bold text-slate-800 truncate">${idx + 1}. ${esc(c.label)}</span>
-          ${catalog.length > 1 ? `<button type="button" data-cat-del="${esc(c.id)}" class="cat-del-btn px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-[10px] font-extrabold shrink-0">削除</button>` : ''}
+          ${catalog.length > 1 ? `<button type="button" data-cat-del="${esc(c.id)}" class="cat-del-btn min-h-[44px] px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-extrabold shrink-0">削除</button>` : ''}
         </div>
       `).join('');
       wrap.querySelectorAll('.cat-del-btn').forEach(b => b.addEventListener('click', async () => {
         if (!sb) return;
         const id = b.dataset.catDel;
+        const targetItem = catalog.find(x => x.id === id);
+        const ok = await openConfirmDialog({
+          title: '種目を削除',
+          message: `「${targetItem?.label || 'この種目'}」を共有リストから削除しますか？`,
+          confirmLabel: '削除する',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!ok) return;
         b.disabled = true;
         try {
           if (!db.catalogFromDb) {
@@ -275,6 +284,13 @@ function openExerciseCatalogModal() {
         addBtn.disabled = false;
       }
     });
+  }, {
+    mobileFull: true,
+    beforeClose: () => {
+      const val = String(document.getElementById('cat-new-label')?.value || '').trim();
+      if (!val) return true;
+      return openConfirmDialog({ title: '未保存の種目名', message: '入力中の種目名を破棄して閉じますか？', confirmLabel: '破棄して閉じる', cancelLabel: '編集を続ける', tone: 'danger', stackButtons: true });
+    }
   });
 }
 
@@ -293,8 +309,24 @@ function bindCreateExerciseEvents() {
   if (typeof bindLibraryEvents === 'function') {
     bindLibraryEvents();
   }
+  document.getElementById('cex-reload-lib-btn')?.addEventListener('click', () => {
+    if (typeof ensureTabScriptsLoaded === 'function') {
+      ensureTabScriptsLoaded('library').finally(() => renderView());
+    } else {
+      renderView();
+    }
+  });
 
-  document.getElementById('cex-reset-btn')?.addEventListener('click', () => {
+  document.getElementById('cex-reset-btn')?.addEventListener('click', async () => {
+    const ok = await openConfirmDialog({
+      title: '発声メニューを保存済みに戻す',
+      message: '編集中の発声メニューを破棄して、保存済みの内容を読み込み直しますか？',
+      confirmLabel: '破棄して戻す',
+      cancelLabel: '編集を続ける',
+      tone: 'danger',
+      stackButtons: true
+    });
+    if (!ok) return;
     const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
     ui.exDraft = null;
@@ -337,6 +369,18 @@ function bindCreateExerciseEvents() {
       showToast('コピーできる過去の発声メニューが見つかりませんでした', 'warn');
       return;
     }
+    const curDraft = syncExerciseFormToState();
+    if (Array.isArray(curDraft?.items) && curDraft.items.length > 0) {
+      const okCopy = await openConfirmDialog({
+        title: '前回の発声メニューで上書き',
+        message: `現在編集中の内容を ${formatShortDate(prev.date)} の発声メニュー（${prev.items.length}種目）で上書きしますか？`,
+        confirmLabel: '上書きコピーする',
+        cancelLabel: 'キャンセル',
+        tone: 'primary',
+        stackButtons: true
+      });
+      if (!okCopy) return;
+    }
     const copied = prev.items.map(it => ({
       id: genId('exi'),
       menuId: it.menuId || '',
@@ -363,7 +407,19 @@ function bindCreateExerciseEvents() {
     syncExerciseFormToState();
   }));
 
-  document.getElementById('ai-ex-btn')?.addEventListener('click', () => {
+  document.getElementById('ai-ex-btn')?.addEventListener('click', async () => {
+    const curDraft = syncExerciseFormToState();
+    if (Array.isArray(curDraft?.items) && curDraft.items.some(it => String(it?.point || '').trim() || it?.name)) {
+      const okSug = await openConfirmDialog({
+        title: 'おすすめメニューで上書き',
+        message: '現在編集中の発声メニューをおすすめ提案の内容で置き換えますか？',
+        confirmLabel: '置き換える',
+        cancelLabel: 'キャンセル',
+        tone: 'primary',
+        stackButtons: true
+      });
+      if (!okSug) return;
+    }
     const today = typeof getSelectedPlanDate === 'function' ? getSelectedPlanDate() : getTodayISO();
     const catalog = (Array.isArray(db.catalog) && db.catalog.length ? db.catalog : DEFAULT_CATALOG)
       .filter(c => c && (c.label || c.id));
@@ -433,10 +489,21 @@ function bindCreateExerciseEvents() {
     renderView();
   });
 
-  document.querySelectorAll('.cex-del-btn').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.cex-del-btn').forEach(b => b.addEventListener('click', async () => {
     const draft = syncExerciseFormToState();
+    const idx = Number(b.dataset.cexDel);
+    const target = draft.items?.[idx];
     if (Array.isArray(draft.items) && draft.items.length > 1) {
-      draft.items.splice(Number(b.dataset.cexDel), 1);
+      const okDel = await openConfirmDialog({
+        title: '種目の削除',
+        message: `「${target?.name || `種目 #${idx + 1}`}」をメニューから削除しますか？`,
+        confirmLabel: '削除する',
+        cancelLabel: 'キャンセル',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!okDel) return;
+      draft.items.splice(idx, 1);
     }
     renderView();
   }));
@@ -645,7 +712,7 @@ function renderCreatePartView() {
           </div>
 
           <form id="cpart-form" class="space-y-2.5">
-            <textarea id="cpart-text" rows="5" placeholder="${esc(targetPt)}の${esc(isActualToday ? '今日' : dateWord)}のパート練習メニューを入力..."
+            <textarea id="cpart-text" data-autogrow="1" rows="6" placeholder="${esc(targetPt)}の${esc(isActualToday ? '今日' : dateWord)}のパート練習メニューを入力..."
               class="w-full p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(curText)}</textarea>
             ${quoteDrawerHTML}
             <button type="submit" class="w-full py-3 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-extrabold shadow-md transition">✅ ${esc(targetPt)}のパート練習を保存する</button>
@@ -656,7 +723,7 @@ function renderCreatePartView() {
         <section class="lg:col-span-5 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2 shadow-sm">
           <div class="flex items-center justify-between">
             <h3 class="text-xs font-extrabold text-slate-900">📋 全4パートの登録状況</h3>
-            <span class="text-[10px] text-slate-400">タップで切替</span>
+            <span class="text-[10px] text-slate-500">タップで切替</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
             ${PARTS.map(pt => {
@@ -676,7 +743,7 @@ function renderCreatePartView() {
                     <span class="text-xs font-extrabold ${isCur ? 'text-violet-950' : 'text-slate-800'}">🎵 ${esc(pt)}${isCur ? '（選択中）' : ''}</span>
                     <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${badgeCls}">${badgeLabel}</span>
                   </div>
-                  <p class="text-[11px] ${previewTxt ? 'text-slate-700' : 'text-slate-400'} leading-relaxed whitespace-pre-wrap break-words line-clamp-2">${esc(previewTxt || 'まだ入力されていません')}</p>
+                  <p class="text-[11px] ${previewTxt ? 'text-slate-700' : 'text-slate-500'} leading-relaxed whitespace-pre-wrap break-words line-clamp-2">${esc(previewTxt || 'まだ入力されていません')}</p>
                 </button>
               `;
             }).join('')}
@@ -689,6 +756,7 @@ function renderCreatePartView() {
 
 function bindCreatePartEvents() {
   if (typeof bindPracticeDateSelectorEvents === 'function') bindPracticeDateSelectorEvents();
+  if (typeof bindAutoGrowTextareas === 'function') bindAutoGrowTextareas(document.getElementById('main-root'));
 
   let _partDraftSaveTimer = null;
   const syncPartTextDraft = () => {
@@ -752,8 +820,16 @@ function bindCreatePartEvents() {
     }
     const prevText = String(prev.part_plans[targetPt] || '').trim();
     const curVal = String(document.getElementById('cpart-text')?.value || '').trim();
-    if (curVal && curVal !== prevText && !window.confirm(`現在入力中の内容を ${formatShortDate(prev.date)} の${targetPt}メニューで置き換えますか？`)) {
-      return;
+    if (curVal && curVal !== prevText) {
+      const okReplace = await openConfirmDialog({
+        title: '過去のパート練習で上書き',
+        message: `現在入力中の内容を ${formatShortDate(prev.date)} の${targetPt}メニューで置き換えますか？`,
+        confirmLabel: '置き換える',
+        cancelLabel: 'キャンセル',
+        tone: 'primary',
+        stackButtons: true
+      });
+      if (!okReplace) return;
     }
     ui.partPlanDrafts = ui.partPlanDrafts || {};
     ui.partPlanDrafts[getPartDraftKey(today, targetPt)] = prevText;

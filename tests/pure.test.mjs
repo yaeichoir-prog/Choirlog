@@ -275,10 +275,11 @@ test('index.html has zero duplicate id attributes and consistent asset versionin
   assert.equal(swVerMatch[1], ver, 'sw.js ASSET_VERSION must match CHOIR_APP_VERSION');
 
   const localVerRefs = [...html.matchAll(/(?:href=|src=|register\()['"](?:\.\/)?(?!https?:)[^'"?]+\?v=([^'"]+)['"]/g)].map(x => x[1]);
-  assert.ok(localVerRefs.length >= 8, 'index.html should have versioned local asset refs');
+  assert.ok(localVerRefs.length >= 7, 'index.html should have versioned local asset refs');
   for (const refVer of localVerRefs) {
     assert.equal(refVer, ver, `index.html asset ?v=${refVer} must match CHOIR_APP_VERSION (${ver})`);
   }
+  assert.ok(html.includes("navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })"), 'sw.js registration must not include ?v= query');
 
   // 3. Every js/*.js module is listed in sw.js JS_MODULES precache list
   const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
@@ -316,7 +317,8 @@ test('Arbitrary bracket Tailwind utility classes used in HTML/JS exist in compil
       // Tailwind escapes special chars in CSS selectors with backslashes; check base bracket literal
       const bracketPart = cls.slice(cls.indexOf('['));
       const escapedBracket = bracketPart.replace(/[[\]%.,()/:#]/g, ch => `\\${ch}`);
-      if (!css.includes(escapedBracket) && !css.includes(cls)) {
+      const escapedBracketHexComma = bracketPart.replace(/[[\]%.,()/:+#]/g, ch => ch === ',' ? '\\2c ' : `\\${ch}`);
+      if (!css.includes(escapedBracket) && !css.includes(escapedBracketHexComma) && !css.includes(cls)) {
         missing.add(`${path.basename(file)}: ${cls}`);
       }
     }
@@ -2481,7 +2483,10 @@ test('v20.125: 点検修正6件（異年度誤記帳防止・最新スナップ�
     '異年度ブックへのフォールバック誤記帳が除去されている'
   );
   assert.ok(accCode.includes("const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || null;"), '指定年度の未締めブックのみ対象とする');
-  assert.ok(accCode.includes('window.getAccountingSnapshotForAdvisorDocs = async (fy) => {\n    if (!ensureAdvisorAccessForAccounting()) return null;\n    await loadAccountingData(true);') || accCode.includes('window.getAccountingSnapshotForAdvisorDocs = async (fy) => {\r\n    if (!ensureAdvisorAccessForAccounting()) return null;\r\n    await loadAccountingData(true);'), '保護者文書差込時に会計データを最新取得する');
+  assert.ok(
+    /window\.getAccountingSnapshotForAdvisorDocs\s*=\s*async\s*\(fy\)\s*=>\s*\{\s*if\s*\(!ensureAdvisorAccessForAccounting\(\)\)\s*return\s*null;\s*(?:const\s+year\s*=\s*Number\(fy\)\s*\|\|\s*getDefaultAccountingFiscalYear\(\);\s*)?await\s+loadAccountingData\(true(?:,\s*\{\s*fiscalYear:\s*year\s*\})?\);/.test(accCode),
+    '保護者文書差込時に会計データを最新取得する'
+  );
   assert.ok(accCode.includes("const isNormalExpenseAdv = pm === 'advisor_advance' && entry_kind === 'normal' && normalizedType === 'expense';"), '通常支出以外は立替精算状態をnoneへ正規化する');
   assert.ok(accCode.includes('fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),'), '会計から講師領収書へ年度を引き継ぐ');
   assert.ok(docsCode.includes('ADV_STATE.parentDocId = \'\';\n      ADV_STATE.parentDocType = \'parent_fee\';\n      ADV_STATE.parentDraft = createDefaultParentDraft(s);') || docsCode.includes('ADV_STATE.parentDocId = \'\';\r\n      ADV_STATE.parentDocType = \'parent_fee\';\r\n      ADV_STATE.parentDraft = createDefaultParentDraft(s);'), '徴収シートから保護者文書作成時は新規ドラフトとして開始する');
@@ -3338,9 +3343,9 @@ test('v20.135: Phase 1 データ整合・楽観ロック・排他制御・権限
   const p1Sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231020000_v20_135_phase1_integrity_and_rpcs.sql'), 'utf8');
   const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
 
-  // 1. バージョン同期（20.135）
-  assert.match(coreJs, /const CHOIR_APP_VERSION = '20\.135';/);
-  assert.match(swJs, /const ASSET_VERSION = '20\.135';/);
+  // 1. バージョン形式 & 旧版残存なし（現行版は v20.136 テストで厳密検証）
+  assert.match(coreJs, /const CHOIR_APP_VERSION = '20\.\d+';/);
+  assert.match(swJs, /const ASSET_VERSION = '20\.\d+';/);
   for (const [name, txt] of [['index.html', indexHtml], ['sw.js', swJs], ['js/core.js', coreJs], ['js/app.js', appJs]]) {
     assert.ok(!txt.includes('20.134'), `${name} に旧版 20.134 が残存しないこと`);
   }
@@ -3408,4 +3413,307 @@ test('v20.135: Phase 1 データ整合・楽観ロック・排他制御・権限
     assert.ok(p1Sql.includes(sym), `Phase 1 SQL に ${sym} が含まれること`);
   }
   assert.ok(migReadme.includes('20261231020000_v20_135_phase1_integrity_and_rpcs.sql'));
+});
+
+test('v20.136: Phase 2 PWA/SW一元化・Tailwind再ビルド・モーダル/履歴/safe-area基盤', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const swJs = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'));
+  const css = fs.readFileSync(path.join(ROOT, 'css/tailwind.css'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const notifyJs = fs.readFileSync(path.join(ROOT, 'js/notify.js'), 'utf8');
+  const tutorialJs = fs.readFileSync(path.join(ROOT, 'js/tutorial.js'), 'utf8');
+  const memoTagsJs = fs.readFileSync(path.join(ROOT, 'js/memo_tags.js'), 'utf8');
+
+  // 1. 版数一元化 & sync-version.mjs
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/sync-version.mjs')));
+  const curVer = pkg.version.replace(/\.0$/, '');
+  assert.ok(coreJs.includes(`const CHOIR_APP_VERSION = '${curVer}';`));
+  assert.ok(swJs.includes(`const ASSET_VERSION = '${curVer}';`));
+  assert.ok(appJs.includes(`'${curVer}'`));
+  assert.ok(indexHtml.includes(`ChoirLog Web Application v${curVer}`));
+  assert.ok(!indexHtml.includes('20.135') && !swJs.includes('20.135') && !coreJs.includes('20.135') && !appJs.includes('20.135'));
+
+  // 2. manifest.webmanifest & sw.js 強化
+  assert.equal(manifest.id, './');
+  assert.ok(manifest.icons.every(i => i.purpose === 'any' || i.purpose === 'maskable'), 'purpose が any/maskable に分離されていること');
+  assert.ok(manifest.icons.length >= 4);
+  assert.ok(swJs.includes('Promise.all('), 'sw.js install は厳格 Promise.all であること');
+  assert.ok(!swJs.includes('Promise.allSettled('), 'sw.js install に Promise.allSettled が残っていないこと');
+  assert.ok(swJs.includes('./icons/icon-180.png') && swJs.includes('./icons/icon-512.png'));
+  assert.ok(!swJs.includes('return undefined;'));
+  assert.ok(swJs.includes('self.registration.scope') && swJs.includes('c.url.startsWith(scopeHref)'));
+
+  // 3. index.html viewport / z-indexトークン / safe-area / scroll-lock
+  assert.ok(indexHtml.includes('interactive-widget=resizes-content'));
+  assert.ok(indexHtml.includes('--z-modal:') && indexHtml.includes('--z-confirm:') && indexHtml.includes('--z-toast:'));
+  assert.ok(indexHtml.includes('body.choir-scroll-locked'));
+  assert.ok(!indexHtml.includes('pb-safe-main'));
+  assert.ok(indexHtml.includes('html.kb-open .dsb-page-savebar'));
+  assert.ok(!indexHtml.includes('font-size: 13px;'));
+
+  // 4. css/tailwind.css 再ビルド検証（未生成だったクラス群が実在すること）
+  for (const needle of ['grid-cols-12', 'col-span-1', 'col-span-4', 'col-span-5', 'col-span-6', 'w-16', 'line-clamp-1', 'pb-3\\.5', 'min-h-\\[44px\\]', 'max-w-\\[160px\\]']) {
+    assert.ok(css.includes(needle), `css/tailwind.css に ${needle} が生成されていること`);
+  }
+
+  // 5. core.js / app.js / notify.js / tutorial.js / memo_tags.js 基盤契約
+  for (const sym of ['function lockBodyScroll(', 'function openSignedPdfModal(', 'async function handleAppResume(', 'ui.modalStack', 'ui._modalAutoDirty', 'function initViewportAndHeaderObservers(']) {
+    assert.ok(coreJs.includes(sym), `js/core.js に ${sym} が含まれること`);
+  }
+  for (const sym of ['function closeAllOverlaysOnSignOut(', 'confirm-sheet-overlay', 'memo-editor-overlay', 'push-guide-modal', 'window.__choirSwRegistration?.waiting', '{ once: true }']) {
+    assert.ok(appJs.includes(sym), `js/app.js に ${sym} が含まれること`);
+  }
+  assert.ok(notifyJs.includes('safeCssEscape'));
+  assert.ok(notifyJs.includes('window.history.state || {}'));
+  assert.ok(notifyJs.includes('ensureTabScriptsLoaded(page)'));
+  assert.ok(tutorialJs.includes('try { dontShowAgain = localStorage.getItem(getWelcomeTutorialSeenKey())'));
+  assert.ok(!tutorialJs.includes('localStorage.setItem(TUTORIAL_SEEN_KEY'));
+  assert.ok(memoTagsJs.includes("wrap.id = 'memo-editor-overlay'"));
+  assert.ok(memoTagsJs.includes('var(--vvh,92dvh)'));
+});
+
+test('v20.137: Phase 3 誤操作防止・44px/16px保護・320pxレスポンシブ・年度動的化・ネイティブconfirm/prompt撤廃', () => {
+  const P = loadChoirPureContext();
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+  const absenceJs = fs.readFileSync(path.join(ROOT, 'js/absence_advisor.js'), 'utf8');
+  const concertJs = fs.readFileSync(path.join(ROOT, 'js/concert_sheet.js'), 'utf8');
+  const advisorDocsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const annualPlanJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+  const accountingJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+
+  // 1. 版数一致同期（動的チェック）
+  const curVer = pkg.version.replace(/\.0$/, '');
+  assert.ok(coreJs.includes(`const CHOIR_APP_VERSION = '${curVer}';`));
+
+  // 2. 年度別デフォルト期生算出 & ハードコード撤廃
+  assert.deepEqual([...P.computeDefaultCohortsForFiscalYear(2026)], [7, 8, 9, 10]);
+  assert.deepEqual([...P.computeDefaultCohortsForFiscalYear(2027)], [8, 9, 10, 11]);
+  assert.ok(!/<option[^>]*>\s*(7|10)期生\s*<\/option>/.test(indexHtml), 'index.html に 7期生/10期生 固定 option が残っていないこと');
+  assert.ok(!/\[.*2026,\s*2025.*\]/.test(advisorDocsJs), 'advisor_docs.js に [2026, 2025] ハードコードが残っていないこと');
+
+  // 3. iOS 自動ズーム保護・44pxモーダル閉じる×・印刷時のA4スケール解除
+  assert.ok(indexHtml.includes('@media (max-width: 767px), (hover: none) and (pointer: coarse)'));
+  assert.ok(indexHtml.includes('2.75rem'));
+  assert.ok(indexHtml.includes('[data-a4-scale-inner="1"]'));
+
+  // 4. js/*.js 全体でネイティブ prompt() ゼロ、confirm() は同期契約の confirmLeaveDayScheduleBuilder のみ
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+  for (const file of jsFiles) {
+    const lines = fs.readFileSync(path.join(ROOT, 'js', file), 'utf8').split(/\r?\n/);
+    lines.forEach((line, i) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
+      assert.ok(!/\b(window\.)?prompt\(/.test(line), `${file}:${i + 1} にネイティブ prompt() が残っています`);
+      if (/\b(window\.)?confirm\(/.test(line)) {
+        assert.equal(file, 'event_schedule_builder.js', `${file}:${i + 1} にネイティブ confirm() が残っています`);
+      }
+    });
+  }
+
+  // 5. 主要 Phase 3 契約（下書き退避・部分DOM更新・A4縮小フィット・連動disabled）
+  assert.ok(eventsJs.includes('choirlog_ev_draft_v1'), 'events.js が sessionStorage 下書き退避を使用');
+  assert.ok(eventsJs.includes("ev-move-stg-sel option") || eventsJs.includes('ev-pick-target-btn'), 'events.js がステージ名変更で部分更新する');
+  assert.ok(absenceJs.includes('abs-proxy-candidates'), 'absence_advisor.js が代理候補リストを部分更新する');
+  assert.ok(concertJs.includes('csp-inc-prog') && concertJs.includes('csp-inc-actions'), 'concert_sheet.js が進行表チェック連動を持つ');
+  assert.ok(concertJs.includes('bindResponsiveA4Preview'));
+  assert.ok(annualPlanJs.includes('bindResponsiveA4Preview'));
+  assert.ok(accountingJs.includes('bindResponsiveA4Preview'));
+  assert.ok(advisorDocsJs.includes('bindResponsiveA4Preview'));
+});
+
+test('v20.138: Phase 4 視認性(WCAG AA)・a11y・ローディング/空状態・印刷CSS整理', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const twCfg = fs.readFileSync(path.join(ROOT, 'tailwind.config.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const notifyJs = fs.readFileSync(path.join(ROOT, 'js/notify.js'), 'utf8');
+  const recordJs = fs.readFileSync(path.join(ROOT, 'js/record_diary.js'), 'utf8');
+  const libraryJs = fs.readFileSync(path.join(ROOT, 'js/library.js'), 'utf8');
+  const tasksJs = fs.readFileSync(path.join(ROOT, 'js/tasks.js'), 'utf8');
+  const adminTasksJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+  const builderJs = fs.readFileSync(path.join(ROOT, 'js/event_schedule_builder.js'), 'utf8');
+  const concertJs = fs.readFileSync(path.join(ROOT, 'js/concert_sheet.js'), 'utf8');
+  const absenceJs = fs.readFileSync(path.join(ROOT, 'js/absence_advisor.js'), 'utf8');
+  const annualPlanJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+  const venuesJs = fs.readFileSync(path.join(ROOT, 'js/venues.js'), 'utf8');
+  const songDbJs = fs.readFileSync(path.join(ROOT, 'js/song_database.js'), 'utf8');
+  const accountingJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const advisorDocsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+
+  // 1. 版数同期（20.138以降）& brandカラー
+  assert.match(pkg.version, /^20\.(13[89]|1[4-9]\d|[2-9]\d\d)\./);
+  assert.ok(twCfg.includes("brand:") && twCfg.includes("#4f46e5"));
+
+  // 2. index.html コントラスト・ARIA・reduced-motion・CSS変数・タイムアウト停止
+  assert.ok(indexHtml.includes('--color-brand:'));
+  assert.ok(indexHtml.includes('prefers-reduced-motion: reduce'));
+  assert.ok(indexHtml.includes('id="drawer-overlay"') && indexHtml.includes('role="dialog" aria-modal="true" aria-label="メニュー"'));
+  assert.ok(indexHtml.includes('aria-controls="drawer-overlay"'));
+  assert.ok(indexHtml.includes('<nav aria-label="メインナビゲーション"'));
+  assert.ok(indexHtml.includes('id="boot-error-banner" role="alert"'));
+  assert.ok(indexHtml.includes('id="tab-signup-btn" class="py-2 rounded-xl text-xs font-extrabold text-slate-600"'));
+  assert.ok(indexHtml.includes('id="activate-btn" class="w-full py-3 rounded-2xl bg-emerald-700'));
+  assert.ok(indexHtml.includes('id="boot-status-badge"'));
+
+  // 3. core.js / app.js / notify.js a11y・二重色解消・動的@page
+  assert.ok(coreJs.includes('el.getClientRects().length > 0'));
+  assert.ok(coreJs.includes('print-dynamic-page-style'));
+  assert.ok(!coreJs.includes('el.style.backgroundColor = bgFallback'));
+  assert.ok(coreJs.includes("days <= 7) return { text: `あと${days}日`, cls: 'bg-rose-600 text-white' }"));
+  assert.ok(coreJs.includes("return { text: `あと${days}日`, cls: 'bg-indigo-600 text-white' }"));
+  assert.ok(appJs.includes("aria-current', 'page'"));
+  assert.ok(!appJs.includes("bar.style.backgroundColor = '#4338ca'"));
+  assert.ok(notifyJs.includes('notifLoadedOnce') && notifyJs.includes('role="dialog" aria-modal="true"'));
+
+  // 4. 各画面 a11y / sr-only / 入れ子解消 / キーボード対応 / ローディング・エラー表示
+  assert.ok(recordJs.includes('id="rec-file-input" type="file" accept="audio/*,video/*" class="sr-only"'));
+  assert.ok(recordJs.includes('arch-memo-open-btn') && recordJs.includes('diary-memo-open-btn'));
+  assert.ok(libraryJs.includes('data-lib-cta="reset"') && libraryJs.includes('role="button" tabindex="0"'));
+  assert.ok(tasksJs.includes('TK.unprocessed = -1') && tasksJs.includes('memoErrors'));
+  assert.ok(adminTasksJs.includes('_atTplModalLoading'));
+  assert.ok(eventsJs.includes('ev-schedule-file-inp') && eventsJs.includes('class="sr-only"'));
+  assert.ok(builderJs.includes('function renderDaySchedulePrintCheckListHTML('));
+  assert.ok(concertJs.includes('--cs-ink:'));
+  assert.ok(absenceJs.includes('data-adv-int-badge='));
+  assert.ok(annualPlanJs.includes('_loadingFiscalYearPromises'));
+  assert.ok(!annualPlanJs.includes('data-edit-ap-month="${m}" role="button"'));
+  assert.ok(!annualPlanJs.includes('color:#dc2626') && !annualPlanJs.includes('color:#2563eb'));
+  assert.ok(venuesJs.includes('data-ven-select="${esc(v.id)}" role="button" tabindex="0"'));
+  assert.ok(songDbJs.includes('data-rep-detail="${esc(it.id)}" role="button" tabindex="0"'));
+
+  // 5. 会計・顧問事務のプレビューDOMからグローバル @page が分離されていること
+  const accFnMatch = accountingJs.match(/function getAccountingPrintStylesHTML\(options = \{\}\) \{[\s\S]*?\n\}/);
+  assert.ok(accFnMatch, 'getAccountingPrintStylesHTML が存在すること');
+  const accCtx = { getAccountingPageRuleCSS: () => '@page { size: A4; }' };
+  vm.runInNewContext(accFnMatch[0], accCtx);
+  assert.ok(!accCtx.getAccountingPrintStylesHTML().includes('@page'), '会計プレビュー用スタイルに @page を直埋めしないこと');
+  assert.ok(accCtx.getAccountingPrintStylesHTML({ includePageRule: true }).includes('@page'));
+  assert.ok(accountingJs.includes('pageStyle: getAccountingPageRuleCSS()'));
+
+  const advFnMatch = advisorDocsJs.match(/function getAdvisorDocPrintStylesHTML\(options = \{\}\) \{[\s\S]*?\n\}/);
+  assert.ok(advFnMatch, 'getAdvisorDocPrintStylesHTML が存在すること');
+  const advCtx = { getAdvisorDocPageRuleCSS: () => '@page { size: A4; }' };
+  vm.runInNewContext(advFnMatch[0], advCtx);
+  assert.ok(!advCtx.getAdvisorDocPrintStylesHTML().includes('@page'), '顧問事務プレビュー用スタイルに @page を直埋めしないこと');
+  assert.ok(advCtx.getAdvisorDocPrintStylesHTML({ includePageRule: true }).includes('@page'));
+  assert.ok(advisorDocsJs.includes('pageStyle: getAdvisorDocPageRuleCSS()'));
+});
+
+test('v20.139: Phase 5 長期スケール・性能最適化・設定外出し・デッドコード整理', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const notifyJs = fs.readFileSync(path.join(ROOT, 'js/notify.js'), 'utf8');
+  const absenceJs = fs.readFileSync(path.join(ROOT, 'js/absence_advisor.js'), 'utf8');
+  const recordJs = fs.readFileSync(path.join(ROOT, 'js/record_diary.js'), 'utf8');
+  const libraryJs = fs.readFileSync(path.join(ROOT, 'js/library.js'), 'utf8');
+  const tasksJs = fs.readFileSync(path.join(ROOT, 'js/tasks.js'), 'utf8');
+  const adminTasksJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+  const eventRecordsJs = fs.readFileSync(path.join(ROOT, 'js/event_records.js'), 'utf8');
+  const songsEventsJs = fs.readFileSync(path.join(ROOT, 'js/songs_events.js'), 'utf8');
+  const songDbJs = fs.readFileSync(path.join(ROOT, 'js/song_database.js'), 'utf8');
+  const stageHistoryJs = fs.readFileSync(path.join(ROOT, 'js/stage_history.js'), 'utf8');
+  const concertJs = fs.readFileSync(path.join(ROOT, 'js/concert_sheet.js'), 'utf8');
+  const accountingJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const advisorDocsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const annualPlanJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+  const googleSyncTs = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
+  const gcalGas = fs.readFileSync(path.join(ROOT, 'docs/google_classroom_calendar_gas.gs'), 'utf8');
+
+  // 1. 版数同期
+  assert.equal(pkg.version, '20.139.0');
+
+  // 2. GPU/CSS軽量化（#383, #422）
+  assert.ok(!indexHtml.includes('animation: fadeIn 0.16s ease-out forwards;'));
+  assert.ok(indexHtml.includes('prefers-reduced-transparency: reduce'));
+  const dsbStyleBlock = indexHtml.slice(indexHtml.indexOf('.dsb-sticky-top'), indexHtml.indexOf('html.kb-open .dsb-page-savebar'));
+  assert.ok(!dsbStyleBlock.includes('backdrop-filter'), 'スティッキーバーに backdrop-filter を残さないこと');
+  assert.ok(!indexHtml.includes('id="app-header" class="sticky top-0 z-30 bg-navy-900 lg:bg-white/95 lg:backdrop-blur'));
+  assert.ok(!indexHtml.includes('<nav aria-label="メインナビゲーション" class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur'));
+
+  // 3. core.js 差分同期・キャッシュエラー通知・古い履歴ページング・日誌インデックスキャッシュ（#135, #281, #383）
+  assert.ok(coreJs.includes('lastFullSyncAt: 0') && coreJs.includes('canIncremental') && coreJs.includes(".gte('updated_at', sinceIso)"));
+  assert.ok(coreJs.includes("sb.from('advisor_internal_memos').select('*').order('updated_at', { ascending: false }).limit(300)"));
+  assert.ok(coreJs.includes('function loadOlderArchiveMemosPage('));
+  assert.ok(coreJs.includes('function getCachedEventDiaryIndex('));
+  assert.ok(coreJs.includes("console.warn('[ChoirLog] saveStoredConfig failed'"));
+  assert.ok(coreJs.includes("console.warn('[ChoirLog] writeRepertoireLocalCache failed'"));
+
+  // 4. 名簿Map集計・デバウンス / 通知既読スクロール維持 / 各画面ページング（#271〜#274, #282〜#286, #384〜#386, #423）
+  assert.ok(appJs.includes('memoCountByUid') && appJs.includes('taskCountByUid') && appJs.includes('rosterSearchComposing'));
+  assert.ok(!notifyJs.includes('if (wrap.isConnected) openNotifPanel();'));
+  assert.ok(absenceJs.includes('id="abs-show-more-btn"') && absenceJs.includes('id="adv-show-more-btn"'));
+  assert.ok(recordJs.includes('memoAttCountMap') && recordJs.includes('id="arch-show-more-btn"') && recordJs.includes('id="arch-load-older-btn"'));
+  assert.ok(!recordJs.includes('ui.voicesVisibleLimit = 9999;'));
+  assert.ok(libraryJs.includes('id="lib-show-more-btn"'));
+  assert.ok(tasksJs.includes('function tkGetApprovedIndex(') && tasksJs.includes('data-tk="showmore"'));
+  assert.ok(!tasksJs.includes('style="scrollbar-width:none"'));
+  assert.ok(adminTasksJs.includes('function getNormalizedAdminTasks(') && adminTasksJs.includes('function summarizeAdminTasks('));
+  assert.ok(adminTasksJs.includes('dataset.ataskListDelegated') && adminTasksJs.includes('id="atask-show-more-btn"'));
+  assert.ok(!adminTasksJs.includes('style="overflow-x:hidden"'));
+  assert.ok(eventsJs.includes('getEventStagesWithSongs(ev, songsById)') && eventsJs.includes('getEventSongs(ev, songsById)'));
+  assert.ok(stageHistoryJs.includes('id="sh-reset-filter-btn"') && stageHistoryJs.includes('sh-toggle-fy-btn'));
+  assert.ok(!songDbJs.includes('ui.repVisibleLimit = 9999;'));
+
+  // 5. デッドコード削除（#237, #393, #417）
+  assert.ok(!eventRecordsJs.includes('function openCompSongModal(') && !eventRecordsJs.includes('[data-comp-song-add]'));
+  assert.ok(!songsEventsJs.includes('.song-clear-memo-btn'));
+  assert.ok(!libraryJs.includes(".querySelectorAll('.lib-tag-btn')"));
+  assert.ok(!recordJs.includes(".querySelectorAll('.voices-ev-chip')") && !recordJs.includes(".querySelectorAll('.pin-memo-btn')") && !recordJs.includes(".querySelectorAll('.clear-memo-btn')"));
+  const repBindMatch = songDbJs.match(/function bindRepertoireResultsEvents[\s\S]*?\n\}/);
+  assert.ok(repBindMatch && !repBindMatch[0].includes('.rep-play-btn') && !repBindMatch[0].includes('.rep-adopt-btn') && !repBindMatch[0].includes('.rep-edit-btn'));
+
+  // 6. 会計年度限定取得・差分更新・複数ブック謝礼取得・非同期A4計測（#287, #387, #388）
+  assert.ok(accountingJs.includes('loadedYear: null') && accountingJs.includes('function upsertLocalAccountingTx(') && accountingJs.includes(".in('book_id', yearBookIds)"));
+  assert.ok(advisorDocsJs.includes(".in('book_id', bookIds)") && advisorDocsJs.includes('skipReload: true'));
+  assert.ok(concertJs.includes('async function paginateConcertSheetsToA4PagesAsync('));
+
+  // 7. Google連携デフォルトの年度ハードコード除去（#296）
+  assert.ok(!annualPlanJs.includes("'R.8年度 合唱部'") && !annualPlanJs.includes("'R.8年度　合唱部 2026'") && !annualPlanJs.includes('ChoirLogSync2026'));
+  assert.ok(!googleSyncTs.includes('"R.8年度 合唱部"') && !googleSyncTs.includes('"R.8年度　合唱部 2026"') && !googleSyncTs.includes('|| "2026"'));
+  assert.ok(!gcalGas.includes("'R.8年度 合唱部'") && !gcalGas.includes("'R.8年度　合唱部 2026'"));
+
+  // 8. 前年同時期サジェスト正規化 & 大規模ダミーデータ性能チェック（#404, #273）
+  const normFnMatch = adminTasksJs.match(/function normalizeSeasonalTaskKey\(title\) \{[\s\S]*?\n\}/);
+  const sumFnMatch = adminTasksJs.match(/function summarizeAdminTasks\(allTasks, myUid, includePendingVerify\) \{[\s\S]*?\n\}/);
+  assert.ok(normFnMatch && sumFnMatch);
+  const atCtx = {
+    isUserAssignedToAdminTask: (t, uid) => Array.isArray(t.assignee_ids) && t.assignee_ids.includes(uid),
+    isUserAssignedToSubtask: (t, st, uid) => Array.isArray(st.assignee_ids) && st.assignee_ids.includes(uid)
+  };
+  vm.runInNewContext(`${normFnMatch[0]}\n${sumFnMatch[0]}`, atCtx);
+  assert.equal(atCtx.normalizeSeasonalTaskKey('第15回定期演奏会 準備'), atCtx.normalizeSeasonalTaskKey('第16回定期演奏会 準備'));
+  assert.equal(atCtx.normalizeSeasonalTaskKey('2025年度 合宿'), atCtx.normalizeSeasonalTaskKey('2026年度 合宿'));
+  assert.equal(atCtx.normalizeSeasonalTaskKey('R.8年度 保護者総会'), atCtx.normalizeSeasonalTaskKey('R.9年度 保護者総会'));
+
+  const dummyTasks = Array.from({ length: 300 }, (_, i) => ({
+    id: `t_${i}`,
+    title: `第${10 + (i % 5)}回 テストタスク ${i}`,
+    category: `cat_${i % 6}`,
+    fiscal_year: 2024 + (i % 3),
+    status: i % 3 === 0 ? 'done' : 'open',
+    assignee_ids: ['u1'],
+    subtasks: Array.from({ length: 5 }, (_, j) => ({
+      id: `s_${i}_${j}`,
+      done: j % 2 === 0,
+      assignee_ids: ['u1'],
+      require_submission: j === 0,
+      submitted_at: j === 0 && j % 2 === 0 ? '2026-05-01T00:00:00Z' : ''
+    }))
+  }));
+  const t0 = performance.now();
+  const s = atCtx.summarizeAdminTasks(dummyTasks, 'u1', true);
+  const elapsedMs = performance.now() - t0;
+  assert.ok(s.openUnitCount > 0 && s.pastUnitCount > 0 && s.categories.length === 6);
+  assert.ok(elapsedMs < 200, `summarizeAdminTasks(300 tasks x 5 subs) took ${elapsedMs.toFixed(1)}ms`);
 });

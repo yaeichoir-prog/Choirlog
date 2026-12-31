@@ -404,3 +404,15 @@
 
 - 完了(2026-12-31 v20.135 Phase 1): データ破損/消失防止・楽観ロック・二重送信/stale response防止・権限/JST整合を24 JSモジュールへ実装（新規SQL `20261231020000_v20_135_phase1_integrity_and_rpcs.sql`・`README.md`・版数`20.135`同期・`tests/pure.test.mjs` 全58件PASS）。
 - 次: ユーザー確認後に本番DBへ Phase 0 + Phase 1 SQL を適用→Edge/GAS反映→`git push`（GitHub Pages配信）し、新会話で Phase 2（PWA/SW一元化・Tailwind再ビルド・モーダル/履歴基盤）へ着手。
+
+- 完了(2026-12-31 v20.136 Phase 2): 版数一元化(`scripts/sync-version.mjs`)・SW厳格`install`/scope絞込・`manifest`分離、Tailwind v3再ビルド（`grid-cols-12`等生成）、`--z-*`/4辺safe-area/`100dvh`/`--vvh`仮想キーボード追従・`lockBodyScroll`・`openModal`共通`dirtyGuard`/`modalStack`/PDFモーダル・認証復帰/`SIGNED_OUT`掃除・`popstate`統一を実装（`tests/pure.test.mjs` 全59件PASS・DB無変更）。
+- 次: ユーザー確認後に本番DBへ Phase 0+1 SQL適用→Edge/GAS反映→`git push`（GitHub Pages配信）し、新会話で Phase 3（片手操作UX・誤操作防止・44px化・320px崩れ・年度移行）へ着手。
+
+- 完了(2026-12-31 v20.137 Phase 3): 全103件対応（動的期生/年度、`openConfirmDialog`/`openPromptDialog` 統一でネイティブ `prompt()` 0件・`confirm()` は同期契約1箇所のみ、44pxタップ領域・16px保護拡張・320px崩れ修正、`bindResponsiveA4Preview` 共通化、下書き退避・部分DOM更新・auto-grow、Tailwind再ビルド＆版数 `20.137` 同期・回帰テスト追加・DB無変更）。
+- 次: ユーザー確認後に Phase 0+1 SQL適用→Edge/GAS反映→`git push`（GitHub Pages配信）し、新会話で Phase 4 または実機最終確認へ進む。
+
+- 完了(2026-12-31 v20.138 Phase 4): 全38件対応（WCAG AAコントラスト改善・ARIA/フォーカストラップ/`sr-only`/入れ子解消/キーボード対応・ローディング/エラー/空状態CTA・CSS変数集約＆会計/顧問事務のプレビュー`@page`分離・Tailwind再ビルド＆版数`20.138`同期・`npm test` 全61件PASS・DB無変更）。
+- 次: ユーザー確認後に Phase 0+1 SQL適用→Edge/GAS反映→`git push`（GitHub Pages配信）し、新会話で **Phase 5（長期スケール・性能最適化・設定外出し・整理：26件）** または実機最終確認へ進む。
+
+- 完了(2026-12-31 v20.139 Phase 5): 全26件対応（`deltaOnly`差分マージ/上限・キャッシュ通知・古い履歴ページング・GPU/blur軽量化・Map索引/1パス集計/デバウンス/イベント委譲・段階表示・会計年度限定取得＆差分更新・複数ブック謝礼取得・非同期A4計測・Google連携年度除去・前年サジェスト正規化・デッドコード整理、CSS再ビルド＆版数`20.139`同期、`npm test` 全62件PASS・DB無変更）。
+- 次: ユーザー確認後に Phase 0+1 SQL適用 → Edge/GAS反映 → `git push`（GitHub Pages配信）→ 公開URL実機での Phase 0〜5 統合最終確認（全423イシュー実装完了）。

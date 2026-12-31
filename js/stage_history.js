@@ -25,7 +25,7 @@ function getManualSongsNormalized(ev) {
     }));
 }
 
-function openStageHistoryEditorModal(existingEv = null) {
+function openStageHistoryEditorModal(existingEv = null, modalOpts = {}) {
   if (!canManageStageHistory()) {
     showToast('過去ステージの追記・編集は顧問・指導・伴奏・部長・副部長のみ行えます', 'warn');
     return;
@@ -40,7 +40,7 @@ function openStageHistoryEditorModal(existingEv = null) {
         <h2 class="text-sm font-extrabold text-slate-900">
           ${ev ? '✏️ 過去ステージ履歴を編集' : '➕ 過去のステージ履歴を追記'}
         </h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+        <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -52,18 +52,20 @@ function openStageHistoryEditorModal(existingEv = null) {
         </div>
         <div>
           <label class="block text-[10px] font-extrabold text-slate-700 mb-1">開催日 *</label>
-          <input id="sh-date" type="date" required value="${esc(defaultPastDate)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="sh-date" type="date" required max="${esc(getTodayISO())}" value="${esc(defaultPastDate)}"
+            class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
       <div class="p-2.5 rounded-2xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <label for="sh-venue-id" class="text-[10px] font-extrabold text-indigo-950">📍 会場データベースから選択（任意・未定も可）</label>
-          <button type="button" id="sh-open-venues-btn" class="px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 会場DBを開く</button>
+          ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('event').length
+            ? '<label for="sh-venue-id" class="text-[10px] font-extrabold text-indigo-950">📍 会場データベースから選択（任意・未定も可）</label>'
+            : '<span class="text-[10px] font-extrabold text-indigo-950">📍 会場データベースから選択（任意・未定も可）</span>'}
+          <button type="button" id="sh-open-venues-btn" class="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold">📍 会場DBを開く</button>
         </div>
         ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('event').length ? `
-          <input id="sh-venue-search" type="search" placeholder="🔍 会場名・最寄駅などで絞り込み..."
+          <input id="sh-venue-search" type="search" aria-label="会場名・最寄駅で絞り込み" placeholder="🔍 会場名・最寄駅などで絞り込み..."
             class="w-full px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs">
           <select id="sh-venue-id" class="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-slate-800">
             ${buildVenueSelectOptionsHTML(ev?.venueId || '', '（未定／会場DBから選択しない）', 'event')}
@@ -76,7 +78,7 @@ function openStageHistoryEditorModal(existingEv = null) {
             <div class="p-2 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
               <p class="text-[10px] font-extrabold text-amber-900">💡 会場テキスト「${esc(ev.venue)}」の候補（タップで選択）：</p>
               <div class="flex flex-wrap gap-1">
-                ${cands.map(cv => `<button type="button" data-sh-pick-venue="${esc(cv.id)}" data-sh-pick-vname="${esc(cv.name)}" class="sh-pick-venue-cand px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">📍 ${esc(cv.name)}</button>`).join('')}
+                ${cands.map(cv => `<button type="button" data-sh-pick-venue="${esc(cv.id)}" data-sh-pick-vname="${esc(cv.name)}" class="sh-pick-venue-cand min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold">📍 ${esc(cv.name)}</button>`).join('')}
               </div>
             </div>
           `;
@@ -124,13 +126,13 @@ function openStageHistoryEditorModal(existingEv = null) {
         <p class="text-[10px] font-extrabold text-slate-800">🎵 演奏曲目メモ（システム未登録の過去曲も自由に記録できます）</p>
         <div id="sh-msongs-list" class="space-y-1.5"></div>
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
-          <input id="sh-ms-stage" type="text" maxlength="20" placeholder="区分(例:1ステ)"
+          <input id="sh-ms-stage" type="text" aria-label="区分" maxlength="20" placeholder="区分(例:1ステ)"
             class="sm:col-span-3 px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold">
-          <input id="sh-ms-title" type="text" maxlength="80" placeholder="曲名 *"
+          <input id="sh-ms-title" type="text" aria-label="曲名" maxlength="80" placeholder="曲名 *"
             class="sm:col-span-5 px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold">
-          <input id="sh-ms-comp" type="text" maxlength="40" placeholder="作曲者(任意)"
+          <input id="sh-ms-comp" type="text" aria-label="作曲者" maxlength="40" placeholder="作曲者(任意)"
             class="sm:col-span-3 px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-bold">
-          <button type="button" id="sh-ms-add" class="sm:col-span-1 py-1.5 px-2 rounded-xl bg-navy-900 text-white text-[11px] font-extrabold">＋</button>
+          <button type="button" id="sh-ms-add" aria-label="曲目を追加" class="sm:col-span-1 min-h-[44px] min-w-[44px] py-2 px-3 rounded-xl bg-navy-900 text-white text-xs font-extrabold">＋</button>
         </div>
       </div>
 
@@ -147,15 +149,27 @@ function openStageHistoryEditorModal(existingEv = null) {
           class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
       </div>
 
-      <button type="submit" id="sh-save-btn" class="w-full py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
-        💾 ${ev ? '履歴を更新する' : '過去ステージ履歴を保存する'}
-      </button>
+      <div class="sticky bottom-0 z-10 -mx-1 px-1 bg-white/95 backdrop-blur pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-slate-200">
+        <button type="submit" id="sh-save-btn" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+          💾 ${ev ? '履歴を更新する' : '過去ステージ履歴を保存する'}
+        </button>
+      </div>
     </form>
   `, root => {
     const listEl = root.querySelector('#sh-msongs-list');
 
-    root.querySelector('#sh-open-venues-btn')?.addEventListener('click', () => {
-      closeModal();
+    root.querySelector('#sh-open-venues-btn')?.addEventListener('click', async () => {
+      if (ui._modalAutoDirty) {
+        const ok = await openConfirmDialog({
+          title: '未保存の変更',
+          message: '入力中の内容を破棄して会場DBへ移動しますか？',
+          okLabel: '破棄して移動',
+          cancelLabel: '編集を続ける',
+          danger: true
+        });
+        if (!ok) return;
+      }
+      closeModal(true, { skipStack: true });
       ui.tab = 'venues';
       renderView();
     });
@@ -197,12 +211,22 @@ function openStageHistoryEditorModal(existingEv = null) {
           ${ms.stage ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-extrabold shrink-0">${esc(ms.stage)}</span>` : ''}
           <span class="font-extrabold text-slate-800 flex-1 min-w-0 truncate">${esc(ms.title)}</span>
           ${ms.composer ? `<span class="text-[10px] text-slate-500 shrink-0">${esc(ms.composer)}</span>` : ''}
-          <button type="button" data-ms-del="${idx}" class="sh-ms-del px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 text-[10px] font-extrabold">×</button>
+          <button type="button" data-ms-del="${idx}" aria-label="曲目を削除" class="sh-ms-del min-w-[44px] min-h-[44px] px-2.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold flex items-center justify-center shrink-0">×</button>
         </div>
-      `).join('') : '<p class="text-[10px] text-slate-400">手動曲目は未登録です（本番管理で登録済みの曲は自動で表示されます）</p>';
+      `).join('') : '<p class="text-[10px] text-slate-500">手動曲目は未登録です（本番管理で登録済みの曲は自動で表示されます）</p>';
 
-      listEl.querySelectorAll('.sh-ms-del').forEach(b => b.addEventListener('click', () => {
-        draftManualSongs.splice(Number(b.dataset.msDel), 1);
+      listEl.querySelectorAll('.sh-ms-del').forEach(b => b.addEventListener('click', async () => {
+        const idx = Number(b.dataset.msDel);
+        const target = draftManualSongs[idx];
+        if (!target) return;
+        const ok = await openConfirmDialog({
+          title: '曲目を削除しますか？',
+          message: `「${target.title}」を手動曲目リストから削除します。`,
+          okLabel: '削除する',
+          danger: true
+        });
+        if (!ok) return;
+        draftManualSongs.splice(idx, 1);
         renderManualList();
       }));
     };
@@ -213,7 +237,11 @@ function openStageHistoryEditorModal(existingEv = null) {
       const tiIn = root.querySelector('#sh-ms-title');
       const cpIn = root.querySelector('#sh-ms-comp');
       const title = (tiIn?.value || '').trim();
-      if (!title) return;
+      if (!title) {
+        showToast('曲名を入力してください', 'warn');
+        tiIn?.focus();
+        return;
+      }
       draftManualSongs.push({
         stage: (stIn?.value || '').trim(),
         title,
@@ -233,11 +261,21 @@ function openStageHistoryEditorModal(existingEv = null) {
       const name = (root.querySelector('#sh-name')?.value || '').trim();
       const date = String(root.querySelector('#sh-date')?.value || '').slice(0, 10);
       if (!name || !date) return;
+      if (date >= getTodayISO()) {
+        showToast('過去ステージ履歴は昨日以前の日付を入力してください（今後・本日の予定は「本番管理」へ登録）', 'warn');
+        root.querySelector('#sh-date')?.focus();
+        return;
+      }
+      const recUrlRaw = String(root.querySelector('#sh-rec-url')?.value || '').trim();
+      if (recUrlRaw && !/^https?:\/\//i.test(recUrlRaw)) {
+        showToast('URLは https:// から入力してください', 'warn');
+        root.querySelector('#sh-rec-url')?.focus();
+        return;
+      }
       const saveBtn = root.querySelector('#sh-save-btn');
       if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中...'; }
       try {
-        const recUrlRaw = String(root.querySelector('#sh-rec-url')?.value || '').trim();
-        const recUrl = /^https?:\/\//i.test(recUrlRaw) ? recUrlRaw : '';
+        const recUrl = recUrlRaw;
         const selectedVenueId = String(root.querySelector('#sh-venue-id')?.value || '').trim();
         const nextEv = {
           ...ev,
@@ -276,7 +314,7 @@ function openStageHistoryEditorModal(existingEv = null) {
             return [...list, nextEv];
           });
         }
-        closeModal();
+        closeModal(true, { popStackOnForce: Boolean(modalOpts.pushStack) });
         renderView();
         showToast(ev ? '💾 過去ステージ履歴を更新しました' : '✅ 過去ステージ履歴を追加しました', 'success');
       } catch (err) {
@@ -284,7 +322,7 @@ function openStageHistoryEditorModal(existingEv = null) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
       }
     });
-  }, { wide: true });
+  }, { wide: true, pushStack: modalOpts.pushStack });
 }
 
 /**
@@ -327,11 +365,11 @@ function openStageHistoryDetailModal(eventId) {
         <div class="flex items-center gap-1.5 shrink-0">
           ${canEdit ? `
             <button type="button" id="shd-edit-btn"
-              class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-800 text-[11px] font-extrabold">
+              class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-800 text-xs font-extrabold">
               ✏️ 編集
             </button>
           ` : ''}
-          <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
         </div>
       </div>
 
@@ -383,7 +421,7 @@ function openStageHistoryDetailModal(eventId) {
           <p class="text-[10px] font-extrabold text-indigo-900">🎵 演奏曲目記録</p>
           ${manualSongs.map((ms, idx) => `
             <div class="flex items-center gap-1.5 text-xs flex-wrap">
-              <span class="text-[10px] font-extrabold text-indigo-500">${idx + 1}.</span>
+              <span class="text-[10px] font-extrabold text-indigo-700">${idx + 1}.</span>
               ${ms.stage ? `<span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">${esc(ms.stage)}</span>` : ''}
               <span class="font-extrabold text-slate-800">${esc(ms.title)}</span>
               ${ms.composer ? `<span class="text-[10px] font-bold text-slate-500">/ ${esc(ms.composer)}</span>` : ''}
@@ -426,42 +464,41 @@ function openStageHistoryDetailModal(eventId) {
       ` : ''}
 
       <div class="flex items-center justify-between gap-2 flex-wrap pt-2 border-t border-slate-200">
-        <div class="flex items-center gap-1.5 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
           ${recHref ? `
             <a href="${esc(recHref)}" target="_blank" rel="noopener noreferrer"
-              class="px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">
+              class="inline-flex items-center min-h-[44px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">
               🎧 録音・動画を開く ↗
             </a>
           ` : ''}
           ${linkedTasks.length ? `
             <button type="button" id="shd-jump-tasks"
-              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-amber-50 border border-slate-200 text-slate-700 text-[11px] font-extrabold">
+              class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-amber-50 border border-slate-200 text-slate-700 text-xs font-extrabold">
               📋 関連事務タスク (${linkedTasks.length}件) ›
             </button>
           ` : ''}
           ${evDate ? `
             <button type="button" data-shd-diary="${esc(evDate)}"
-              class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-800 text-[11px] font-extrabold">
+              class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 hover:text-indigo-800 text-xs font-extrabold">
               📖 当日の練習日誌 ›
             </button>
           ` : ''}
         </div>
-        <button type="button" data-close-modal="1" class="px-4 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+        <button type="button" data-close-modal="1" class="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
       </div>
     </div>
   `, root => {
     root.querySelector('#shd-edit-btn')?.addEventListener('click', () => {
-      closeModal();
-      openStageHistoryEditorModal(ev);
+      openStageHistoryEditorModal(ev, { pushStack: () => openStageHistoryDetailModal(ev.id) });
     });
     root.querySelectorAll('.shd-venue-jump').forEach(btn => {
-      btn.addEventListener('click', () => closeModal());
+      btn.addEventListener('click', () => closeModal(true, { skipStack: true }));
     });
     root.querySelectorAll('[data-shd-song]').forEach(btn => {
       btn.addEventListener('click', () => {
         const sid = btn.dataset.shdSong;
         if (!sid) return;
-        closeModal();
+        closeModal(true, { skipStack: true });
         if (typeof openSongDetailTab === 'function') {
           openSongDetailTab(sid);
           return;
@@ -473,7 +510,7 @@ function openStageHistoryDetailModal(eventId) {
       });
     });
     root.querySelector('#shd-jump-tasks')?.addEventListener('click', () => {
-      closeModal();
+      closeModal(true, { skipStack: true });
       ui.adminTaskTab = 'past';
       ui.adminTaskPastOnlyDone = false;
       ui.tab = 'adminTasks';
@@ -483,11 +520,11 @@ function openStageHistoryDetailModal(eventId) {
     root.querySelectorAll('[data-shd-diary]').forEach(btn => {
       btn.addEventListener('click', () => {
         const d = btn.dataset.shdDiary;
-        closeModal();
+        closeModal(true, { skipStack: true });
         if (d && typeof openDiaryDateTab === 'function') openDiaryDateTab(d);
       });
     });
-  }, { wide: true });
+  }, { wide: true, dirtyGuard: false });
 }
 
 function getPastStageHistoryEvents() {
@@ -535,22 +572,35 @@ function renderStageHistoryResultsHTML(pastEventsArg) {
   const adminTasks = Array.isArray(db.adminTasks) ? db.adminTasks : [];
 
   if (!filtered.length) {
+    const hasFilter = fyFilter !== 'all' || Boolean(kw);
     return `
-      <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2">
+      <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-2.5">
         <p class="text-sm font-extrabold text-slate-600">該当する過去のステージ履歴はありません</p>
-        ${canEdit ? '<p class="text-[11px] text-slate-400">右上の「＋ 過去ステージ追記」から過去の演奏会やコンクールを記録できます。</p>' : ''}
+        ${hasFilter ? '<button type="button" id="sh-reset-filter-btn" class="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">🔄 検索・年度フィルタをクリア</button>' : ''}
+        ${canEdit ? '<p class="text-[11px] text-slate-500">右上の「＋ 過去ステージ追記」から過去の演奏会やコンクールを記録できます。</p>' : ''}
       </div>
     `;
   }
 
-  return [...grouped.entries()].map(([fy, evs]) => `
-    <section class="space-y-2">
-      <div class="flex items-center gap-2 px-1">
-        <span class="px-2.5 py-0.5 rounded-xl bg-navy-900 text-white text-[11px] font-extrabold">${esc(fy)}年度</span>
-        <span class="text-[11px] font-bold text-slate-400">${evs.length}ステージ</span>
-      </div>
+  const fyEntries = [...grouped.entries()];
+  const forceExpandAll = Boolean(kw) || fyFilter !== 'all';
+  const openFySet = ui.stageHistoryOpenFys instanceof Set ? ui.stageHistoryOpenFys : null;
 
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
+  return fyEntries.map(([fy, evs], fyIdx) => {
+    const fyKey = String(fy);
+    const isFyOpen = forceExpandAll || (openFySet ? openFySet.has(fyKey) : fyIdx < 2);
+    return `
+    <section class="space-y-2">
+      <button type="button" data-sh-fy-toggle="${esc(fyKey)}" aria-expanded="${isFyOpen ? 'true' : 'false'}"
+        class="sh-toggle-fy-btn w-full flex items-center justify-between gap-2 px-1 py-1 rounded-xl hover:bg-slate-100 transition text-left">
+        <span class="flex items-center gap-2">
+          <span class="px-2.5 py-0.5 rounded-xl bg-navy-900 text-white text-[11px] font-extrabold">${esc(fy)}年度</span>
+          <span class="text-[11px] font-bold text-slate-500">${evs.length}ステージ</span>
+        </span>
+        <span class="text-[11px] font-extrabold text-slate-500">${isFyOpen ? '▲ 閉じる' : '▼ 展開'}</span>
+      </button>
+
+      ${isFyOpen ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
         ${evs.map(ev => {
           const useStg = typeof hasEventStages === 'function' && hasEventStages(ev);
           const stagesWithSongs = useStg ? getEventStagesWithSongs(ev) : [];
@@ -590,10 +640,10 @@ function renderStageHistoryResultsHTML(pastEventsArg) {
               class="sh-card cursor-pointer p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-sm space-y-1.5 transition">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <span class="text-[11px] font-bold text-slate-400">${esc(formatJPDate(ev.date))}</span>
+                  <span class="text-[11px] font-bold text-slate-500">${esc(formatJPDate(ev.date))}</span>
                   ${ev.result ? `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">🏆 ${esc(ev.result)}</span>` : ''}
                 </div>
-                <span class="text-xs font-extrabold text-slate-400 shrink-0">›</span>
+                <span class="text-xs font-extrabold text-slate-500 shrink-0">›</span>
               </div>
 
               <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(ev.name)}</h3>
@@ -609,9 +659,10 @@ function renderStageHistoryResultsHTML(pastEventsArg) {
             </article>
           `;
         }).join('')}
-      </div>
+      </div>` : ''}
     </section>
-  `).join('');
+  `;
+  }).join('');
 }
 
 function renderStageHistoryView() {
@@ -642,20 +693,20 @@ function renderStageHistoryView() {
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2">
             <h2 class="text-sm font-extrabold text-slate-900">🏛️ 過去のステージ履歴</h2>
-            <span class="text-xs font-bold text-slate-400">${pastEvents.length}件</span>
+            <span class="text-xs font-bold text-slate-500">${pastEvents.length}件</span>
           </div>
           ${canEdit ? `
             <button type="button" id="sh-add-btn"
-              class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0 transition">
+              class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0 transition">
               ＋ 過去ステージ追記
             </button>
           ` : ''}
         </div>
         <div class="flex flex-wrap gap-2">
-          <input id="sh-kw" type="search" value="${esc(ui.stageHistoryKw || '')}"
+          <input id="sh-kw" type="search" aria-label="過去ステージを検索" value="${esc(ui.stageHistoryKw || '')}"
             placeholder="🔍 本番名・曲名・会場・賞・指揮者で検索..."
             class="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
-          <select id="sh-fy-f" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="sh-fy-f" aria-label="年度で絞り込み" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="all">📅 全年度 (${pastEvents.length})</option>
             ${fiscalYears.map(y => `<option value="${esc(y)}" ${String(fyFilter) === String(y) ? 'selected' : ''}>${esc(y)}年度</option>`).join('')}
           </select>
@@ -672,6 +723,35 @@ function renderStageHistoryView() {
 
 function bindStageHistoryResultCards(scopeRoot) {
   const root = scopeRoot || document;
+  root.querySelector('#sh-reset-filter-btn')?.addEventListener('click', () => {
+    ui.stageHistoryFyFilter = 'all';
+    ui.stageHistoryKw = '';
+    const kwEl = document.getElementById('sh-kw');
+    if (kwEl) kwEl.value = '';
+    const fyEl = document.getElementById('sh-fy-f');
+    if (fyEl) fyEl.value = 'all';
+    renderView();
+  });
+  root.querySelectorAll('.sh-toggle-fy-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const fyKey = btn.dataset.shFyToggle || '';
+      if (!fyKey) return;
+      if (!(ui.stageHistoryOpenFys instanceof Set)) {
+        const pastEvs = getPastStageHistoryEvents();
+        const fys = [...new Set(pastEvs.map(ev => String(getEventFiscalYear(ev.date) || '不明')))];
+        ui.stageHistoryOpenFys = new Set(fys.slice(0, 2));
+      }
+      if (ui.stageHistoryOpenFys.has(fyKey)) ui.stageHistoryOpenFys.delete(fyKey);
+      else ui.stageHistoryOpenFys.add(fyKey);
+      const wrap = document.getElementById('sh-results-wrap');
+      if (wrap) {
+        wrap.innerHTML = renderStageHistoryResultsHTML();
+        bindStageHistoryResultCards(wrap);
+      } else {
+        renderView();
+      }
+    });
+  });
   root.querySelectorAll('.sh-card[data-sh-detail]').forEach(card => {
     card.addEventListener('click', e => {
       if (e.target.closest('button, a, input, select')) return;

@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.135';
+const CHOIR_APP_VERSION = '20.139';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -79,6 +79,18 @@ if (typeof window !== 'undefined') window.ChoirViews = window.ChoirViews || {};
 let sb = null;
 let currentUser = null;
 let profile = null;
+
+const JST_OFFSET_MS = 9 * 3600 * 1000;
+
+function computeDefaultCohortsForFiscalYear(fy) {
+  const parts = getTodayISO().split('-').map(Number);
+  const jstMonth = parts[1] || (new Date().getMonth() + 1);
+  const y = Number(fy) || (jstMonth >= 4 ? (parts[0] || new Date().getFullYear()) : ((parts[0] || new Date().getFullYear()) - 1));
+  const base = Math.max(10, y - 2016);
+  const list = [base - 3, base - 2, base - 1, base];
+  if (!fy && jstMonth === 3) list.push(base + 1);
+  return list.filter(n => n > 0);
+}
 
 function createInitialDb() {
   return {
@@ -127,7 +139,7 @@ function createInitialDb() {
     _songsMapRef: null,
     _songsMapLen: 0,
     _songsByIdMap: null,
-    cohorts: [7, 8, 9, 10],
+    cohorts: computeDefaultCohortsForFiscalYear(),
     driveGasUrl: '',
     driveUploadConfig: null,
     instagramUrl: '',
@@ -263,8 +275,16 @@ function createInitialUi() {
     rosterStatusFilter: 'active',
     repVisibleLimit: 48,
     voicesVisibleLimit: 40,
+    libVisibleLimit: 40,
+    archiveSearchVisibleLimit: 50,
+    absenceVisibleLimit: 50,
+    advBoxVisibleLimit: 50,
+    adminTaskVisibleLimit: 50,
+    stageHistoryOpenFys: null,
     lastSyncAt: 0,
+    lastFullSyncAt: 0,
     lastLocalWriteAt: 0,
+    _repCacheWarned: false,
     realtimeChannel: null,
     realtimeDebounceTimer: null,
     pendingBackgroundRender: false,
@@ -286,6 +306,12 @@ function createInitialUi() {
     _tutorialAutoChecked: false,
     _openPageTutorialTab: '',
     beforeModalClose: null,
+    onModalClose: null,
+    modalToken: 0,
+    modalStack: [],
+    modalLockClose: false,
+    _modalAutoDirty: false,
+    _modalDirtyCheckFn: null,
     modalLastFocusedEl: null
   };
 }
@@ -380,7 +406,7 @@ function resetSessionState() {
     try { URL.revokeObjectURL(ui.recUrl); } catch (_) {}
   }
 
-  const preservedCohorts = Array.isArray(db.cohorts) && db.cohorts.length ? [...db.cohorts] : [7, 8, 9, 10];
+  const preservedCohorts = Array.isArray(db.cohorts) && db.cohorts.length ? [...db.cohorts] : computeDefaultCohortsForFiscalYear();
   const freshDb = createInitialDb();
   freshDb.cohorts = preservedCohorts;
   for (const k of Object.keys(db)) delete db[k];
@@ -396,6 +422,7 @@ function resetSessionState() {
   if (typeof teardownNotificationsState === 'function') teardownNotificationsState();
   if (typeof resetMuseSessionState === 'function') resetMuseSessionState();
   if (typeof clearSignedScheduleUrlCache === 'function') clearSignedScheduleUrlCache();
+  try { sessionStorage.removeItem('choirlog_ev_draft_v1'); } catch (_) {}
   if (typeof resetTasksSessionState === 'function') resetTasksSessionState();
   if (typeof resetAnnualPlanSessionState === 'function') resetAnnualPlanSessionState();
 }
@@ -442,7 +469,14 @@ function saveStoredConfig(url, key) {
     else localStorage.removeItem(CFG_URL_KEY);
     if (cleanKey) localStorage.setItem(CFG_ANON_KEY, cleanKey);
     else localStorage.removeItem(CFG_ANON_KEY);
-  } catch (_) {}
+    return true;
+  } catch (err) {
+    console.warn('[ChoirLog] saveStoredConfig failed', err);
+    if (typeof showToast === 'function') {
+      showToast('接続先設定を端末へ保存できませんでした（プライベートモード・容量上限を確認してください）', 'warn');
+    }
+    return false;
+  }
 }
 
 /**
@@ -651,6 +685,30 @@ async function uploadPrivateAttachmentToStorage(storagePath, file) {
   };
 }
 
+function openSignedPdfModal(url, title = 'PDF資料') {
+  const safeUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(url) : String(url || '');
+  if (!safeUrl) {
+    showToast('有効なPDF URLを取得できませんでした', 'error');
+    return;
+  }
+  openModal(`
+    <div class="space-y-3 flex flex-col">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-xs font-extrabold text-slate-900 truncate">📄 ${esc(title || 'PDF資料')}</h3>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-extrabold whitespace-nowrap">別タブで開く ↗</a>
+          <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center">×</button>
+        </div>
+      </div>
+      <div class="rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden" style="height:calc(var(--vvh, 100dvh) - 11rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));min-height:260px;">
+        <iframe src="${esc(safeUrl)}" title="${esc(title || 'PDF資料')}" class="w-full h-full border-0 bg-white"></iframe>
+      </div>
+      <p class="text-[10px] text-slate-500 text-center leading-snug">※ iPhone等で表示されない場合は右上の「別タブで開く ↗」をタップしてください</p>
+      <button type="button" data-close-modal="1" class="w-full min-h-[44px] py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+    </div>
+  `, null, { wide: true, mobileFull: true, dirtyGuard: false });
+}
+
 async function openPrivateAttachmentViewer(att) {
   if (!sb || !att?.storage_path) return;
   try {
@@ -663,21 +721,44 @@ async function openPrivateAttachmentViewer(att) {
     const url = data.signedUrl;
     const isPdf = String(att.mime_type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(att.file_name || '');
     if (isPdf) {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      openSignedPdfModal(url, att.file_name || '添付PDF');
       return;
     }
     openModal(`
       <div class="space-y-3">
         <div class="flex items-center justify-between gap-2">
           <h3 class="text-xs font-extrabold text-slate-900 truncate">🖼️ ${esc(att.file_name || '添付画像')}</h3>
-          <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-[10px] font-extrabold shrink-0">別タブで開く ↗</a>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 text-[11px] font-extrabold inline-flex items-center">別タブで開く ↗</a>
+            <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center">×</button>
+          </div>
         </div>
-        <div class="max-h-[72vh] overflow-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center">
-          <img src="${esc(url)}" alt="${esc(att.file_name || '添付画像')}" class="max-w-full h-auto">
+        <div class="relative overflow-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center min-h-[160px]" style="max-height:calc(var(--vvh, 100dvh) - 11rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));">
+          <div id="priv-img-loading" role="status" class="p-6 text-xs font-bold text-slate-600">画像を読み込み中…</div>
+          <div id="priv-img-error" role="alert" class="hidden p-6 text-center space-y-2">
+            <p class="text-xs font-extrabold text-rose-700">画像を読み込めませんでした</p>
+            <p class="text-[11px] text-slate-600">通信状況を確認するか、「別タブで開く ↗」をお試しください。</p>
+          </div>
+          <img id="priv-img-el" src="${esc(url)}" alt="${esc(att.file_name || '添付画像')}" class="max-w-full h-auto hidden">
         </div>
-        <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
+        <button type="button" data-close-modal="1" class="w-full min-h-[44px] py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
       </div>
-    `, null, { wide: true });
+    `, body => {
+      const img = body.querySelector('#priv-img-el');
+      const loading = body.querySelector('#priv-img-loading');
+      const errBox = body.querySelector('#priv-img-error');
+      if (!img) return;
+      img.addEventListener('load', () => {
+        loading?.classList.add('hidden');
+        errBox?.classList.add('hidden');
+        img.classList.remove('hidden');
+      });
+      img.addEventListener('error', () => {
+        loading?.classList.add('hidden');
+        img.classList.add('hidden');
+        errBox?.classList.remove('hidden');
+      });
+    }, { wide: true, mobileFull: true, dirtyGuard: false });
   } catch (err) {
     showToast(`ファイル表示エラー: ${err?.message || err}`, 'error');
   }
@@ -1084,13 +1165,22 @@ function writeRepertoireLocalCache(items, maxUpdatedAt) {
   try {
     if (!Array.isArray(items) || !items.length) {
       localStorage.removeItem(REP_CACHE_STORAGE_KEY);
-      return;
+      return true;
     }
     localStorage.setItem(REP_CACHE_STORAGE_KEY, JSON.stringify({
       maxUpdatedAt: String(maxUpdatedAt || new Date().toISOString()),
       items
     }));
-  } catch (_) {}
+    return true;
+  } catch (err) {
+    console.warn('[ChoirLog] writeRepertoireLocalCache failed', err);
+    try { localStorage.removeItem(REP_CACHE_STORAGE_KEY); } catch (_) {}
+    if (!ui._repCacheWarned && typeof showToast === 'function') {
+      ui._repCacheWarned = true;
+      showToast('端末の保存容量上限のため楽曲DBキャッシュを省略しました（動作に支障はありません）', 'info');
+    }
+    return false;
+  }
 }
 
 async function fetchAndCacheRepertoireFromSupabase() {
@@ -1241,6 +1331,23 @@ async function loadAllData(options = {}) {
     if (deltaOnly) {
       const DELTA_MEMO_LIMIT = 60;
       const DELTA_ABS_LIMIT = 80;
+      const canIncremental = Boolean(
+        ui.lastSyncAt > 0 &&
+        ui.lastFullSyncAt > 0 &&
+        (Date.now() - ui.lastFullSyncAt < 15 * 60 * 1000) &&
+        db.eventsInitialized &&
+        db.milestonesLoaded
+      );
+      const sinceIso = new Date(Math.max(0, (ui.lastSyncAt || 0) - 120000)).toISOString();
+      const eventsQuery = canIncremental
+        ? sb.from('choir_events').select('*').gte('updated_at', sinceIso).order('date', { ascending: true }).limit(200)
+        : sb.from('choir_events').select('*').order('date', { ascending: true }).limit(500);
+      const msQuery = canIncremental
+        ? sb.from('milestones').select('*').gte('updated_at', sinceIso).order('due_date', { ascending: true }).limit(300)
+        : sb.from('milestones').select('*').order('due_date', { ascending: true }).limit(1000);
+      const tkQuery = canIncremental
+        ? sb.from('tasks').select('*').gte('updated_at', sinceIso).order('created_at', { ascending: true }).limit(500)
+        : sb.from('tasks').select('*').order('created_at', { ascending: true }).limit(2000);
       const [
         songsRes,
         plansRes,
@@ -1264,9 +1371,9 @@ async function loadAllData(options = {}) {
         fetchAbsencesSecurely(DELTA_ABS_LIMIT),
         sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
         fetchAdminTasksSecurely(300),
-        sb.from('choir_events').select('*').order('date', { ascending: true }),
-        sb.from('milestones').select('*').order('due_date', { ascending: true }),
-        sb.from('tasks').select('*').order('created_at', { ascending: true }),
+        eventsQuery,
+        msQuery,
+        tkQuery,
         canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null }),
         sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-14)).lte('target_date', offsetDateISO(45)).order('target_date', { ascending: true })
       ]);
@@ -1292,11 +1399,35 @@ async function loadAllData(options = {}) {
       }
       if (!adminTasksRes?.error && Array.isArray(adminTasksRes?.data)) db.adminTasks = adminTasksRes.data;
       if (!eventsRes?.error && Array.isArray(eventsRes?.data)) {
-        db.events = eventsRes.data.map(mapEventRowToApp);
+        const mappedEvs = eventsRes.data.map(mapEventRowToApp);
+        if (canIncremental) {
+          const evMap = new Map((db.events || []).map(ev => [String(ev.id), ev]));
+          mappedEvs.forEach(ev => { if (ev?.id) evMap.set(String(ev.id), ev); });
+          db.events = [...evMap.values()].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+        } else {
+          db.events = mappedEvs;
+        }
         db.eventsInitialized = true;
       }
-      if (!msRes?.error && Array.isArray(msRes?.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
-      if (!tkRes?.error && Array.isArray(tkRes?.data)) db.tasks = tkRes.data;
+      if (!msRes?.error && Array.isArray(msRes?.data)) {
+        if (canIncremental) {
+          const msMap = new Map((db.milestones || []).map(m => [String(m.id), m]));
+          msRes.data.forEach(m => { if (m?.id) msMap.set(String(m.id), m); });
+          db.milestones = [...msMap.values()].sort((a, b) => String(a.due_date || '').localeCompare(String(b.due_date || '')));
+        } else {
+          db.milestones = msRes.data;
+        }
+        db.milestonesLoaded = true;
+      }
+      if (!tkRes?.error && Array.isArray(tkRes?.data)) {
+        if (canIncremental) {
+          const tkMap = new Map((db.tasks || []).map(t => [String(t.id), t]));
+          tkRes.data.forEach(t => { if (t?.id) tkMap.set(String(t.id), t); });
+          db.tasks = [...tkMap.values()].sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+        } else {
+          db.tasks = tkRes.data;
+        }
+      }
       if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
       rebuildSongMilestones();
       if (!plansRes?.error && Array.isArray(plansRes?.data)) {
@@ -1395,17 +1526,17 @@ async function loadAllData(options = {}) {
       sb.from('exercises').select('*').gte('date', offsetDateISO(-30)).lte('date', offsetDateISO(75)).order('date', { ascending: true }),
       sb.from('memos').select('*').order('created_at', { ascending: false }).limit(180),
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
-      isAdvisor() ? sb.from('advisor_internal_memos').select('*') : Promise.resolve({ data: [], error: null }),
+      isAdvisor() ? sb.from('advisor_internal_memos').select('*').order('updated_at', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null }),
       fetchAbsencesSecurely(120),
       sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
       metaQuery,
-      sb.from('choir_events').select('*').order('date', { ascending: true }),
+      sb.from('choir_events').select('*').order('date', { ascending: true }).limit(500),
       repHeadPromise,
       sb.from('song_attributes').select('*'),
       fetchAdminTasksSecurely(300),
       sb.from('venues').select('*').order('name', { ascending: true }).limit(300),
-      sb.from('milestones').select('*').order('due_date', { ascending: true }),
-      sb.from('tasks').select('*').order('created_at', { ascending: true }),
+      sb.from('milestones').select('*').order('due_date', { ascending: true }).limit(1000),
+      sb.from('tasks').select('*').order('created_at', { ascending: true }).limit(2000),
       canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null }),
       sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-30)).lte('target_date', offsetDateISO(75)).order('target_date', { ascending: true })
     ]);
@@ -1613,6 +1744,7 @@ async function loadAllData(options = {}) {
     }
 
     ui.lastSyncAt = Date.now();
+    ui.lastFullSyncAt = ui.lastSyncAt;
     setSyncIcon(firstErr ? '⚠️' : '⚡');
   } catch (err) {
     setSyncIcon('⚠️');
@@ -2730,7 +2862,14 @@ function scheduleSafeRenderFromRealtime(changedTable = '') {
   ui.realtimeDebounceTimer = setTimeout(runDeferredRender, 450);
 }
 
+let _rtReconnectTimer = null;
+let _rtReconnectAttempts = 0;
+
 function teardownRealtimeSync() {
+  if (_rtReconnectTimer) {
+    clearTimeout(_rtReconnectTimer);
+    _rtReconnectTimer = null;
+  }
   if (ui.realtimeDebounceTimer) {
     clearTimeout(ui.realtimeDebounceTimer);
     ui.realtimeDebounceTimer = null;
@@ -2739,6 +2878,37 @@ function teardownRealtimeSync() {
     try { sb.removeChannel(ui.realtimeChannel); } catch (_) {}
   }
   ui.realtimeChannel = null;
+}
+
+let _resumeInFlight = null;
+async function handleAppResume({ forceSync = false } = {}) {
+  if (!sb || !currentUser || !profile?.is_approved) return;
+  if (_resumeInFlight) return _resumeInFlight;
+  _resumeInFlight = (async () => {
+    try {
+      const { data, error } = await sb.auth.getSession();
+      if (error || !data?.session) {
+        const ref = await sb.auth.refreshSession().catch(() => ({ error: true }));
+        if (ref?.error || !ref?.data?.session) {
+          showToast('セッションが切れました。再ログインしてください', 'warn');
+          if (typeof performAppLogout === 'function') await performAppLogout();
+          return;
+        }
+      }
+      if (forceSync || (Date.now() - (ui.lastSyncAt || 0) > 30000)) {
+        runBackgroundSyncSafely();
+      }
+      if (typeof loadNotifications === 'function') loadNotifications();
+      if (typeof syncPushUi === 'function') syncPushUi({ allowAutoPopup: false });
+      if (ui.tab === 'muse' && typeof museLoadAll === 'function') museLoadAll();
+      if (typeof window.refreshTodayNowSlotSpotlight === 'function') window.refreshTodayNowSlotSpotlight();
+    } catch (err) {
+      console.warn('[handleAppResume]', err);
+    } finally {
+      _resumeInFlight = null;
+    }
+  })();
+  return _resumeInFlight;
 }
 
 let visibilitySyncBound = false;
@@ -2759,6 +2929,7 @@ function setupRealtimeAndVisibilitySync() {
         })
         .subscribe(status => {
           if (status === 'SUBSCRIBED') {
+            _rtReconnectAttempts = 0;
             ui.syncStatusIcon = '⚡';
             if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
             if (hasSubscribedOnce && wasDisconnected) {
@@ -2771,6 +2942,15 @@ function setupRealtimeAndVisibilitySync() {
               wasDisconnected = true;
               ui.syncStatusIcon = '⚠️';
               if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
+              const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+              if (isOnline && currentUser && profile?.is_approved && _rtReconnectAttempts < 3 && !_rtReconnectTimer) {
+                const delay = Math.min(15000, 2000 * Math.pow(2, _rtReconnectAttempts));
+                _rtReconnectAttempts += 1;
+                _rtReconnectTimer = setTimeout(() => {
+                  _rtReconnectTimer = null;
+                  if (currentUser && profile?.is_approved) setupRealtimeAndVisibilitySync();
+                }, delay);
+              }
             }
           }
         });
@@ -2780,12 +2960,16 @@ function setupRealtimeAndVisibilitySync() {
   if (!visibilitySyncBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     visibilitySyncBound = true;
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && currentUser && profile?.is_approved) {
-        if (Date.now() - (ui.lastSyncAt || 0) > 30000) {
-          runBackgroundSyncSafely();
-        }
+      if (document.visibilityState === 'visible') {
+        handleAppResume({ forceSync: false });
       }
     });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        _rtReconnectAttempts = 0;
+        handleAppResume({ forceSync: true });
+      });
+    }
   }
 }
 
@@ -2980,7 +3164,6 @@ function normalizeSchoolEmail(raw) {
 // ----------------------------------------------------------------------------
 // 5. 日付・時刻ユーティリティ（#21 Asia/Tokyo 基準へ完全統一・月末オーバーフロー防止）
 // ----------------------------------------------------------------------------
-const JST_OFFSET_MS = 9 * 3600 * 1000;
 
 function getJstNowParts(nowMs = Date.now()) {
   const baseMs = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
@@ -3091,9 +3274,9 @@ function daysUntil(iso) {
 function countdownBadge(days) {
   if (days === 0) return { text: '本日！', cls: 'bg-rose-600 text-white' };
   if (days < 0) return { text: `${Math.abs(days)}日前終了`, cls: 'bg-slate-200 text-slate-700' };
-  if (days <= 7) return { text: `あと${days}日`, cls: 'bg-rose-500 text-white' };
+  if (days <= 7) return { text: `あと${days}日`, cls: 'bg-rose-600 text-white' };
   if (days <= 21) return { text: `あと${days}日`, cls: 'bg-amber-400 text-navy-950' };
-  return { text: `あと${days}日`, cls: 'bg-indigo-500 text-white' };
+  return { text: `あと${days}日`, cls: 'bg-indigo-600 text-white' };
 }
 
 function timeToMin(hhmm) {
@@ -3344,6 +3527,7 @@ async function ensureAllArchiveMemosLoaded({ forceRetry = false } = {}) {
     db.allMemosLoaded = true;
     db.archiveMemosLoadState = 'loaded';
     db.archiveMemosHitLimit = data.length >= ARCHIVE_MEMOS_FETCH_LIMIT;
+    db.archiveMemosHasMoreOlder = db.archiveMemosHitLimit;
     if (!data.length) return false;
     const known = new Set((db.memos || []).map(m => m.id));
     const added = data.filter(m => m && !known.has(m.id) && isMemoVisibleToCurrentUser(m));
@@ -3358,6 +3542,44 @@ async function ensureAllArchiveMemosLoaded({ forceRetry = false } = {}) {
     db.archiveMemosLoadError = formatErrorJP(err, '過去アーカイブの取得に失敗しました');
     return 'error';
   }
+}
+
+/**
+ * 2,000件上限よりさらに古いアーカイブ履歴を追加ページング取得する
+ */
+async function loadOlderArchiveMemosPage(pageSize = 500) {
+  if (!sb) return { added: 0, hasMore: false };
+  const cur = Array.isArray(db.memos) ? db.memos : [];
+  let oldestCreatedAt = '';
+  for (const m of cur) {
+    const ts = String(m?.created_at || '');
+    if (ts && (!oldestCreatedAt || ts < oldestCreatedAt)) oldestCreatedAt = ts;
+  }
+  if (!oldestCreatedAt) {
+    db.archiveMemosHasMoreOlder = false;
+    return { added: 0, hasMore: false };
+  }
+  const lim = Math.max(50, Math.min(1000, Number(pageSize) || 500));
+  const { data, error } = await sb
+    .from('memos')
+    .select('*')
+    .lt('created_at', oldestCreatedAt)
+    .order('created_at', { ascending: false })
+    .limit(lim);
+  if (error || !Array.isArray(data)) {
+    throw error || new Error('古い履歴の取得に失敗しました');
+  }
+  const known = new Set(cur.map(m => m.id));
+  const added = data.filter(m => m && !known.has(m.id) && isMemoVisibleToCurrentUser(m));
+  if (added.length) {
+    db.memos = [...cur, ...added].sort((a, b) =>
+      String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
+    );
+  }
+  const hasMore = data.length >= lim;
+  db.archiveMemosHasMoreOlder = hasMore;
+  if (!hasMore) db.archiveMemosHitLimit = false;
+  return { added: added.length, hasMore };
 }
 
 function getSongAttrs(songId) {
@@ -4144,7 +4366,7 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
                   <span class="text-[11px] font-extrabold text-slate-700">🕒 ${esc(timeText)}</span>
                   ${canChangeKind ? `
                     <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
-                      class="quick-cal-kind-sel px-1.5 py-0.5 rounded-lg bg-white border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                      class="quick-cal-kind-sel min-h-[44px] max-w-full min-w-0 truncate px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700">
                       <option value="practice" ${it.item_kind === 'practice' ? 'selected' : ''}>🎵 練習</option>
                       <option value="project" ${it.item_kind === 'project' ? 'selected' : ''}>🎉 企画</option>
                       <option value="partial" ${it.item_kind === 'partial' ? 'selected' : ''}>👥 一部部員(宣伝・係)</option>
@@ -4204,11 +4426,11 @@ function renderDateCalendarNoticesHTML(dateISO) {
                   <span class="px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold shrink-0 ${meta.badgeCls}">${meta.icon} ${esc(meta.short)}</span>
                   <span class="text-xs font-extrabold text-slate-900 break-words">${esc(it.summary || 'お知らせ')}</span>
                 </div>
-                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                   <span class="text-[10px] font-bold text-slate-600">🕒 ${esc(timeText)}</span>
                   ${canChangeKind ? `
                     <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
-                      class="quick-cal-kind-sel px-1.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                      class="quick-cal-kind-sel min-h-[44px] max-w-full min-w-0 truncate px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
                       <option value="other" selected>📢 お知らせ・外部演奏会</option>
                       <option value="partial">👥 一部部員(宣伝・係)</option>
                       <option value="project">🎉 企画</option>
@@ -4320,6 +4542,63 @@ function buildDiariesByEventIndex() {
   };
 }
 
+let _cachedDiaryPlansRef = null;
+let _cachedDiaryPlansSize = -1;
+let _cachedDiaryIndex = null;
+
+function getCachedEventDiaryIndex() {
+  const plansObj = db.dailyPlans || {};
+  const keys = Object.keys(plansObj);
+  if (_cachedDiaryIndex && _cachedDiaryPlansRef === plansObj && _cachedDiaryPlansSize === keys.length) {
+    return _cachedDiaryIndex;
+  }
+  const byEventId = new Map();
+  const byDate = new Map();
+  for (let i = 0; i < keys.length; i++) {
+    const p = plansObj[keys[i]];
+    if (!p || !p.date) continue;
+    const pd = String(p.date).slice(0, 10);
+    const hasContent = Boolean(
+      String(p.actual_log || '').trim() ||
+      String(p.goal || '').trim() ||
+      (Array.isArray(p.timetable) && p.timetable.length > 0)
+    );
+    if (p.event_id) {
+      const eid = String(p.event_id);
+      if (!byEventId.has(eid)) byEventId.set(eid, []);
+      byEventId.get(eid).push(p);
+    }
+    if (hasContent && pd) {
+      if (!byDate.has(pd)) byDate.set(pd, []);
+      byDate.get(pd).push(p);
+    }
+  }
+  const idx = {
+    getForEvent(ev) {
+      if (!ev || !ev.id) return [];
+      const evDate = String(ev.date || '').slice(0, 10);
+      const a = byEventId.get(String(ev.id)) || [];
+      const b = evDate ? (byDate.get(evDate) || []) : [];
+      if (!a.length && !b.length) return [];
+      const seen = new Set();
+      const merged = [];
+      for (const p of a) {
+        const k = String(p.date).slice(0, 10);
+        if (!seen.has(k)) { seen.add(k); merged.push(p); }
+      }
+      for (const p of b) {
+        const k = String(p.date).slice(0, 10);
+        if (!seen.has(k)) { seen.add(k); merged.push(p); }
+      }
+      return merged.sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
+    }
+  };
+  _cachedDiaryPlansRef = plansObj;
+  _cachedDiaryPlansSize = keys.length;
+  _cachedDiaryIndex = idx;
+  return idx;
+}
+
 /**
  * 指定本番に紐づく練習日誌（event_id一致 または 本番当日）を日付降順で返す
  */
@@ -4328,23 +4607,7 @@ function getDiaryPlansForEvent(ev, diaryIndex = null) {
   if (diaryIndex && typeof diaryIndex.getForEvent === 'function') {
     return diaryIndex.getForEvent(ev);
   }
-  const evDate = String(ev.date || '').slice(0, 10);
-  const plans = Object.values(db.dailyPlans || {});
-  return plans
-    .filter(p => {
-      if (!p || !p.date) return false;
-      const pd = String(p.date).slice(0, 10);
-      const byId = String(p.event_id || '') === ev.id;
-      const byDate = Boolean(evDate && pd === evDate);
-      if (!byId && !byDate) return false;
-      const hasContent = Boolean(
-        String(p.actual_log || '').trim() ||
-        String(p.goal || '').trim() ||
-        (Array.isArray(p.timetable) && p.timetable.length > 0)
-      );
-      return byId || hasContent;
-    })
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  return getCachedEventDiaryIndex().getForEvent(ev);
 }
 
 /**
@@ -4489,7 +4752,7 @@ function showToast(msg, type = 'info') {
   const wrap = document.getElementById('toast-wrap');
   if (!wrap) return;
   const cls = {
-    success: 'bg-emerald-600 text-white',
+    success: 'bg-emerald-700 text-white',
     warn: 'bg-amber-500 text-navy-950',
     error: 'bg-rose-600 text-white',
     info: 'bg-navy-900 text-white'
@@ -4526,21 +4789,14 @@ function showActionToast(msg, { actionLabel = '実行', onAction = null, type = 
     error: 'bg-rose-700 text-white',
     info: 'bg-navy-900 text-white'
   }[type] || 'bg-navy-900 text-white';
-  const bgFallback = {
-    success: '#047857',
-    warn: '#f59e0b',
-    error: '#be123c',
-    info: '#0f172a'
-  }[type] || '#0f172a';
   const el = document.createElement('div');
-  el.setAttribute('role', 'status');
+  el.setAttribute('role', type === 'error' ? 'alert' : 'status');
   el.className = `pointer-events-auto px-3.5 py-2.5 rounded-2xl shadow-xl text-xs font-extrabold flex items-center justify-between gap-2 animate-fade ${cls}`;
-  el.style.backgroundColor = bgFallback;
   el.innerHTML = `
     <span class="min-w-0 flex-1 text-left leading-snug">${esc(msg)}</span>
     <div class="flex items-center gap-1.5 shrink-0">
-      <button type="button" data-toast-act="1" class="px-2.5 py-1.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-[11px] font-extrabold shadow-sm">${esc(actionLabel)}</button>
-      <button type="button" data-toast-close="1" aria-label="閉じる" class="w-7 h-7 rounded-xl bg-black/15 hover:bg-black/25 text-current text-xs font-bold flex items-center justify-center">×</button>
+      <button type="button" data-toast-act="1" class="min-h-[44px] px-3 py-2 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-[11px] font-extrabold shadow-sm">${esc(actionLabel)}</button>
+      <button type="button" data-toast-close="1" aria-label="閉じる" class="w-11 h-11 rounded-xl bg-black/15 hover:bg-black/25 text-current text-sm font-bold flex items-center justify-center">×</button>
     </div>
   `;
   wrap.appendChild(el);
@@ -4559,6 +4815,159 @@ function showActionToast(msg, { actionLabel = '実行', onAction = null, type = 
   });
 }
 
+function showUndoToast(msg, onUndo, durationMs = 5500) {
+  return showActionToast(msg, {
+    actionLabel: '元に戻す',
+    onAction: onUndo,
+    type: 'info',
+    durationMs
+  });
+}
+
+function bindAutoGrowTextareas(root) {
+  const scope = root && typeof root.querySelectorAll === 'function' ? root : (typeof document !== 'undefined' ? document : null);
+  if (!scope) return;
+  scope.querySelectorAll('textarea[data-autogrow="1"]').forEach(el => {
+    if (el.dataset.autogrowBound === '1') return;
+    el.dataset.autogrowBound = '1';
+    const resize = () => {
+      el.style.height = 'auto';
+      const maxH = 260;
+      const next = Math.min(maxH, Math.max(48, el.scrollHeight));
+      el.style.height = `${next}px`;
+      el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+    };
+    el.addEventListener('input', resize);
+    resize();
+  });
+}
+
+function bindResponsiveA4Preview(containerEl, { baseWidth = 794, toggleBtnEl = null, defaultFit = true } = {}) {
+  if (!containerEl || typeof window === 'undefined') return null;
+  let fitMode = Boolean(defaultFit);
+  const getInner = () => containerEl.querySelector('[data-a4-scale-inner="1"]') || containerEl.firstElementChild;
+  const apply = () => {
+    const inner = getInner();
+    if (!inner) return;
+    const availW = Math.max(0, containerEl.clientWidth - 16);
+    const shouldScale = fitMode && availW > 0 && availW < baseWidth;
+    if (shouldScale) {
+      const ratio = Math.max(0.32, Math.min(1, availW / baseWidth));
+      inner.style.width = `${baseWidth}px`;
+      inner.style.transformOrigin = 'top left';
+      inner.style.transform = `scale(${ratio})`;
+      const naturalH = inner.scrollHeight || inner.offsetHeight || 0;
+      containerEl.style.height = naturalH > 0 ? `${Math.ceil(naturalH * ratio + 24)}px` : '';
+      containerEl.style.overflowX = 'hidden';
+    } else {
+      inner.style.transform = '';
+      inner.style.transformOrigin = '';
+      inner.style.width = '';
+      containerEl.style.height = '';
+      containerEl.style.overflowX = 'auto';
+    }
+    if (toggleBtnEl) {
+      const needsToggle = availW > 0 && availW < baseWidth;
+      toggleBtnEl.classList.toggle('hidden', !needsToggle);
+      toggleBtnEl.textContent = fitMode ? '🔍 100%拡大' : '📄 全体表示';
+    }
+  };
+  if (toggleBtnEl && toggleBtnEl.dataset.a4ToggleBound !== '1') {
+    toggleBtnEl.dataset.a4ToggleBound = '1';
+    toggleBtnEl.addEventListener('click', () => {
+      fitMode = !fitMode;
+      apply();
+    });
+  }
+  const onResize = () => apply();
+  window.addEventListener('resize', onResize);
+  requestAnimationFrame(apply);
+  return { refresh: apply, destroy: () => window.removeEventListener('resize', onResize) };
+}
+
+// ==================== 参照カウント式 iOS対応スクロールロック＆ビューポート監視 ====================
+const _bodyScrollLockTokens = new Set();
+let _bodyScrollSavedY = 0;
+
+function lockBodyScroll(token = 'default') {
+  if (typeof document === 'undefined' || !document.body) return;
+  const wasEmpty = _bodyScrollLockTokens.size === 0;
+  _bodyScrollLockTokens.add(String(token || 'default'));
+  if (wasEmpty) {
+    _bodyScrollSavedY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
+    document.body.style.top = `-${_bodyScrollSavedY}px`;
+    document.body.classList.add('choir-scroll-locked');
+  }
+}
+
+function unlockBodyScroll(token = 'default') {
+  if (typeof document === 'undefined' || !document.body) return;
+  _bodyScrollLockTokens.delete(String(token || 'default'));
+  if (_bodyScrollLockTokens.size === 0 && document.body.classList.contains('choir-scroll-locked')) {
+    const restoreY = _bodyScrollSavedY;
+    document.body.classList.remove('choir-scroll-locked');
+    document.body.style.top = '';
+    document.body.style.overflow = '';
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: restoreY, left: 0, behavior: 'auto' });
+    }
+  }
+}
+
+function resetAllBodyScrollLocks() {
+  if (typeof document === 'undefined' || !document.body) return;
+  _bodyScrollLockTokens.clear();
+  document.body.classList.remove('choir-scroll-locked');
+  document.body.style.top = '';
+  document.body.style.overflow = '';
+}
+
+let _viewportObserversBound = false;
+function initViewportAndHeaderObservers() {
+  if (_viewportObserversBound || typeof window === 'undefined' || typeof document === 'undefined') return;
+  _viewportObserversBound = true;
+  const syncVvh = () => {
+    const vv = window.visualViewport;
+    const h = vv ? Math.round(vv.height) : window.innerHeight;
+    document.documentElement.style.setProperty('--vvh', `${h}px`);
+    const kbOpen = Boolean(vv && window.innerHeight > 0 && vv.height < window.innerHeight * 0.78);
+    document.documentElement.classList.toggle('kb-open', kbOpen);
+  };
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncVvh);
+    window.visualViewport.addEventListener('scroll', syncVvh);
+  }
+  window.addEventListener('resize', syncVvh);
+  syncVvh();
+
+  const hdr = document.getElementById('app-header');
+  if (hdr) {
+    const syncHdr = () => {
+      const h = Math.round(hdr.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty('--app-hdr-h', `${h}px`);
+    };
+    if (typeof ResizeObserver === 'function') {
+      try { new ResizeObserver(syncHdr).observe(hdr); } catch (_) {}
+    }
+    syncHdr();
+  }
+
+  const modalBox = document.getElementById('modal-box');
+  if (modalBox) {
+    modalBox.addEventListener('focusin', e => {
+      const el = e.target;
+      if (!el || !/^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName)) return;
+      const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      if (!isCoarse && window.innerWidth >= 1024) return;
+      setTimeout(() => {
+        if (el.isConnected && modalBox.contains(el)) {
+          try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+        }
+      }, 180);
+    });
+  }
+}
+
 /**
  * [#13, #14] 破壊的操作や重要確認のための共通アクセシブル確認シート（Promise<boolean>）
  */
@@ -4567,37 +4976,45 @@ function openConfirmDialog({
   message = '',
   confirmLabel = '実行する',
   cancelLabel = 'キャンセル',
-  tone = 'danger'
+  tone = 'danger',
+  stackButtons = false
 } = {}) {
   return new Promise(resolve => {
     document.getElementById('confirm-sheet-overlay')?.remove();
     const prevFocus = typeof document !== 'undefined' ? document.activeElement : null;
     const overlay = document.createElement('div');
     overlay.id = 'confirm-sheet-overlay';
-    overlay.className = 'fixed inset-0 z-[58] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-5';
+    overlay.className = 'fixed inset-0 z-[62] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-5 overscroll-contain';
+    overlay.style.zIndex = 'var(--z-confirm, 62)';
+    overlay.style.paddingBottom = 'max(0.75rem, env(safe-area-inset-bottom, 0px))';
     const btnCls = tone === 'danger'
       ? 'bg-rose-600 hover:bg-rose-700 text-white'
       : 'bg-indigo-600 hover:bg-indigo-700 text-white';
+    const btnWrapCls = stackButtons
+      ? 'flex flex-col-reverse gap-2.5 pt-1'
+      : 'grid grid-cols-2 gap-2 pt-1';
     overlay.innerHTML = `
       <div id="confirm-sheet-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-sheet-title" aria-describedby="confirm-sheet-desc"
-        class="w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl space-y-3.5 animate-fade">
+        class="w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl space-y-3.5 animate-fade max-h-[85dvh] overflow-y-auto overscroll-contain">
         <div class="flex items-start justify-between gap-2">
           <h3 id="confirm-sheet-title" class="text-sm font-extrabold text-slate-900">${esc(title)}</h3>
-          <button type="button" data-confirm-cancel="1" aria-label="閉じる" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0">×</button>
+          <button type="button" data-confirm-cancel="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0">×</button>
         </div>
         <p id="confirm-sheet-desc" class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(message)}</p>
-        <div class="grid grid-cols-2 gap-2 pt-1">
+        <div class="${btnWrapCls}">
           <button type="button" data-confirm-cancel="1" class="min-h-[44px] py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">${esc(cancelLabel)}</button>
           <button type="button" id="confirm-sheet-ok-btn" class="min-h-[44px] py-2.5 px-3 rounded-2xl ${btnCls} text-xs font-extrabold shadow-sm transition">${esc(confirmLabel)}</button>
         </div>
       </div>
     `;
     document.body.appendChild(overlay);
+    lockBodyScroll('confirm');
     let settled = false;
     const finish = result => {
       if (settled) return;
       settled = true;
       overlay.remove();
+      unlockBodyScroll('confirm');
       if (prevFocus && typeof prevFocus.focus === 'function') {
         try { prevFocus.focus({ preventScroll: true }); } catch (_) {}
       }
@@ -4609,6 +5026,82 @@ function openConfirmDialog({
     const okBtn = overlay.querySelector('#confirm-sheet-ok-btn');
     okBtn?.addEventListener('click', () => finish(true));
     requestAnimationFrame(() => { try { okBtn?.focus({ preventScroll: true }); } catch (_) {} });
+  });
+}
+
+function openPromptDialog({
+  title = '入力',
+  message = '',
+  label = '',
+  defaultValue = '',
+  placeholder = '',
+  confirmLabel = '決定する',
+  cancelLabel = 'キャンセル',
+  inputType = 'text',
+  required = false,
+  maxLength = 200
+} = {}) {
+  return new Promise(resolve => {
+    document.getElementById('prompt-sheet-overlay')?.remove();
+    const prevFocus = typeof document !== 'undefined' ? document.activeElement : null;
+    const overlay = document.createElement('div');
+    overlay.id = 'prompt-sheet-overlay';
+    overlay.className = 'fixed inset-0 z-[62] bg-slate-900/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-5 overscroll-contain';
+    overlay.style.zIndex = 'var(--z-confirm, 62)';
+    overlay.style.paddingBottom = 'max(0.75rem, env(safe-area-inset-bottom, 0px))';
+    overlay.innerHTML = `
+      <form id="prompt-sheet-box" role="dialog" aria-modal="true" aria-labelledby="prompt-sheet-title"
+        class="w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl space-y-3 animate-fade max-h-[85dvh] overflow-y-auto overscroll-contain">
+        <div class="flex items-start justify-between gap-2">
+          <h3 id="prompt-sheet-title" class="text-sm font-extrabold text-slate-900">${esc(title)}</h3>
+          <button type="button" data-prompt-cancel="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0">×</button>
+        </div>
+        ${message ? `<p class="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">${esc(message)}</p>` : ''}
+        <div class="space-y-1">
+          ${label ? `<label for="prompt-sheet-input" class="block text-[11px] font-extrabold text-slate-700">${esc(label)}</label>` : ''}
+          <input id="prompt-sheet-input" type="${esc(inputType)}" maxlength="${Number(maxLength) || 200}" value="${esc(String(defaultValue ?? ''))}" placeholder="${esc(placeholder)}"
+            class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-300 text-base font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <p id="prompt-sheet-err" class="text-[11px] font-bold text-rose-600 hidden"></p>
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button type="button" data-prompt-cancel="1" class="min-h-[44px] py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">${esc(cancelLabel)}</button>
+          <button type="submit" id="prompt-sheet-ok-btn" class="min-h-[44px] py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm transition">${esc(confirmLabel)}</button>
+        </div>
+      </form>
+    `;
+    document.body.appendChild(overlay);
+    lockBodyScroll('prompt');
+    const inp = overlay.querySelector('#prompt-sheet-input');
+    const errEl = overlay.querySelector('#prompt-sheet-err');
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      overlay.remove();
+      unlockBodyScroll('prompt');
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus({ preventScroll: true }); } catch (_) {}
+      }
+      resolve(result);
+    };
+    overlay._confirmCancel = () => finish(null);
+    overlay.addEventListener('click', e => { if (e.target === overlay) finish(null); });
+    overlay.querySelectorAll('[data-prompt-cancel="1"]').forEach(b => b.addEventListener('click', () => finish(null)));
+    overlay.querySelector('#prompt-sheet-box')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const val = String(inp?.value ?? '');
+      if (required && !val.trim()) {
+        if (errEl) {
+          errEl.textContent = '入力してください';
+          errEl.classList.remove('hidden');
+        }
+        inp?.focus();
+        return;
+      }
+      finish(val);
+    });
+    const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (!isCoarse) requestAnimationFrame(() => { try { inp?.focus(); inp?.select?.(); } catch (_) {} });
   });
 }
 
@@ -4664,10 +5157,16 @@ function ensureModalA11yKeyListener() {
         confirmEl._confirmCancel();
         return;
       }
+      const memoEdEl = document.getElementById('memo-editor-overlay');
+      if (memoEdEl && typeof memoEdEl._memoEditorCancel === 'function') {
+        e.preventDefault();
+        memoEdEl._memoEditorCancel();
+        return;
+      }
       const pushModal = document.getElementById('push-guide-modal');
       if (pushModal) {
         e.preventDefault();
-        if (typeof closePushGuideModal === 'function') closePushGuideModal();
+        if (typeof closePushGuideModal === 'function') closePushGuideModal({ withCooldown: true });
         else pushModal.remove();
         return;
       }
@@ -4694,12 +5193,25 @@ function ensureModalA11yKeyListener() {
 
     if (e.key === 'Tab') {
       const confirmBox = document.getElementById('confirm-sheet-box');
+      const memoEdEl = document.getElementById('memo-editor-overlay');
+      const memoEdBox = memoEdEl ? (memoEdEl.querySelector('[role="dialog"]') || memoEdEl) : null;
+      const pushModalEl = document.getElementById('push-guide-modal');
+      const pushModalBox = pushModalEl ? (pushModalEl.querySelector('[role="dialog"]') || pushModalEl) : null;
+      const notifPanelEl = document.getElementById('notif-panel');
+      const notifPanelBox = notifPanelEl ? (notifPanelEl.querySelector('[role="dialog"]') || notifPanelEl) : null;
       const modalOverlay = document.getElementById('modal-overlay');
-      const activeDialog = confirmBox || ((modalOverlay && !modalOverlay.classList.contains('hidden')) ? document.getElementById('modal-box') : null);
+      const drawerOverlay = document.getElementById('drawer-overlay');
+      const drawerAside = (drawerOverlay && !drawerOverlay.classList.contains('hidden')) ? drawerOverlay.querySelector('aside') : null;
+      const activeDialog = confirmBox
+        || memoEdBox
+        || pushModalBox
+        || notifPanelBox
+        || ((modalOverlay && !modalOverlay.classList.contains('hidden')) ? document.getElementById('modal-box') : null)
+        || drawerAside;
       if (!activeDialog) return;
       const focusables = Array.from(
         activeDialog.querySelectorAll('a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')
-      ).filter(el => el.offsetParent !== null);
+      ).filter(el => el.getClientRects().length > 0);
       if (!focusables.length) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
@@ -4714,6 +5226,18 @@ function ensureModalA11yKeyListener() {
   });
 }
 
+let _modalDirtyAbort = null;
+let _modalClosingConfirmPending = false;
+
+function _markModalAutoDirtyIfEditable(e) {
+  const el = e?.target;
+  if (!el || el.closest?.('[data-ignore-dirty="1"]')) return;
+  if (el.type === 'search' || el.getAttribute?.('role') === 'searchbox') return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName)) {
+    ui._modalAutoDirty = true;
+  }
+}
+
 function openModal(html, onReady, options = {}) {
   const overlay = document.getElementById('modal-overlay');
   const box = document.getElementById('modal-box');
@@ -4722,15 +5246,27 @@ function openModal(html, onReady, options = {}) {
   ensureModalA11yKeyListener();
   if (overlay.classList.contains('hidden')) {
     ui.modalLastFocusedEl = document.activeElement || null;
+    if (typeof options.pushStack !== 'function') ui.modalStack = [];
   }
+  if (!Array.isArray(ui.modalStack)) ui.modalStack = [];
+  if (typeof options.pushStack === 'function') {
+    ui.modalStack.push(options.pushStack);
+  }
+  if (_modalDirtyAbort) {
+    try { _modalDirtyAbort.abort(); } catch (_) {}
+    _modalDirtyAbort = null;
+  }
+  ui.modalToken = (Number(ui.modalToken) || 0) + 1;
   ui.beforeModalClose = typeof options.beforeClose === 'function' ? options.beforeClose : null;
+  ui.onModalClose = typeof options.onClose === 'function' ? options.onClose : null;
   ui.modalLockClose = Boolean(options.lockClose);
+  ui._modalAutoDirty = false;
   if (box) {
     const wideCls = options.wide
       ? 'w-full max-w-md md:max-w-2xl lg:max-w-4xl'
       : 'w-full max-w-md md:max-w-xl lg:max-w-2xl';
     const mobFullCls = options.mobileFull ? ' modal-box-mobile-full' : '';
-    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos focus:outline-none${mobFullCls}`;
+    box.className = `${wideCls} bg-white rounded-3xl p-4 sm:p-6 shadow-2xl modal-max-h overflow-y-auto overscroll-contain modal-box-pos focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500${mobFullCls}`;
     box.scrollTop = 0;
   }
   overlay.classList.toggle('modal-mobile-full', Boolean(options.mobileFull));
@@ -4740,6 +5276,7 @@ function openModal(html, onReady, options = {}) {
     if (heading) {
       if (!heading.id) heading.id = 'modal-dynamic-heading';
       box.setAttribute('aria-labelledby', heading.id);
+      box.removeAttribute('aria-label');
     } else {
       box.removeAttribute('aria-labelledby');
       box.setAttribute('aria-label', 'ダイアログ');
@@ -4747,7 +5284,7 @@ function openModal(html, onReady, options = {}) {
   }
   overlay.classList.remove('hidden');
   overlay.classList.add('flex');
-  document.body.style.overflow = 'hidden';
+  lockBodyScroll('modal');
 
   body.querySelectorAll('[data-close-modal="1"]').forEach(btn => {
     if (!btn.getAttribute('aria-label')) btn.setAttribute('aria-label', '閉じる');
@@ -4755,24 +5292,67 @@ function openModal(html, onReady, options = {}) {
   });
   if (typeof onReady === 'function') onReady(body);
 
+  if (options.dirtyGuard !== false) {
+    _modalDirtyAbort = new AbortController();
+    body.addEventListener('input', _markModalAutoDirtyIfEditable, { signal: _modalDirtyAbort.signal });
+    body.addEventListener('change', _markModalAutoDirtyIfEditable, { signal: _modalDirtyAbort.signal });
+  }
+
   requestAnimationFrame(() => {
     if (!box || overlay.classList.contains('hidden')) return;
     if (box.contains(document.activeElement) && document.activeElement !== document.body) return;
-    const firstInput = body.querySelector('input:not([type="hidden"]):not([type="file"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([data-close-modal="1"]):not([disabled])');
-    const targetFocus = firstInput || body.querySelector('[data-close-modal="1"]') || box;
-    try { targetFocus.focus({ preventScroll: true }); } catch (_) {}
+    const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    if (options.autoFocusInput === true && !isCoarse) {
+      const firstInput = body.querySelector('input:not([type="hidden"]):not([type="file"]):not([disabled]), textarea:not([disabled]), select:not([disabled])');
+      if (firstInput) {
+        try { firstInput.focus({ preventScroll: true }); } catch (_) {}
+        return;
+      }
+    }
+    try { box.focus({ preventScroll: true }); } catch (_) {}
   });
 }
 
-function closeModal(force = false) {
+function closeModal(force = false, opts = {}) {
   const overlay = document.getElementById('modal-overlay');
   if (!overlay) return;
-  if (!force && typeof ui.beforeModalClose === 'function') {
-    const allow = ui.beforeModalClose();
-    if (allow === false) return;
+  if (overlay.classList.contains('hidden') && !force) return;
+  if (!force) {
+    if (typeof ui.beforeModalClose === 'function') {
+      const allow = ui.beforeModalClose();
+      if (allow === false) return;
+      if (allow && typeof allow.then === 'function') {
+        allow.then(ok => { if (ok !== false) closeModal(true, opts); });
+        return;
+      }
+    } else if (ui._modalAutoDirty) {
+      if (_modalClosingConfirmPending) return;
+      _modalClosingConfirmPending = true;
+      openConfirmDialog({
+        title: '未保存の変更',
+        message: '入力中の内容を破棄して閉じますか？',
+        confirmLabel: '破棄して閉じる',
+        cancelLabel: '編集を続ける',
+        tone: 'danger'
+      }).then(ok => {
+        _modalClosingConfirmPending = false;
+        if (ok) closeModal(true, { ...opts, popStackOnForce: !opts?.skipStack });
+      });
+      return;
+    }
   }
+  const onCloseCb = ui.onModalClose;
   ui.beforeModalClose = null;
+  ui.onModalClose = null;
   ui.modalLockClose = false;
+  ui._modalAutoDirty = false;
+  if (_modalDirtyAbort) {
+    try { _modalDirtyAbort.abort(); } catch (_) {}
+    _modalDirtyAbort = null;
+  }
+  if (typeof onCloseCb === 'function') {
+    try { onCloseCb(); } catch (_) {}
+  }
   try {
     const mBody = document.getElementById('modal-body');
     if (mBody) {
@@ -4785,11 +5365,33 @@ function closeModal(force = false) {
       });
     }
   } catch (_) {}
+
+  if (!opts?.skipStack && Array.isArray(ui.modalStack) && ui.modalStack.length > 0 && !force) {
+    const restorePrev = ui.modalStack.pop();
+    if (typeof restorePrev === 'function') {
+      try {
+        restorePrev();
+        return;
+      } catch (_) {}
+    }
+  }
+  if (force && opts?.skipStack) {
+    ui.modalStack = [];
+  } else if (force && Array.isArray(ui.modalStack) && ui.modalStack.length > 0 && opts?.popStackOnForce === true) {
+    const restorePrev = ui.modalStack.pop();
+    if (typeof restorePrev === 'function') {
+      try {
+        restorePrev();
+        return;
+      } catch (_) {}
+    }
+  }
+
   overlay.classList.add('hidden');
   overlay.classList.remove('flex', 'modal-mobile-full');
   const box = document.getElementById('modal-box');
   if (box) box.classList.remove('modal-box-mobile-full');
-  document.body.style.overflow = '';
+  unlockBodyScroll('modal');
   const prev = ui.modalLastFocusedEl;
   ui.modalLastFocusedEl = null;
   if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
@@ -5110,7 +5712,7 @@ function parseChoirMediaUrl(rawUrl) {
 /**
  * 印刷専用コンテナ（#annual-plan-print-root）を用いた共通A4/しおり印刷ヘルパー
  */
-function printHtmlViaPrintRoot(html, docTitle = '') {
+function printHtmlViaPrintRoot(html, docTitle = '', options = {}) {
   const printRoot = typeof document !== 'undefined' ? document.getElementById('annual-plan-print-root') : null;
   if (!printRoot) {
     if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
@@ -5138,6 +5740,7 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
     document.title = prevTitle;
     try { printRoot.innerHTML = ''; } catch (_) {}
     try { document.getElementById('print-system-font-override')?.remove(); } catch (_) {}
+    try { document.getElementById('print-dynamic-page-style')?.remove(); } catch (_) {}
     window.removeEventListener('afterprint', cleanup);
   };
   window.addEventListener('afterprint', cleanup);
@@ -5152,6 +5755,14 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
       document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]').forEach(lk => {
         if (lk.getAttribute('media') !== 'screen') lk.setAttribute('media', 'screen');
       });
+      const existingPageStyle = document.getElementById('print-dynamic-page-style');
+      if (existingPageStyle) existingPageStyle.remove();
+      if (options && typeof options.pageStyle === 'string' && options.pageStyle.trim()) {
+        const dynPage = document.createElement('style');
+        dynPage.id = 'print-dynamic-page-style';
+        dynPage.textContent = options.pageStyle;
+        document.head.appendChild(dynPage);
+      }
       const existingOverride = document.getElementById('print-system-font-override');
       if (existingOverride) existingOverride.remove();
       const overrideStyle = document.createElement('style');
@@ -5169,6 +5780,7 @@ function printHtmlViaPrintRoot(html, docTitle = '') {
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     CHOIR_APP_VERSION,
+    computeDefaultCohortsForFiscalYear,
     createInitialDb,
     createInitialUi,
     getJstNowParts,

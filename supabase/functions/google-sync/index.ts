@@ -26,9 +26,9 @@ const DEFAULT_EXCLUDE_KEYWORDS =
   "通知,課題,提出,締切,締め切り,アンケート,申込,申し込み,集金,回収,調査票,リマインド";
 
 const DEFAULT_SYNC_CONFIG = {
-  classroomName: "R.8年度 合唱部",
+  classroomName: "",
   classroomId: "",
-  calendarName: "R.8年度　合唱部 2026",
+  calendarName: "",
   calendarId: "",
   autoSyncOnOpen: true,
   ignorePastEvents: true,
@@ -80,7 +80,7 @@ function getTodayJstIso(): string {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(new Date());
-  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const y = parts.find((p) => p.type === "year")?.value || String(new Date(Date.now() + 9 * 3600000).getUTCFullYear());
   const m = parts.find((p) => p.type === "month")?.value || "04";
   const d = parts.find((p) => p.type === "day")?.value || "01";
   return `${y}-${m}-${d}`;

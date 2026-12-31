@@ -30,13 +30,63 @@ function tkPartOptions(currentPart = '') {
   return [...new Set(list)];
 }
 
+let _tkHierDbRef = null;
+let _tkHierCache = new Map();
+let _tkApprovedDbRef = null;
+let _tkApprovedDbLen = -1;
+let _tkApprovedList = [];
+let _tkApprovedByMsId = new Map();
+let _tkApprovedBySongId = new Map();
+let _tkReducibleAnyKey = '';
+let _tkReducibleAnyVal = false;
+
+function tkGetApprovedIndex() {
+  const src = db.tasks || [];
+  if (_tkApprovedDbRef === src && _tkApprovedDbLen === src.length) {
+    return { list: _tkApprovedList, byMsId: _tkApprovedByMsId, bySongId: _tkApprovedBySongId };
+  }
+  const list = [];
+  const byMsId = new Map();
+  const bySongId = new Map();
+  for (let i = 0; i < src.length; i++) {
+    const t = src[i];
+    if (!t || (t.review_status || 'approved') !== 'approved') continue;
+    list.push(t);
+    if (t.milestone_id) {
+      if (!byMsId.has(t.milestone_id)) byMsId.set(t.milestone_id, []);
+      byMsId.get(t.milestone_id).push(t);
+    }
+    if (t.song_id) {
+      if (!bySongId.has(t.song_id)) bySongId.set(t.song_id, []);
+      bySongId.get(t.song_id).push(t);
+    }
+  }
+  _tkApprovedDbRef = src;
+  _tkApprovedDbLen = src.length;
+  _tkApprovedList = list;
+  _tkApprovedByMsId = byMsId;
+  _tkApprovedBySongId = bySongId;
+  return { list, byMsId, bySongId };
+}
+
 function tkHierarchy(songId) {
   if (!songId) return { list: [], parents: [], childrenByParent: new Map(), effectiveParentById: new Map() };
-  if (typeof buildSongMilestoneHierarchy === 'function') {
-    return buildSongMilestoneHierarchy(db.milestones || [], songId);
+  const msArr = db.milestones || [];
+  if (_tkHierDbRef !== msArr) {
+    _tkHierDbRef = msArr;
+    _tkHierCache = new Map();
   }
-  const list = (db.milestones || []).filter(m => m && m.status !== 'archived' && m.song_id === songId);
-  return { list, parents: list, childrenByParent: new Map(list.map(m => [m.id, []])), effectiveParentById: new Map() };
+  const key = String(songId);
+  if (_tkHierCache.has(key)) return _tkHierCache.get(key);
+  let res;
+  if (typeof buildSongMilestoneHierarchy === 'function') {
+    res = buildSongMilestoneHierarchy(msArr, songId);
+  } else {
+    const list = msArr.filter(m => m && m.status !== 'archived' && m.song_id === songId);
+    res = { list, parents: list, childrenByParent: new Map(list.map(m => [m.id, []])), effectiveParentById: new Map() };
+  }
+  _tkHierCache.set(key, res);
+  return res;
 }
 
 function tkFormatMsBadgeLabel(ms) {
@@ -71,10 +121,12 @@ const TK = {
   openSrc: new Set(),
   msFold: new Map(),      // マイルストーンカード内の課題アコーディオン開閉状態 (id -> boolean)
   msId: '',               // マイルストーン詳細
+  visibleLimit: 50,
   unprocessed: null,
   unprocessedFetchedAt: 0,
   running: false,
   memoCache: new Map(),
+  memoErrors: new Set(),
   lastUndo: null          // { kind: 'task_reject'|'draft_dismiss', label, task?, draft?, usedLegacyDelete? }
 };
 
@@ -93,10 +145,12 @@ function resetTasksSessionState() {
   TK.openSrc = new Set();
   TK.msFold = new Map();
   TK.msId = '';
+  TK.visibleLimit = 50;
   TK.unprocessed = null;
   TK.unprocessedFetchedAt = 0;
   TK.running = false;
   TK.memoCache = new Map();
+  TK.memoErrors = new Set();
   TK.lastUndo = null;
 }
 
@@ -104,9 +158,9 @@ function tkCanEdit() { return typeof canEditPartPlan === 'function' && canEditPa
 function tkCanToggleDone(t) {
   return typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t) : tkCanEdit();
 }
-function tkApprovedTasks() { return (db.tasks || []).filter(t => t && (t.review_status || 'approved') === 'approved'); }
+function tkApprovedTasks() { return tkGetApprovedIndex().list; }
 function tkPendingReviewTasks() { return (db.tasks || []).filter(t => t && t.review_status === 'pending_review'); }
-function tkRerender() { const y = window.scrollY; renderView(); window.scrollTo(0, y); }
+function tkRerender() { _tkHierDbRef = null; _tkApprovedDbRef = null; _tkReducibleAnyKey = ''; const y = window.scrollY; renderView(); window.scrollTo(0, y); }
 
 function tkSongs() {
   const withTasks = new Set(tkApprovedTasks().map(t => t.song_id));
@@ -129,26 +183,50 @@ async function tkFetchUnprocessed() {
   try {
     const { count, error } = await sb.from('memos').select('id', { count: 'exact', head: true })
       .eq('is_processed_to_task', false).eq('kind', 'song').neq('scope', 'personal').neq('scope', 'advisor_only').neq('song_id', '');
-    if (!error) {
+    if (error) {
+      TK.unprocessed = -1;
+    } else {
       TK.unprocessed = count || 0;
       TK.unprocessedFetchedAt = Date.now();
     }
-  } catch (_) { /* 未マイグレーション時は無視 */ }
+  } catch (_) {
+    TK.unprocessed = -1;
+  }
   tkUpdateBadge();
 }
 function tkUpdateBadge() {
   const badge = document.getElementById('tk-badge');
   const btn = document.getElementById('tk-consolidate-btn');
-  if (badge) badge.textContent = TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`;
-  if (btn) btn.disabled = !TK.unprocessed || TK.running;
+  if (badge) {
+    badge.textContent = TK.unprocessed == null ? '…' : (TK.unprocessed < 0 ? '取得失敗（再試行）' : `未整理 ${TK.unprocessed}件`);
+    if (TK.unprocessed < 0) badge.className = 'px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-300 text-rose-700 text-[10px] font-extrabold cursor-pointer';
+    else badge.className = 'px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold';
+  }
+  if (btn) btn.disabled = !TK.unprocessed || TK.unprocessed < 0 || TK.running;
 }
 
 async function tkEnsureMemos(ids) {
   const missing = ids.filter(id => !TK.memoCache.has(id) && !(db.memos || []).some(m => m.id === id));
   if (!missing.length || !sb) return;
-  const { data } = await sb.from('memos').select('*').in('id', missing);
-  (data || []).forEach(m => TK.memoCache.set(m.id, m));
-  missing.forEach(id => { if (!TK.memoCache.has(id)) TK.memoCache.set(id, null); });
+  try {
+    const { data, error } = await sb.from('memos').select('*').in('id', missing);
+    if (error) {
+      missing.forEach(id => TK.memoErrors.add(id));
+      return;
+    }
+    (data || []).forEach(m => {
+      TK.memoErrors.delete(m.id);
+      TK.memoCache.set(m.id, m);
+    });
+    missing.forEach(id => {
+      if (!TK.memoCache.has(id)) {
+        TK.memoErrors.delete(id);
+        TK.memoCache.set(id, null);
+      }
+    });
+  } catch (_) {
+    missing.forEach(id => TK.memoErrors.add(id));
+  }
 }
 function tkMemo(id) { return (db.memos || []).find(m => m.id === id) || TK.memoCache.get(id) || null; }
 
@@ -160,12 +238,15 @@ function tkTagChip(t) {
 function tkSourceListItemsHtml(ids) {
   return ids.map(id => {
     const m = tkMemo(id);
-    if (m === undefined || (m === null && !TK.memoCache.has(id))) return '<li class="text-[11px] text-slate-400">読み込み中…</li>';
-    if (!m) return '<li class="text-[11px] text-slate-400">（閲覧できない、または削除されたつぶやき）</li>';
+    if (TK.memoErrors && TK.memoErrors.has(id)) {
+      return '<li class="text-[11px] font-bold text-rose-700 bg-rose-50 px-3 py-2 rounded-xl border border-rose-200">通信エラーにより元つぶやきを取得できませんでした</li>';
+    }
+    if (m === undefined || (m === null && !TK.memoCache.has(id))) return '<li class="text-[11px] text-slate-500">読み込み中…</li>';
+    if (!m) return '<li class="text-[11px] text-slate-500">（閲覧できない、または削除されたつぶやき）</li>';
     const when = m.created_at ? new Date(m.created_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const author = typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || '');
     return `<li class="text-xs text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 break-words">
-      <span class="text-[10px] font-extrabold text-slate-400">${esc(when)} ${esc(author)}</span>
+      <span class="text-[10px] font-extrabold text-slate-500">${esc(when)} ${esc(author)}</span>
       <p class="mt-0.5 whitespace-pre-wrap leading-relaxed">${esc(m.raw_text || m.summary || '')}</p>
     </li>`;
   }).join('');
@@ -200,17 +281,19 @@ function tkCardHtml(t, opts = {}) {
   ].filter(Boolean).join(' ／ ');
 
   return `
-    <div class="px-3 py-2.5 rounded-2xl border transition ${done ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}">
-      <div class="flex items-start gap-2.5">
-        ${edit && opts.select !== false ? `<input type="checkbox" data-tk="sel" data-id="${esc(t.id)}" class="mt-1 w-4 h-4 shrink-0" ${TK.selected.has(t.id) ? 'checked' : ''}>` : ''}
-        <button type="button" data-tk="done" data-id="${esc(t.id)}" ${canDone ? '' : 'disabled'} title="${canDone ? '完了チェック切替' : '担当パートの課題のみチェックできます'}"
-          class="w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (canDone ? 'bg-white border-emerald-400 text-transparent hover:bg-emerald-50' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
-        <button type="button" data-tk="open" data-id="${esc(t.id)}" class="min-w-0 flex-1 flex items-start justify-between gap-2 text-left">
+    <div class="px-2 py-1.5 rounded-2xl border transition ${done ? 'bg-slate-50 border-slate-200 opacity-70' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}">
+      <div class="flex items-center gap-1">
+        ${edit && opts.select !== false ? `<label class="min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center shrink-0 cursor-pointer"><input type="checkbox" data-tk="sel" data-id="${esc(t.id)}" class="w-4 h-4 shrink-0" ${TK.selected.has(t.id) ? 'checked' : ''}></label>` : ''}
+        <button type="button" data-tk="done" data-id="${esc(t.id)}" ${canDone ? '' : 'disabled'} title="${canDone ? '完了チェック切替' : '担当パートの課題のみチェックできます'}" aria-label="${done ? '未完了に戻す' : '完了にする'}"
+          class="min-w-[44px] min-h-[44px] -ml-1 flex items-center justify-center shrink-0 ${canDone ? '' : 'cursor-not-allowed'}">
+          <span class="w-5 h-5 rounded-lg border flex items-center justify-center text-xs font-extrabold ${done ? 'bg-emerald-600 border-emerald-600 text-white' : (canDone ? 'bg-white border-emerald-400 text-transparent hover:bg-emerald-50' : 'bg-slate-100 border-slate-200 text-transparent')}">✓</span>
+        </button>
+        <button type="button" data-tk="open" data-id="${esc(t.id)}" class="min-w-0 min-h-[44px] flex-1 flex items-center justify-between gap-2 text-left py-1 pr-1">
           <div class="min-w-0 flex-1">
             <p class="text-xs font-extrabold text-slate-900 leading-snug break-words ${done ? 'line-through text-slate-500' : ''}">${t.measure ? `<span class="text-indigo-700 mr-1">${esc(t.measure)}小節</span>` : ''}${esc(t.title)}</p>
-            ${subMeta ? `<p class="text-[10px] font-bold text-slate-400 truncate mt-0.5">${esc(subMeta)}</p>` : ''}
+            ${subMeta ? `<p class="text-[10px] font-bold text-slate-500 truncate mt-0.5">${esc(subMeta)}</p>` : ''}
           </div>
-          <span class="text-xs font-extrabold text-slate-300 shrink-0 mt-0.5">›</span>
+          <span class="text-xs font-extrabold text-slate-500 shrink-0">›</span>
         </button>
       </div>
     </div>`;
@@ -221,15 +304,28 @@ function tkOpts(selectable) { return { select: selectable, unlink: !selectable, 
 function tkListHtml(tasks, selectable = true) {
   if (!tasks.length) return '<p class="text-center text-xs text-slate-400 py-6">該当する課題はありません</p>';
   const edit = tkCanEdit() && selectable;
+  const limit = selectable ? Math.max(50, Number(TK.visibleLimit) || 50) : tasks.length;
+  let sortedAll;
   if (TK.sort === 'tag') {
     const placed = new Set();
     const hasKnownTag = t => Array.isArray(t.tags) && t.tags.some(tg => TK_TAGS.includes(tg));
-    return TK_TAGS.map(tag => {
+    const grouped = [];
+    TK_TAGS.forEach(tag => {
       const list = tasks
         .filter(t => !placed.has(t.id) && ((Array.isArray(t.tags) && t.tags.includes(tag)) || (tag === 'その他' && !hasKnownTag(t))))
         .sort((a, b) => a.measure_sort - b.measure_sort);
-      if (!list.length) return '';
-      list.forEach(t => placed.add(t.id));
+      list.forEach(t => { placed.add(t.id); grouped.push({ tag, task: t }); });
+    });
+    const shownItems = grouped.slice(0, limit);
+    const remain = Math.max(0, grouped.length - shownItems.length);
+    const sections = new Map();
+    shownItems.forEach(({ tag, task }) => {
+      if (!sections.has(tag)) sections.set(tag, []);
+      sections.get(tag).push(task);
+    });
+    const body = TK_TAGS.map(tag => {
+      const list = sections.get(tag);
+      if (!list || !list.length) return '';
       const allSel = list.every(t => TK.selected.has(t.id));
       return `<section class="space-y-2">
         <div class="flex items-center gap-2 pt-1">
@@ -239,12 +335,16 @@ function tkListHtml(tasks, selectable = true) {
         ${list.map(t => tkCardHtml(t, tkOpts(selectable))).join('')}
       </section>`;
     }).join('');
+    return body + (remain > 0 ? `<div class="pt-2 text-center"><button type="button" data-tk="showmore" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">▼ さらに${Math.min(50, remain)}件を表示（残り ${remain}件）</button></div>` : '');
   }
-  const sorted = [...tasks].sort((a, b) => a.measure_sort - b.measure_sort || String(a.created_at).localeCompare(String(b.created_at)));
-  const withM = sorted.filter(t => t.measure_sort !== TK_NONE);
-  const noM = sorted.filter(t => t.measure_sort === TK_NONE);
+  sortedAll = [...tasks].sort((a, b) => a.measure_sort - b.measure_sort || String(a.created_at).localeCompare(String(b.created_at)));
+  const shown = sortedAll.slice(0, limit);
+  const remain = Math.max(0, sortedAll.length - shown.length);
+  const withM = shown.filter(t => t.measure_sort !== TK_NONE);
+  const noM = shown.filter(t => t.measure_sort === TK_NONE);
   return `${withM.map(t => tkCardHtml(t, tkOpts(selectable))).join('')}
-    ${noM.length ? `<h4 class="text-xs font-extrabold text-slate-600 pt-2">📌 小節指定なし・全体（${noM.length}）</h4>${noM.map(t => tkCardHtml(t, tkOpts(selectable))).join('')}` : ''}`;
+    ${noM.length ? `<h4 class="text-xs font-extrabold text-slate-600 pt-2">📌 小節指定なし・全体（${noM.length}）</h4>${noM.map(t => tkCardHtml(t, tkOpts(selectable))).join('')}` : ''}
+    ${remain > 0 ? `<div class="pt-2 text-center"><button type="button" data-tk="showmore" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">▼ さらに${Math.min(50, remain)}件を表示（残り ${remain}件）</button></div>` : ''}`;
 }
 
 function tkSegBtn(attr, val, cur, label) {
@@ -259,9 +359,13 @@ function tkDraftForSong(songId) {
 }
 
 function tkSongSelectHtml() {
+  const list = tkSongs();
+  if (!list.length) {
+    return `<div class="w-full px-3 py-2.5 rounded-2xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-950">先に「🎼 曲・マイルストーン」タブで曲を登録してください</div>`;
+  }
   const song = tkCurrentSong();
-  return `<select id="tk-song" class="w-full px-3 py-2 rounded-2xl border border-slate-200 bg-white text-xs font-extrabold">
-    ${tkSongs().map(s => `<option value="${esc(s.id)}" ${song && s.id === song.id ? 'selected' : ''}>${tkDraftForSong(s.id) ? '🌙 ' : ''}${esc(s.title)}${s.active === false ? '（過去曲）' : ''}</option>`).join('')}
+  return `<select id="tk-song" aria-label="対象曲を選択" class="w-full px-3 py-2 rounded-2xl border border-slate-200 bg-white text-xs font-extrabold">
+    ${list.map(s => `<option value="${esc(s.id)}" ${song && s.id === song.id ? 'selected' : ''}>${tkDraftForSong(s.id) ? '🌙 ' : ''}${esc(s.title)}${s.active === false ? '（過去曲）' : ''}</option>`).join('')}
   </select>`;
 }
 
@@ -330,12 +434,12 @@ function renderTasksList() {
       ${pendingCnt > 0 ? `
         <div class="px-3 py-2 rounded-2xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 shadow-sm">
           <span class="text-xs font-extrabold text-amber-950 truncate">🤖 顧問承認待ち ${pendingCnt}件</span>
-          <button type="button" data-tk="view" data-val="review" class="px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shrink-0">確認 ›</button>
+          <button type="button" data-tk="view" data-val="review" class="px-2.5 py-1 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shrink-0">確認 ›</button>
         </div>
       ` : ''}
       <div class="bg-white rounded-3xl border border-slate-200 p-3 space-y-2 shadow-sm">
         ${tkSongSelectHtml()}
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" style="scrollbar-width:none">
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           ${tkSegBtn('status', 'open', TK.status, '未完了')}${tkSegBtn('status', 'done', TK.status, '完了済み')}
           <span class="w-px h-4 bg-slate-200 shrink-0 mx-1"></span>
           ${tkSegBtn('assign', 'unassigned', TK.assign, '未割当のみ')}${tkSegBtn('assign', 'all', TK.assign, 'すべて')}
@@ -344,7 +448,7 @@ function renderTasksList() {
         </div>
         <div class="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-100">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <span id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : `未整理 ${TK.unprocessed}件`}</span>
+            <button type="button" id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : (TK.unprocessed < 0 ? '取得失敗（再試行）' : `未整理 ${TK.unprocessed}件`)}</button>
             ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : '<span class="text-[10px] font-bold text-emerald-700">✓ 自パート・全体の課題を完了チェックできます</span>'}
           </div>
           ${edit ? `<button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${hasDraft ? '🌙 MS提案を確認' : `🚩 MS案を作成 (${openTasks.length})`}</button>` : ''}
@@ -352,12 +456,12 @@ function renderTasksList() {
         ${tkNightlyStatusHtml()}
       </div>
       ${tkDraftBannerHtml(song, edit)}
-      <div id="tk-list" class="space-y-1.5">${tkListHtml(shown)}</div>
+      <div id="tk-list" class="space-y-1.5 ${sel.length ? 'pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))]' : ''}">${tkListHtml(shown)}</div>
     </div>
-    ${sel.length ? `<div class="fixed left-0 right-0 bottom-16 md:bottom-4 z-30 px-3"><div class="max-w-xl mx-auto flex items-center justify-between gap-2 bg-navy-900 text-white rounded-2xl px-4 py-2.5 shadow-xl">
+    ${sel.length ? `<div class="fixed left-0 right-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-30 px-3"><div class="max-w-xl mx-auto flex items-center justify-between gap-2 bg-navy-900 text-white rounded-2xl px-4 py-2.5 shadow-xl">
       <span class="text-xs font-extrabold">${sel.length}件選択中</span>
       <div class="flex gap-2"><button type="button" data-tk="clearsel" class="px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold bg-white/10">解除</button>
-      <button type="button" id="tk-make-ms" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-emerald-500">🚩 マイルストーンにする</button></div>
+      <button type="button" id="tk-make-ms" class="px-3 py-1.5 rounded-xl text-[11px] font-extrabold bg-emerald-700 hover:bg-emerald-800 text-white">🚩 マイルストーンにする</button></div>
     </div></div>` : ''}`;
 }
 
@@ -366,18 +470,22 @@ function tkMsProgress(msId) {
   const ms = (db.milestones || []).find(m => m.id === msId);
   const { childrenByParent } = ms ? tkHierarchy(ms.song_id) : { childrenByParent: new Map() };
   const subs = childrenByParent.get(msId) || [];
-  const subIdSet = new Set(subs.map(s => s.id));
-  const approved = tkApprovedTasks();
-  const directTasks = approved.filter(t => t.milestone_id === msId);
-  const subTasks = subs.length ? approved.filter(t => subIdSet.has(t.milestone_id)) : [];
-  const allTasks = [...directTasks, ...subTasks];
-  const done = allTasks.filter(t => t.status === 'done').length;
+  const { byMsId } = tkGetApprovedIndex();
+  const directTasks = byMsId.get(msId) || [];
+  let total = directTasks.length;
+  let done = 0;
+  for (let i = 0; i < directTasks.length; i++) if (directTasks[i].status === 'done') done++;
+  for (let i = 0; i < subs.length; i++) {
+    const st = byMsId.get(subs[i].id) || [];
+    total += st.length;
+    for (let j = 0; j < st.length; j++) if (st[j].status === 'done') done++;
+  }
   const subTotal = subs.length;
   const subDone = subs.filter(s => s.status === 'completed').length;
-  const pct = allTasks.length
-    ? Math.round(done / allTasks.length * 100)
+  const pct = total
+    ? Math.round(done / total * 100)
     : (subTotal ? Math.round(subDone / subTotal * 100) : (ms?.status === 'completed' ? 100 : 0));
-  return { total: allTasks.length, done, directTotal: directTasks.length, subTotal, subDone, pct };
+  return { total, done, directTotal: directTasks.length, subTotal, subDone, pct };
 }
 function tkProgressBar(p) {
   return `<div class="space-y-0.5"><div class="h-2 rounded-full bg-slate-200 overflow-hidden"><div class="h-full bg-emerald-500" style="width:${p.pct}%"></div></div>
@@ -453,7 +561,15 @@ function renderMilestonesList() {
   const activeParentCount = parents.filter(m => m.status === 'active').length;
   const activeSubCount = list.filter(m => m.status === 'active').length - activeParentCount;
   const actionCnt = song ? tkSongReducibleCount(song.id, 'pillar', 'hierarchy') : 0;
-  const anyOtherSongReducible = (db.songs || []).some(s => s.active !== false && s.id !== song?.id && tkSongReducibleCount(s.id, 'pillar', 'hierarchy') > 0);
+  const redKey = `${(db.milestones || []).length}:${(db.songs || []).length}:${song?.id || ''}`;
+  let anyOtherSongReducible;
+  if (_tkReducibleAnyKey === redKey) {
+    anyOtherSongReducible = _tkReducibleAnyVal;
+  } else {
+    anyOtherSongReducible = (db.songs || []).some(s => s.active !== false && s.id !== song?.id && tkSongReducibleCount(s.id, 'pillar', 'hierarchy') > 0);
+    _tkReducibleAnyKey = redKey;
+    _tkReducibleAnyVal = anyOtherSongReducible;
+  }
   const unassigned = sortTasks(songTasks.filter(t => !t.milestone_id));
   const unassignedDone = unassigned.filter(t => t.status === 'done').length;
   const unassignedOpen = tkIsMsExpanded('__unassigned__', false);
@@ -608,7 +724,7 @@ function renderPendingReviewList() {
         </div>
         <div class="flex items-center gap-1.5 flex-wrap">
           <button type="button" data-jump-tab="muse" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🤖 Muse候補 ›</button>
-          ${pending.length ? `<button type="button" data-tk="approveall" class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold shadow-sm">✅ すべて承認 (${pending.length})</button>` : ''}
+          ${pending.length ? `<button type="button" data-tk="approveall" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">✅ すべて承認 (${pending.length})</button>` : ''}
         </div>
       </section>
       ${pending.length ? `
@@ -631,9 +747,9 @@ function renderPendingReviewList() {
                   <p class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(t.title)}</p>
                   ${subMeta ? `<p class="text-[10px] font-bold text-slate-400 truncate">${esc(subMeta)}</p>` : ''}
                 </button>
-                <div class="flex items-center gap-2 pt-1.5 border-t border-slate-100">
-                  <button type="button" data-tk="approve" data-id="${esc(t.id)}" class="flex-1 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold">✅ 承認して公開</button>
-                  <button type="button" data-tk="reject" data-id="${esc(t.id)}" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">✕ 却下</button>
+                <div class="flex items-center gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                  <button type="button" data-tk="approve" data-id="${esc(t.id)}" class="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ 承認して公開</button>
+                  <button type="button" data-tk="reject" data-id="${esc(t.id)}" class="ml-auto min-h-[44px] px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">✕ 却下</button>
                 </div>
               </article>
             `;
@@ -688,18 +804,18 @@ function tkOpenTaskDetailModal(taskId) {
             <div>
               <label for="tkd-edit-title" class="block text-[11px] font-extrabold text-slate-600 mb-1">タイトル <span class="text-rose-500">*</span></label>
               <input id="tkd-edit-title" type="text" required value="${esc(t.title || '')}"
-                class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500">
+                class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus:border-indigo-500">
             </div>
             <div>
               <label for="tkd-edit-detail" class="block text-[11px] font-extrabold text-slate-600 mb-1">詳細メモ</label>
               <textarea id="tkd-edit-detail" rows="4"
-                class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs text-slate-800 leading-relaxed focus:outline-none focus:border-indigo-500">${esc(t.detail || '')}</textarea>
+                class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs text-slate-800 leading-relaxed focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus:border-indigo-500">${esc(t.detail || '')}</textarea>
             </div>
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label for="tkd-edit-measure" class="block text-[11px] font-extrabold text-slate-600 mb-1">小節（任意）</label>
                 <input id="tkd-edit-measure" type="text" value="${esc(t.measure || '')}" placeholder="例: 12 / 12-16"
-                  class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500">
+                  class="w-full px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus:border-indigo-500">
               </div>
               <div>
                 <label for="tkd-edit-part" class="block text-[11px] font-extrabold text-slate-600 mb-1">パート</label>
@@ -769,24 +885,34 @@ function tkOpenTaskDetailModal(taskId) {
             </div>
           ` : ''}
 
-          <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 flex-wrap">
+          <div class="space-y-2 pt-2 border-t border-slate-200">
             ${isPending && isAdvisor() ? `
-              <button type="button" id="tkd-approve" class="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ 承認して公開</button>
-              <button type="button" id="tkd-edit-open" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">✏️ 編集</button>
-              <button type="button" id="tkd-reject" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">✕ 却下</button>
-            ` : `
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${canDone ? `
-                  <button type="button" id="tkd-toggle-done" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${done ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
-                    ${done ? '↩️ 未完了に戻す' : '✅ 完了にする'}
-                  </button>
-                ` : '<span class="text-[10px] font-bold text-slate-400">※担当パートの課題のみ完了チェック可</span>'}
-                ${canModify ? `
-                  <button type="button" id="tkd-edit-open" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">✏️ 編集</button>
-                  <button type="button" id="tkd-delete" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">🗑️ 削除</button>
-                ` : ''}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button type="button" id="tkd-approve" class="min-h-[44px] py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ 承認して公開</button>
+                <button type="button" id="tkd-edit-open" class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">✏️ 編集</button>
               </div>
-              <button type="button" data-close-modal="1" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+              <div class="pt-2 border-t border-slate-100 flex justify-end">
+                <button type="button" id="tkd-reject" class="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">✕ この候補を却下</button>
+              </div>
+            ` : `
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2 flex-wrap">
+                  ${canDone ? `
+                    <button type="button" id="tkd-toggle-done" class="min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-extrabold ${done ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
+                      ${done ? '↩️ 未完了に戻す' : '✅ 完了にする'}
+                    </button>
+                  ` : '<span class="text-[10px] font-bold text-slate-400">※担当パートの課題のみ完了チェック可</span>'}
+                  ${canModify ? `
+                    <button type="button" id="tkd-edit-open" class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">✏️ 編集</button>
+                  ` : ''}
+                </div>
+                <button type="button" data-close-modal="1" class="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+              </div>
+              ${canModify ? `
+                <div class="pt-2 border-t border-slate-100 flex justify-end">
+                  <button type="button" id="tkd-delete" class="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">🗑️ この課題を削除</button>
+                </div>
+              ` : ''}
             `}
           </div>
         `}
@@ -854,11 +980,19 @@ function tkOpenTaskDetailModal(taskId) {
       });
       root.querySelector('#tkd-delete')?.addEventListener('click', async e => {
         if (!canModify) return;
-        if (!confirm(`課題「${t.title || ''}」を削除しますか？\n（削除直後は画面上部から取り消せます）`)) return;
+        const okDel = await openConfirmDialog({
+          title: '課題の削除',
+          message: `課題「${t.title || ''}」を削除しますか？\n（削除直後は画面上部から取り消せます）`,
+          confirmLabel: '🗑️ 削除する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!okDel) return;
         const btn = e.currentTarget;
         btn.disabled = true;
         if (await tkDeleteTask(t.id)) {
-          closeModal();
+          closeModal(true);
           tkRerender();
         } else {
           btn.disabled = false;
@@ -869,7 +1003,7 @@ function tkOpenTaskDetailModal(taskId) {
         TK.songId = t.song_id;
         TK.view = 'milestones';
         TK.msId = ms.id;
-        closeModal();
+        closeModal(true);
         tkRerender();
       });
       root.querySelector('#tkd-ms-apply')?.addEventListener('click', async e => {
@@ -889,7 +1023,7 @@ function tkOpenTaskDetailModal(taskId) {
         TK.songId = t.song_id;
         TK.selected.clear();
         TK.selected.add(t.id);
-        closeModal();
+        closeModal(true);
         tkOpenMakeMilestoneModal();
       });
       root.querySelector('#tkd-toggle-done')?.addEventListener('click', async e => {
@@ -897,7 +1031,7 @@ function tkOpenTaskDetailModal(taskId) {
         btn.disabled = true;
         const res = await tkToggleTaskDone(t.id, !done);
         if (res) {
-          closeModal();
+          closeModal(true);
           tkRerender();
         } else {
           btn.disabled = false;
@@ -909,7 +1043,7 @@ function tkOpenTaskDetailModal(taskId) {
         btn.disabled = true;
         const nowIso = new Date().toISOString();
         if (await tkUpdateTask(t.id, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso })) {
-          closeModal();
+          closeModal(true);
           showToast('✅ AI仕分け課題を承認して公開しました', 'success');
           tkRerender();
         } else {
@@ -918,10 +1052,19 @@ function tkOpenTaskDetailModal(taskId) {
       });
       root.querySelector('#tkd-reject')?.addEventListener('click', async e => {
         if (!isAdvisor() || !sb) return;
+        const okRej = await openConfirmDialog({
+          title: 'AI課題候補の却下',
+          message: `課題候補「${t.title || ''}」を却下しますか？`,
+          confirmLabel: '✕ 却下する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!okRej) return;
         const btn = e.currentTarget;
         btn.disabled = true;
         if (await tkRejectPendingTask(t.id)) {
-          closeModal();
+          closeModal(true);
           tkRerender();
         } else {
           btn.disabled = false;
@@ -2018,7 +2161,7 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
                 <button type="button" data-msc-manact="sub" class="flex-1 py-1.5 rounded-lg text-[11px] font-extrabold ${state.manualAction === 'sub' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">↳ 選んだ目標を親の小目標にする</button>
               </div>
               ${curActiveMs.length >= 2 ? `
-                <div class="space-y-1.5 max-h-60 overflow-y-auto p-1">
+                <div class="space-y-1.5 sm:max-h-60 sm:overflow-y-auto overscroll-contain p-1">
                   ${curActiveMs.map(m => {
                     const cnt = tasksByMs.get(m.id) || 0;
                     const pid = curHier.effectiveParentById.get(m.id);
@@ -2077,7 +2220,7 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
               <span class="text-xs font-extrabold text-amber-950">📊 親目標：${totalParentsBefore}件 → ${totalParentsAfter}枠${effStruct === 'hierarchy' ? `（↳ 小目標 ${totalSubsAfter}件${totalDupsMerged ? `・類似統合 -${totalDupsMerged}件` : ''}）` : `（-${Math.max(0, totalDupsMerged)}件統合）`}</span>
               <span class="text-[10px] font-bold text-amber-800">※親タイトルは編集可</span>
             </div>
-            <div class="space-y-2.5 max-h-72 overflow-y-auto pr-0.5">
+            <div class="space-y-2.5 sm:max-h-72 sm:overflow-y-auto overscroll-contain pr-0.5">
               ${allGroups.map((g, idx) => {
                 const hasSubs = Array.isArray(g.childUnits) && g.childUnits.length > 0;
                 const summaryTag = g.createNewParent
@@ -2195,7 +2338,7 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
             }));
             const res = await tkExecuteMilestoneConsolidation(ops, []);
             if (res.ok) {
-              closeModal();
+              closeModal(true);
               if (typeof onDone === 'function') onDone(); else tkRerender();
               showToast(`↳ ${picked.length}件を小マイルストーンに移動しました`, 'success');
             }
@@ -2224,7 +2367,7 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
             targetParentId: keeper.parent_id || null
           }], []);
           if (res.ok) {
-            closeModal();
+            closeModal(true);
             if (typeof onDone === 'function') onDone(); else tkRerender();
             showToast(`🧹 ${picked.length}件を「${title}」へ統合しました`, 'success');
           }
@@ -2254,7 +2397,7 @@ function openMilestoneConsolidateModal(initialSongId = '', onDone = null) {
         try {
           const res = await tkExecuteMilestoneConsolidation(ops, emptyIds);
           if (res.ok) {
-            closeModal();
+            closeModal(true);
             if (typeof onDone === 'function') onDone(); else tkRerender();
             const msgParts = [];
             if (res.merged > 0) msgParts.push(`類似${res.merged}件を統合`);
@@ -2307,7 +2450,10 @@ function tkOpenMakeMilestoneModal() {
   const dueHint = nextEv ? `未入力なら次の本番（${formatShortDate(nextEv.date)} ${nextEv.name}）` : '未入力なら期日なし';
   openModal(`
     <div class="space-y-3">
-      <h3 class="text-sm font-extrabold text-slate-900">🚩 マイルストーンにする（${ids.length}件）</h3>
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-extrabold text-slate-900">🚩 マイルストーンにする（${ids.length}件）</h3>
+        <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0">×</button>
+      </div>
       <div class="flex gap-3">
         <label class="flex items-center gap-1 text-xs font-extrabold"><input type="radio" name="tk-mode" value="new" checked>新規作成</label>
         <label class="flex items-center gap-1 text-xs font-extrabold ${existing.length ? '' : 'opacity-40'}"><input type="radio" name="tk-mode" value="exist" ${existing.length ? '' : 'disabled'}>既存に追加</label>
@@ -2374,7 +2520,7 @@ function tkOpenMakeMilestoneModal() {
         if (!(await tkAssign(ids, msId))) return;
         rebuildSongMilestones();
         TK.selected.clear();
-        closeModal();
+        closeModal(true);
         tkRerender();
         showToast('🚩 マイルストーンに紐づけました', 'success');
       } finally { btn.disabled = false; }
@@ -2552,7 +2698,10 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
     <div class="space-y-3">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <h3 class="text-sm font-extrabold text-slate-900">${opts.draft ? '🌙 Museマイルストーン提案' : '⚡ マイルストーン自動グループ案'}（${esc(song.title)}）</h3>
-        ${opts.allowMuseEnqueue ? `<button type="button" id="tk-p-muse-req" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📨 Museに詳細提案を依頼</button>` : ''}
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${opts.allowMuseEnqueue ? `<button type="button" id="tk-p-muse-req" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📨 Museに詳細提案を依頼</button>` : ''}
+          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold flex items-center justify-center shrink-0">×</button>
+        </div>
       </div>
       ${opts.draft?.progress_summary ? `<p class="text-[11px] text-indigo-900 bg-indigo-50 border border-indigo-200 rounded-xl px-2.5 py-2">${esc(opts.draft.progress_summary)}</p>` : ''}
       <p class="text-[11px] text-slate-500">親マイルストーン最大${TK_MAX_PARENTS}枠ルールで整理します（類似目標は既存へ統合、個別目標は小マイルストーンへ収納）。${esc(dueHint)}</p>
@@ -2662,7 +2811,7 @@ function tkOpenProposalModal(song, rawProposals, opts = {}) {
         }
         if (opts.draft && (madeRoot + madeSub + mergedCnt) > 0) await tkMarkDraftStatus(song.id, 'applied');
         rebuildSongMilestones();
-        closeModal();
+        closeModal(true);
         tkRerender();
         if (madeRoot || madeSub || mergedCnt || archivedCnt) {
           const msg = [
@@ -2689,9 +2838,16 @@ function bindTasksView() {
   }
 
   root.querySelector('#tk-song')?.addEventListener('change', e => {
-    TK.songId = e.target.value; TK.selected.clear(); TK.msId = ''; tkRerender();
+    TK.songId = e.target.value; TK.selected.clear(); TK.msId = ''; TK.visibleLimit = 50; tkRerender();
   });
   root.querySelector('#tk-consolidate-btn')?.addEventListener('click', tkConsolidate);
+  root.querySelector('#tk-badge')?.addEventListener('click', () => {
+    if (TK.unprocessed < 0) {
+      TK.unprocessed = null;
+      tkUpdateBadge();
+      tkFetchUnprocessed();
+    }
+  });
   root.querySelector('#tk-ai-btn')?.addEventListener('click', tkSuggestMilestones);
   root.querySelector('#tk-make-ms')?.addEventListener('click', tkOpenMakeMilestoneModal);
 
@@ -2699,18 +2855,19 @@ function bindTasksView() {
     const el = e.target.closest('[data-tk]');
     if (!el) return;
     const act = el.dataset.tk, id = el.dataset.id, val = el.dataset.val;
-    if (act === 'view') { TK.view = val; TK.msId = ''; tkRerender(); }
-    else if (act === 'sort') { TK.sort = val; tkRerender(); }
-    else if (act === 'assign') { TK.assign = val; TK.selected.clear(); tkRerender(); }
-    else if (act === 'status') { TK.status = val; TK.selected.clear(); tkRerender(); }
+    if (act === 'view') { TK.view = val; TK.msId = ''; TK.visibleLimit = 50; if (typeof pushCurrentHistoryState === 'function') pushCurrentHistoryState(false); tkRerender(); }
+    else if (act === 'sort') { TK.sort = val; TK.visibleLimit = 50; tkRerender(); }
+    else if (act === 'assign') { TK.assign = val; TK.selected.clear(); TK.visibleLimit = 50; tkRerender(); }
+    else if (act === 'status') { TK.status = val; TK.selected.clear(); TK.visibleLimit = 50; tkRerender(); }
+    else if (act === 'showmore') { TK.visibleLimit = (Number(TK.visibleLimit) || 50) + 50; tkRerender(); }
     else if (act === 'clearsel') { TK.selected.clear(); tkRerender(); }
-    else if (act === 'msopen') { TK.msId = id; tkRerender(); }
+    else if (act === 'msopen') { TK.msId = id; if (typeof pushCurrentHistoryState === 'function') pushCurrentHistoryState(false); tkRerender(); }
     else if (act === 'msfold') {
       const cur = tkIsMsExpanded(id, el.dataset.def === '1');
       TK.msFold.set(id, !cur);
       tkRerender();
     }
-    else if (act === 'msback') { TK.msId = ''; tkRerender(); }
+    else if (act === 'msback') { TK.msId = ''; if (typeof pushCurrentHistoryState === 'function') pushCurrentHistoryState(false); tkRerender(); }
     else if (act === 'msmerge') { await tkMergeSimilarMilestones(); }
     else if (act === 'msadd') {
       const song = tkCurrentSong();
@@ -2777,6 +2934,15 @@ function bindTasksView() {
       if (!isAdvisor() || !sb) return;
       const pendIds = tkPendingReviewTasks().map(t => t.id);
       if (!pendIds.length) return;
+      const okAll = await openConfirmDialog({
+        title: 'AI課題候補をすべて承認',
+        message: `承認待ちのAI課題候補 ${pendIds.length}件 をまとめて承認・公開しますか？`,
+        confirmLabel: `✅ ${pendIds.length}件をすべて承認`,
+        cancelLabel: 'キャンセル',
+        tone: 'primary',
+        stackButtons: true
+      });
+      if (!okAll) return;
       el.disabled = true;
       const nowIso = new Date().toISOString();
       const { error } = await sb.from('tasks').update({
@@ -2791,6 +2957,16 @@ function bindTasksView() {
     }
     else if (act === 'reject') {
       if (!isAdvisor() || !sb) return;
+      const tRej = (db.tasks || []).find(x => x.id === id);
+      const okRej = await openConfirmDialog({
+        title: 'AI課題候補の却下',
+        message: `課題候補「${tRej?.title || ''}」を却下しますか？`,
+        confirmLabel: '✕ 却下する',
+        cancelLabel: 'キャンセル',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!okRej) return;
       el.disabled = true;
       if (await tkRejectPendingTask(id)) tkRerender(); else el.disabled = false;
     }

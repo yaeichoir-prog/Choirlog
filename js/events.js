@@ -139,9 +139,9 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <p class="text-[10px] font-extrabold text-slate-500">📅 当日予定表・配布資料${files.length ? `（${files.length}件）` : ''}</p>
         ${canUpload ? `
-          <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+          <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500">
             <span>📎 予定表（画像・PDF）を追加</span>
-            <input type="file" accept="image/*,application/pdf" multiple data-ev-quick-upload="${esc(ev.id)}" class="ev-quick-upload-inp hidden">
+            <input type="file" accept="image/*,application/pdf" multiple data-ev-quick-upload="${esc(ev.id)}" class="ev-quick-upload-inp sr-only">
           </label>
         ` : ''}
       </div>
@@ -390,7 +390,7 @@ function renderEventsView() {
                   ${mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold transition">🗺️ 地図 ↗</a>` : ''}
                 ` : `
                   <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-bold">📍 ${esc(vName)}</span>
-                `) : '<span class="text-[11px] font-bold text-slate-400">📍 会場未定</span>'}
+                `) : '<span class="text-[11px] font-bold text-slate-500">📍 会場未定</span>'}
 
                 ${ds && ds.status !== 'draft' && ds.gatherTime ? `<span class="px-2 py-1 rounded-xl bg-indigo-600 text-white text-[10px] font-extrabold">⏰ 集合 ${esc(ds.gatherTime)}</span>` : ''}
                 ${ds && ds.status !== 'draft' && ds.stageTime ? `<span class="px-2 py-1 rounded-xl bg-amber-400 text-navy-950 text-[10px] font-extrabold">🎤 本番 ${esc(ds.stageTime)}</span>` : ''}
@@ -435,7 +435,7 @@ function renderEventsView() {
                       <div class="space-y-1.5">
                         ${st.songs.map((s, idx) => renderEventSongButtonHTML(s, idx)).join('')}
                       </div>
-                    ` : '<p class="text-[11px] text-slate-400 pl-1">演奏曲未設定</p>'}
+                    ` : '<p class="text-[11px] text-slate-500 pl-1">演奏曲未設定</p>'}
                   </div>
                 `;
               }).join('')}
@@ -444,7 +444,7 @@ function renderEventsView() {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
               ${evSongs.map((s, idx) => renderEventSongButtonHTML(s, idx)).join('')}
             </div>
-          ` : '<p class="text-[11px] text-slate-400">演奏曲はまだ設定されていません</p>')}
+          ` : '<p class="text-[11px] text-slate-500">演奏曲はまだ設定されていません</p>')}
         </div>
 
         <!-- 当日スケジュール・経路・配布資料 -->
@@ -670,33 +670,61 @@ function bindEventsEvents() {
   }
 
   document.querySelectorAll('.ev-signed-file-btn').forEach(b => b.addEventListener('click', async () => {
+    if (b.disabled || b.getAttribute('aria-busy') === 'true') return;
     const bucket = b.dataset.signedBucket || 'event-schedules';
     const path = b.dataset.signedPath || '';
+    const fileName = b.textContent?.trim() || '予定表PDF';
     if (!path || typeof resolveScheduleFileSignedUrl !== 'function') return;
-    const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
-    if (!signed) {
-      showToast('ファイルURLの取得に失敗しました（権限またはファイルを確認してください）', 'error');
-      return;
+    b.disabled = true;
+    b.setAttribute('aria-busy', 'true');
+    const origHtml = b.innerHTML;
+    b.textContent = '読込中…';
+    try {
+      const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
+      if (!signed) {
+        showToast('ファイルURLの取得に失敗しました（権限またはファイルを確認してください）', 'error');
+        return;
+      }
+      if (typeof openSignedPdfModal === 'function') {
+        openSignedPdfModal(signed, fileName);
+        return;
+      }
+      window.open(signed, '_blank', 'noopener,noreferrer');
+    } finally {
+      if (b.isConnected) {
+        b.disabled = false;
+        b.removeAttribute('aria-busy');
+        b.innerHTML = origHtml;
+      }
     }
-    window.open(signed, '_blank', 'noopener,noreferrer');
   }));
 
   document.querySelectorAll('.ev-img-preview-btn').forEach(b => b.addEventListener('click', async () => {
+    if (b.disabled || b.getAttribute('aria-busy') === 'true') return;
     let src = safeHttpUrl(b.dataset.previewImg);
     let link = safeHttpUrl(b.dataset.previewLink) || src;
     const sbPath = b.dataset.signedPath || '';
     if (sbPath && typeof resolveScheduleFileSignedUrl === 'function') {
-      const signed = await resolveScheduleFileSignedUrl({
-        storage: 'supabase',
-        bucket: b.dataset.signedBucket || 'event-schedules',
-        path: sbPath
-      }, 120);
-      if (!signed) {
-        showToast('画像URLの取得に失敗しました', 'error');
-        return;
+      b.disabled = true;
+      b.setAttribute('aria-busy', 'true');
+      try {
+        const signed = await resolveScheduleFileSignedUrl({
+          storage: 'supabase',
+          bucket: b.dataset.signedBucket || 'event-schedules',
+          path: sbPath
+        }, 120);
+        if (!signed) {
+          showToast('画像URLの取得に失敗しました', 'error');
+          return;
+        }
+        src = signed;
+        link = signed;
+      } finally {
+        if (b.isConnected) {
+          b.disabled = false;
+          b.removeAttribute('aria-busy');
+        }
       }
-      src = signed;
-      link = signed;
     }
     const name = b.dataset.previewName || '予定表';
     if (!src) return;
@@ -706,12 +734,12 @@ function bindEventsEvents() {
           <h3 class="text-xs font-extrabold text-slate-900 truncate">📅 ${esc(name)}</h3>
           <a href="${esc(link)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-700 text-[10px] font-extrabold shrink-0">別タブで開く ↗</a>
         </div>
-        <div class="max-h-[70vh] overflow-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center">
+        <div class="overflow-auto rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center" style="max-height:calc(var(--vvh, 100dvh) - 11rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));">
           <img src="${esc(src)}" alt="${esc(name)}" class="max-w-full h-auto">
         </div>
-        <button type="button" data-close-modal="1" class="w-full py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
+        <button type="button" data-close-modal="1" class="w-full min-h-[44px] py-2 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">閉じる</button>
       </div>
-    `, null, { wide: true });
+    `, null, { wide: true, mobileFull: true, dirtyGuard: false });
   }));
 
   document.querySelectorAll('.ev-quick-upload-inp').forEach(inp => inp.addEventListener('change', async e => {
@@ -747,7 +775,15 @@ function bindEventsEvents() {
     const furl = btn.dataset.evDelUrl || '';
     const fname = btn.dataset.evDelName || '予定表';
     if (!evId || (!fid && !furl)) return;
-    if (!confirm(`予定表「${fname}」を削除しますか？`)) return;
+    const ok = await openConfirmDialog({
+      title: '予定表の削除',
+      message: `予定表「${fname}」を削除しますか？`,
+      confirmLabel: '🗑️ 削除する',
+      cancelLabel: 'キャンセル',
+      tone: 'danger',
+      stackButtons: true
+    });
+    if (!ok) return;
     const targetEv = (db.events || []).find(ev => ev.id === evId);
     const removedItem = (targetEv?.scheduleFiles || []).find(f => (fid && f.id === fid) || (furl && f.url === furl));
     btn.disabled = true;
@@ -874,45 +910,107 @@ function bindEventsEvents() {
 // 3. 画面②：🎤 本番・演奏曲を管理する（顧問専用・1ステ/2ステ等のステージ区分＆曲順管理）
 // ----------------------------------------------------------------------------
 
+const EV_DRAFT_STORAGE_KEY = 'choirlog_ev_draft_v1';
+
+function persistEventDraftToSession(draft) {
+  try {
+    if (!draft) sessionStorage.removeItem(EV_DRAFT_STORAGE_KEY);
+    else sessionStorage.setItem(EV_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch (_) {}
+}
+
+function clearEventDraftSession() {
+  try { sessionStorage.removeItem(EV_DRAFT_STORAGE_KEY); } catch (_) {}
+}
+
+function readEventDraftFromSession(key) {
+  try {
+    const raw = sessionStorage.getItem(EV_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.loadedKey === key) return parsed;
+  } catch (_) {}
+  return null;
+}
+
+function isEventDraftDirty(draft) {
+  if (!draft) return false;
+  if (!draft.loadedKey || draft.loadedKey === '__new__') {
+    return Boolean(
+      String(draft.name || '').trim() ||
+      String(draft.venue || '').trim() ||
+      String(draft.note || '').trim() ||
+      (Array.isArray(draft.songIds) && draft.songIds.length > 0) ||
+      (Array.isArray(draft.stages) && draft.stages.some(st => Array.isArray(st.songIds) && st.songIds.length > 0))
+    );
+  }
+  const orig = getEventsList().find(e => e.id === draft.loadedKey);
+  if (!orig) return Boolean(String(draft.name || '').trim());
+  return (
+    String(draft.name || '') !== String(orig.name || '') ||
+    String(draft.date || '') !== String(orig.date || '') ||
+    String(draft.venue || '') !== String(orig.venue || '') ||
+    String(draft.note || '') !== String(orig.note || '') ||
+    String(draft.seriesKey || '') !== String(orig.seriesKey || '')
+  );
+}
+
+let _evBeforeUnloadBound = false;
+function ensureEventDraftBeforeUnload() {
+  if (_evBeforeUnloadBound || typeof window === 'undefined') return;
+  _evBeforeUnloadBound = true;
+  window.addEventListener('beforeunload', e => {
+    if (ui.tab === 'manageEvents' && isEventDraftDirty(ui.evDraft)) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+}
+
 function ensureEventDraft() {
   const events = getEventsList();
   const key = ui.editingEventId || '__new__';
   if (!ui.evDraft || ui.evDraft.loadedKey !== key) {
-    const editingEv = ui.editingEventId ? events.find(e => e.id === ui.editingEventId) : null;
-    const rawStages = hasEventStages(editingEv)
-      ? editingEv.stages.map((st, idx) => ({
-          id: st.id || genId('stg'),
-          label: String(st.label || '').trim() || `第${idx + 1}ステージ`,
-          title: String(st.title || '').trim(),
-          songIds: Array.isArray(st.songIds) ? [...st.songIds] : []
-        }))
-      : [];
-    ui.evDraft = {
-      loadedKey: key,
-      baseUpdatedAt: editingEv?.updatedAt || '',
-      name: editingEv?.name || '',
-      date: editingEv?.date || offsetDateISO(30),
-      venue: editingEv?.venue || '',
-      venueId: editingEv?.venueId || '',
-      note: editingEv?.note || '',
-      seriesKey: editingEv?.seriesKey || '',
-      eventType: editingEv
-        ? (typeof resolveEventType === 'function' ? resolveEventType(editingEv) : (editingEv.eventType || 'concert'))
-        : 'concert',
-      scheduleUrl: editingEv?.scheduleUrl || '',
-      scheduleFiles: Array.isArray(editingEv?.scheduleFiles) ? editingEv.scheduleFiles.map(f => ({ ...f })) : [],
-      result: editingEv?.result || '',
-      conductor: editingEv?.conductor || '',
-      accompanist: editingEv?.accompanist || '',
-      recordingUrl: editingEv?.recordingUrl || '',
-      reflection: editingEv?.reflection || '',
-      manualSongs: Array.isArray(editingEv?.manualSongs) ? [...editingEv.manualSongs] : [],
-      useStages: rawStages.length > 0,
-      stages: rawStages,
-      activeStageId: rawStages[0]?.id || '',
-      showReuseSongs: false,
-      songIds: editingEv && Array.isArray(editingEv.songIds) ? [...editingEv.songIds] : []
-    };
+    const restored = readEventDraftFromSession(key);
+    if (restored) {
+      ui.evDraft = restored;
+    } else {
+      const editingEv = ui.editingEventId ? events.find(e => e.id === ui.editingEventId) : null;
+      const rawStages = hasEventStages(editingEv)
+        ? editingEv.stages.map((st, idx) => ({
+            id: st.id || genId('stg'),
+            label: String(st.label || '').trim() || `第${idx + 1}ステージ`,
+            title: String(st.title || '').trim(),
+            songIds: Array.isArray(st.songIds) ? [...st.songIds] : []
+          }))
+        : [];
+      ui.evDraft = {
+        loadedKey: key,
+        baseUpdatedAt: editingEv?.updatedAt || '',
+        name: editingEv?.name || '',
+        date: editingEv?.date || offsetDateISO(30),
+        venue: editingEv?.venue || '',
+        venueId: editingEv?.venueId || '',
+        note: editingEv?.note || '',
+        seriesKey: editingEv?.seriesKey || '',
+        eventType: editingEv
+          ? (typeof resolveEventType === 'function' ? resolveEventType(editingEv) : (editingEv.eventType || 'concert'))
+          : 'concert',
+        scheduleUrl: editingEv?.scheduleUrl || '',
+        scheduleFiles: Array.isArray(editingEv?.scheduleFiles) ? editingEv.scheduleFiles.map(f => ({ ...f })) : [],
+        result: editingEv?.result || '',
+        conductor: editingEv?.conductor || '',
+        accompanist: editingEv?.accompanist || '',
+        recordingUrl: editingEv?.recordingUrl || '',
+        reflection: editingEv?.reflection || '',
+        manualSongs: Array.isArray(editingEv?.manualSongs) ? [...editingEv.manualSongs] : [],
+        useStages: rawStages.length > 0,
+        stages: rawStages,
+        activeStageId: rawStages[0]?.id || '',
+        showReuseSongs: false,
+        songIds: editingEv && Array.isArray(editingEv.songIds) ? [...editingEv.songIds] : []
+      };
+    }
   }
   if (ui.evDraft.useStages) {
     if (!Array.isArray(ui.evDraft.stages) || !ui.evDraft.stages.length) {
@@ -960,6 +1058,7 @@ function syncEventDraftInputs() {
       if (ttlIn) target.title = ttlIn.value;
     });
   }
+  persistEventDraftToSession(draft);
   return draft;
 }
 
@@ -1030,7 +1129,7 @@ function renderManageEventsView() {
             <h2 class="text-sm font-extrabold text-slate-900">${editingEv ? '✏️ 本番の予定を編集' : '🎤 本番の予定作成'}</h2>
             <p class="text-[10px] text-slate-500 mt-0.5">定期演奏会の「第1ステージ・第2ステージ・アンコール」などの区分けや曲順を自由に組めます</p>
           </div>
-          ${editingEv ? `<button type="button" id="cancel-edit-ev-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-600 text-[10px] font-extrabold shrink-0">新規作成に戻る</button>` : ''}
+          ${editingEv ? `<button type="button" id="cancel-edit-ev-btn" class="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold shrink-0">新規作成に戻る</button>` : ''}
         </div>
 
         <form id="event-form" class="space-y-3">
@@ -1038,12 +1137,21 @@ function renderManageEventsView() {
             <div>
               <label for="ev-name" class="block text-[10px] font-extrabold text-slate-600 mb-1">本番名（演奏会・大会など）</label>
               <input id="ev-name" type="text" required value="${esc(draft.name)}" placeholder="例：定期演奏会 / 高文連 専門部大会"
-                class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             </div>
             <div>
-              <label for="ev-date" class="block text-[10px] font-extrabold text-slate-600 mb-1">本番日</label>
+              <label for="ev-date" class="block text-[10px] font-extrabold text-slate-600 mb-1">本番日${draft.date ? `（${esc(getWeekdayJP(draft.date))}曜）` : ''}</label>
               <input id="ev-date" type="date" required value="${esc(draft.date)}"
-                class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              ${(() => {
+                if (editingEv || !draft.date) return '';
+                const isPast = draft.date < getTodayISO();
+                const fy = typeof getFiscalYearFromISO === 'function' ? getFiscalYearFromISO(draft.date) : null;
+                const curFy = typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : null;
+                const isFarFy = fy && curFy && Math.abs(fy - curFy) >= 2;
+                if (!isPast && !isFarFy) return '';
+                return `<p class="mt-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded-lg">${isPast ? '⚠️ 過去の日付です（登録後は過去の折りたたみ欄に入ります）' : `⚠️ 今年度（${curFy}年度）から離れた年度（${fy}年度）の日付です`}</p>`;
+              })()}
             </div>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1119,9 +1227,9 @@ function renderManageEventsView() {
                 <p class="text-[11px] font-extrabold text-sky-950">📅 当日予定表（画像・PDFファイル / リンク）</p>
                 <p class="text-[10px] text-sky-800/80">生徒が作成した予定表の写真・PDFを複数添付できます（1ファイル10MBまで）</p>
               </div>
-              <label class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-extrabold cursor-pointer shrink-0">
+              <label class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-extrabold cursor-pointer shrink-0 focus-within:ring-2 focus-within:ring-indigo-500">
                 <span>📎 ファイルを選択して追加</span>
-                <input id="ev-schedule-file-inp" type="file" accept="image/*,application/pdf" multiple class="hidden">
+                <input id="ev-schedule-file-inp" type="file" accept="image/*,application/pdf" multiple class="sr-only">
               </label>
             </div>
             ${Array.isArray(draft.scheduleFiles) && draft.scheduleFiles.length ? `
@@ -1231,26 +1339,26 @@ function renderManageEventsView() {
                                   ${at.suiteName ? `<p class="text-[10px] font-bold text-indigo-700 truncate">📚 ${esc(at.suiteName)}${at.suiteOrder ? ` 第${at.suiteOrder}曲` : ''}</p>` : ''}
                                 </div>
                               </div>
-                              <div class="flex items-center justify-end gap-1 shrink-0">
+                              <div class="flex items-center justify-end gap-1.5 flex-wrap shrink-0">
                                 ${draft.stages.length > 1 ? `
                                   <select data-move-from="${esc(st.id)}" data-move-song="${esc(s.id)}"
-                                    class="ev-move-stg-sel max-w-[110px] px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[10px] font-extrabold text-slate-700"
+                                    class="ev-move-stg-sel w-full sm:w-auto sm:max-w-[140px] min-h-[44px] sm:min-h-[34px] px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700"
                                     aria-label="ステージ移動">
                                     ${draft.stages.map((optSt, oIdx) => `
                                       <option value="${esc(optSt.id)}" ${optSt.id === st.id ? 'selected' : ''}>${esc(optSt.label || `第${oIdx + 1}ステ`)}</option>
                                     `).join('')}
                                   </select>
                                 ` : ''}
-                                <button type="button" data-stg-id="${esc(st.id)}" data-song-idx="${idx}" ${idx === 0 ? 'disabled' : ''} class="ev-stg-song-up w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-slate-100 hover:bg-indigo-100 border-slate-200 text-slate-700'}">▲</button>
-                                <button type="button" data-stg-id="${esc(st.id)}" data-song-idx="${idx}" ${idx === stSongs.length - 1 ? 'disabled' : ''} class="ev-stg-song-down w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === stSongs.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-slate-100 hover:bg-indigo-100 border-slate-200 text-slate-700'}">▼</button>
-                                <button type="button" data-stg-id="${esc(st.id)}" data-song-id="${esc(s.id)}" class="ev-stg-song-rm w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-xs font-extrabold">×</button>
+                                <button type="button" data-stg-id="${esc(st.id)}" data-song-idx="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="上へ移動" class="ev-stg-song-up min-w-[40px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg border text-xs font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-slate-100 hover:bg-indigo-100 border-slate-200 text-slate-700'}">▲</button>
+                                <button type="button" data-stg-id="${esc(st.id)}" data-song-idx="${idx}" ${idx === stSongs.length - 1 ? 'disabled' : ''} aria-label="下へ移動" class="ev-stg-song-down min-w-[40px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg border text-xs font-extrabold ${idx === stSongs.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-slate-100 hover:bg-indigo-100 border-slate-200 text-slate-700'}">▼</button>
+                                <button type="button" data-stg-id="${esc(st.id)}" data-song-id="${esc(s.id)}" aria-label="曲を外す" class="ev-stg-song-rm ml-1 min-w-[40px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">×</button>
                               </div>
                             </div>
                           `;
                         }).join('')}
                       </div>
                     ` : `
-                      <p class="text-[11px] ${isTarget ? 'text-indigo-700 font-bold' : 'text-slate-400'} py-1.5 text-center">
+                      <p class="text-[11px] ${isTarget ? 'text-indigo-700 font-bold' : 'text-slate-500'} py-1.5 text-center">
                         ${isTarget ? '👇 下の曲リストをタップすると、このステージに曲が追加されます' : 'まだ曲がありません（「＋ ここへ曲を追加する」を押して選択）'}
                       </p>
                     `}
@@ -1341,12 +1449,12 @@ function renderManageEventsView() {
                         <p class="text-xs font-extrabold text-slate-900 truncate">＋ ${esc(s.title)}</p>
                         ${at.suiteName ? `<p class="text-[10px] font-bold text-indigo-600 truncate">📚 ${esc(at.suiteName)}${at.suiteOrder ? ` #${at.suiteOrder}` : ''}</p>` : ''}
                       </div>
-                      <span class="text-[10px] text-slate-400 shrink-0">${esc(s.composer || '')}</span>
+                      <span class="text-[10px] text-slate-500 shrink-0">${esc(s.composer || '')}</span>
                     </button>
                   `;
                 }).join('')}
               </div>
-            ` : `<p class="text-[10px] text-slate-400 text-center py-1">${activePickerSongs.length ? '取り組み中の曲はすべてステージに割り当て済みです' : 'まだ曲が登録されていません'}</p>`}
+            ` : `<p class="text-[10px] text-slate-500 text-center py-1">${activePickerSongs.length ? '取り組み中の曲はすべてステージに割り当て済みです' : 'まだ曲が登録されていません'}</p>`}
 
             ${(draft.useStages && reusableSongs.length) ? `
               <div class="pt-1 border-t border-slate-200/80 space-y-1.5">
@@ -1405,15 +1513,18 @@ function renderManageEventsView() {
         const pastEvents = events.filter(ev => daysUntil(ev.date) < 0).reverse();
         const editingIsPast = Boolean(editingEv && pastEvents.some(ev => ev.id === editingEv.id));
         const isManagePastOpen = ui.showManagePastEvents === undefined ? editingIsPast : Boolean(ui.showManagePastEvents);
+        const songsById = typeof getSongByIdMap === 'function'
+          ? getSongByIdMap()
+          : new Map((db.songs || []).map(s => [String(s.id), s]));
         const renderManageEventCard = (ev, isPast = false) => {
           const cd = countdownBadge(daysUntil(ev.date));
           const useStg = hasEventStages(ev);
-          const stgList = useStg ? getEventStagesWithSongs(ev) : [];
-          const evSongs = getEventSongs(ev);
+          const stgList = useStg ? getEventStagesWithSongs(ev, songsById) : [];
+          const evSongs = getEventSongs(ev, songsById);
           const fromGcal = typeof isGcalImportedEvent === 'function' && isGcalImportedEvent(ev);
           return `
             <article class="p-3.5 rounded-2xl border ${editingEv?.id === ev.id ? 'bg-amber-50/70 border-amber-400' : (isPast ? 'bg-slate-50 border-slate-200 opacity-85' : 'bg-slate-50 border-slate-200')} space-y-2">
-              <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
@@ -1430,10 +1541,10 @@ function renderManageEventsView() {
                   })()}
                   ${ev.note ? `<p class="text-[10px] text-slate-500 break-words">📝 ${esc(ev.note)}</p>` : ''}
                 </div>
-                <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                  <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn px-2 py-1 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">🗓️ 当日予定</button>
-                  <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn px-2.5 py-1 rounded-xl bg-white border border-slate-300 text-slate-800 text-[10px] font-extrabold">編集・構成</button>
-                  <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+                <div class="flex items-center gap-1.5 flex-wrap sm:justify-end shrink-0">
+                  <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn min-h-[40px] px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">🗓️ 当日予定</button>
+                  <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 text-[11px] font-extrabold">編集・構成</button>
+                  <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn min-h-[40px] px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
                 </div>
               </div>
               ${useStg ? `
@@ -1444,7 +1555,7 @@ function renderManageEventsView() {
                       ${st.title ? `<span class="font-extrabold text-slate-700 mr-1">${esc(st.title)}：</span>` : ''}
                       ${st.songs.length
                         ? st.songs.map((s, i) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-800 font-bold">${i + 1}. ${esc(s.title)}</span>`).join('')
-                        : '<span class="text-slate-400">曲未設定</span>'}
+                        : '<span class="text-slate-500">曲未設定</span>'}
                     </div>
                   `).join('')}
                 </div>
@@ -1452,7 +1563,7 @@ function renderManageEventsView() {
                 <div class="flex flex-wrap gap-1 pt-1 border-t border-slate-200/70">
                   ${evSongs.length
                     ? evSongs.map((s, i) => `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">${i + 1}. ${esc(s.title)}</span>`).join('')
-                    : '<span class="text-[10px] text-slate-400">※演奏曲はまだ未選択です</span>'}
+                    : '<span class="text-[10px] text-slate-500">※演奏曲はまだ未選択です</span>'}
                 </div>
               `}
             </article>
@@ -1476,7 +1587,7 @@ function renderManageEventsView() {
             <div class="space-y-2.5">
               ${upcomingEvents.length
                 ? upcomingEvents.map(ev => renderManageEventCard(ev, false)).join('')
-                : `<p class="text-center text-xs text-slate-400 py-4">${pastEvents.length ? '予定されている今後の本番はありません' : '本番はまだ登録されていません'}</p>`}
+                : `<p class="text-center text-xs text-slate-500 py-4">${pastEvents.length ? '予定されている今後の本番はありません' : '本番はまだ登録されていません'}</p>`}
             </div>
             ${pastEvents.length ? `
               <div class="pt-2 border-t border-slate-200/70 space-y-2">
@@ -1513,9 +1624,22 @@ function bindManageEventsEvents() {
     renderView();
   });
 
-  document.getElementById('cancel-edit-ev-btn')?.addEventListener('click', () => {
+  ensureEventDraftBeforeUnload();
+  document.getElementById('cancel-edit-ev-btn')?.addEventListener('click', async () => {
+    if (isEventDraftDirty(ui.evDraft)) {
+      const ok = await openConfirmDialog({
+        title: '未保存の本番編集を破棄',
+        message: '編集中の本番内容がまだ保存されていません。破棄して新規作成に戻りますか？',
+        confirmLabel: '破棄して戻る',
+        cancelLabel: '編集を続ける',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!ok) return;
+    }
     ui.editingEventId = '';
     ui.evDraft = null;
+    clearEventDraftSession();
     renderView();
   });
 
@@ -1619,22 +1743,43 @@ function bindManageEventsEvents() {
       .then(signed => { if (signed && img.isConnected) img.src = signed; })
       .catch(() => {});
   });
-  document.querySelectorAll('.ev-rm-sch-btn').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.ev-rm-sch-btn').forEach(b => b.addEventListener('click', async () => {
     const draft = syncEventDraftInputs();
     const idx = Number(b.dataset.evRmSch);
-    if (Number.isInteger(idx) && idx >= 0) {
-      draft.scheduleFiles = (draft.scheduleFiles || []).filter((_, i) => i !== idx);
-      renderView();
-    }
+    if (!Number.isInteger(idx) || idx < 0) return;
+    const fItem = (draft.scheduleFiles || [])[idx];
+    const ok = await openConfirmDialog({
+      title: '添付予定表の削除',
+      message: `予定表「${fItem?.name || '添付ファイル'}」をリストから削除しますか？`,
+      confirmLabel: '削除する',
+      cancelLabel: 'キャンセル',
+      tone: 'danger',
+      stackButtons: true
+    });
+    if (!ok) return;
+    draft.scheduleFiles = (draft.scheduleFiles || []).filter((_, i) => i !== idx);
+    persistEventDraftToSession(draft);
+    renderView();
   }));
   document.getElementById('ev-date')?.addEventListener('change', syncEventDraftInputs);
   document.querySelectorAll('.ev-stg-title').forEach(inp => inp.addEventListener('input', syncEventDraftInputs));
 
-  // ステージ区分名（第1ステージ等）を変更したら、下の「🎯 追加先」や移動プルダウンの表示名にも即反映する
+  // ステージ区分名（第1ステージ等）は全体再描画せず該当ラベル・optionのtextContentのみ部分更新（フォーカス維持）
   document.querySelectorAll('.ev-stg-label').forEach(inp => inp.addEventListener('input', syncEventDraftInputs));
   document.querySelectorAll('.ev-stg-label').forEach(inp => inp.addEventListener('change', () => {
-    syncEventDraftInputs();
-    renderView();
+    const draft = syncEventDraftInputs();
+    const card = inp.closest('.ev-stage-card');
+    const stId = card?.dataset?.stageId || '';
+    const nextLabel = String(inp.value || '').trim() || 'ステージ';
+    if (stId) {
+      document.querySelectorAll(`.ev-move-stg-sel option[value="${CSS.escape(stId)}"]`).forEach(opt => {
+        opt.textContent = nextLabel;
+      });
+      document.querySelectorAll(`.ev-pick-target-btn[data-stage-id="${CSS.escape(stId)}"]`).forEach(btn => {
+        btn.textContent = `🎯 ${nextLabel}`;
+      });
+    }
+    persistEventDraftToSession(draft);
   }));
 
   // ステージ区分モードON（1ステ・2ステを作成）
@@ -1791,15 +1936,25 @@ function bindManageEventsEvents() {
     }
   }));
 
-  document.querySelectorAll('.ev-stg-song-rm').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.ev-stg-song-rm').forEach(b => b.addEventListener('click', async () => {
     const draft = syncEventDraftInputs();
     const stId = b.dataset.stgId;
     const songId = b.dataset.songId;
     const st = draft.stages.find(x => x.id === stId);
-    if (st) {
-      st.songIds = st.songIds.filter(id => id !== songId);
-      renderView();
-    }
+    if (!st) return;
+    const sObj = (db.songs || []).find(s => s.id === songId);
+    const ok = await openConfirmDialog({
+      title: 'ステージから曲を外す',
+      message: `「${sObj?.title || 'この曲'}」を ${st.label || 'ステージ'} から外しますか？`,
+      confirmLabel: '外す',
+      cancelLabel: 'キャンセル',
+      tone: 'danger',
+      stackButtons: true
+    });
+    if (!ok) return;
+    st.songIds = st.songIds.filter(id => id !== songId);
+    persistEventDraftToSession(draft);
+    renderView();
   }));
 
   document.querySelectorAll('.ev-move-stg-sel').forEach(sel => sel.addEventListener('change', () => {
@@ -2003,6 +2158,7 @@ function bindManageEventsEvents() {
       }
       ui.editingEventId = '';
       ui.evDraft = null;
+      clearEventDraftSession();
       ui.selectedEventId = targetId;
       renderView();
       const nextEventDate = String(nextItem.date || '').slice(0, 10);
@@ -2027,15 +2183,14 @@ function bindManageEventsEvents() {
           const diffLabel = diffDays > 0 ? `+${diffDays}日` : `${diffDays}日`;
           showToast(`✅ 本番「${name}」の構成を更新しました`, 'success');
           showedFollowupAction = true;
-          const syncOk = typeof openConfirmDialog === 'function'
-            ? await openConfirmDialog({
-                title: '🔄 紐づく事務タスクの日程同期',
-                message: `本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の親期限・サブタスク期限を一括で同期しますか？`,
-                confirmLabel: '一括同期する',
-                cancelLabel: 'あとで',
-                tone: 'primary'
-              })
-            : confirm(`本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の期限も一括で更新しますか？`);
+          const syncOk = await openConfirmDialog({
+            title: '🔄 紐づく事務タスクの日程同期',
+            message: `本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の親期限・サブタスク期限を一括で同期しますか？`,
+            confirmLabel: '一括同期する',
+            cancelLabel: 'あとで',
+            tone: 'primary',
+            stackButtons: true
+          });
           if (syncOk) {
             try {
               const updatedCount = await syncAdminTasksForEventDateChange(targetId, prevEventDate, nextEventDate);
@@ -2093,9 +2248,22 @@ function bindManageEventsEvents() {
     }
   }));
 
-  document.querySelectorAll('.edit-ev-btn').forEach(b => b.addEventListener('click', () => {
-    ui.editingEventId = b.dataset.editEv;
+  document.querySelectorAll('.edit-ev-btn').forEach(b => b.addEventListener('click', async () => {
+    const nextId = b.dataset.editEv;
+    if (ui.editingEventId !== nextId && isEventDraftDirty(ui.evDraft)) {
+      const ok = await openConfirmDialog({
+        title: '未保存の変更があります',
+        message: '編集中の内容を破棄して別の本番の編集に切り替えますか？',
+        confirmLabel: '切り替える',
+        cancelLabel: '編集を続ける',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!ok) return;
+    }
+    ui.editingEventId = nextId;
     ui.evDraft = null;
+    clearEventDraftSession();
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
@@ -2119,9 +2287,7 @@ function bindManageEventsEvents() {
     const confirmMsg = details.length
       ? `本番「${target.name}」には関連データ（${details.join('・')}）があります。\n\n削除すると大会結果・審査講評・大会メモは削除され、つぶやき本体は紐付け解除として残ります。本当に削除しますか？`
       : `本番「${target.name}」（${formatJPDate(target.date)}）を削除しますか？`;
-    const ok = typeof openConfirmDialog === 'function'
-      ? await openConfirmDialog({ title: '🗑️ 本番予定の削除', message: confirmMsg, confirmLabel: '削除する' })
-      : confirm(confirmMsg);
+    const ok = await openConfirmDialog({ title: '🗑️ 本番予定の削除', message: confirmMsg, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
     if (!ok) return;
     b.disabled = true;
     try {
@@ -2136,6 +2302,7 @@ function bindManageEventsEvents() {
       if (ui.editingEventId === id) {
         ui.editingEventId = '';
         ui.evDraft = null;
+      clearEventDraftSession();
       }
       if (ui.selectedEventId === id) ui.selectedEventId = '';
       renderView();

@@ -552,7 +552,7 @@ function museOpenEditModal(suggestion, forceTask = false) {
           </div>
           <div>
             <label class="block text-[11px] font-extrabold text-slate-700 mb-1">課題詳細</label>
-            <textarea id="muse-ed-detail" rows="3" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold">${esc(suggestion.task_detail || '')}</textarea>
+            <textarea id="muse-ed-detail" data-autogrow="1" rows="4" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold">${esc(suggestion.task_detail || '')}</textarea>
           </div>
         </div>
         <div class="flex gap-2 pt-1">
@@ -561,7 +561,7 @@ function museOpenEditModal(suggestion, forceTask = false) {
         </div>
       </form>
     </div>
-  `);
+  `, null, { mobileFull: true });
 
   const chk = document.getElementById('muse-ed-istask');
   const box = document.getElementById('muse-ed-task-fields');
@@ -578,7 +578,7 @@ function museOpenEditModal(suggestion, forceTask = false) {
       task_title: document.getElementById('muse-ed-title')?.value || '',
       task_detail: document.getElementById('muse-ed-detail')?.value || ''
     });
-    if (ok) closeModal();
+    if (ok) closeModal(true);
   });
 }
 
@@ -600,6 +600,7 @@ async function museIssueToken() {
     }
     if (error) throw error;
     MUSE.newTokenPlain = data;
+    MUSE.newTokenCopied = false;
     showToast('新しいMuseトークンを発行しました', 'success');
     await museLoadAll();
   } catch (err) {
@@ -614,9 +615,15 @@ async function museRevokeToken(tokenId, tokenName) {
   if (!sb || !isAdvisor()) return;
   MUSE.revokingTokenIds = MUSE.revokingTokenIds || new Set();
   if (MUSE.revokingTokenIds.has(tokenId)) return;
-  if (!window.confirm(`トークン「${tokenName || 'Muse'}」を失効しますか？\n失効するとこのトークンでのMuse連携は即座に401エラーになります（ChoirLog本体には影響しません）。`)) {
-    return;
-  }
+  const okRevoke = await openConfirmDialog({
+    title: 'トークンを失効させますか？',
+    message: `トークン「${tokenName || 'Muse'}」を失効しますか？\n失効するとこのトークンでのMuse連携は即座に401エラーになります（ChoirLog本体には影響しません）。`,
+    confirmLabel: '失効させる',
+    cancelLabel: 'キャンセル',
+    tone: 'danger',
+    stackButtons: true
+  });
+  if (!okRevoke) return;
   MUSE.revokingTokenIds.add(tokenId);
   museRerender();
   try {
@@ -741,9 +748,15 @@ async function museApplyTemplateProposal(reqId) {
     }
     const curCount = Array.isArray(target.items) ? target.items.length : 0;
     const nextCount = Array.isArray(parsed.nextItems) ? parsed.nextItems.length : 0;
-    if (!confirm(`テンプレート「${parsed.templateLabel}」の項目（現在 ${curCount}件 → 更新案 ${nextCount}件）を反映しますか？\n※手動編集した項目を個別に見比べる場合はキャンセルして「テンプレ編集画面」をご確認ください。`)) {
-      return;
-    }
+    const okApply = await openConfirmDialog({
+      title: 'テンプレート更新案の反映',
+      message: `テンプレート「${parsed.templateLabel}」の項目（現在 ${curCount}件 → 更新案 ${nextCount}件）を反映しますか？\n※手動編集した項目を個別に見比べる場合はキャンセルして「テンプレ編集画面」をご確認ください。`,
+      confirmLabel: '反映する',
+      cancelLabel: 'キャンセル',
+      tone: 'primary',
+      stackButtons: true
+    });
+    if (!okApply) return;
     target.items = parsed.nextItems;
     if (typeof markLocalWrite === 'function') markLocalWrite();
 
@@ -853,8 +866,8 @@ function museRenderTemplateReviewCardsHTML(tplReviews) {
                 <p class="text-xs font-extrabold text-slate-900 truncate">完了タスク実績：${esc(p.taskTitle)}</p>
               </div>
               <div class="shrink-0 flex flex-col items-end gap-0.5">
-                <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(museFormatDT(r.processed_at || r.updated_at || r.created_at))}</span>
-                <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
+                <span class="text-[10px] text-slate-500 whitespace-nowrap">${esc(museFormatDT(r.processed_at || r.updated_at || r.created_at))}</span>
+                <span class="text-xs font-extrabold text-slate-500">${isOpen ? '▴' : '▾'}</span>
               </div>
             </button>
             ${isOpen ? `
@@ -912,13 +925,16 @@ function museRenderTemplateReviewCardsHTML(tplReviews) {
 }
 
 function museRenderReviewTab() {
+  if (MUSE.loading && !MUSE.loadedOnce) {
+    return `<div role="status" class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-600"><span class="inline-block w-4 h-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin mr-1.5 align-middle"></span>候補を読み込み中…</div>`;
+  }
   const tplReviews = museGetPendingTemplateReviews();
   const list = MUSE.suggestions || [];
   if (!list.length && !tplReviews.length) {
     return `
       <div class="p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
         <p class="text-xs font-extrabold text-slate-700">レビュー待ちの候補はありません</p>
-        <p class="text-[11px] text-slate-400">「Museに分類を依頼」または事務タスクの「全タスク終了＆Museにテンプレ更新依頼」後、処理完了するとここへ届きます。</p>
+        <p class="text-[11px] text-slate-500">「Museに分類を依頼」または事務タスクの「全タスク終了＆Museにテンプレ更新依頼」後、処理完了するとここへ届きます。</p>
       </div>
     `;
   }
@@ -947,8 +963,8 @@ function museRenderReviewTab() {
             <p class="text-xs font-extrabold text-slate-900 truncate">${esc(headline)}</p>
           </div>
           <div class="shrink-0 flex flex-col items-end gap-0.5">
-            <span class="text-[10px] text-slate-400 whitespace-nowrap">${esc(museFormatDT(s.created_at))}</span>
-            <span class="text-xs font-extrabold text-slate-400">${isOpen ? '▴' : '▾'}</span>
+            <span class="text-[10px] text-slate-500 whitespace-nowrap">${esc(museFormatDT(s.created_at))}</span>
+            <span class="text-xs font-extrabold text-slate-500">${isOpen ? '▴' : '▾'}</span>
           </div>
         </button>
 
@@ -978,15 +994,19 @@ function museRenderReviewTab() {
               </div>
             ` : ''}
 
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1">
-              <button type="button" data-muse-act="approve-task" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
-                class="py-2 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold disabled:opacity-50">✅ 承認して課題化</button>
-              <button type="button" data-muse-act="edit" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
-                class="py-2 px-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold disabled:opacity-50">✏️ 編集して承認</button>
-              <button type="button" data-muse-act="approve-cat" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
-                class="py-2 px-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold disabled:opacity-50">🏷️ 分類のみ承認</button>
-              <button type="button" data-muse-act="reject" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
-                class="py-2 px-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold disabled:opacity-50">✕ 却下</button>
+            <div class="space-y-2 pt-1">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button type="button" data-muse-act="approve-task" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                  class="min-h-[44px] py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold disabled:opacity-50">✅ 承認して課題化</button>
+                <button type="button" data-muse-act="edit" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                  class="min-h-[44px] py-2 px-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-xs font-extrabold disabled:opacity-50">✏️ 編集して承認</button>
+                <button type="button" data-muse-act="approve-cat" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                  class="min-h-[44px] py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold disabled:opacity-50">🏷️ 分類のみ承認</button>
+              </div>
+              <div class="pt-2 border-t border-slate-200 flex justify-end">
+                <button type="button" data-muse-act="reject" data-sid="${esc(s.id)}" ${MUSE.reviewingIds.has(s.id) ? 'disabled' : ''}
+                  class="w-full sm:w-auto min-h-[44px] py-2 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold disabled:opacity-50">✕ この候補を却下</button>
+              </div>
             </div>
           </div>
         ` : ''}
@@ -996,9 +1016,12 @@ function museRenderReviewTab() {
 }
 
 function museRenderRequestsTab() {
+  if (MUSE.loading && !MUSE.loadedOnce) {
+    return `<div role="status" class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-600"><span class="inline-block w-4 h-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin mr-1.5 align-middle"></span>依頼履歴を読み込み中…</div>`;
+  }
   const list = MUSE.requests || [];
   if (!list.length) {
-    return `<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">依頼履歴はまだありません</div>`;
+    return `<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-500">依頼履歴はまだありません</div>`;
   }
   return `<div class="space-y-2">${list.map(r => {
     const meta = MUSE_STATUS_META[r.status] || { label: r.status, cls: 'bg-slate-100 text-slate-700 border-slate-200' };
@@ -1043,7 +1066,7 @@ function museRenderRequestsTab() {
         <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
           <span>作成: ${esc(museFormatDT(r.created_at))}</span>
           ${r.processed_at ? `<span>完了: ${esc(museFormatDT(r.processed_at))}</span>` : ''}
-          <span class="font-mono text-[9px] text-slate-400">ID: ${esc(r.id.slice(0, 8))}</span>
+          <span class="font-mono text-[9px] text-slate-500">ID: ${esc(r.id.slice(0, 8))}</span>
         </div>
         ${compSummary ? `<div class="p-2.5 rounded-xl bg-violet-50/70 border border-violet-200 text-[11px] text-slate-800 whitespace-pre-wrap leading-relaxed">${esc(compSummary)}</div>` : ''}
         ${r.error ? `<p class="p-2 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-700 break-all">${esc(r.error)}</p>` : ''}
@@ -1063,6 +1086,7 @@ function museRenderTokensTab() {
           エンドポイントURL: <code class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 break-all">${esc(museApiBaseUrl())}</code>
         </p>
         <div class="flex flex-wrap gap-2">
+          <label for="muse-token-name" class="sr-only">トークンラベル</label>
           <input id="muse-token-name" type="text" maxlength="60" placeholder="ラベル（例: Muse本番用）"
             class="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-slate-300 text-xs font-semibold">
           <select id="muse-token-exp-days" aria-label="トークン有効期限"
@@ -1079,16 +1103,18 @@ function museRenderTokensTab() {
       ${plain ? `
         <div class="p-4 rounded-3xl bg-amber-50 border-2 border-amber-400 space-y-2">
           <p class="text-xs font-extrabold text-amber-950">⚠️ トークンを発行しました（この画面を離れると再表示できません）</p>
-          <div class="p-2.5 rounded-xl bg-white border border-amber-300 font-mono text-[11px] text-slate-900 break-all select-all">${esc(plain.token)}</div>
-          <div class="flex gap-2">
-            <button type="button" id="muse-copy-token-btn" class="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold">📋 トークンをコピー</button>
-            <button type="button" id="muse-hide-token-btn" class="px-3 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-extrabold">閉じる</button>
+          <code aria-label="発行されたAPIトークン" class="block p-2.5 rounded-xl bg-white border border-amber-300 font-mono text-[11px] text-slate-900 break-all select-all">${esc(plain.token)}</code>
+          <div class="flex flex-col-reverse sm:flex-row sm:items-center gap-2.5 pt-1">
+            <button type="button" id="muse-hide-token-btn" class="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-extrabold">閉じる</button>
+            <button type="button" id="muse-copy-token-btn" class="w-full sm:flex-1 min-h-[44px] py-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-extrabold">📋 トークンをコピー</button>
           </div>
         </div>
       ` : ''}
 
       <div class="space-y-2">
-        ${tokens.length ? tokens.map(t => {
+        ${(MUSE.loading && !MUSE.loadedOnce)
+          ? '<div role="status" class="p-5 rounded-3xl bg-white border border-slate-200 text-center text-xs font-bold text-slate-600"><span class="inline-block w-4 h-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin mr-1.5 align-middle"></span>トークンを読み込み中…</div>'
+          : (tokens.length ? tokens.map(t => {
           const isExpired = !t.revoked_at && Boolean(t.expires_at && new Date(t.expires_at).getTime() <= Date.now());
           const active = !t.revoked_at && !isExpired;
           const badgeLabel = t.revoked_at ? '失効済' : (isExpired ? '期限切れ' : '有効');
@@ -1112,7 +1138,7 @@ function museRenderTokensTab() {
               ${!t.revoked_at ? `<button type="button" data-muse-revoke="${esc(t.id)}" data-muse-tname="${esc(t.name)}" class="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold shrink-0">失効</button>` : ''}
             </div>
           `;
-        }).join('') : '<div class="p-5 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">発行済みトークンはありません</div>'}
+        }).join('') : '<div class="p-5 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-500">発行済みトークンはありません</div>')}
       </div>
     </div>
   `;
@@ -1127,7 +1153,9 @@ window.ChoirViews.muse = {
     }
 
     const pendingCount = (MUSE.suggestions || []).length + museGetPendingTemplateReviews().length;
+    const activeReqCount = (MUSE.requests || []).filter(r => r.status === 'pending' || r.status === 'processing').length;
     const failedCount = (MUSE.requests || []).filter(r => r.status === 'failed').length;
+    const reqBadge = `${activeReqCount ? ` 進行${activeReqCount}` : ''}${failedCount ? ` !${failedCount}` : ''}`;
     const unclsText = MUSE.unclassifiedCount == null ? '…' : `${MUSE.unclassifiedCount}件`;
 
     return `
@@ -1149,14 +1177,14 @@ window.ChoirViews.muse = {
           ${MUSE.loadError ? `<p class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700">${esc(MUSE.loadError)}</p>` : ''}
         </section>
 
-        <div class="grid grid-cols-3 gap-1.5 bg-slate-200/70 p-1 rounded-2xl">
-          <button type="button" data-muse-tab="review" class="py-2 rounded-xl text-xs font-extrabold ${MUSE.subTab === 'review' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">
+        <div role="tablist" aria-label="Muse連携メニュー" class="grid grid-cols-3 gap-1.5 bg-slate-200/70 p-1 rounded-2xl">
+          <button type="button" role="tab" aria-selected="${MUSE.subTab === 'review' ? 'true' : 'false'}" data-muse-tab="review" class="min-h-[44px] py-2 px-1 rounded-xl text-[11px] font-extrabold ${MUSE.subTab === 'review' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">
             📋 候補${pendingCount ? ` (${pendingCount})` : ''}
           </button>
-          <button type="button" data-muse-tab="requests" class="py-2 rounded-xl text-xs font-extrabold ${MUSE.subTab === 'requests' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">
-            📦 依頼${failedCount ? ` (!${failedCount})` : ''}
+          <button type="button" role="tab" aria-selected="${MUSE.subTab === 'requests' ? 'true' : 'false'}" data-muse-tab="requests" class="min-h-[44px] py-2 px-1 rounded-xl text-[11px] font-extrabold ${MUSE.subTab === 'requests' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">
+            📦 依頼${esc(reqBadge)}
           </button>
-          <button type="button" data-muse-tab="tokens" class="py-2 rounded-xl text-xs font-extrabold ${MUSE.subTab === 'tokens' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">
+          <button type="button" role="tab" aria-selected="${MUSE.subTab === 'tokens' ? 'true' : 'false'}" data-muse-tab="tokens" class="min-h-[44px] py-2 px-1 rounded-xl text-[11px] font-extrabold ${MUSE.subTab === 'tokens' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}">
             🔑 トークン
           </button>
         </div>
@@ -1182,6 +1210,7 @@ window.ChoirViews.muse = {
         const next = btn.dataset.museTab;
         if (next !== 'tokens') MUSE.newTokenPlain = null;
         MUSE.subTab = next;
+        if (typeof pushCurrentHistoryState === 'function') pushCurrentHistoryState(false);
         museRerender();
       });
     });
@@ -1203,18 +1232,43 @@ window.ChoirViews.muse = {
     });
 
     document.querySelectorAll('[data-muse-act]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const sid = btn.dataset.sid;
         const act = btn.dataset.museAct;
         const s = (MUSE.suggestions || []).find(x => x.id === sid);
         if (!s) return;
         if (act === 'approve-task') {
+          const ok = await openConfirmDialog({
+            title: '候補を承認して課題化',
+            message: `「${s.task_title || '（タイトル未設定）'}」を承認して課題一覧へ追加しますか？`,
+            confirmLabel: '承認して課題化',
+            cancelLabel: 'キャンセル',
+            tone: 'primary'
+          });
+          if (!ok) return;
           museApproveSuggestion(s, { createTask: true, edited: false });
         } else if (act === 'edit') {
           museOpenEditModal(s, false);
         } else if (act === 'approve-cat') {
+          const ok = await openConfirmDialog({
+            title: '分類のみ承認',
+            message: '課題は作成せず、分類タグ・曲紐付けのみ反映しますか？',
+            confirmLabel: '分類のみ承認',
+            cancelLabel: 'キャンセル',
+            tone: 'primary'
+          });
+          if (!ok) return;
           museApproveSuggestion(s, { createTask: false, edited: false });
         } else if (act === 'reject') {
+          const ok = await openConfirmDialog({
+            title: '候補を却下',
+            message: 'この分類・課題候補を却下しますか？',
+            confirmLabel: '却下する',
+            cancelLabel: 'キャンセル',
+            tone: 'danger',
+            stackButtons: true
+          });
+          if (!ok) return;
           museRejectSuggestion(s);
         }
       });
@@ -1228,6 +1282,15 @@ window.ChoirViews.muse = {
           btn.disabled = true;
           try { await museApplyTemplateProposal(rid); } finally { if (btn.isConnected) btn.disabled = false; }
         } else if (act === 'reject' && rid) {
+          const ok = await openConfirmDialog({
+            title: 'テンプレ更新案を見送る',
+            message: 'このテンプレート更新案を見送りますか？',
+            confirmLabel: '見送る',
+            cancelLabel: 'キャンセル',
+            tone: 'danger',
+            stackButtons: true
+          });
+          if (!ok) return;
           btn.disabled = true;
           try { await museRejectTemplateProposal(rid); } finally { if (btn.isConnected) btn.disabled = false; }
         } else if (act === 'editor') {
@@ -1250,13 +1313,26 @@ window.ChoirViews.muse = {
       if (!MUSE.newTokenPlain?.token) return;
       try {
         await navigator.clipboard.writeText(MUSE.newTokenPlain.token);
+        MUSE.newTokenCopied = true;
         showToast('トークンをコピーしました', 'success');
       } catch (_) {
         showToast('コピーできませんでした。テキストを選択してコピーしてください。', 'info');
       }
     });
-    document.getElementById('muse-hide-token-btn')?.addEventListener('click', () => {
+    document.getElementById('muse-hide-token-btn')?.addEventListener('click', async () => {
+      if (MUSE.newTokenPlain && !MUSE.newTokenCopied) {
+        const okClose = await openConfirmDialog({
+          title: 'トークンをまだコピーしていません',
+          message: '閉じるとこのトークン文字列は再表示できなくなります。このまま閉じますか？',
+          confirmLabel: 'コピーせずに閉じる',
+          cancelLabel: '戻ってコピーする',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!okClose) return;
+      }
       MUSE.newTokenPlain = null;
+      MUSE.newTokenCopied = false;
       museRerender();
     });
 

@@ -956,7 +956,7 @@ function openRepertoireDetailModal(itemId) {
               <p class="text-xs text-slate-500">
                 作曲：<button type="button" data-rep-modal-comp="${esc(it.composer)}" class="font-extrabold text-indigo-700 hover:underline">${esc(it.composer)}</button>
               </p>
-            ` : '<p class="text-xs text-slate-400">作曲者未記載</p>'}
+            ` : '<p class="text-xs text-slate-500">作曲者未記載</p>'}
           </div>
           <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
@@ -1162,13 +1162,13 @@ function renderRepertoireResultsSectionHTML() {
           : 'bg-slate-100 text-slate-600';
 
         return `
-          <article data-rep-detail="${esc(it.id)}"
-            class="rep-card cursor-pointer p-3.5 rounded-2xl bg-white border ${isRecommended ? 'border-amber-300' : 'border-slate-200'} hover:border-indigo-300 shadow-sm transition space-y-1.5">
+          <article data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
+            class="rep-card cursor-pointer p-3.5 rounded-2xl bg-white border ${isRecommended ? 'border-amber-300' : 'border-slate-200'} hover:border-indigo-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shadow-sm transition space-y-1.5">
             <div class="flex items-start justify-between gap-2">
               <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</h3>
               <div class="flex items-center gap-1.5 shrink-0">
                 ${practiceSong ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">練習中</span>` : (archivedSong ? `<span class="text-[10px] font-bold text-amber-700">過去曲</span>` : '')}
-                <span class="text-xs font-extrabold text-slate-400">›</span>
+                <span class="text-xs font-extrabold text-slate-500">›</span>
               </div>
             </div>
 
@@ -1179,7 +1179,7 @@ function renderRepertoireResultsSectionHTML() {
                 <div>
                   ${usageRaw ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${usageTone}">${esc(usageRaw)}</span>` : ''}
                 </div>
-                <div class="flex items-center gap-2 text-[10px] font-bold text-slate-400 shrink-0">
+                <div class="flex items-center gap-2 text-[10px] font-bold text-slate-500 shrink-0">
                   ${hasSheet ? '<span title="楽譜あり">📁 楽譜</span>' : ''}
                   ${hasPrac ? '<span title="音取り音源あり">🎧 音取り</span>' : ''}
                   ${hasRef ? '<span title="参考音源あり">▶️ 音源</span>' : ''}
@@ -1206,7 +1206,7 @@ function renderRepertoireResultsSectionHTML() {
         ${remainCount > 60 ? `
           <button type="button" id="rep-show-all-btn"
             class="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
-            すべて表示（全${filtered.length}曲）
+            ＋${Math.min(100, remainCount)}曲を表示（残り${remainCount}曲）
           </button>
         ` : ''}
       </div>
@@ -1259,7 +1259,7 @@ function renderRepertoireView() {
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2">
             <h2 class="text-sm font-extrabold text-slate-900">🗄️ 楽曲データベース</h2>
-            <span class="text-xs font-bold text-slate-400">全${allItems.length}曲</span>
+            <span class="text-xs font-bold text-slate-500">全${allItems.length}曲</span>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" data-jump-tab="songs"
@@ -1287,9 +1287,9 @@ function renderRepertoireView() {
           <div class="relative">
             <input id="rep-search-in" type="text" value="${esc(ui.repQuery || '')}"
               placeholder="🔍 曲名・作曲者・備考で検索..."
-              class="w-full pl-3.5 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            <button type="button" id="rep-clear-q"
-              class="${ui.repQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">×</button>
+              class="w-full min-h-[44px] pl-3.5 pr-12 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <button type="button" id="rep-clear-q" aria-label="検索をクリア"
+              class="${ui.repQuery ? '' : 'hidden '}absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-slate-200/80 hover:bg-slate-300 text-slate-700 text-sm font-bold flex items-center justify-center">×</button>
           </div>
           <div class="flex items-center gap-1.5 md:contents">
             <select id="rep-sort-sel" class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-700">
@@ -1313,7 +1313,7 @@ function renderRepertoireView() {
             const active = usageF === uf.id;
             return `
               <button type="button" data-rep-usage="${uf.id}"
-                class="rep-usage-btn shrink-0 px-3 py-1 rounded-full text-[11px] font-extrabold border transition ${active ? 'bg-navy-900 text-white border-navy-900' : `bg-white hover:bg-slate-50 text-slate-600 border-slate-200 ${cnt === 0 ? 'opacity-50' : ''}`}">
+                class="rep-usage-btn shrink-0 min-h-[40px] px-3 py-2 rounded-full text-[11px] font-extrabold border transition ${active ? 'bg-navy-900 text-white border-navy-900' : `bg-white hover:bg-slate-50 text-slate-600 border-slate-200 ${cnt === 0 ? 'opacity-50' : ''}`}">
                 ${esc(uf.label)} (${cnt})
               </button>
             `;
@@ -1337,7 +1337,7 @@ function renderRepertoireView() {
               <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">編成:</span>
               ${REPERTOIRE_VOICING_FILTERS.map(vf => `
                 <button type="button" data-rep-voicing="${esc(vf.id)}"
-                  class="rep-voicing-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${voicingF === vf.id ? 'bg-navy-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
+                  class="rep-voicing-btn min-h-[40px] px-3 py-2 rounded-xl text-[11px] font-extrabold transition ${voicingF === vf.id ? 'bg-navy-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
                   ${esc(vf.label)}
                 </button>
               `).join('')}
@@ -1345,7 +1345,7 @@ function renderRepertoireView() {
               <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">伴奏:</span>
               ${REPERTOIRE_ACCOMP_FILTERS.map(af => `
                 <button type="button" data-rep-accomp="${esc(af.id)}"
-                  class="rep-accomp-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold transition ${accompF === af.id ? 'bg-navy-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
+                  class="rep-accomp-btn min-h-[40px] px-3 py-2 rounded-xl text-[11px] font-extrabold transition ${accompF === af.id ? 'bg-navy-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">
                   ${esc(af.label)}
                 </button>
               `).join('')}
@@ -1370,12 +1370,12 @@ function renderRepertoireView() {
 
           ${topComposers.length ? `
             <div id="rep-top-composers" class="flex items-center gap-1 flex-wrap pt-2 border-t border-slate-100">
-              <span class="text-[10px] font-bold text-slate-400">作曲者：</span>
+              <span class="text-[10px] font-bold text-slate-500">作曲者：</span>
               ${topComposers.map(([comp, cnt]) => {
                 const active = ui.repComposer === comp;
                 return `
                   <button type="button" data-rep-comp="${esc(comp)}"
-                    class="rep-comp-chip px-2 py-0.5 rounded-lg text-[10px] font-extrabold border transition ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}">
+                    class="rep-comp-chip min-h-[40px] px-3 py-2 rounded-lg text-[11px] font-extrabold border transition ${active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 hover:bg-indigo-50 text-slate-700 border-slate-200'}">
                     ${esc(comp)} (${cnt})
                   </button>
                 `;
@@ -1450,15 +1450,15 @@ function openRepertoireFormModal(existingItem) {
                 class="w-full px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
             </div>
           </div>
-          <div class="flex flex-wrap gap-1">
+          <div class="flex flex-wrap gap-1.5">
             ${REPERTOIRE_USAGE_PRESETS.map(u => `
               <button type="button" data-rf-usage="${esc(u)}"
-                class="rf-usage-chip px-2 py-0.5 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                class="rf-usage-chip min-h-[40px] px-3 py-2 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
                 ${esc(u)}
               </button>
             `).join('')}
             <button type="button" data-rf-usage=""
-              class="rf-usage-chip px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-400">
+              class="rf-usage-chip min-h-[40px] px-3 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-400">
               クリア
             </button>
           </div>
@@ -1469,10 +1469,10 @@ function openRepertoireFormModal(existingItem) {
           <input id="rf-voicing" type="text" maxlength="40" value="${esc(existingItem?.voicing || '')}"
             placeholder="例：混声"
             class="w-full px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-bold">
-          <div class="flex flex-wrap gap-1">
+          <div class="flex flex-wrap gap-1.5">
             ${REPERTOIRE_VOICING_PRESETS.map(v => `
               <button type="button" data-rf-voicing="${esc(v)}"
-                class="rf-voicing-chip px-2 py-0.5 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-[10px] font-extrabold text-violet-900">
+                class="rf-voicing-chip min-h-[40px] px-3 py-2 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-[11px] font-extrabold text-violet-900">
                 ${esc(v)}
               </button>
             `).join('')}
@@ -1497,10 +1497,10 @@ function openRepertoireFormModal(existingItem) {
             <input id="rf-prac" type="text" maxlength="30" value="${esc(existingItem?.practiceAudio || '')}"
               placeholder="例：〇 / △（一部あり）"
               class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-            <div class="flex gap-1 mt-1">
+            <div class="flex flex-wrap gap-1.5 mt-1.5">
               ${['〇', '△（一部あり）', '〇（ショート版）', ''].map(p => `
                 <button type="button" data-rf-prac="${esc(p)}"
-                  class="rf-prac-chip px-1.5 py-0.5 rounded bg-slate-100 hover:bg-indigo-50 text-[9px] font-extrabold text-slate-600">
+                  class="rf-prac-chip min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-[11px] font-extrabold text-slate-600">
                   ${p || 'クリア'}
                 </button>
               `).join('')}
@@ -1532,16 +1532,18 @@ function openRepertoireFormModal(existingItem) {
             class="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(existingItem?.note || '')}</textarea>
         </div>
 
-        <div class="flex items-center gap-2 pt-1">
-          ${isEdit ? `
-            <button type="button" id="rf-del-btn" class="px-3 py-2.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0">
-              🗑️ 削除
-            </button>
-          ` : ''}
-          <button type="submit" id="rf-save-btn" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md transition">
+        <div class="pt-1">
+          <button type="submit" id="rf-save-btn" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-md transition">
             ${isEdit ? '✅ 変更を保存する' : '🗄️ 楽曲データベースへ登録する'}
           </button>
         </div>
+        ${isEdit ? `
+          <div class="pt-3 mt-2 border-t border-rose-200/80 flex justify-start">
+            <button type="button" id="rf-del-btn" class="min-h-[44px] px-4 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0">
+              🗑️ この楽曲を削除
+            </button>
+          </div>
+        ` : ''}
       </form>
     </div>
   `, root => {
@@ -1614,7 +1616,7 @@ function openRepertoireFormModal(existingItem) {
             await mutateSongDatabaseInSupabase(list => list.filter(x => x.id !== existingItem.id));
           }
           if (ui.playingRepId === existingItem.id || String(ui.playingRepId || '').startsWith(`${existingItem.id}__`)) ui.playingRepId = '';
-          closeModal();
+          closeModal(true);
           renderView();
           showToast(`🗑️『${existingItem.title}』を書庫から削除しました`, 'info');
         } catch (err) {
@@ -1683,7 +1685,7 @@ function openRepertoireFormModal(existingItem) {
             return [nextEntry, ...cur];
           });
         }
-        closeModal();
+        closeModal(true);
         renderView();
         showToast(isEdit ? `✅『${title}』を更新しました` : `🗄️『${title}』を書庫へ登録しました！`, 'success');
       } catch (err) {
@@ -1930,7 +1932,7 @@ function openRepertoireImportModal() {
         </button>
 
         <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
-          <span class="text-[10px] text-slate-400">初期収録のデジタル書庫（147曲）を補完したい場合：</span>
+          <span class="text-[10px] text-slate-500">初期収録のデジタル書庫（147曲）を補完したい場合：</span>
           <button type="button" id="rep-restore-seed-btn"
             class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold shrink-0">
             🔄 初期147曲をマージ復元
@@ -2043,7 +2045,7 @@ function openRepertoireImportModal() {
           stats = { added: res.added, updated: res.updated };
           return res.merged;
         });
-        closeModal();
+        closeModal(true);
         renderView();
         showToast(
           mode === 'replace'
@@ -2071,7 +2073,7 @@ function openRepertoireImportModal() {
           stats = { added: res.added, updated: res.updated };
           return res.merged;
         });
-        closeModal();
+        closeModal(true);
         renderView();
         showToast(`🔄 初期147曲データをマージしました（追加 ${stats.added}曲 ／ 補完 ${stats.updated}曲）`, 'success');
       } catch (err) {
@@ -2156,7 +2158,7 @@ function bindRepertoireResultsEvents(scopeRoot) {
     }
 
     if (target.closest('#rep-show-all-btn')) {
-      ui.repVisibleLimit = 9999;
+      ui.repVisibleLimit = (Number(ui.repVisibleLimit) || 48) + 100;
       scopeRoot.innerHTML = renderRepertoireResultsSectionHTML();
       return;
     }
@@ -2166,61 +2168,13 @@ function bindRepertoireResultsEvents(scopeRoot) {
       openRepertoireDetailModal(detailCard.dataset.repDetail);
       return;
     }
-
-    const playBtn = target.closest('.rep-play-btn');
-    if (playBtn) {
-      const id = playBtn.dataset.repPlay;
-      ui.playingRepId = ui.playingRepId === id ? '' : id;
-      scopeRoot.innerHTML = renderRepertoireResultsSectionHTML();
-      return;
-    }
-
-    const compBtn = target.closest('.rep-comp-chip');
-    if (compBtn) {
-      const comp = compBtn.dataset.repComp || '';
-      ui.repComposer = ui.repComposer === comp ? '' : comp;
-      ui.repVisibleLimit = 48;
-      renderView();
-      return;
-    }
-
-    const editBtn = target.closest('.rep-edit-btn');
-    if (editBtn) {
-      const canEditRep = typeof canEditSongDatabase === 'function' ? canEditSongDatabase() : isAdvisor();
-      if (!canEditRep) return;
-      const item = getSongDatabaseList().find(x => x.id === editBtn.dataset.repEdit);
-      if (item) openRepertoireFormModal(item);
-      return;
-    }
-
-    const openActiveBtn = target.closest('.rep-open-active-btn');
-    if (openActiveBtn) {
-      const sid = openActiveBtn.dataset.repOpenActive || '';
-      if (typeof openSongDetailTab === 'function') {
-        openSongDetailTab(sid);
-      } else {
-        ui.selectedSongId = sid;
-        ui.tab = 'songs';
-        renderView();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      return;
-    }
-
-    const adoptBtn = target.closest('.rep-adopt-btn');
-    if (adoptBtn) {
-      if (!canEditPartPlan()) return;
-      const item = getSongDatabaseList().find(x => x.id === adoptBtn.dataset.repAdopt);
-      if (!item || typeof openSongFormModal !== 'function') return;
-      const prefill = inferSongPrefillFromRepertoire(item);
-      openSongFormModal(null, savedSong => {
-        if (savedSong) {
-          ui.selectedSongId = savedSong.id;
-          ui.tab = 'songs';
-          renderView();
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-      }, prefill);
+  });
+  scopeRoot.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const detailCard = e.target?.closest?.('[data-rep-detail]');
+    if (detailCard && e.target === detailCard) {
+      e.preventDefault();
+      openRepertoireDetailModal(detailCard.dataset.repDetail);
     }
   });
 }

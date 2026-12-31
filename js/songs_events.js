@@ -654,8 +654,12 @@ function renderSongsView() {
         <div class="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-sm flex items-center gap-1 flex-wrap">
           <div class="grid grid-cols-3 gap-1 flex-1 min-w-[240px]">
             <button type="button" data-song-dtab="milestones"
-              class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'milestones' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
-              🚩 マイルストーン <span class="text-[10px] opacity-85">(${doneMsCount}/${milestones.length})</span>
+              class="song-dtab-btn min-h-[44px] py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'milestones' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              🚩 マイルストーン <span class="text-[10px] opacity-85">(${(() => {
+                const subAll = milestones.flatMap(m => Array.isArray(m.children) ? m.children : []);
+                const subDone = subAll.filter(c => c.done).length;
+                return subAll.length ? `親${doneMsCount}/${milestones.length}・子${subDone}/${subAll.length}` : `${doneMsCount}/${milestones.length}`;
+              })()})</span>
             </button>
             <button type="button" data-song-dtab="tasks"
               class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'tasks' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
@@ -687,8 +691,10 @@ function renderSongsView() {
               const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : (!isArchivedSong && canEditPartPlan()));
               return `
                 <div class="flex items-start gap-1.5 bg-white/90 px-2 py-1.5 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
-                  <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'}
-                    class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
+                  <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'} aria-label="課題の完了を切替"
+                    class="song-toggle-task-btn min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0">
+                    <span class="w-5 h-5 rounded border flex items-center justify-center text-[10px] font-extrabold ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</span>
+                  </button>
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1 flex-wrap">
                       ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
@@ -754,8 +760,10 @@ function renderSongsView() {
                   <div class="p-3 rounded-2xl border ${ms.done ? (readableHistoryMode ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : (readableHistoryMode ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200')} space-y-2">
                     <div class="flex items-start justify-between gap-2">
                       <div class="flex items-start gap-2 min-w-0">
-                        <button type="button" data-toggle-ms="${esc(ms.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'}
-                          class="toggle-ms-btn w-5 h-5 mt-0.5 rounded-lg border flex items-center justify-center text-xs font-extrabold shrink-0 ${ms.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</button>
+                        <button type="button" data-toggle-ms="${esc(ms.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'} aria-label="親目標の達成を切替"
+                          class="toggle-ms-btn min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0">
+                          <span class="w-5 h-5 rounded-lg border flex items-center justify-center text-xs font-extrabold ${ms.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</span>
+                        </button>
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">🚩 親目標</span>
@@ -773,10 +781,10 @@ function renderSongsView() {
                         </div>
                       </div>
                       ${(!isArchivedSong && canEditPartPlan()) ? `
-                        <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end">
-                          ${!ms.done ? `<button type="button" data-add-sub-ms="${esc(ms.id)}" class="add-sub-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50">＋小目標</button>` : ''}
-                          <button type="button" data-edit-ms="${esc(ms.id)}" class="edit-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️ 編集</button>
-                          <button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn px-2 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50 hover:text-rose-700">削除</button>
+                        <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                          ${!ms.done ? `<button type="button" data-add-sub-ms="${esc(ms.id)}" class="add-sub-ms-btn min-h-[40px] px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50">＋小目標</button>` : ''}
+                          <button type="button" data-edit-ms="${esc(ms.id)}" aria-label="目標を編集" class="edit-ms-btn min-h-[40px] px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold text-indigo-700 hover:bg-indigo-50">✏️ 編集</button>
+                          <button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn ml-2 min-h-[40px] px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold text-rose-700 hover:bg-rose-50 border border-rose-200/70">削除</button>
                         </div>
                       ` : ''}
                     </div>
@@ -794,8 +802,10 @@ function renderSongsView() {
                             <div class="p-2.5 rounded-xl border ${sub.done ? (readableHistoryMode ? 'bg-white border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : 'bg-white border-emerald-200/90'} space-y-1">
                               <div class="flex items-start justify-between gap-2">
                                 <div class="flex items-start gap-2 min-w-0">
-                                  <button type="button" data-toggle-ms="${esc(sub.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'}
-                                    class="toggle-ms-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${sub.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</button>
+                                  <button type="button" data-toggle-ms="${esc(sub.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'} aria-label="小目標の達成を切替"
+                                    class="toggle-ms-btn min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0">
+                                    <span class="w-4 h-4 rounded border flex items-center justify-center text-[10px] font-extrabold ${sub.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</span>
+                                  </button>
                                   <div class="min-w-0">
                                     <div class="flex items-center gap-1.5 flex-wrap">
                                       <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">↳ 小目標</span>
@@ -808,9 +818,9 @@ function renderSongsView() {
                                   </div>
                                 </div>
                                 ${(!isArchivedSong && canEditPartPlan()) ? `
-                                  <div class="flex items-center gap-1 shrink-0">
-                                    <button type="button" data-edit-ms="${esc(sub.id)}" class="edit-ms-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-indigo-600 hover:bg-indigo-50">✏️</button>
-                                    <button type="button" data-del-ms="${esc(sub.id)}" class="del-ms-btn px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50">削除</button>
+                                  <div class="flex items-center gap-2 shrink-0">
+                                    <button type="button" data-edit-ms="${esc(sub.id)}" class="edit-ms-btn min-w-[40px] min-h-[40px] px-2 py-1 rounded-lg text-[11px] font-extrabold text-indigo-600 hover:bg-indigo-50 flex items-center justify-center" aria-label="小目標を編集">✏️</button>
+                                    <button type="button" data-del-ms="${esc(sub.id)}" class="del-ms-btn ml-1 min-h-[40px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50 border border-rose-200/70">削除</button>
                                   </div>
                                 ` : ''}
                               </div>
@@ -1304,6 +1314,7 @@ function bindSongsEvents(opts = {}) {
 
   subRoot.querySelectorAll('.song-dtab-btn').forEach(b => b.addEventListener('click', () => {
     ui.songDetailTab = b.dataset.songDtab || 'milestones';
+    if (typeof pushCurrentHistoryState === 'function') pushCurrentHistoryState(false);
     rerenderSongSubtabOrFull();
   }));
 
@@ -1500,32 +1511,6 @@ function bindSongsEvents(opts = {}) {
   if (!subtabOnly) document.getElementById('song-quick-record-btn')?.addEventListener('click', jumpToRecordForSong);
   subRoot.querySelectorAll('.song-quick-record-trigger').forEach(b => b.addEventListener('click', jumpToRecordForSong));
 
-  subRoot.querySelectorAll('.song-clear-memo-btn').forEach(b => b.addEventListener('click', async () => {
-    if (!sb) return;
-    const id = b.dataset.songClearMemo;
-    const m = (db.memos || []).find(x => x.id === id);
-    if (!m) return;
-    const next = m.status === 'cleared' ? 'active' : 'cleared';
-    b.disabled = true;
-    try {
-      const { error } = await sb.from('memos').update({ status: next }).eq('id', id);
-      if (error) { showToast(error.message, 'error'); return; }
-      m.status = next;
-      // つぶやき録音を再生中の場合はDOM再構築せずその場でボタン表示のみ更新して再生継続
-      if (ui.playingMemoId) {
-        const nowCleared = next === 'cleared';
-        b.textContent = nowCleared ? '戻す' : '✓解決';
-        b.className = `song-clear-memo-btn px-2 py-0.5 rounded-lg text-[9px] font-extrabold ${nowCleared ? 'bg-slate-200 text-slate-600' : 'bg-emerald-100 text-emerald-800'}`;
-        return;
-      }
-      rerenderSongSubtabOrFull();
-    } catch (err) {
-      showToast(`更新エラー：${err?.message || err}`, 'error');
-    } finally {
-      b.disabled = false;
-    }
-  }));
-
   // 曲ページ内での録音・動画プレイヤー開閉（参考音源との二重再生を防止）
   subRoot.querySelectorAll('.toggle-play-btn').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.togglePlay;
@@ -1719,7 +1704,8 @@ function openAddMilestoneModal(song, opts = {}) {
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">目標達成の締切日（任意）</label>
           <input id="ms-due" type="date" value=""
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <p id="ms-due-warn" class="hidden mt-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">⚠️ 過去の日付が選択されています（登録前に締切日を確認してください）</p>
           <p class="mt-1 text-[10px] text-slate-500">${esc(dueHint)}</p>
         </div>
         <div>
@@ -1746,6 +1732,16 @@ function openAddMilestoneModal(song, opts = {}) {
       </form>
     </div>
   `, root => {
+    const dueIn = root.querySelector('#ms-due');
+    const dueWarn = root.querySelector('#ms-due-warn');
+    const syncDueWarn = () => {
+      const val = String(dueIn?.value || '').slice(0, 10);
+      const isPast = Boolean(val && val < getTodayISO());
+      if (dueWarn) dueWarn.classList.toggle('hidden', !isPast);
+      if (dueIn) dueIn.classList.toggle('border-amber-400', isPast);
+    };
+    dueIn?.addEventListener('change', syncDueWarn);
+    syncDueWarn();
     let _msAddSaving = false;
     root.querySelector('#ms-add-form').addEventListener('submit', async e => {
       e.preventDefault();
@@ -1778,7 +1774,7 @@ function openAddMilestoneModal(song, opts = {}) {
         if (error) { showToast(formatErrorJP(error), 'error'); return; }
         db.milestones = [...(db.milestones || []), ins];
         rebuildSongMilestones();
-        closeModal();
+        closeModal(true);
         if (onSaved) onSaved(); else renderView();
         showToast(chosenParentId ? '↳ 小マイルストーンを追加しました！' : '🚩 目標マイルストーンを追加しました！', 'success');
       } catch (err) {
@@ -1883,7 +1879,7 @@ function openEditMilestoneModal(msId, onSaved) {
         db.milestones.forEach(m => { if (m.parent_id === ms.id) m.parent_id = null; });
         (db.tasks || []).forEach(t => { if (t.milestone_id === ms.id) t.milestone_id = null; });
         rebuildSongMilestones();
-        closeModal();
+        closeModal(true);
         if (typeof onSaved === 'function') onSaved(); else renderView();
         showToast('目標を削除しました', 'info');
       } catch (err) {
@@ -1927,7 +1923,7 @@ function openEditMilestoneModal(msId, onSaved) {
           }
         }
         rebuildSongMilestones();
-        closeModal();
+        closeModal(true);
         if (typeof onSaved === 'function') onSaved(); else renderView();
         showToast('🚩 マイルストーンを更新しました', 'success');
       } catch (err) {
@@ -2474,7 +2470,7 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
       container.querySelectorAll('.sf-use-existing-btn').forEach(b => b.addEventListener('click', () => {
         const targetSong = (db.songs || []).find(s => s.id === b.dataset.sfUseExisting);
         if (!targetSong) return;
-        closeModal();
+        closeModal(true);
         if (typeof onDone === 'function') onDone(targetSong);
         showToast(`✅ 登録済みの『${targetSong.title}』を追加しました`, 'success');
       }));
@@ -2528,7 +2524,7 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
             <input id="sf-rep-search" type="search" value="${esc(repQuery)}"
               placeholder="🔍 曲名・作曲者・備考で検索（例：信長 / 風のうた）"
               class="w-full pl-3 pr-8 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold">
-            <button type="button" id="sf-rep-clear" class="${repQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-extrabold">×</button>
+            <button type="button" id="sf-rep-clear" aria-label="楽曲DB紐づけを解除" class="${repQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-extrabold">×</button>
           </div>
           <div id="sf-rep-expand-area" class="${showList ? '' : 'hidden '}space-y-2">
             <div class="flex items-center gap-1 flex-wrap">
@@ -2675,7 +2671,7 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
       btn.textContent = '削除中...';
       const ok = await deleteSongCompletely(existingSong);
       if (ok) {
-        closeModal();
+        closeModal(true);
         renderView();
       } else {
         btn.disabled = false;
@@ -2853,7 +2849,7 @@ function openSongFormModal(existingSong, onDone, prefill = null) {
         } else {
           ui.selectedSongId = getActiveSongs()[0]?.id || savedRow.id;
         }
-        closeModal();
+        closeModal(true);
         renderView();
         const repMsg = repSyncResult?.mode === 'added'
           ? '（楽曲DBにも登録しました）'

@@ -219,10 +219,10 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
         const bookHref = safeHttpUrl(v.booking_url);
 
         return `
-          <article data-ven-select="${esc(v.id)}" class="ven-card cursor-pointer p-3.5 rounded-2xl bg-white border transition ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-1.5">
+          <article data-ven-select="${esc(v.id)}" role="button" tabindex="0" class="ven-card cursor-pointer p-3.5 rounded-2xl bg-white border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-1.5">
             <div class="flex items-start justify-between gap-2">
               <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</h3>
-              <span class="text-xs font-extrabold ${active ? 'text-indigo-600' : 'text-slate-400'} shrink-0">${active ? '表示中' : '›'}</span>
+              <span class="text-xs font-extrabold ${active ? 'text-indigo-700' : 'text-slate-500'} shrink-0">${active ? '表示中' : '›'}</span>
             </div>
 
             <p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>
@@ -230,20 +230,20 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
             ${(v.access_info || v.address) ? `<p class="text-xs text-slate-600 truncate">${esc(v.access_info || v.address)}</p>` : ''}
 
             ${(countItems.length || mapHref || bookHref) ? `
-              <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-400">
+              <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-500">
                 <div class="flex items-center gap-2 flex-wrap">
                   ${countItems.map(c => `<span>${esc(c)}</span>`).join('')}
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   ${bookHref ? `
                     <a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer"
-                      class="ven-card-ext-link inline-flex items-center gap-0.5 text-amber-800 hover:underline font-extrabold">
+                      class="ven-card-ext-link inline-flex items-center gap-0.5 px-2.5 py-2 -my-1 min-h-[40px] text-amber-800 hover:underline font-extrabold">
                       📅 空き・予約 ↗
                     </a>
                   ` : ''}
                   ${mapHref ? `
                     <a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer"
-                      class="ven-card-ext-link inline-flex items-center gap-0.5 text-indigo-600 hover:underline font-extrabold">
+                      class="ven-card-ext-link inline-flex items-center gap-0.5 px-2.5 py-2 -my-1 min-h-[40px] text-indigo-600 hover:underline font-extrabold">
                       📍 地図 ↗
                     </a>
                   ` : ''}
@@ -255,14 +255,14 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
       }).join('') : `
         <div class="md:col-span-2 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
           <p class="text-xs font-extrabold text-slate-600">${all.length ? '条件に一致する会場はありません' : 'まだ会場が登録されていません'}</p>
-          ${(!all.length && canEdit) ? '<p class="text-[11px] text-slate-400">右上の「＋ 会場を登録」からよく使う練習場所や本番ホールを追加できます</p>' : ''}
+          ${(!all.length && canEdit) ? '<p class="text-[11px] text-slate-500">右上の「＋ 会場を登録」からよく使う練習場所や本番ホールを追加できます</p>' : ''}
         </div>
       `}
     </div>
   `;
 }
 
-function openVenueFormModal(existing = null, onSaved = null) {
+function openVenueFormModal(existing = null, onSaved = null, modalOpts = {}) {
   if (!canManageVenues()) {
     showToast('会場の登録・編集権限がありません', 'warn');
     return;
@@ -277,7 +277,7 @@ function openVenueFormModal(existing = null, onSaved = null) {
         <h3 class="text-sm font-extrabold text-slate-900">${isEdit ? '✏️ 会場情報を編集' : '📍 新しい会場を登録'}</h3>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
       </div>
-      <form id="venue-form" class="space-y-2.5 max-h-[75vh] overflow-y-auto pr-0.5">
+      <form id="venue-form" class="space-y-2.5 pr-0.5">
         <div>
           <label for="ven-name" class="block text-[11px] font-extrabold text-slate-700 mb-1">会場名 *</label>
           <input id="ven-name" type="text" required maxlength="80" value="${esc(v.name || '')}" placeholder="例：〇〇市民文化会館 大ホール / 〇〇公民館 音楽室"
@@ -342,13 +342,13 @@ function openVenueFormModal(existing = null, onSaved = null) {
             class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(v.memo || '')}</textarea>
         </div>
 
-        <div class="flex gap-2 pt-1">
-          <button type="button" data-close-modal="1" class="flex-1 py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
-          <button type="submit" id="ven-save-btn" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">${isEdit ? '更新する' : '登録する'}</button>
+        <div class="sticky bottom-0 z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 bg-white border-t border-slate-200 flex gap-2 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <button type="button" data-close-modal="1" class="flex-1 min-h-[44px] py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
+          <button type="submit" id="ven-save-btn" class="flex-1 min-h-[44px] py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">${isEdit ? '更新する' : '登録する'}</button>
         </div>
       </form>
     </div>
-  `);
+  `, null, { mobileFull: true, pushStack: modalOpts.pushStack });
 
   document.getElementById('ven-fill-yokohama-url-btn')?.addEventListener('click', () => {
     const urlIn = document.getElementById('ven-booking-url');
@@ -403,7 +403,7 @@ function openVenueFormModal(existing = null, onSaved = null) {
       const saved = data || row;
       db.venues = upsertByIdInArray(db.venues || [], saved, 'id', false)
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
-      closeModal();
+      closeModal(true);
       if (typeof onSaved === 'function') {
         onSaved(saved);
       } else {
@@ -437,13 +437,17 @@ function renderVenueDetailHTML(v) {
           </div>
           <h3 class="text-base font-extrabold text-slate-900 break-words">📍 ${esc(v.name)}</h3>
         </div>
-        <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
-          <button type="button" data-ven-post="${esc(v.id)}" class="ven-post-btn px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">✏️ この会場をつぶやく</button>
+        <div class="flex items-center justify-between gap-2 w-full sm:w-auto flex-wrap">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" data-ven-post="${esc(v.id)}" class="ven-post-btn min-h-[44px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✏️ この会場をつぶやく</button>
+            ${canEdit ? `
+              <button type="button" data-ven-edit="${esc(v.id)}" class="ven-edit-btn min-h-[44px] px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-extrabold">✏️ 編集</button>
+            ` : ''}
+            <button type="button" id="ven-close-detail" class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-extrabold">閉じる</button>
+          </div>
           ${canEdit ? `
-            <button type="button" data-ven-edit="${esc(v.id)}" class="ven-edit-btn px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold">✏️ 編集</button>
-            <button type="button" data-ven-del="${esc(v.id)}" class="ven-del-btn px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">🗑️ 削除</button>
+            <button type="button" data-ven-del="${esc(v.id)}" class="ven-del-btn ml-auto min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">🗑️ 削除</button>
           ` : ''}
-          <button type="button" id="ven-close-detail" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">閉じる</button>
         </div>
       </div>
 
@@ -454,7 +458,7 @@ function renderVenueDetailHTML(v) {
           ${v.address ? `<p class="text-xs font-bold text-slate-800 break-words">${esc(v.address)}</p>` : ''}
           ${v.access_info ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${esc(v.access_info)}</p>` : ''}
           ${safeHttpUrl(v.map_url) ? `<a href="${esc(safeHttpUrl(v.map_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📍 Googleマップを開く ↗</a>` : ''}
-          ${(!v.address && !v.access_info && !v.map_url) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
+          ${(!v.address && !v.access_info && !v.map_url) ? '<p class="text-[11px] text-slate-500">未登録</p>' : ''}
         </div>
 
         <!-- 設備・ピアノ・響き -->
@@ -463,7 +467,7 @@ function renderVenueDetailHTML(v) {
           ${v.piano_info ? `<p class="text-xs font-bold text-slate-800 break-words">🎹 ${esc(v.piano_info)}</p>` : ''}
           ${v.acoustics_note ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed"><span class="font-extrabold text-indigo-800">音響：</span>${esc(v.acoustics_note)}</p>` : ''}
           ${v.equipment_note ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed"><span class="font-extrabold text-indigo-800">設備：</span>${esc(v.equipment_note)}</p>` : ''}
-          ${(!v.piano_info && !v.acoustics_note && !v.equipment_note) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
+          ${(!v.piano_info && !v.acoustics_note && !v.equipment_note) ? '<p class="text-[11px] text-slate-500">未登録</p>' : ''}
         </div>
 
         <!-- 予約・申請情報 -->
@@ -471,7 +475,7 @@ function renderVenueDetailHTML(v) {
           <p class="text-[11px] font-extrabold text-amber-950">📅 予約・空き状況・申請情報</p>
           ${safeHttpUrl(v.booking_url) ? `<a href="${esc(safeHttpUrl(v.booking_url))}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-[11px] font-extrabold shadow-sm">📅 空き状況・施設予約ページを開く ↗</a>` : ''}
           ${v.booking_info ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap break-words leading-relaxed">${esc(v.booking_info)}</p>` : ''}
-          ${(!v.booking_info && !v.booking_url) ? '<p class="text-[11px] text-slate-400">未登録</p>' : ''}
+          ${(!v.booking_info && !v.booking_url) ? '<p class="text-[11px] text-slate-500">未登録</p>' : ''}
         </div>
 
         <!-- 注意事項・メモ -->
@@ -501,7 +505,7 @@ function renderVenueDetailHTML(v) {
                 `;
               }).join('')}
             </div>
-          ` : '<p class="text-[11px] text-slate-400">紐づく本番はまだありません</p>'}
+          ` : '<p class="text-[11px] text-slate-500">紐づく本番はまだありません</p>'}
         </div>
 
         <div class="space-y-1.5">
@@ -517,13 +521,13 @@ function renderVenueDetailHTML(v) {
                       <span class="px-1.5 py-0.5 rounded bg-white border border-violet-200 text-violet-800">🏷️ ${esc(rec.tag)}</span>
                       ${rec.isAdvisorOnly ? '<span class="px-1.5 py-0.5 rounded bg-amber-700 text-white">🔒 顧問のみ</span>' : ''}
                     </div>
-                    <span class="text-slate-400">${esc(rec.authorName)}</span>
+                    <span class="text-slate-500">${esc(rec.authorName)}</span>
                   </div>
                   <p class="text-xs text-slate-800 whitespace-pre-wrap break-words leading-relaxed">${esc(rec.body)}</p>
                 </div>
               `).join('')}
             </div>
-          ` : '<p class="text-[11px] text-slate-400">この会場に紐づく「会場・音響」タグの大会記録はまだありません</p>'}
+          ` : '<p class="text-[11px] text-slate-500">この会場に紐づく「会場・音響」タグの大会記録はまだありません</p>'}
         </div>
 
         <div class="space-y-1.5">
@@ -536,7 +540,7 @@ function renderVenueDetailHTML(v) {
                 </button>
               `).join('')}
             </div>
-          ` : '<p class="text-[11px] text-slate-400">紐づく練習計画はまだありません</p>'}
+          ` : '<p class="text-[11px] text-slate-500">紐づく練習計画はまだありません</p>'}
         </div>
 
         <div class="space-y-1.5">
@@ -560,31 +564,89 @@ function renderVenueDetailHTML(v) {
                 `;
               }).join('')}
             </div>
-          ` : '<p class="text-[11px] text-slate-400">この会場に紐づくつぶやきはまだありません</p>'}
+          ` : '<p class="text-[11px] text-slate-500">この会場に紐づくつぶやきはまだありません</p>'}
         </div>
       </div>
     </section>
   `;
 }
 
-function renderVenueBottomSheetHTML(v) {
-  if (!v) return '';
-  return `
-    <div id="ven-sheet-backdrop" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
-      <div class="w-full md:max-w-2xl max-h-[85vh] bg-white rounded-t-3xl md:rounded-3xl shadow-2xl overflow-y-auto overscroll-contain pb-6 animate-fade" style="overflow-x:hidden">
-        <div class="sticky top-0 z-20 bg-white/95 backdrop-blur px-4 pt-2.5 pb-2 border-b border-slate-100 flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <span class="md:hidden w-8 h-1 rounded-full bg-slate-300 shrink-0"></span>
-            <span class="text-xs font-extrabold text-slate-800 truncate">📍 ${esc(v.name)}</span>
-          </div>
-          <button type="button" id="ven-sheet-top-close" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold shrink-0">×</button>
-        </div>
-        <div class="p-1">
-          ${renderVenueDetailHTML(v)}
-        </div>
+function openVenueDetailSheetModal(v) {
+  if (!v) return;
+  openModal(`
+    <div class="space-y-2" id="ven-detail-modal-body">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <span class="text-sm font-extrabold text-slate-900 truncate">📍 ${esc(v.name)}</span>
+        <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-extrabold flex items-center justify-center shrink-0">×</button>
       </div>
+      ${renderVenueDetailHTML(v)}
     </div>
-  `;
+  `, body => {
+    body.querySelector('#ven-close-detail')?.addEventListener('click', () => closeModal(true, { skipStack: true }));
+    body.querySelectorAll('.ven-edit-btn').forEach(b => b.addEventListener('click', () => {
+      const target = getVenueById(b.dataset.venEdit);
+      if (target) openVenueFormModal(target, null, { pushStack: () => openVenueDetailSheetModal(getVenueById(target.id) || target) });
+    }));
+    body.querySelectorAll('.ven-del-btn').forEach(b => b.addEventListener('click', async () => {
+      if (!sb || !canManageVenues()) return;
+      const vid = b.dataset.venDel;
+      const linked = getVenueLinkedStats(vid);
+      const venObj = getVenueById(vid);
+      const totalLinked = linked.events.length + linked.plans.length + linked.memos.length;
+      const parts = [];
+      if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
+      if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
+      if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
+      const msg = totalLinked > 0
+        ? `会場「${venObj?.name || ''}」には ${parts.join('・')} が紐づいています。\n\n削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`
+        : `会場「${venObj?.name || ''}」を削除しますか？`;
+      const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, okLabel: '削除する', danger: true });
+      if (!ok) return;
+      b.disabled = true;
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { error } = await sb.from('venues').delete().eq('id', vid);
+        if (error) { showToast(`削除失敗: ${error.message}`, 'error'); b.disabled = false; return; }
+        db.venues = (db.venues || []).filter(x => x.id !== vid);
+        purgeDeletedVenueReferences(vid);
+        closeModal(true, { skipStack: true });
+        renderView();
+        showToast('🗑️ 会場を削除しました（関連データの紐づけを解除）', 'info');
+      } catch (err) {
+        b.disabled = false;
+        showToast(`削除エラー: ${err?.message || err}`, 'error');
+      }
+    }));
+    body.querySelectorAll('.ven-post-btn').forEach(b => b.addEventListener('click', () => {
+      ui.recVenueId = b.dataset.venPost || '';
+      closeModal(true, { skipStack: true });
+      ui.tab = 'record';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+    body.querySelectorAll('.ven-jump-ev-btn').forEach(b => b.addEventListener('click', () => {
+      ui.selectedEventId = b.dataset.venJumpEv || '';
+      closeModal(true, { skipStack: true });
+      ui.tab = 'events';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+    body.querySelectorAll('.ven-jump-date-btn').forEach(b => b.addEventListener('click', () => {
+      ui.diaryDate = b.dataset.venJumpDate || getTodayISO();
+      ui.diarySubTab = 'diary';
+      closeModal(true, { skipStack: true });
+      ui.tab = 'diary';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
+  }, {
+    wide: true,
+    mobileFull: true,
+    dirtyGuard: false,
+    onClose: () => {
+      ui.selectedVenueId = '';
+    }
+  });
 }
 
 window.ChoirViews.venues = {
@@ -612,7 +674,7 @@ window.ChoirViews.venues = {
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2">
               <h2 class="text-sm font-extrabold text-slate-900">📍 会場データベース</h2>
-              <span class="text-xs font-bold text-slate-400">${all.length}件</span>
+              <span class="text-xs font-bold text-slate-500">${all.length}件</span>
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
               <a href="${esc(YOKOHAMA_FACILITY_BOOKING_URL)}" target="_blank" rel="noopener noreferrer"
@@ -646,9 +708,7 @@ window.ChoirViews.venues = {
         </div>
       </div>
 
-      <div id="ven-detail-sheet-wrap">
-        ${selected ? renderVenueBottomSheetHTML(selected) : ''}
-      </div>
+      <div id="ven-detail-sheet-wrap"></div>
     `;
   },
 
@@ -689,9 +749,7 @@ window.ChoirViews.venues = {
         const msg = totalLinked > 0
           ? `会場「${venObj?.name || ''}」には ${parts.join('・')} が紐づいています。\n\n削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`
           : `会場「${venObj?.name || ''}」を削除しますか？`;
-        const ok = typeof openConfirmDialog === 'function'
-          ? await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, confirmLabel: '削除する' })
-          : confirm(msg);
+        const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, okLabel: '削除する', danger: true });
         if (!ok) return;
         b.disabled = true;
         try {
@@ -735,20 +793,20 @@ window.ChoirViews.venues = {
       scopeRoot.querySelectorAll('.ven-card-ext-link, .ven-card-map-link').forEach(a => a.addEventListener('click', e => {
         e.stopPropagation();
       }));
-      scopeRoot.querySelectorAll('.ven-card').forEach(card => card.addEventListener('click', () => {
-        const vid = card.dataset.venSelect || '';
-        // 一覧のスクロール位置を一切動かさずにボトムシートのみ部分開閉
-        ui.selectedVenueId = ui.selectedVenueId === vid ? '' : vid;
-        const sheetWrap = document.getElementById('ven-detail-sheet-wrap');
-        const nextSel = ui.selectedVenueId ? getVenueById(ui.selectedVenueId) : null;
-        if (sheetWrap) {
-          sheetWrap.innerHTML = nextSel ? renderVenueBottomSheetHTML(nextSel) : '';
-          bindVenueDetailSheetActions();
-          updateVenueListOnly();
-        } else {
-          renderView();
-        }
-      }));
+      scopeRoot.querySelectorAll('.ven-card').forEach(card => {
+        const open = () => {
+          const vid = card.dataset.venSelect || '';
+          const target = getVenueById(vid);
+          if (!target) return;
+          ui.selectedVenueId = vid;
+          openVenueDetailSheetModal(target);
+        };
+        card.addEventListener('click', open);
+        card.addEventListener('keydown', e => {
+          if (e.target !== card) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+        });
+      });
     };
 
     const updateVenueListOnly = () => {
@@ -792,7 +850,10 @@ window.ChoirViews.venues = {
     }));
 
     bindVenueCardsInScope(document);
-    bindVenueDetailSheetActions();
+    if (ui.selectedVenueId) {
+      const initialSel = getVenueById(ui.selectedVenueId);
+      if (initialSel) openVenueDetailSheetModal(initialSel);
+    }
   }
 };
 

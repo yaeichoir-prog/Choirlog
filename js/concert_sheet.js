@@ -1836,11 +1836,17 @@ function bindConcertRolePickerEvents(root, onChange = null, onCreateRole = null)
     const inp = wrap.querySelector('[data-role-picker-in="1"]');
     if (!sel || !inp || sel.dataset.rpBound) return;
     sel.dataset.rpBound = '1';
-    sel.addEventListener('change', () => {
+    sel.addEventListener('change', async () => {
       if (sel.value === '__create_role__') {
-        const entered = typeof prompt === 'function'
-          ? prompt('新しく作成する係・グループ名を入力してください\n（例：卒業生 / 保護者 / 外部スタッフ / 撮影係）', '')
-          : '';
+        const entered = await openPromptDialog({
+          title: '新しい係・グループを作成',
+          message: '例：卒業生 / 保護者 / 外部スタッフ / 撮影係',
+          label: '係・グループ名',
+          placeholder: '係・グループ名を入力',
+          confirmLabel: '作成する',
+          required: false,
+          maxLength: 40
+        });
         const clean = String(entered || '').trim();
         if (!clean) {
           const prev = String(inp.value || '').trim();
@@ -2463,9 +2469,9 @@ function renderConcertProgramTabHTML(draft, ev) {
         </summary>
         <div class="mt-2 pt-2 border-t border-amber-200 space-y-2.5">
           <div class="flex items-center gap-1.5 flex-wrap">
-            <label class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-extrabold cursor-pointer shadow-sm">
+            <label class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-extrabold cursor-pointer shadow-sm focus-within:ring-2 focus-within:ring-indigo-500">
               <span>📤 画像・PDFをアップロード</span>
-              <input type="file" id="cs-smap-upload" accept="image/*,application/pdf" multiple class="hidden">
+              <input type="file" id="cs-smap-upload" accept="image/*,application/pdf" multiple class="sr-only">
             </label>
             <button type="button" id="cs-smap-add-url"
               class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">
@@ -2494,8 +2500,8 @@ function renderConcertProgramTabHTML(draft, ev) {
                     </div>
                     <div class="flex-1 min-w-[180px] space-y-1.5">
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <input type="text" value="${esc(sm.part)}" placeholder="対象（例: 第1部 / 全体）" style="width:6.5rem;"
-                          class="cs-sm-part px-2 py-1 rounded-lg bg-amber-50/70 border border-amber-200 text-[11px] font-extrabold text-slate-800">
+                        <input type="text" value="${esc(sm.part)}" placeholder="対象（例: 第1部 / 全体）"
+                          class="cs-sm-part w-full sm:w-[7.5rem] min-w-[72px] px-2 py-1.5 rounded-lg bg-amber-50/70 border border-amber-200 text-[11px] font-extrabold text-slate-800">
                         <input type="text" value="${esc(sm.title)}" placeholder="舞台図タイトル（例: 第1部 ひな壇立ち位置図）"
                           class="cs-sm-title flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-extrabold text-slate-900">
                         <div class="flex items-center gap-1 shrink-0">
@@ -2504,7 +2510,7 @@ function renderConcertProgramTabHTML(draft, ev) {
                           <button type="button" data-sm-mv="${smIdx}" data-sm-dir="1" ${smIdx === stageMaps.length - 1 ? 'disabled' : ''}
                             class="cs-sm-mv w-6 h-6 rounded-lg border text-[10px] font-extrabold ${smIdx === stageMaps.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
                           <button type="button" data-sm-rm="${smIdx}"
-                            class="cs-sm-rm px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+                            class="cs-sm-rm ml-1 min-w-[40px] min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
                         </div>
                       </div>
                       <input type="text" value="${esc(sm.note)}" placeholder="メモ（例: バミリ赤＝ソプラノ、青＝アルト、指揮台は中央前など）"
@@ -2691,7 +2697,7 @@ function renderConcertProgramTabHTML(draft, ev) {
                   <button type="button" data-cp-mv="${idx}" data-cp-dir="1" ${idx === rows.length - 1 ? 'disabled' : ''}
                     class="cs-cp-mv px-2 py-1 rounded-lg border text-[11px] font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼下へ</button>
                   <button type="button" data-cp-rm="${idx}"
-                    class="cs-cp-rm px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[11px] font-extrabold">削除</button>
+                    class="cs-cp-rm ml-1 min-w-[40px] min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
                 </div>
               </div>
 
@@ -2738,9 +2744,9 @@ function renderConcertProgramTabHTML(draft, ev) {
                   </div>
                   <div class="flex items-center gap-1 min-w-0 flex-wrap">
                     <span class="text-[10px] font-bold text-slate-600 shrink-0">所要</span>
-                    <input type="number" min="0" max="60" value="${durMin}" class="cs-cp-dmin w-14 px-1.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-right">
+                    <input type="number" inputmode="numeric" min="0" max="60" value="${durMin}" class="cs-cp-dmin min-w-[72px] w-20 px-2 py-1.5 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-right">
                     <span class="text-[10px] text-slate-500">分</span>
-                    <input type="number" min="0" max="59" step="5" value="${durSec}" class="cs-cp-dsec w-14 px-1.5 py-1 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-right">
+                    <input type="number" inputmode="numeric" min="0" max="59" step="5" value="${durSec}" class="cs-cp-dsec min-w-[72px] w-20 px-2 py-1.5 rounded-lg bg-white border border-emerald-200 text-xs font-bold text-right">
                     <span class="text-[10px] text-slate-500">秒</span>
                   </div>
                 </div>
@@ -2760,17 +2766,17 @@ function renderConcertProgramTabHTML(draft, ev) {
                   <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 items-center">
                     <div class="col-span-2 sm:col-span-1 flex items-center gap-1 min-w-0">
                       <span class="text-[10px] font-bold text-slate-600 shrink-0">${isBreak ? '休憩' : '演奏'}</span>
-                      <input type="number" min="0" max="180" value="${durMin}" class="cs-cp-dmin w-14 px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
+                      <input type="number" inputmode="numeric" min="0" max="180" value="${durMin}" class="cs-cp-dmin min-w-[72px] w-20 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
                       <span class="text-[10px] text-slate-500">分</span>
-                      <input type="number" min="0" max="59" step="5" value="${durSec}" class="cs-cp-dsec w-14 px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
+                      <input type="number" inputmode="numeric" min="0" max="59" step="5" value="${durSec}" class="cs-cp-dsec min-w-[72px] w-20 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
                       <span class="text-[10px] text-slate-500">秒</span>
                     </div>
                     ${!isBreak ? `
                       <div class="col-span-2 sm:col-span-1 flex items-center gap-1 min-w-0">
                         <span class="text-[10px] font-bold text-slate-600 shrink-0">転換</span>
-                        <input type="number" min="0" max="60" value="${chgMin}" class="cs-cp-cmin w-14 px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
+                        <input type="number" inputmode="numeric" min="0" max="60" value="${chgMin}" class="cs-cp-cmin min-w-[72px] w-20 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
                         <span class="text-[10px] text-slate-500">分</span>
-                        <input type="number" min="0" max="59" step="10" value="${chgSec}" class="cs-cp-csec w-14 px-1.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
+                        <input type="number" inputmode="numeric" min="0" max="59" step="10" value="${chgSec}" class="cs-cp-csec min-w-[72px] w-20 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-right">
                         <span class="text-[10px] text-slate-500">秒</span>
                       </div>
                       <input type="text" value="${esc(r.conductor)}" placeholder="指揮（任意）"
@@ -2923,17 +2929,17 @@ function renderConcertRolesTabHTML(draft) {
                 <div class="flex items-center gap-1.5 flex-1 min-w-[180px] flex-wrap sm:flex-nowrap">
                   <input type="text" value="${esc(r.name)}" placeholder="係名（例: 受付 / 舞台転換）"
                     class="cs-cr-name flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs font-extrabold text-slate-900">
-                  <input type="text" value="${esc(r.teacher)}" placeholder="担当教員（任意）" style="width:7.5rem;"
-                    class="cs-cr-teacher px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                  <input type="text" value="${esc(r.teacher)}" placeholder="担当教員（任意）"
+                    class="cs-cr-teacher w-full sm:w-[7.5rem] min-w-[72px] px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   ${firstTimeBadge ? `<span class="px-1.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-700" title="進行表から自動参照した最初の時刻">⏰ ${esc(firstTimeBadge)}〜</span>` : ''}
-                  <button type="button" data-cr-mv="${rIdx}" data-cr-dir="-1" ${rIdx === 0 ? 'disabled' : ''}
-                    class="cs-cr-mv w-7 h-7 rounded-lg border text-[10px] font-extrabold ${rIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
-                  <button type="button" data-cr-mv="${rIdx}" data-cr-dir="1" ${rIdx === roles.length - 1 ? 'disabled' : ''}
-                    class="cs-cr-mv w-7 h-7 rounded-lg border text-[10px] font-extrabold ${rIdx === roles.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
+                  <button type="button" data-cr-mv="${rIdx}" data-cr-dir="-1" ${rIdx === 0 ? 'disabled' : ''} aria-label="上へ"
+                    class="cs-cr-mv min-w-[40px] min-h-[44px] sm:w-8 sm:h-8 rounded-lg border text-xs font-extrabold ${rIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
+                  <button type="button" data-cr-mv="${rIdx}" data-cr-dir="1" ${rIdx === roles.length - 1 ? 'disabled' : ''} aria-label="下へ"
+                    class="cs-cr-mv min-w-[40px] min-h-[44px] sm:w-8 sm:h-8 rounded-lg border text-xs font-extrabold ${rIdx === roles.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
                   <button type="button" data-cr-rm="${rIdx}"
-                    class="cs-cr-rm px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+                    class="cs-cr-rm ml-1.5 min-w-[40px] min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
                 </div>
               </div>
 
@@ -2953,15 +2959,15 @@ function renderConcertRolesTabHTML(draft) {
                   return `
                   <div data-cs-id="${esc(sh.id)}" class="cs-shift-row p-2 rounded-xl bg-white border border-indigo-100 space-y-1.5">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <input type="text" value="${esc(sh.label)}" placeholder="時間帯/担当（例: 第1部）" style="width:7.5rem;"
-                        class="cs-sh-label px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                      <input type="text" value="${esc(sh.label)}" placeholder="時間帯/担当（例: 第1部）"
+                        class="cs-sh-label w-full sm:w-[7.5rem] min-w-[72px] px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold">
                       <button type="button" class="cs-sh-picker-toggle px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold shrink-0">
                         👥 生徒 (<span class="cs-sh-count">${totalCount}</span>名)
                       </button>
                       <button type="button" class="cs-sh-guest-toggle px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold shrink-0">
                         ＋外部
                       </button>
-                      <div class="cs-sh-badges flex items-center gap-1 flex-wrap flex-1 min-w-0" style="min-width:110px;">
+                      <div class="cs-sh-badges flex items-center gap-1 flex-wrap flex-1 min-w-0">
                         ${resolved.memberIds.map(id => {
                           const mem = memberById.get(id);
                           const disp = mem?.name || (typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(id, '部員') : '部員');
@@ -3001,7 +3007,7 @@ function renderConcertRolesTabHTML(draft) {
                           return { id: String(id), name };
                         });
                         const archivedHtml = archivedSelected.map(am => `
-                          <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition bg-slate-600 text-white border-slate-600" data-archived-member="1">
+                          <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition bg-slate-600 text-white border-slate-600 focus-within:ring-2 focus-within:ring-indigo-500" data-archived-member="1">
                             <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(am.id)}" data-member-name="${esc(am.name)}" data-archived-member="1" checked>
                             <span>${esc(am.name)}</span>
                             <span class="text-[9px] opacity-80">卒部/退部</span>
@@ -3010,7 +3016,7 @@ function renderConcertRolesTabHTML(draft) {
                         const activeHtml = members.map(m => {
                           const on = selectedSet.has(m.id);
                           return `
-                            <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
+                            <label class="cs-sh-chip inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition focus-within:ring-2 focus-within:ring-indigo-500 ${on ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}">
                               <input type="checkbox" class="cs-sh-member-chk sr-only" value="${esc(m.id)}" data-member-name="${esc(m.name)}" data-member-gen="${esc(m.gen)}" ${on ? 'checked' : ''}>
                               <span>${esc(m.name)}</span>
                               ${m.gen ? `<span class="text-[9px] opacity-75">${esc(m.gen)}</span>` : ''}
@@ -3148,21 +3154,21 @@ function renderConcertPackingTabHTML(draft) {
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <input type="text" value="${esc(it.name)}" placeholder="項目名（例: 受付セット / 譜面台）"
                         class="cs-ck-name flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold">
-                      <input type="text" value="${esc(it.qty)}" placeholder="個数" style="width:3.75rem;"
-                        class="cs-ck-qty px-1.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-center">
-                      <input type="text" value="${esc(it.owner)}" placeholder="責任者" style="width:6.5rem;"
-                        class="cs-ck-owner px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
-                      <input type="text" value="${esc(it.place)}" placeholder="置き場（例: 下手袖）" style="width:7.5rem;"
-                        class="cs-ck-place px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
-                      <div class="flex items-center gap-2 shrink-0">
-                        <label class="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-emerald-800 cursor-pointer">
-                          <input type="checkbox" class="cs-ck-out accent-indigo-600" ${it.checkOut ? 'checked' : ''}>行
+                      <input type="text" inputmode="numeric" value="${esc(it.qty)}" placeholder="個数"
+                        class="cs-ck-qty min-w-[72px] w-20 sm:w-16 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-center">
+                      <input type="text" value="${esc(it.owner)}" placeholder="責任者"
+                        class="cs-ck-owner w-full sm:w-[6.5rem] min-w-[72px] px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+                      <input type="text" value="${esc(it.place)}" placeholder="置き場（例: 下手袖）"
+                        class="cs-ck-place w-full sm:w-[7.5rem] min-w-[72px] px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
+                      <div class="flex items-center gap-2 shrink-0 ml-auto">
+                        <label class="inline-flex items-center gap-1 min-h-[40px] px-1 text-[11px] font-extrabold text-emerald-800 cursor-pointer">
+                          <input type="checkbox" class="cs-ck-out w-4 h-4 accent-indigo-600" ${it.checkOut ? 'checked' : ''}>行
                         </label>
-                        <label class="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-sky-800 cursor-pointer">
-                          <input type="checkbox" class="cs-ck-back accent-indigo-600" ${it.checkBack ? 'checked' : ''}>帰
+                        <label class="inline-flex items-center gap-1 min-h-[40px] px-1 text-[11px] font-extrabold text-sky-800 cursor-pointer">
+                          <input type="checkbox" class="cs-ck-back w-4 h-4 accent-indigo-600" ${it.checkBack ? 'checked' : ''}>帰
                         </label>
-                        <button type="button" data-ck-rm="${idx}"
-                          class="cs-ck-rm px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
+                        <button type="button" data-ck-rm="${idx}" aria-label="積込項目を削除"
+                          class="cs-ck-rm ml-2 min-w-[40px] min-h-[40px] px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">×</button>
                       </div>
                     </div>
                     <div class="flex items-center gap-1.5 flex-wrap">
@@ -3181,7 +3187,7 @@ function renderConcertPackingTabHTML(draft) {
                         ${subItems.map((sub, sIdx) => `
                           <div data-cks-id="${esc(sub.id)}" class="cs-pack-sub-row p-1.5 rounded-lg bg-indigo-50/40 border border-indigo-100 space-y-1">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="text-[10px] font-extrabold text-indigo-400 shrink-0">└</span>
+                              <span class="text-[10px] font-extrabold text-indigo-600 shrink-0">└</span>
                               <input type="text" value="${esc(sub.name)}" placeholder="中身の品名（例: 筆記用具・付箋・釣銭）"
                                 data-ck-sub-enter="${idx}"
                                 class="cs-cks-name flex-1 min-w-[140px] px-2 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-900">
@@ -3194,8 +3200,8 @@ function renderConcertPackingTabHTML(draft) {
                                 <label class="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-sky-800 cursor-pointer">
                                   <input type="checkbox" class="cs-cks-back accent-indigo-600" ${sub.checkBack ? 'checked' : ''}>帰
                                 </label>
-                                <button type="button" data-ck-rm-sub-p="${idx}" data-ck-rm-sub-s="${sIdx}"
-                                  class="cs-ck-rm-sub px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
+                                <button type="button" data-ck-rm-sub-p="${idx}" data-ck-rm-sub-s="${sIdx}" aria-label="中身を削除"
+                                  class="cs-ck-rm-sub ml-2 min-w-[40px] min-h-[40px] px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">×</button>
                               </div>
                             </div>
                             <input type="text" value="${esc(sub.note)}" placeholder="中身の備考（任意）"
@@ -3428,12 +3434,28 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     }
   });
 
-  root.querySelector('#cs-smap-add-url')?.addEventListener('click', withSync(() => {
-    const rawUrl = prompt('舞台図のURL（Googleドライブ・画像・Canva等）を貼り付けてください：', '');
+  root.querySelector('#cs-smap-add-url')?.addEventListener('click', withSync(async () => {
+    const rawUrl = await openPromptDialog({
+      title: '舞台図のURLを追加',
+      message: 'Googleドライブ・画像・Canva等の共有URLを貼り付けてください。',
+      label: 'URL',
+      placeholder: 'https://...',
+      inputType: 'url',
+      confirmLabel: '次へ',
+      maxLength: 500
+    });
     if (rawUrl === null) return;
     const clean = typeof safeHttpUrl === 'function' ? safeHttpUrl(rawUrl) : (String(rawUrl || '').trim());
     if (!clean) { showToast('有効な http(s) URL を入力してください', 'warn'); return; }
-    const title = prompt('舞台図のタイトル（例：第1部 ひな壇立ち位置図）', '舞台図') ?? '舞台図';
+    const titleInput = await openPromptDialog({
+      title: '舞台図のタイトル',
+      label: 'タイトル',
+      defaultValue: '舞台図',
+      placeholder: '例：第1部 ひな壇立ち位置図',
+      confirmLabel: '追加する',
+      maxLength: 80
+    });
+    const title = titleInput ?? '舞台図';
     const fid = typeof extractGoogleDriveFileId === 'function' ? extractGoogleDriveFileId(clean) : '';
     draft.stageMaps.push({
       id: mkId('sm'),
@@ -3463,10 +3485,11 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   root.querySelectorAll('.cs-sm-rm').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const idx = Number(btn.dataset.smRm);
       if (idx >= 0 && idx < draft.stageMaps.length) {
-        if (!confirm('この舞台図を削除しますか？')) return;
+        const ok = await openConfirmDialog({ title: '舞台図の削除', message: 'この舞台図を削除しますか？', confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+        if (!ok) return;
         draft.stageMaps.splice(idx, 1);
         onRerender();
       }
@@ -3593,11 +3616,14 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   }));
 
   root.querySelectorAll('.cs-imp-exec-btn').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const mode = btn.dataset.csImpMode || 'sync_preserve';
       const imported = extractEventSongsForProgram(ev);
       if (!imported.length) return;
-      if (mode === 'replace' && !confirm('現在の細かい進行行や設定を消去し、本番登録曲の初期状態で置き換えますか？')) return;
+      if (mode === 'replace') {
+        const ok = await openConfirmDialog({ title: '本番登録曲で置き換える', message: '現在の細かい進行行や設定を消去し、本番登録曲の初期状態で置き換えますか？', confirmLabel: '置き換える', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+        if (!ok) return;
+      }
       const beforeCount = draft.program.items.filter(x => x.rowType === 'item').length;
       draft.program.items = mergeImportedSongsIntoProgram(draft.program.items, imported, mode);
       const afterCount = draft.program.items.filter(x => x.rowType === 'item').length;
@@ -3622,10 +3648,13 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     onRerender();
   }));
   root.querySelectorAll('.cs-tpl-pick-btn').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const tplKey = btn.dataset.csTplKey || 'standard_3part';
       const meta = CONCERT_PROGRAM_TEMPLATE_CATALOG.find(x => x.key === tplKey);
-      if (draft.program.items.length && !confirm(`「${meta?.label || 'テンプレート'}」の構成で現在のプログラムを置き換えますか？`)) return;
+      if (draft.program.items.length) {
+        const ok = await openConfirmDialog({ title: 'テンプレートで置き換え', message: `「${meta?.label || 'テンプレート'}」の構成で現在のプログラムを置き換えますか？`, confirmLabel: '置き換える', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+        if (!ok) return;
+      }
       const tpl = buildConcertProgramTemplateByKey(tplKey, null);
       if (tplKey === 'detailed_full') CS_UI_STATE.showActions = true;
       draft.program.startTime = tpl.startTime || draft.program.startTime || '13:30';
@@ -3671,14 +3700,15 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     }));
   });
 
-  root.querySelector('#cs-prog-sync-timeline')?.addEventListener('click', withSync(() => {
+  root.querySelector('#cs-prog-sync-timeline')?.addEventListener('click', withSync(async () => {
     const generated = buildConcertTimelineRowsFromProgram(draft.program, venueName);
     if (!generated.length) return;
     const existingSyncCount = (draft.timeline || []).filter(isProgramSyncedTimelineRow).length;
     const msg = existingSyncCount > 0
       ? `「進行表」内のプログラム反映行（旧${existingSyncCount}行・重複含む）を最新の${generated.length}行で上書き更新しますか？\n（※集合・搬入・リハ・解散などの手動行程はそのまま残ります）`
       : `プログラムの各部・休憩・ベル・終演（${generated.length}行）を「進行表」タブへ反映しますか？`;
-    if (!confirm(msg)) return;
+    const ok = await openConfirmDialog({ title: '進行表へ各部時刻を反映', message: msg, confirmLabel: '反映する', cancelLabel: 'キャンセル', tone: 'primary', stackButtons: true });
+    if (!ok) return;
     draft.timeline = mergeProgramIntoConcertTimeline(draft.timeline, draft.program, venueName);
     if (typeof onSwitchTab === 'function') onSwitchTab('timeline');
     else onRerender();
@@ -3745,9 +3775,10 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   root.querySelectorAll('.cs-cp-prop-all').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const idx = Number(btn.dataset.cpPropAll);
-      if (!confirm('この曲より後ろの全曲（他の部を含む）の舞台設定を上書きしますか？')) return;
+      const ok = await openConfirmDialog({ title: '全曲の舞台設定を上書き', message: 'この曲より後ろの全曲（他の部を含む）の舞台設定を上書きしますか？', confirmLabel: '上書きする', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+      if (!ok) return;
       const cnt = propagateConcertStageSetupDown(draft.program.items, idx, false);
       if (!cnt) return;
       onRerender();
@@ -3767,9 +3798,14 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   root.querySelectorAll('.cs-cp-rm').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const idx = Number(btn.dataset.cpRm);
       if (idx >= 0 && idx < draft.program.items.length) {
+        const it = draft.program.items[idx];
+        if (it && String(it.title || '').trim()) {
+          const ok = await openConfirmDialog({ title: 'プログラム行の削除', message: `「${it.title}」をプログラムから削除しますか？`, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+          if (!ok) return;
+        }
         draft.program.items.splice(idx, 1);
         onRerender();
       }
@@ -3778,10 +3814,13 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
 
   // --- 係分担表 ---
   root.querySelectorAll('.cs-roles-load-tpl-btn').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const mode = btn.dataset.rolesTpl === 'full_10' ? 'full_10' : 'standard_6';
       const label = mode === 'full_10' ? '大規模10係フルテンプレート' : '標準6係テンプレート';
-      if (draft.roles.length && !confirm(`定期演奏会の「${label}」で現在の係分担表を置き換えますか？`)) return;
+      if (draft.roles.length) {
+        const ok = await openConfirmDialog({ title: '係分担表をテンプレートで置き換え', message: `定期演奏会の「${label}」で現在の係分担表を置き換えますか？`, confirmLabel: '置き換える', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+        if (!ok) return;
+      }
       draft.roles = buildDefaultConcertRolesTemplate(mode);
       onRerender();
       showToast(`📋 定期演奏会の${label}を読み込みました`, 'success');
@@ -3822,9 +3861,15 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   root.querySelectorAll('.cs-cr-rm').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const idx = Number(btn.dataset.crRm);
       if (idx >= 0 && idx < draft.roles.length) {
+        const r = draft.roles[idx];
+        const hasContent = r && (String(r.name || '').trim() || (Array.isArray(r.shifts) && r.shifts.some(sh => (sh.memberIds?.length || 0) + (sh.guestMembers?.length || 0) > 0)));
+        if (hasContent) {
+          const ok = await openConfirmDialog({ title: '係カードの削除', message: `係「${r.name || '名称未設定'}」とシフト割当を削除しますか？`, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+          if (!ok) return;
+        }
         draft.roles.splice(idx, 1);
         onRerender();
       }
@@ -3869,7 +3914,7 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
       chks.forEach(chk => {
         const lbl = chk.closest('.cs-sh-chip');
         if (lbl) {
-          lbl.className = `cs-sh-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition ${chk.checked ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}`;
+          lbl.className = `cs-sh-chip inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-extrabold cursor-pointer select-none transition focus-within:ring-2 focus-within:ring-indigo-500 ${chk.checked ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white hover:bg-indigo-50 text-slate-700 border-slate-200'}`;
         }
         if (chk.checked) {
           selected.push({ id: chk.value, name: chk.dataset.memberName || '部員' });
@@ -4035,8 +4080,11 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   // --- 積込リスト ---
-  root.querySelector('#cs-pack-load-tpl')?.addEventListener('click', withSync(() => {
-    if (draft.packing.length && !confirm('定期演奏会の標準積込リスト（11点）で置き換えますか？')) return;
+  root.querySelector('#cs-pack-load-tpl')?.addEventListener('click', withSync(async () => {
+    if (draft.packing.length) {
+      const ok = await openConfirmDialog({ title: '積込リストをテンプレートで置き換え', message: '定期演奏会の標準積込リスト（11点）で置き換えますか？', confirmLabel: '置き換える', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+      if (!ok) return;
+    }
     draft.packing = buildDefaultConcertPackingTemplate();
     onRerender();
     showToast('📋 定期演奏会の標準積込リストを読み込みました', 'success');
@@ -4088,10 +4136,15 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
     });
   });
   root.querySelectorAll('.cs-ck-rm-sub').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const parent = draft.packing[Number(btn.dataset.ckRmSubP)];
       const sIdx = Number(btn.dataset.ckRmSubS);
       if (parent && Array.isArray(parent.subItems) && sIdx >= 0 && sIdx < parent.subItems.length) {
+        const sub = parent.subItems[sIdx];
+        if (sub && String(sub.name || '').trim()) {
+          const ok = await openConfirmDialog({ title: 'セット中身の削除', message: `「${sub.name}」を削除しますか？`, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+          if (!ok) return;
+        }
         parent.subItems.splice(sIdx, 1);
         onRerender();
       }
@@ -4099,9 +4152,15 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
   });
 
   root.querySelectorAll('.cs-ck-rm').forEach(btn => {
-    btn.addEventListener('click', withSync(() => {
+    btn.addEventListener('click', withSync(async () => {
       const idx = Number(btn.dataset.ckRm);
       if (idx >= 0 && idx < draft.packing.length) {
+        const it = draft.packing[idx];
+        const hasContent = it && (String(it.name || '').trim() || (Array.isArray(it.subItems) && it.subItems.length > 0));
+        if (hasContent) {
+          const ok = await openConfirmDialog({ title: '積込品目の削除', message: `「${it.name || 'この項目'}」${it.subItems?.length ? `（中身${it.subItems.length}点含む）` : ''}を削除しますか？`, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+          if (!ok) return;
+        }
         draft.packing.splice(idx, 1);
         onRerender();
       }
@@ -4146,12 +4205,24 @@ function buildConcertPrintStyles(posterMode = false) {
         print-color-adjust: exact !important;
       }
       .cs-sheet {
-        color: #0f172a;
+        --cs-ink: #0f172a;
+        --cs-ink-mid: #1e293b;
+        --cs-ink-sub: #334155;
+        --cs-ink-muted: #475569;
+        --cs-border: #cbd5e1;
+        --cs-border-mid: #94a3b8;
+        --cs-border-strong: #0f172a;
+        --cs-bg: #ffffff;
+        --cs-bg-subtle: #f8fafc;
+        --cs-bg-head: #f1f5f9;
+        --cs-bg-tag: #e2e8f0;
+        --cs-bg-accent: #eef2ff;
+        color: var(--cs-ink);
         font-size: ${baseFont};
         line-height: 1.3;
       }
       .cs-vector-sheet {
-        background: #ffffff;
+        background: var(--cs-bg);
         width: 100%;
         break-after: page;
         page-break-after: always;
@@ -4162,7 +4233,7 @@ function buildConcertPrintStyles(posterMode = false) {
       }
       .cs-num { font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: 0; }
       .cs-nowrap { white-space: nowrap; display: inline-block; }
-      .cs-empty-dash { color: #94a3b8; font-weight: 500; }
+      .cs-empty-dash { color: var(--cs-ink-muted); font-weight: 500; }
       .cs-place-cell {
         white-space: normal;
         word-break: break-word;
@@ -4172,7 +4243,7 @@ function buildConcertPrintStyles(posterMode = false) {
         line-height: 1.38;
       }
       .cs-head {
-        border-bottom: 2px solid #0f172a;
+        border-bottom: 2px solid var(--cs-border-strong);
         padding-bottom: 4px;
         margin-bottom: 5px;
         display: flex;
@@ -4184,9 +4255,9 @@ function buildConcertPrintStyles(posterMode = false) {
       .cs-head-left { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; flex-shrink: 0; min-width: 0; }
       .cs-doc-tag {
         display: inline-block;
-        background: #e2e8f0;
-        color: #0f172a;
-        border: 1.2px solid #0f172a;
+        background: var(--cs-bg-tag);
+        color: var(--cs-ink);
+        border: 1.2px solid var(--cs-border-strong);
         font-size: ${posterMode ? '11px' : '9.2px'};
         font-weight: 800;
         padding: 1.5px 7px;
@@ -5054,6 +5125,180 @@ function paginateConcertSheetsToA4Pages(logicalSheets, styleBlock, posterMode = 
             if (idx < rows.length || breakPageAfter) {
               flush(true);
             }
+          }
+        }
+      }
+
+      flush(false);
+    }
+  } finally {
+    if (host) host.remove();
+  }
+
+  const total = rawPages.length;
+  return rawPages.map((inner, i) => `
+    <div class="ap-a4-page cs-sheet" style="width:794px;min-height:1123px;padding:30px 34px 36px;background:#ffffff;box-sizing:border-box;position:relative;">
+      ${styleBlock}
+      ${inner}
+      ${total > 1 ? `<div class="cs-page-num">${i + 1} / ${total}</div>` : ''}
+    </div>
+  `);
+}
+
+/**
+ * 大量シート（個人予定表・全員出力など）向けにメインスレッドを解放しつつ非同期チャンク計測する版
+ */
+async function paginateConcertSheetsToA4PagesAsync(logicalSheets, styleBlock, posterMode = false, opts = {}) {
+  const A4_INNER_W = 726;
+  const A4_MAX_H = 1024;
+  const shouldCancel = typeof opts.shouldCancel === 'function' ? opts.shouldCancel : () => false;
+  const onProgress = typeof opts.onProgress === 'function' ? opts.onProgress : null;
+  const yieldFrame = () => new Promise(resolve => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 0);
+  });
+  const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+
+  const hasDom = typeof document !== 'undefined' && Boolean(document.body);
+  let host = null;
+  let probe = null;
+  if (hasDom) {
+    host = document.createElement('div');
+    host.className = 'cs-sheet';
+    host.style.cssText = `position:fixed;left:0;top:0;width:${A4_INNER_W}px;visibility:hidden;pointer-events:none;z-index:-1;background:#ffffff;`;
+    host.innerHTML = `${styleBlock}<div data-cs-probe="1" style="overflow:hidden;width:${A4_INNER_W}px;"></div>`;
+    document.body.appendChild(host);
+    probe = host.querySelector('[data-cs-probe="1"]');
+  }
+
+  const measureHtml = html => {
+    if (!probe) return 44;
+    probe.innerHTML = html;
+    return Math.ceil(probe.getBoundingClientRect().height);
+  };
+
+  const rawPages = [];
+  const totalSheets = logicalSheets.length;
+  let sliceStart = nowMs();
+
+  try {
+    for (let si = 0; si < totalSheets; si++) {
+      if (shouldCancel()) return null;
+      if (onProgress) onProgress(si + 1, totalSheets);
+      if (nowMs() - sliceStart >= 12) {
+        await yieldFrame();
+        sliceStart = nowMs();
+        if (shouldCancel()) return null;
+      }
+
+      const sheet = logicalSheets[si];
+      if (!sheet || !Array.isArray(sheet.blocks) || !sheet.blocks.length) continue;
+      const head1 = buildConcertDocHeadHTML(sheet.tag, sheet.title, sheet.metaHtml, false);
+      const headCont = buildConcertDocHeadHTML(sheet.tag, sheet.title, sheet.metaHtml, true);
+      const head1H = measureHtml(head1);
+      const headContH = measureHtml(headCont);
+
+      let pageParts = [head1];
+      let curH = head1H;
+      let hasBodyOnPage = false;
+
+      const flush = (startNext = false) => {
+        if (hasBodyOnPage) rawPages.push(pageParts.join(''));
+        if (startNext) {
+          pageParts = [headCont];
+          curH = headContH;
+          hasBodyOnPage = false;
+        }
+      };
+
+      for (let bi = 0; bi < sheet.blocks.length; bi++) {
+        if (nowMs() - sliceStart >= 12) {
+          await yieldFrame();
+          sliceStart = nowMs();
+          if (shouldCancel()) return null;
+        }
+        const blk = sheet.blocks[bi];
+        if (!blk) continue;
+        if (blk.type === 'html') {
+          const bH = hasDom ? measureHtml(blk.html) : (blk.estHeight || 150);
+          if (hasBodyOnPage && curH + bH > A4_MAX_H) flush(true);
+          pageParts.push(blk.html);
+          curH += bH;
+          hasBodyOnPage = true;
+          continue;
+        }
+        if (blk.type === 'table') {
+          const rows = Array.isArray(blk.rows) ? blk.rows : [];
+          if (!rows.length) continue;
+          const tblCls = blk.tableClass || 'cs-tbl';
+          const colCount = Number(blk.colCount) || 6;
+          const sub1 = blk.subHeaderHtml || '';
+          const subCont = blk.subHeaderContHtml || sub1;
+          const sub1H = sub1 ? (hasDom ? measureHtml(sub1) : 28) : 0;
+          const subContH = subCont ? (hasDom ? measureHtml(subCont) : 28) : 0;
+
+          let theadH = posterMode ? 34 : 28;
+          let rowHeights = rows.map(r => r.estHeight || (posterMode ? 44 : 34));
+          if (hasDom && probe) {
+            probe.innerHTML = `<table class="${tblCls}">${blk.colgroupHtml || ''}${blk.theadHtml}<tbody>${rows.map(r => r.html).join('')}</tbody></table>`;
+            const thEl = probe.querySelector('thead');
+            if (thEl) theadH = Math.ceil(thEl.getBoundingClientRect().height);
+            const trEls = Array.from(probe.querySelectorAll('tbody > tr'));
+            if (trEls.length === rows.length) {
+              rowHeights = trEls.map(tr => Math.ceil(tr.getBoundingClientRect().height));
+            }
+          }
+
+          let idx = 0;
+          let isFirstChunk = true;
+          while (idx < rows.length) {
+            const subHtml = isFirstChunk ? sub1 : (blk.repeatSubHeader ? subCont : '');
+            const subH = isFirstChunk ? sub1H : (blk.repeatSubHeader ? subContH : 0);
+            const needContPartBanner = Boolean(!isFirstChunk && !rows[idx].isBanner && rows[idx].partName);
+            const contBannerH = needContPartBanner ? (posterMode ? 30 : 24) : 0;
+            const firstNeeded = subH + theadH + contBannerH + rowHeights[idx]
+              + ((rows[idx].isBanner && idx + 1 < rows.length) ? rowHeights[idx + 1] : 0) + 10;
+
+            if (hasBodyOnPage && curH + firstNeeded > A4_MAX_H) flush(true);
+
+            const chunkRows = [];
+            let chunkH = subH + theadH + 10;
+            if (!isFirstChunk && !rows[idx].isBanner && rows[idx].partName) {
+              chunkRows.push(`<tr class="cs-part-banner-tr cs-part-cont-tr"><td colspan="${colCount}">■ ${esc(rows[idx].partName)}（続き）</td></tr>`);
+              chunkH += contBannerH;
+            }
+
+            let addedRealRows = 0;
+            let lastAddedIsBanner = false;
+            let breakPageAfter = false;
+            while (idx < rows.length) {
+              const rH = rowHeights[idx];
+              if (addedRealRows > 0 && curH + chunkH + rH > A4_MAX_H) break;
+              chunkRows.push(rows[idx].html);
+              chunkH += rH;
+              lastAddedIsBanner = Boolean(rows[idx].isBanner);
+              const curRowBreak = Boolean(blk.groupBySongAndBreak && rows[idx].breakAfterPage);
+              addedRealRows += 1;
+              idx += 1;
+              if (curRowBreak) {
+                breakPageAfter = true;
+                break;
+              }
+            }
+
+            if (lastAddedIsBanner && addedRealRows > 1 && idx < rows.length) {
+              chunkRows.pop();
+              idx -= 1;
+              chunkH -= rowHeights[idx];
+            }
+
+            const tblHtml = `${subHtml}<table class="${tblCls}">${blk.colgroupHtml || ''}${blk.theadHtml}<tbody>${chunkRows.join('')}</tbody></table>`;
+            pageParts.push(tblHtml);
+            curH += chunkH;
+            hasBodyOnPage = true;
+            isFirstChunk = false;
+
+            if (idx < rows.length || breakPageAfter) flush(true);
           }
         }
       }
@@ -6410,9 +6655,9 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
           <input type="checkbox" id="csp-inc-tl" checked class="csp-opt-chk accent-indigo-600"> 📅 全体進行表（時間・進行・場所・担当・諸注意）
         </label>
         <div class="space-y-1">
-          <label class="flex items-center gap-2 text-xs font-extrabold ${hasProg ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
+          <label ${hasProg ? '' : 'aria-disabled="true"'} class="flex items-center gap-2 text-xs font-extrabold ${hasProg ? 'text-slate-800 cursor-pointer' : 'text-slate-500 cursor-not-allowed'}">
             <input type="checkbox" id="csp-inc-prog" ${hasProg ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
-            🎼 プログラム進行表${hasProg ? `（${ds.program.items.length}行）` : '（未入力）'}
+            🎼 プログラム進行表${hasProg ? `（${ds.program.items.length}行）` : '（未入力のため選択不可）'}
           </label>
           ${actionCount > 0 ? `
             <label style="margin-left:1.25rem;" class="flex items-center gap-2 text-[11px] font-bold text-emerald-900 cursor-pointer">
@@ -6421,17 +6666,17 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
             </label>
           ` : ''}
         </div>
-        <label class="flex items-center gap-2 text-xs font-extrabold ${hasStageMaps ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
+        <label ${hasStageMaps ? '' : 'aria-disabled="true"'} class="flex items-center gap-2 text-xs font-extrabold ${hasStageMaps ? 'text-slate-800 cursor-pointer' : 'text-slate-500 cursor-not-allowed'}">
           <input type="checkbox" id="csp-inc-smaps" ${hasStageMaps ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
-          📐 舞台図・立ち位置図${hasStageMaps ? `（${stageMaps.length}枚）` : '（未登録）'}
+          📐 舞台図・立ち位置図${hasStageMaps ? `（${stageMaps.length}枚）` : '（未登録のため選択不可）'}
         </label>
-        <label class="flex items-center gap-2 text-xs font-extrabold ${hasRoles ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
+        <label ${hasRoles ? '' : 'aria-disabled="true"'} class="flex items-center gap-2 text-xs font-extrabold ${hasRoles ? 'text-slate-800 cursor-pointer' : 'text-slate-500 cursor-not-allowed'}">
           <input type="checkbox" id="csp-inc-roles" ${hasRoles ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
-          👥 係分担表${hasRoles ? `（${ds.roles.length}係）` : '（未入力）'}
+          👥 係分担表${hasRoles ? `（${ds.roles.length}係）` : '（未入力のため選択不可）'}
         </label>
-        <label class="flex items-center gap-2 text-xs font-extrabold ${hasPack ? 'text-slate-800' : 'text-slate-400'} cursor-pointer">
+        <label ${hasPack ? '' : 'aria-disabled="true"'} class="flex items-center gap-2 text-xs font-extrabold ${hasPack ? 'text-slate-800 cursor-pointer' : 'text-slate-500 cursor-not-allowed'}">
           <input type="checkbox" id="csp-inc-pack" ${hasPack ? '' : 'disabled'} class="csp-opt-chk accent-indigo-600">
-          📦 積込・持ち物リスト${hasPack ? `（${ds.packing.length}点）` : '（未入力）'}
+          📦 積込・持ち物リスト${hasPack ? `（${ds.packing.length}点）` : '（未入力のため選択不可）'}
         </label>
       </div>
 
@@ -6492,9 +6737,13 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       <p class="text-[10px] font-bold text-slate-500">※ 印刷ダイアログで送信先を「PDFに保存」にすると、文字が選択でき・拡大しても潰れない軽量PDFとして保存できます。</p>
 
       <div id="csp-preview-wrap" class="hidden space-y-1.5">
-        <p id="csp-preview-meta" class="text-[11px] font-extrabold text-indigo-900"></p>
-        <div class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto max-h-[70vh] overflow-y-auto">
-          <div id="csp-preview-stage" style="min-width:794px;"></div>
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p id="csp-preview-meta" class="text-[11px] font-extrabold text-indigo-900"></p>
+          <button type="button" id="csp-preview-fit-toggle" class="hidden min-h-[36px] px-2.5 py-1 rounded-xl bg-white border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">🔍 100%拡大</button>
+        </div>
+        <p class="sm:hidden text-[11px] font-bold text-slate-600">← 100%拡大時は左右にスワイプして全体を確認 →</p>
+        <div id="csp-preview-scroller" class="p-3 rounded-2xl bg-slate-200/80 border border-slate-300 overflow-x-auto overflow-y-auto" style="max-height:calc(var(--vvh, 100dvh) - 11rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));">
+          <div id="csp-preview-stage" data-a4-scale-inner="1" style="min-width:794px;"></div>
         </div>
       </div>
     </div>
@@ -6568,21 +6817,64 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
     }
 
     let previewOpen = false;
-    const refreshPreview = () => {
+    let previewScaler = null;
+    let previewSeq = 0;
+    const syncActionCheckState = () => {
+      const progChk = root.querySelector('#csp-inc-prog');
+      const actChk = root.querySelector('#csp-inc-actions');
+      if (!progChk || !actChk) return;
+      const on = Boolean(progChk.checked);
+      actChk.disabled = !on;
+      const lbl = actChk.closest('label');
+      if (lbl) lbl.classList.toggle('opacity-50', !on);
+    };
+    const refreshPreview = async () => {
       const wrap = root.querySelector('#csp-preview-wrap');
       const stage = root.querySelector('#csp-preview-stage');
       const meta = root.querySelector('#csp-preview-meta');
+      const scroller = root.querySelector('#csp-preview-scroller');
+      const fitBtn = root.querySelector('#csp-preview-fit-toggle');
       if (!wrap || !stage) return;
+      const seq = ++previewSeq;
       if (!previewOpen) {
         wrap.classList.add('hidden');
         return;
       }
-      const pages = buildConcertSheetPagesHTML(ev, ds, getOpts());
       wrap.classList.remove('hidden');
+      const built = buildConcertLogicalSheets(ev, ds, getOpts());
+      if (!built || !built.logicalSheets.length) {
+        if (meta) meta.textContent = '出力するシートが選択されていません';
+        stage.innerHTML = '';
+        return;
+      }
+      if (meta) meta.textContent = '⏳ A4プレビューを生成中...';
+      stage.innerHTML = '<div class="p-8 text-center text-xs font-bold text-slate-600">⏳ 紙面レイアウトを計算しています...</div>';
+      const pages = await paginateConcertSheetsToA4PagesAsync(built.logicalSheets, built.styleBlock, built.posterMode, {
+        shouldCancel: () => seq !== previewSeq || !previewOpen || !wrap.isConnected,
+        onProgress: (done, total) => {
+          if (meta && seq === previewSeq && total > 1) {
+            meta.textContent = `⏳ プレビュー生成中... (${done}/${total})`;
+          }
+        }
+      });
+      if (!pages || seq !== previewSeq || !previewOpen || !wrap.isConnected) return;
       if (meta) meta.textContent = pages.length ? `📄 A4出力プレビュー（目安 ${pages.length} ページ・テキストPDF対応）` : '出力するシートが選択されていません';
-      stage.innerHTML = pages
-        .map(p => p.replace('class="ap-a4-page cs-sheet"', 'class="ap-a4-page ap-a4-preview-page cs-sheet"'))
-        .join('');
+      let injectedStyle = '';
+      const strippedPages = pages.map(p => {
+        const m = p.match(/<style[^>]*>[\s\S]*?<\/style>/i);
+        if (m && !injectedStyle) injectedStyle = m[0];
+        return p
+          .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+          .replace('class="ap-a4-page cs-sheet"', 'class="ap-a4-page ap-a4-preview-page cs-sheet"');
+      });
+      stage.innerHTML = injectedStyle + strippedPages.join('');
+      if (scroller && typeof bindResponsiveA4Preview === 'function') {
+        if (!previewScaler) {
+          previewScaler = bindResponsiveA4Preview(scroller, { baseWidth: 794, toggleBtnEl: fitBtn, defaultFit: true });
+        } else {
+          previewScaler.refresh();
+        }
+      }
     };
 
     root.querySelector('#csp-preview-btn')?.addEventListener('click', e => {
@@ -6593,10 +6885,12 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
 
     root.querySelectorAll('.csp-opt-chk').forEach(chk => {
       chk.addEventListener('change', () => {
+        syncActionCheckState();
         updateModeUI();
         if (previewOpen) refreshPreview();
       });
     });
+    syncActionCheckState();
     updateModeUI();
 
     root.querySelector('#csp-print-btn')?.addEventListener('click', () => {

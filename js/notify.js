@@ -1,6 +1,10 @@
 // ChoirLog 通知（ベル・未読バッジ・一覧・Realtime・PWAアプリアイコンバッジ）
 let notifItems = [];
 let notifReadIds = new Set();
+let notifLoadedOnce = false;
+let notifLoading = false;
+let notifLastFocusedEl = null;
+let pushGuideLastFocusedEl = null;
 let notifChannel = null;
 let notifVisibilityBound = false;
 let notifSwMsgBound = false;
@@ -40,6 +44,10 @@ async function savePushSubscriptionDedup(sub) {
   return { error: fb.error || null };
 }
 
+const safeCssEscape = v => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+  ? CSS.escape(String(v))
+  : String(v).replace(/["\\]/g, '\\$&');
+
 function navigateFromNotification(n, { skipRender = false } = {}) {
   if (!n) return null;
   const page = String(n.target_page || n.page || '').trim();
@@ -47,76 +55,91 @@ function navigateFromNotification(n, { skipRender = false } = {}) {
   const tid = String(n.target_id || n.targetId || '').trim();
   if (!page) return null;
 
-  if (page === 'events') {
-    if (tid) ui.selectedEventId = tid;
-    ui.tab = 'events';
-  } else if (page === 'today') {
-    if (sub) ui.todaySubTab = sub;
-    ui.tab = 'today';
-  } else if (page === 'diary') {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(tid)) ui.diaryDate = tid;
-    ui.diarySubTab = sub || 'diary';
-    ui.tab = 'diary';
-  } else if (page === 'songs') {
-    if (tid) ui.selectedSongId = tid;
-    if (sub) ui.songDetailTab = sub;
-    ui.tab = 'songs';
-  } else if (page === 'tasks') {
-    if (typeof TK === 'object' && TK) {
-      if (sub === 'review' && isAdvisor()) {
-        TK.view = 'review';
-      } else {
-        TK.view = 'tasks';
-        if (tid) TK.songId = tid;
-      }
-    }
-    ui.tab = 'tasks';
-  } else if (page === 'muse') {
-    if (sub && typeof MUSE === 'object' && MUSE) MUSE.subTab = sub;
-    ui.tab = 'muse';
-  } else if (page === 'advisorBox') {
-    if (ui.advisorFilter === 'replied') ui.advisorFilter = 'all';
-    if (tid) ui.advExpandedId = tid;
-    ui.tab = 'advisorBox';
-  } else if (page === 'adminTasks') {
-    ui.adminTaskTab = 'all';
-    if (tid) {
-      const targetTask = (db.adminTasks || []).find(t => t && t.id === tid);
-      if (targetTask) {
-        if (targetTask.status !== 'open') {
-          ui.adminTaskTab = 'past';
-          ui.adminTaskPastOnlyDone = true;
-          if (ui.adminTaskFyFilter && ui.adminTaskFyFilter !== 'all' && String(targetTask.fiscal_year) !== String(ui.adminTaskFyFilter)) {
-            ui.adminTaskFyFilter = 'all';
-          }
-        } else if (ui.adminTaskAssigneeFilter && ui.adminTaskAssigneeFilter !== 'all') {
-          ui.adminTaskAssigneeFilter = 'all';
-        }
-        if (ui.adminTaskCatFilter && ui.adminTaskCatFilter !== 'all' && targetTask.category !== ui.adminTaskCatFilter) {
-          ui.adminTaskCatFilter = 'all';
-        }
-        if (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all' && String(targetTask.event_id || '') !== String(ui.adminTaskEventFilter)) {
-          ui.adminTaskEventFilter = 'all';
-        }
-        if (ui.adminTaskVisibilityFilter && ui.adminTaskVisibilityFilter !== 'all') {
-          ui.adminTaskVisibilityFilter = 'all';
-        }
-        if (ui.adminTaskKw) ui.adminTaskKw = '';
-      }
-      if (sub === 'comments') {
-        if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
-        ui.openAdminTaskCommentIds.add(tid);
-      }
-    }
-    ui.tab = 'adminTasks';
-  } else {
-    ui.tab = page;
+  if (!skipRender && typeof canLeaveCurrentView === 'function' && !canLeaveCurrentView(page)) {
+    return null;
   }
 
+  const applySubTabState = () => {
+    if (page === 'events') {
+      if (tid) ui.selectedEventId = tid;
+      ui.tab = 'events';
+    } else if (page === 'today') {
+      if (sub) ui.todaySubTab = sub;
+      ui.tab = 'today';
+    } else if (page === 'diary') {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(tid)) ui.diaryDate = tid;
+      ui.diarySubTab = sub || 'diary';
+      ui.tab = 'diary';
+    } else if (page === 'songs') {
+      if (tid) ui.selectedSongId = tid;
+      if (sub) ui.songDetailTab = sub;
+      ui.tab = 'songs';
+    } else if (page === 'tasks') {
+      if (typeof TK === 'object' && TK) {
+        if (sub === 'review' && isAdvisor()) {
+          TK.view = 'review';
+        } else {
+          TK.view = 'tasks';
+          if (tid) TK.songId = tid;
+        }
+      }
+      ui.tab = 'tasks';
+    } else if (page === 'muse') {
+      if (sub && typeof MUSE === 'object' && MUSE) MUSE.subTab = sub;
+      ui.tab = 'muse';
+    } else if (page === 'advisorBox') {
+      if (ui.advisorFilter === 'replied') ui.advisorFilter = 'all';
+      if (tid) ui.advExpandedId = tid;
+      ui.tab = 'advisorBox';
+    } else if (page === 'adminTasks') {
+      ui.adminTaskTab = 'all';
+      if (tid) {
+        const targetTask = (db.adminTasks || []).find(t => t && t.id === tid);
+        if (targetTask) {
+          if (targetTask.status !== 'open') {
+            ui.adminTaskTab = 'past';
+            ui.adminTaskPastOnlyDone = true;
+            if (ui.adminTaskFyFilter && ui.adminTaskFyFilter !== 'all' && String(targetTask.fiscal_year) !== String(ui.adminTaskFyFilter)) {
+              ui.adminTaskFyFilter = 'all';
+            }
+          } else if (ui.adminTaskAssigneeFilter && ui.adminTaskAssigneeFilter !== 'all') {
+            ui.adminTaskAssigneeFilter = 'all';
+          }
+          if (ui.adminTaskCatFilter && ui.adminTaskCatFilter !== 'all' && targetTask.category !== ui.adminTaskCatFilter) {
+            ui.adminTaskCatFilter = 'all';
+          }
+          if (ui.adminTaskEventFilter && ui.adminTaskEventFilter !== 'all' && String(targetTask.event_id || '') !== String(ui.adminTaskEventFilter)) {
+            ui.adminTaskEventFilter = 'all';
+          }
+          if (ui.adminTaskVisibilityFilter && ui.adminTaskVisibilityFilter !== 'all') {
+            ui.adminTaskVisibilityFilter = 'all';
+          }
+          if (ui.adminTaskKw) ui.adminTaskKw = '';
+        }
+        if (sub === 'comments') {
+          if (!(ui.openAdminTaskCommentIds instanceof Set)) ui.openAdminTaskCommentIds = new Set();
+          ui.openAdminTaskCommentIds.add(tid);
+        }
+      }
+      ui.tab = 'adminTasks';
+    } else {
+      ui.tab = page;
+    }
+  };
+
+  applySubTabState();
   const targetMeta = { page, sub, tid };
   if (!skipRender) {
-    if (typeof renderView === 'function') renderView();
-    scrollToNotificationTarget(targetMeta);
+    const runRenderAndScroll = () => {
+      applySubTabState();
+      if (typeof renderView === 'function') renderView();
+      scrollToNotificationTarget(targetMeta);
+    };
+    if (typeof ensureTabScriptsLoaded === 'function') {
+      ensureTabScriptsLoaded(page).then(runRenderAndScroll).catch(runRenderAndScroll);
+    } else {
+      runRenderAndScroll();
+    }
   }
   return targetMeta;
 }
@@ -126,12 +149,12 @@ function scrollToNotificationTarget(targetMeta) {
   const { page, sub, tid } = targetMeta;
   requestAnimationFrame(() => {
     if (page === 'events' && tid) {
-      const card = document.querySelector(`[data-event-card="${CSS.escape(tid)}"]`);
+      const card = document.querySelector(`[data-event-card="${safeCssEscape(tid)}"]`);
       if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     }
     if (page === 'adminTasks' && tid) {
-      const targetEl = (sub === 'comments' && document.querySelector(`[data-atask-comments="${CSS.escape(tid)}"]`))
-        || document.querySelector(`[data-atask-card="${CSS.escape(tid)}"]`);
+      const targetEl = (sub === 'comments' && document.querySelector(`[data-atask-comments="${safeCssEscape(tid)}"]`))
+        || document.querySelector(`[data-atask-card="${safeCssEscape(tid)}"]`);
       if (targetEl) {
         targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
         targetEl.classList.add('ring-2', 'ring-indigo-400', 'rounded-2xl');
@@ -144,7 +167,7 @@ function scrollToNotificationTarget(targetMeta) {
       }
     }
     if (page === 'advisorBox' && tid) {
-      const card = document.querySelector(`[data-adv-card="${CSS.escape(tid)}"]`);
+      const card = document.querySelector(`[data-adv-card="${safeCssEscape(tid)}"]`);
       if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -161,7 +184,7 @@ function consumeNotifUrlParams({ skipRender = false } = {}) {
     u.searchParams.delete('notif_page');
     u.searchParams.delete('notif_sub');
     u.searchParams.delete('notif_id');
-    window.history.replaceState({}, '', u.pathname + u.search + u.hash);
+    window.history.replaceState(window.history.state || {}, '', u.pathname + u.search + u.hash);
     return navigateFromNotification({ target_page: page, sub_tab: sub, target_id: tid }, { skipRender });
   } catch (_) {
     return null;
@@ -210,41 +233,67 @@ function ensureNotifBell() {
   btn.type = 'button';
   btn.id = 'hdr-notif-btn';
   btn.setAttribute('aria-label', '通知');
-  btn.className = 'relative w-8 h-8 lg:w-9 lg:h-9 rounded-xl bg-white/10 hover:bg-white/20 lg:bg-slate-100 lg:hover:bg-slate-200 flex items-center justify-center text-sm';
+  btn.className = 'relative min-w-[44px] min-h-[44px] w-11 h-11 rounded-xl bg-white/10 hover:bg-white/20 lg:bg-slate-100 lg:hover:bg-slate-200 flex items-center justify-center text-base';
   btn.innerHTML = '🔔<span id="hdr-notif-badge" class="hidden absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold leading-4 text-center"></span>';
   btn.addEventListener('click', openNotifPanel);
   anchor.parentNode.insertBefore(btn, anchor);
 }
 
-function closeNotifPanel() { document.getElementById('notif-panel')?.remove(); }
+function closeNotifPanel() {
+  const el = document.getElementById('notif-panel');
+  if (el) {
+    el.remove();
+    if (typeof unlockBodyScroll === 'function') unlockBodyScroll('notif');
+    const prev = notifLastFocusedEl;
+    notifLastFocusedEl = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      try { prev.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+}
 
 function openNotifPanel() {
+  const hadPanel = Boolean(document.getElementById('notif-panel'));
+  const prevFocused = hadPanel ? notifLastFocusedEl : (document.activeElement || null);
   closeNotifPanel();
+  notifLastFocusedEl = prevFocused;
   const list = notifItems.filter(notifVisible).slice(0, 50);
+  const showLoading = notifLoading && !notifLoadedOnce;
   const wrap = document.createElement('div');
   wrap.id = 'notif-panel';
-  wrap.className = 'fixed inset-0 z-[55] bg-black/40 flex items-start justify-center pt-safe-panel px-3';
+  wrap.className = 'fixed inset-0 z-[55] bg-black/40 flex items-start justify-center pt-safe-panel px-3 overscroll-contain';
+  wrap.style.zIndex = 'var(--z-notif, 55)';
   wrap.innerHTML = `
-    <div class="w-full max-w-md max-h-[75vh] overflow-y-auto bg-white rounded-2xl shadow-xl p-3 text-slate-800">
+    <div role="dialog" aria-modal="true" aria-labelledby="notif-panel-title" tabindex="-1" class="w-full max-w-md max-h-[75dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl shadow-xl p-3 text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
       <div class="flex items-center justify-between mb-2">
-        <b class="text-sm">🔔 通知</b>
-        <div class="flex gap-2">
-          <button type="button" id="notif-readall" class="text-[11px] font-bold text-indigo-600">すべて既読</button>
-          <button type="button" id="notif-close" class="text-[11px] font-bold text-slate-500">閉じる</button>
+        <b id="notif-panel-title" class="text-sm">🔔 通知</b>
+        <div class="flex items-center gap-1">
+          <button type="button" id="notif-readall" class="min-h-[44px] px-2.5 rounded-xl text-[11px] font-bold text-indigo-700 hover:bg-indigo-50">すべて既読</button>
+          <button type="button" id="notif-close" class="min-h-[44px] px-2.5 rounded-xl text-[11px] font-bold text-slate-600 hover:bg-slate-100">閉じる</button>
         </div>
       </div>
       <div id="push-row" class="mb-2"></div>
-      ${list.length ? list.map(n => `
+      ${showLoading ? `
+        <div role="status" class="py-6 text-center text-xs font-bold text-slate-600">
+          <span class="inline-block w-4 h-4 rounded-full border-2 border-indigo-200 border-t-indigo-600 animate-spin mr-1.5 align-middle"></span>通知を読み込み中…
+        </div>
+      ` : (list.length ? list.map(n => `
         <button type="button" data-nid="${esc(n.id)}" class="w-full text-left p-2 mb-1 rounded-xl border flex items-center justify-between gap-2 ${notifIsRead(n) ? 'bg-white border-slate-100' : 'bg-indigo-50 border-indigo-200'}">
           <div class="min-w-0 flex-1">
             <div class="text-xs font-extrabold">${esc(n.title)}</div>
             ${n.body ? `<div class="text-[11px] text-slate-600 mt-0.5 break-words">${esc(n.body)}</div>` : ''}
-            <div class="text-[10px] text-slate-400 mt-0.5">${esc(n.time_label || '')}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">${esc(n.time_label || '')}</div>
           </div>
-          ${n.target_page ? '<span class="text-xs font-extrabold text-indigo-500 shrink-0">›</span>' : ''}
-        </button>`).join('') : '<p class="text-xs text-slate-500 py-6 text-center">通知はありません</p>'}
+          ${n.target_page ? '<span class="text-xs font-extrabold text-indigo-600 shrink-0">›</span>' : ''}
+        </button>`).join('') : '<p class="text-xs text-slate-600 py-6 text-center">通知はありません</p>')}
     </div>`;
   document.body.appendChild(wrap);
+  if (typeof lockBodyScroll === 'function') lockBodyScroll('notif');
+  if (typeof ensureModalA11yKeyListener === 'function') ensureModalA11yKeyListener();
+  requestAnimationFrame(() => {
+    const dlg = wrap.querySelector('[role="dialog"]');
+    if (dlg) { try { dlg.focus({ preventScroll: true }); } catch (_) {} }
+  });
   wrap.addEventListener('click', e => { if (e.target === wrap) closeNotifPanel(); });
   document.getElementById('notif-close').addEventListener('click', closeNotifPanel);
   renderPushRow();
@@ -256,7 +305,13 @@ function openNotifPanel() {
       try {
         const unreadList = notifItems.filter(x => notifVisible(x) && !notifIsRead(x));
         await markNotificationsReadBatch(unreadList);
-        if (wrap.isConnected) openNotifPanel();
+        if (wrap.isConnected) {
+          wrap.querySelectorAll('[data-nid]').forEach(el => {
+            el.classList.remove('bg-indigo-50', 'border-indigo-200');
+            el.classList.add('bg-white', 'border-slate-100');
+          });
+          if (typeof updateNotifBadge === 'function') updateNotifBadge();
+        }
       } catch (err) {
         if (typeof showToast === 'function') showToast(`既読処理に失敗しました：${err?.message || err}`, 'error');
       } finally {
@@ -307,29 +362,38 @@ async function loadNotifications() {
   if (!sb || !currentUser) return;
   const uid = currentUser.id;
   const role = String(profile?.role || 'member').replace(/[^a-zA-Z_]/g, '') || 'member';
+  notifLoading = true;
 
-  // [#39] 宛先条件付き＆notification_reads統合RPCを優先（他人宛て通知による押し出しを解消）
-  const rpcRes = await sb.rpc('list_my_notifications', { p_limit: 60 });
-  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-    notifItems = rpcRes.data;
-    notifItems.forEach(n => {
-      if (n && n.is_read) notifReadIds.add(String(n.id));
-    });
+  try {
+    // [#39] 宛先条件付き＆notification_reads統合RPCを優先（他人宛て通知による押し出しを解消）
+    const rpcRes = await sb.rpc('list_my_notifications', { p_limit: 60 });
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      notifItems = rpcRes.data;
+      notifItems.forEach(n => {
+        if (n && n.is_read) notifReadIds.add(String(n.id));
+      });
+      notifLoadedOnce = true;
+      renderNotifBadge();
+      if (document.getElementById('notif-panel')) openNotifPanel();
+      return;
+    }
+
+    // DBマイグレーション未適用時の宛先条件付きクエリフォールバック
+    const orClause = `target_user_id.eq.${uid},and(target_user_id.is.null,target_role.in.(all,${role}))`;
+    const { data, error } = await sb
+      .from('notifications')
+      .select('*')
+      .or(orClause)
+      .order('created_at', { ascending: false })
+      .limit(60);
+    if (error) { console.warn('[notifications]', error.message); return; }
+    notifItems = data || [];
+    notifLoadedOnce = true;
     renderNotifBadge();
-    return;
+    if (document.getElementById('notif-panel')) openNotifPanel();
+  } finally {
+    notifLoading = false;
   }
-
-  // DBマイグレーション未適用時の宛先条件付きクエリフォールバック
-  const orClause = `target_user_id.eq.${uid},and(target_user_id.is.null,target_role.in.(all,${role}))`;
-  const { data, error } = await sb
-    .from('notifications')
-    .select('*')
-    .or(orClause)
-    .order('created_at', { ascending: false })
-    .limit(60);
-  if (error) { console.warn('[notifications]', error.message); return; }
-  notifItems = data || [];
-  renderNotifBadge();
 }
 
 function initNotifications({ skipDeepLinkRender = false, skipAutoPushPopup = false } = {}) {
@@ -343,15 +407,6 @@ function initNotifications({ skipDeepLinkRender = false, skipAutoPushPopup = fal
     navigator.serviceWorker.addEventListener('message', e => {
       if (e.data?.type === 'NOTIF_NAVIGATE') {
         navigateFromNotification(e.data);
-      }
-    });
-  }
-  if (!notifVisibilityBound) {
-    notifVisibilityBound = true;
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && sb && currentUser && profile?.is_approved) {
-        loadNotifications();
-        syncPushUi({ allowAutoPopup: false });
       }
     });
   }
@@ -412,16 +467,36 @@ async function getPushState() {
   return sub ? 'enabled' : 'unsubscribed';
 }
 
-function closePushGuideModal() {
-  document.getElementById('push-guide-modal')?.remove();
+let _activePushGuideMode = '';
+
+function closePushGuideModal({ withCooldown = false } = {}) {
+  const el = document.getElementById('push-guide-modal');
+  if (withCooldown && _activePushGuideMode) {
+    setPushAutoPromptCooldown(_activePushGuideMode === 'denied' ? 7 * 86400000 : 24 * 3600000);
+  }
+  _activePushGuideMode = '';
+  if (el) {
+    el.remove();
+    if (typeof unlockBodyScroll === 'function') unlockBodyScroll('push-guide');
+    const prev = pushGuideLastFocusedEl;
+    pushGuideLastFocusedEl = null;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      try { prev.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
 }
 
 function openPushGuideModal(mode) {
-  closePushGuideModal();
+  const prevFocused = document.getElementById('push-guide-modal') ? pushGuideLastFocusedEl : (document.activeElement || null);
+  closePushGuideModal({ withCooldown: false });
+  pushGuideLastFocusedEl = prevFocused;
+  _activePushGuideMode = String(mode || 'request');
   const os = detectDeviceOs();
   const wrap = document.createElement('div');
   wrap.id = 'push-guide-modal';
-  wrap.className = 'fixed inset-0 z-[56] bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4';
+  wrap.className = 'fixed inset-0 z-[56] bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4 overscroll-contain';
+  wrap.style.zIndex = 'var(--z-push-guide, 56)';
+  wrap.style.padding = 'calc(env(safe-area-inset-top, 0px) + 1rem) calc(env(safe-area-inset-right, 0px) + 1rem) calc(env(safe-area-inset-bottom, 0px) + 1rem) calc(env(safe-area-inset-left, 0px) + 1rem)';
 
   let cardHtml = '';
   if (mode === 'denied') {
@@ -445,13 +520,13 @@ function openPushGuideModal(mode) {
     ];
     blocks.sort((a, b) => (a.key === os ? -1 : b.key === os ? 1 : 0));
     cardHtml = `
-      <div class="w-full max-w-md max-h-[85vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3">
+      <div role="dialog" aria-modal="true" aria-labelledby="push-guide-title" tabindex="-1" class="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="inline-block px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold mb-1">通知が拒否されています</span>
-            <h3 class="text-sm font-extrabold text-slate-900">ここからプッシュ通知をONに編集できます</h3>
+            <h3 id="push-guide-title" class="text-sm font-extrabold text-slate-900">ここからプッシュ通知をONに編集できます</h3>
           </div>
-          <button type="button" id="push-modal-close-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0">×</button>
+          <button type="button" id="push-modal-close-x" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0 flex items-center justify-center">×</button>
         </div>
         <p class="text-xs text-slate-600 leading-relaxed">
           練習予定や連絡を見逃さないよう、<b>全員プッシュ通知をON</b>にしてください。ブラウザで一度「拒否」を選んだ場合は、以下の手順でいつでも許可に変更できます。
@@ -464,13 +539,13 @@ function openPushGuideModal(mode) {
       </div>`;
   } else if (mode === 'ios_pwa') {
     cardHtml = `
-      <div class="w-full max-w-md max-h-[85vh] overflow-y-auto bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3">
+      <div role="dialog" aria-modal="true" aria-labelledby="push-guide-title" tabindex="-1" class="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
         <div class="flex items-start justify-between gap-2">
           <div>
             <span class="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-extrabold mb-1">iPhone / iPad の方へ</span>
-            <h3 class="text-sm font-extrabold text-slate-900">ホーム画面に追加して通知をONにしてください</h3>
+            <h3 id="push-guide-title" class="text-sm font-extrabold text-slate-900">ホーム画面に追加して通知をONにしてください</h3>
           </div>
-          <button type="button" id="push-modal-close-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0">×</button>
+          <button type="button" id="push-modal-close-x" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0 flex items-center justify-center">×</button>
         </div>
         <p class="text-xs text-slate-600 leading-relaxed">
           iPhone / iPad（iOS 16.4以上）は、Safariからホーム画面に追加したアプリで開くとプッシュ通知を受け取れます。
@@ -484,16 +559,16 @@ function openPushGuideModal(mode) {
       </div>`;
   } else {
     cardHtml = `
-      <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3">
+      <div role="dialog" aria-modal="true" aria-labelledby="push-guide-title" tabindex="-1" class="w-full max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain bg-white rounded-2xl shadow-2xl p-4 sm:p-5 text-slate-800 space-y-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
         <div class="flex items-start justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class="w-9 h-9 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-lg shrink-0">🔔</span>
             <div>
               <span class="inline-block px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-extrabold">全員ONのお願い</span>
-              <h3 class="text-sm font-extrabold text-slate-900 mt-0.5">プッシュ通知を許可してください</h3>
+              <h3 id="push-guide-title" class="text-sm font-extrabold text-slate-900 mt-0.5">プッシュ通知を許可してください</h3>
             </div>
           </div>
-          <button type="button" id="push-modal-close-x" class="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0">×</button>
+          <button type="button" id="push-modal-close-x" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold shrink-0 flex items-center justify-center">×</button>
         </div>
         <p class="text-xs text-slate-600 leading-relaxed">
           練習予定の更新・つぶやき・本番連絡を確実に受け取るため、<b>全員プッシュ通知をON</b>にしてください。ホーム画面アイコンの未読バッジも連動します。
@@ -510,10 +585,13 @@ function openPushGuideModal(mode) {
 
   wrap.innerHTML = cardHtml;
   document.body.appendChild(wrap);
-  const dismissWithCooldown = () => {
-    setPushAutoPromptCooldown(mode === 'denied' ? 7 * 86400000 : 24 * 3600000);
-    closePushGuideModal();
-  };
+  if (typeof lockBodyScroll === 'function') lockBodyScroll('push-guide');
+  if (typeof ensureModalA11yKeyListener === 'function') ensureModalA11yKeyListener();
+  requestAnimationFrame(() => {
+    const dlg = wrap.querySelector('[role="dialog"]');
+    if (dlg) { try { dlg.focus({ preventScroll: true }); } catch (_) {} }
+  });
+  const dismissWithCooldown = () => closePushGuideModal({ withCooldown: true });
   wrap.addEventListener('click', e => { if (e.target === wrap) dismissWithCooldown(); });
   wrap.querySelector('#push-modal-close-x')?.addEventListener('click', dismissWithCooldown);
   wrap.querySelector('#push-modal-later')?.addEventListener('click', dismissWithCooldown);
@@ -661,7 +739,7 @@ async function renderPushRow() {
     row.innerHTML = `
       <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-amber-50 border border-amber-200">
         <p class="text-[10px] font-bold text-amber-900">iPhoneは「ホーム画面に追加」したアプリからプッシュ通知をONにできます</p>
-        <button type="button" id="push-row-ios" class="px-2 py-1 rounded-lg bg-amber-600 text-white text-[10px] font-extrabold shrink-0">手順</button>
+        <button type="button" id="push-row-ios" class="min-h-[44px] px-3 py-2 rounded-lg bg-amber-600 text-white text-[11px] font-extrabold shrink-0">手順</button>
       </div>`;
     document.getElementById('push-row-ios')?.addEventListener('click', () => { closeNotifPanel(); openPushGuideModal('ios_pwa'); });
     return;
@@ -674,14 +752,14 @@ async function renderPushRow() {
     row.innerHTML = `
       <div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-rose-50 border border-rose-200">
         <p class="text-[10px] font-bold text-rose-700">⚠️ 通知が拒否されています。設定から許可に変更できます</p>
-        <button type="button" id="push-row-denied" class="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-extrabold shrink-0">編集方法</button>
+        <button type="button" id="push-row-denied" class="min-h-[44px] px-3 py-2 rounded-lg bg-rose-600 text-white text-[11px] font-extrabold shrink-0">編集方法</button>
       </div>`;
     document.getElementById('push-row-denied')?.addEventListener('click', () => { closeNotifPanel(); openPushGuideModal('denied'); });
     return;
   }
   row.innerHTML = state === 'enabled'
-    ? '<div class="flex items-center justify-between"><span class="text-[10px] font-bold text-emerald-700">✅ プッシュ通知・アプリアイコンバッジはオン</span><button type="button" id="push-off" class="text-[10px] font-bold text-slate-500 underline">オフにする</button></div>'
-    : '<button type="button" id="push-on" class="w-full py-2 rounded-xl bg-indigo-600 text-white text-[11px] font-extrabold">🔔 プッシュ通知・ホーム画面バッジを有効にする</button>';
+    ? '<div class="flex items-center justify-between gap-2"><span class="text-[11px] font-bold text-emerald-700">✅ プッシュ通知・アプリアイコンバッジはオン</span><button type="button" id="push-off" class="min-h-[44px] px-2.5 text-[11px] font-bold text-slate-600 underline shrink-0">オフにする</button></div>'
+    : '<button type="button" id="push-on" class="w-full min-h-[44px] py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">🔔 プッシュ通知・ホーム画面バッジを有効にする</button>';
   const pushOnBtn = document.getElementById('push-on');
   pushOnBtn?.addEventListener('click', async () => {
     if (pushOnBtn.disabled) return;
@@ -780,6 +858,8 @@ function teardownNotificationsState() {
   notifChannel = null;
   notifItems = [];
   notifReadIds = new Set();
+  notifLoadedOnce = false;
+  notifLoading = false;
   pushPromptShownInSession = false;
   pushSubSyncedInSession = false;
   closeNotifPanel();

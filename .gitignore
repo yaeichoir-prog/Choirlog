@@ -3,4 +3,6 @@ supabase/.temp/
 .env
 .env.*
 local_private/
+node_modules/
 
+docs/audit/

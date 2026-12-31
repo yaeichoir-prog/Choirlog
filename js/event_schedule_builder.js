@@ -743,6 +743,17 @@ function buildTransitSearchLinks({ origin, destination, stationDest, dateIso, ar
 }
 window.buildTransitSearchLinks = buildTransitSearchLinks;
 
+function renderDaySchedulePrintCheckListHTML(chks, parentWho = '') {
+  if (typeof renderConcertPrintCheckListHTML === 'function') {
+    return renderConcertPrintCheckListHTML(chks, { showAssignee: true, parentAssignee: parentWho });
+  }
+  const list = Array.isArray(chks)
+    ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
+    : [];
+  if (!list.length) return '';
+  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed var(--color-ink-faint,#64748b);font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:var(--color-ink,#0f172a);margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid var(--color-ink-sub,#334155);border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? 'var(--color-border,#e2e8f0)' : 'var(--color-surface,#ffffff)'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:var(--color-border,#e2e8f0);border:1px solid var(--color-ink,#0f172a);color:var(--color-ink,#0f172a);font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
+}
+
 /**
  * 当日しおりの印刷／PDF保存用ウィンドウ出力
  */
@@ -812,16 +823,7 @@ function printEventDayScheduleSheet(ev) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
-                const fmtPrintChks = (chks, parentWho = '') => {
-                  if (typeof renderConcertPrintCheckListHTML === 'function') {
-                    return renderConcertPrintCheckListHTML(chks, { showAssignee: true, parentAssignee: parentWho });
-                  }
-                  const list = Array.isArray(chks)
-                    ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
-                    : [];
-                  if (!list.length) return '';
-                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#e2e8f0' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#e2e8f0;border:1px solid #0f172a;color:#0f172a;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
-                };
+                const fmtPrintChks = renderDaySchedulePrintCheckListHTML;
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
@@ -1273,16 +1275,7 @@ function printPlanDayScheduleSheet(dateIso) {
             <tbody>
               ${ds.timeline.map(r => {
                 const brs = Array.isArray(r.branches) ? r.branches : [];
-                const fmtPrintChks = (chks, parentWho = '') => {
-                  if (typeof renderConcertPrintCheckListHTML === 'function') {
-                    return renderConcertPrintCheckListHTML(chks, { showAssignee: true, parentAssignee: parentWho });
-                  }
-                  const list = Array.isArray(chks)
-                    ? chks.map(c => ({ ...c, text: String(c?.text || '').trim() })).filter(c => c.text)
-                    : [];
-                  if (!list.length) return '';
-                  return `<div style="margin-top:4px;padding-top:3px;border-top:1px dashed #94a3b8;font-weight:500;">${list.map(c => `<div style="display:flex;align-items:flex-start;gap:6px;font-size:9px;line-height:1.42;color:#0f172a;margin-top:2px;"><span style="width:11px;height:11px;border:1.2pt solid #334155;border-radius:1.5px;flex-shrink:0;margin-top:1.5px;display:inline-block;background:${c.done ? '#e2e8f0' : '#ffffff'};"></span><span style="flex:1 1 auto;min-width:0;word-break:break-word;">${esc(c.text)}${c.assignee && c.assignee !== parentWho ? `<span style="display:inline-block;margin-left:4px;padding:0 4px;border-radius:2px;background:#e2e8f0;border:1px solid #0f172a;color:#0f172a;font-size:7.8px;font-weight:800;white-space:nowrap;">${esc(c.assignee)}</span>` : ''}</span></div>`).join('')}</div>`;
-                };
+                const fmtPrintChks = renderDaySchedulePrintCheckListHTML;
                 if (brs.length > 0) {
                   return brs.map((br, bIdx) => `
                     <tr class="ap-avoid-break">
@@ -1812,6 +1805,23 @@ function isDayScheduleDraftDirty(draft, initialSnapshot) {
 
 let _dsbActiveSession = null;
 
+let _dsbBeforeUnloadBound = false;
+function ensureDsbBeforeUnloadGuard() {
+  if (_dsbBeforeUnloadBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  _dsbBeforeUnloadBound = true;
+  window.addEventListener('beforeunload', e => {
+    const sess = _dsbActiveSession;
+    if (!sess || ui.tab !== 'dayScheduleBuilder') return;
+    if (sess.rootEl && typeof sess.syncDomToDraft === 'function') {
+      sess.syncDomToDraft(sess.rootEl);
+    }
+    if (isDayScheduleDraftDirty(sess.draft, sess.initialSnapshot)) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+}
+
 function confirmLeaveDayScheduleBuilder() {
   const sess = _dsbActiveSession;
   if (!sess) return true;
@@ -1827,7 +1837,23 @@ function confirmLeaveDayScheduleBuilder() {
 }
 window.confirmLeaveDayScheduleBuilder = confirmLeaveDayScheduleBuilder;
 
+async function confirmLeaveDayScheduleBuilderAsync() {
+  const sess = _dsbActiveSession;
+  if (!sess) return true;
+  if (sess.rootEl && typeof sess.syncDomToDraft === 'function') {
+    sess.syncDomToDraft(sess.rootEl);
+  }
+  if (isDayScheduleDraftDirty(sess.draft, sess.initialSnapshot)) {
+    const ok = await openConfirmDialog({ title: '未保存の変更', message: '編集中の内容が保存されていません。保存せずに移動しますか？', confirmLabel: '破棄して移動', cancelLabel: '編集を続ける', tone: 'danger', stackButtons: true });
+    if (!ok) return false;
+  }
+  _dsbActiveSession = null;
+  return true;
+}
+window.confirmLeaveDayScheduleBuilderAsync = confirmLeaveDayScheduleBuilderAsync;
+
 function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', dateIso = '', options = {}, returnTab = '' }) {
+  ensureDsbBeforeUnloadGuard();
   const isPlanMode = targetType === 'plan';
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
   const ev = !isPlanMode ? allEvents.find(e => String(e.id) === String(eventId)) : null;
@@ -2073,11 +2099,11 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
                   class="dsb-chk-text flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-emerald-200 text-xs font-bold text-slate-900">
                 <div class="flex items-center gap-0.5 shrink-0">
                   <button type="button" title="上へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="-1" ${cIdx === 0 ? 'disabled' : ''}
-                    class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▲</button>
+                    class="dsb-mv-chk-btn min-w-[40px] min-h-[44px] sm:w-8 sm:h-8 rounded-lg border text-xs font-extrabold ${cIdx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▲</button>
                   <button type="button" title="下へ移動" data-dsb-mv-chk-row="${idx}" data-dsb-mv-chk-br="${bIdx}" data-dsb-mv-chk-idx="${cIdx}" data-dsb-mv-chk-dir="1" ${cIdx === list.length - 1 ? 'disabled' : ''}
-                    class="dsb-mv-chk-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${cIdx === list.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼</button>
+                    class="dsb-mv-chk-btn min-w-[40px] min-h-[44px] sm:w-8 sm:h-8 rounded-lg border text-xs font-extrabold ${cIdx === list.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white hover:bg-indigo-50 border-slate-200 text-slate-700'}">▼</button>
                   <button type="button" title="タスクを削除" data-dsb-rm-chk-row="${idx}" data-dsb-rm-chk-br="${bIdx}" data-dsb-rm-chk-idx="${cIdx}"
-                    class="dsb-rm-chk-btn w-6 h-6 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>
+                    class="dsb-rm-chk-btn ml-1.5 min-w-[40px] min-h-[44px] sm:w-8 sm:h-8 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">×</button>
                 </div>
               </div>
               <div class="flex items-start gap-1.5 pl-5 min-w-0">
@@ -2171,24 +2197,26 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
               ＋下
             </button>
             ${hasBrs ? `
-              <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn px-2 py-1 rounded-lg bg-violet-600 text-white text-[10px] font-extrabold">＋分岐</button>
-              <button type="button" data-dsb-br-disable="${idx}" class="dsb-br-disable-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一</button>
+              <button type="button" data-dsb-br-add="${idx}" class="dsb-br-add-btn min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg bg-violet-600 text-white text-[11px] font-extrabold">＋分岐</button>
+              <button type="button" data-dsb-br-disable="${idx}" class="dsb-br-disable-btn min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-extrabold">単一</button>
             ` : `
-              <button type="button" data-dsb-br-enable="${idx}" class="dsb-br-enable-btn px-2 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 分岐</button>
+              <button type="button" data-dsb-br-enable="${idx}" class="dsb-br-enable-btn min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">🔀 分岐</button>
             `}
-            <button type="button" data-dsb-mv="${idx}" data-dsb-dir="-1" ${idx === 0 ? 'disabled' : ''}
-              class="dsb-mv-btn w-7 h-7 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
-            <button type="button" data-dsb-mv="${idx}" data-dsb-dir="1" ${idx === rows.length - 1 ? 'disabled' : ''}
-              class="dsb-mv-btn w-7 h-7 rounded-lg border text-[10px] font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
-            <button type="button" data-dsb-rm-idx="${idx}" class="dsb-rm-tl-btn px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">削除</button>
+            <div class="flex items-center gap-1">
+              <button type="button" data-dsb-mv="${idx}" data-dsb-dir="-1" ${idx === 0 ? 'disabled' : ''} aria-label="上へ移動"
+                class="dsb-mv-btn min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg border text-xs font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
+              <button type="button" data-dsb-mv="${idx}" data-dsb-dir="1" ${idx === rows.length - 1 ? 'disabled' : ''} aria-label="下へ移動"
+                class="dsb-mv-btn min-w-[44px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg border text-xs font-extrabold ${idx === rows.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
+            </div>
+            <button type="button" data-dsb-rm-idx="${idx}" class="dsb-rm-tl-btn ml-auto min-w-[44px] min-h-[44px] sm:min-h-[34px] px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
           </div>
         </div>
-        <div class="grid grid-cols-3 gap-1.5">
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
           <input type="time" step="60" aria-label="開始時刻" value="${esc(row.time || '')}"
-            class="dsb-tl-time w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+            class="dsb-tl-time w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
           <input type="time" step="60" aria-label="終了時刻（空欄可）" value="${esc(row.endTime || '')}"
-            class="dsb-tl-end w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
-          <select aria-label="種類" class="dsb-tl-kind w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+            class="dsb-tl-end w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+          <select aria-label="種類" class="dsb-tl-kind col-span-2 sm:col-span-1 w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
             ${DAY_ROW_KIND_ORDER.map(k => `<option value="${k}" ${row.kind === k ? 'selected' : ''}>${esc(kindLabel(k))}</option>`).join('')}
           </select>
         </div>
@@ -2303,7 +2331,7 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
             <p class="text-[11px] font-extrabold text-rose-900">⚠️ 係・兼任メンバーの同時刻重複を検出（${conflicts.length}件）</p>
             <ul class="space-y-0.5 text-[10px] font-bold text-rose-800">
               ${conflicts.slice(0, 6).map(cf => `
-                <li>・<span class="px-1 py-0.2 rounded bg-white border border-rose-200">${esc(cf.timeRange)}</span> ${cf.type === 'member' ? '👤兼任重複' : '🏷️係重複'} <strong>${esc(cf.label)}</strong>：「${esc(cf.items[0])}」と「${esc(cf.items[1])}」</li>
+                <li>・<span class="px-1 py-0.5 rounded bg-white border border-rose-200">${esc(cf.timeRange)}</span> ${cf.type === 'member' ? '👤兼任重複' : '🏷️係重複'} <strong>${esc(cf.label)}</strong>：「${esc(cf.items[0])}」と「${esc(cf.items[1])}」</li>
               `).join('')}
               ${conflicts.length > 6 ? `<li class="text-rose-600">…ほか ${conflicts.length - 6} 件</li>` : ''}
             </ul>
@@ -2352,9 +2380,9 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     return `
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <span class="text-[11px] font-extrabold text-slate-800">📎 添付資料（要項PDF・進行表・会場案内図：${files.length}件）</span>
-        <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+        <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500">
           <span>📤 画像・PDFを添付する</span>
-          <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="hidden">
+          <input type="file" id="dsb-upload-inp" accept="image/*,application/pdf" multiple class="sr-only">
         </label>
       </div>
       ${files.length ? `
@@ -2704,9 +2732,20 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     return newChk;
   };
 
-  const handleSave = async (root, btn) => {
+    const handleSave = async (root, btn) => {
     if (!sb) return;
     syncDomToDraft(root);
+    const badRowIdx = (Array.isArray(draft.timeline) ? draft.timeline : []).findIndex(r => {
+      if (!r) return false;
+      const s = parseDayHm(r.time);
+      const e = parseDayHm(r.endTime);
+      return s !== null && e !== null && e <= s;
+    });
+    if (badRowIdx >= 0) {
+      const badRow = draft.timeline[badRowIdx];
+      showToast(`行程 #${badRowIdx + 1}「${badRow.title || '無題'}」の終了時刻が開始時刻以前になっています。修正してから保存してください。`, 'warn');
+      return;
+    }
     const kt = deriveDayKeyTimes(draft.timeline);
     draft.gatherTime = kt.gatherTime || '';
     draft.gatherPlace = kt.gatherPlace || '';
@@ -3037,7 +3076,17 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       }
       if (btn.id === 'dsb-gen-btn') {
         syncDomToDraft(root);
-        if (draft.timeline.length && !confirm('今の行程を標準の行程で置き換えますか？')) return;
+        if (draft.timeline.length) {
+          const okGen = await openConfirmDialog({
+            title: '標準の行程で置き換えますか？',
+            message: '現在の行程をすべて消去し、標準の行程たたき台に置き換えます。',
+            confirmLabel: '置き換える',
+            cancelLabel: 'キャンセル',
+            tone: 'danger',
+            stackButtons: true
+          });
+          if (!okGen) return;
+        }
         draft.timeline = buildStandardDayRows(isPlanMode, draft, venueName, genStageHm, isProjectMode);
         renderActiveTabPanel(root);
         showToast('⚡ たたき台を作りました。各行の時刻は自由に直せます（他の行は動きません）', 'success');
@@ -3113,6 +3162,18 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         if (!row) return;
         const arr = (bIdx >= 0 && Array.isArray(row.branches) && row.branches[bIdx]) ? row.branches[bIdx].checks : row.checks;
         if (Array.isArray(arr) && cIdx >= 0 && cIdx < arr.length) {
+          const targetChk = arr[cIdx];
+          if (targetChk && String(targetChk.text || '').trim()) {
+            const ok = await openConfirmDialog({
+              title: '当日タスクの削除',
+              message: `「${targetChk.text}」を削除しますか？`,
+              confirmLabel: '削除する',
+              cancelLabel: 'キャンセル',
+              tone: 'danger',
+              stackButtons: true
+            });
+            if (!ok) return;
+          }
           arr.splice(cIdx, 1);
           refreshTimelineOnly(root);
         }
@@ -3151,6 +3212,16 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         syncDomToDraft(root);
         const idx = Number(btn.dataset.dsbRmIdx);
         if (!(idx >= 0 && idx < draft.timeline.length)) return;
+        const targetRow = draft.timeline[idx];
+        const ok = await openConfirmDialog({
+          title: '行程行の削除',
+          message: `行程 #${idx + 1}「${targetRow?.title || targetRow?.time || 'この行'}」を削除しますか？`,
+          confirmLabel: '🗑️ 削除する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!ok) return;
         draft.timeline.splice(idx, 1);
         refreshTimelineOnly(root);
         return;
@@ -3174,6 +3245,17 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         if (rowEl) syncSingleRowDomToDraft(rowEl);
         const row = draft.timeline[Number(btn.dataset.dsbBrDisable)];
         if (!row) return;
+        if (Array.isArray(row.branches) && row.branches.length > 1) {
+          const ok = await openConfirmDialog({
+            title: '分岐を解除して単一行に戻す',
+            message: '2つ目以降の分岐のタイトル・場所・メモが統合解除されます。単一行に戻しますか？',
+            confirmLabel: '単一行に戻す',
+            cancelLabel: 'キャンセル',
+            tone: 'danger',
+            stackButtons: true
+          });
+          if (!ok) return;
+        }
         const first = Array.isArray(row.branches) ? row.branches[0] : null;
         if (first) {
           row.title = first.title || '';
@@ -3219,15 +3301,32 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         return;
       }
       if (btn.classList.contains('dsb-signed-file-btn')) {
+        if (btn.disabled || btn.getAttribute('aria-busy') === 'true') return;
         const bucket = btn.dataset.signedBucket || 'event-schedules';
         const path = btn.dataset.signedPath || '';
+        const origHtml = btn.innerHTML;
         if (path && typeof resolveScheduleFileSignedUrl === 'function') {
-          const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
-          if (!signed) {
-            showToast('資料URLの取得に失敗しました', 'error');
-            return;
+          btn.disabled = true;
+          btn.setAttribute('aria-busy', 'true');
+          btn.textContent = '読込中…';
+          try {
+            const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
+            if (!signed) {
+              showToast('資料URLの取得に失敗しました', 'error');
+              return;
+            }
+            if (typeof openSignedPdfModal === 'function') {
+              openSignedPdfModal(signed, origHtml.replace(/^📄\s*/, '').trim() || '資料');
+            } else {
+              window.open(signed, '_blank', 'noopener,noreferrer');
+            }
+          } finally {
+            if (btn.isConnected) {
+              btn.disabled = false;
+              btn.removeAttribute('aria-busy');
+              btn.innerHTML = origHtml;
+            }
           }
-          window.open(signed, '_blank', 'noopener,noreferrer');
         }
         return;
       }
@@ -3237,7 +3336,15 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
         if (!curEv) return;
         const fid = btn.dataset.dsbDelFid || '';
         const furl = btn.dataset.dsbDelUrl || '';
-        if (!confirm('この添付資料を削除しますか？')) return;
+        const okFile = await openConfirmDialog({
+          title: '添付資料の削除',
+          message: 'この添付資料を削除しますか？',
+          confirmLabel: '🗑️ 削除する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!okFile) return;
         btn.disabled = true;
         try {
           const prevFiles = Array.isArray(curEv.scheduleFiles) ? curEv.scheduleFiles : [];

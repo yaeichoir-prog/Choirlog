@@ -103,6 +103,26 @@ function updateLiveRecordingDomIndicators() {
   if (fPause) {
     fPause.textContent = paused ? '▶ 再開' : '⏸ 一時停止';
   }
+  // ボトムナビ「つぶやく」アイコンに未送信録音ドットを表示（#161）
+  document.querySelectorAll('.nav-btn[data-nav="record"]').forEach(navBtn => {
+    let dot = navBtn.querySelector('.rec-unsent-dot');
+    const shouldShow = Boolean(ui.recBlob && !ui.isRecording);
+    if (shouldShow && !dot) {
+      navBtn.classList.add('relative');
+      dot = document.createElement('span');
+      dot.className = 'rec-unsent-dot absolute top-1 right-2 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white';
+      dot.setAttribute('aria-label', '未送信の録音あり');
+      navBtn.appendChild(dot);
+    } else if (!shouldShow && dot) {
+      dot.remove();
+    }
+  });
+}
+
+function computeRecSeconds() {
+  if (!ui.recStartedAtMs) return Number(ui.recSeconds) || 0;
+  const end = ui.isRecPaused && ui.recPausedAtMs ? ui.recPausedAtMs : Date.now();
+  return Math.max(0, Math.floor((end - ui.recStartedAtMs - (Number(ui.recPausedAccumMs) || 0)) / 1000));
 }
 
 function togglePauseActiveRecording() {
@@ -112,11 +132,17 @@ function togglePauseActiveRecording() {
     if (mr.state === 'recording' && typeof mr.pause === 'function') {
       mr.pause();
       ui.isRecPaused = true;
+      ui.recPausedAtMs = Date.now();
     } else if (mr.state === 'paused' && typeof mr.resume === 'function') {
       mr.resume();
+      if (ui.recPausedAtMs) {
+        ui.recPausedAccumMs = (Number(ui.recPausedAccumMs) || 0) + Math.max(0, Date.now() - ui.recPausedAtMs);
+      }
+      ui.recPausedAtMs = 0;
       ui.isRecPaused = false;
     }
   } catch (_) {}
+  ui.recSeconds = computeRecSeconds();
   updateLiveRecordingDomIndicators();
   if (ui.tab === 'record') {
     syncRecordDraftFromDOM();
@@ -452,6 +478,13 @@ if (!window._choirLiveRecLifecycleBound) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && ui.isRecording && _liveRecState) {
       flushActiveLiveRecordingChunksSync('visibility_hidden');
+    } else if (document.visibilityState === 'visible' && ui.isRecording) {
+      if (ui.mediaRecorder && ui.mediaRecorder.state === 'inactive') {
+        stopActiveRecording();
+        return;
+      }
+      ui.recSeconds = computeRecSeconds();
+      updateLiveRecordingDomIndicators();
     }
   });
 }
@@ -762,26 +795,26 @@ function renderMediaPlayerHTML(m) {
   const canInline = info.mode !== 'link_only';
 
   return `
-    <div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+    <div class="media-player-box p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2">
       <div class="flex items-center justify-between gap-2">
         <span class="text-[11px] font-extrabold text-indigo-950 truncate">🎙️ ${esc(m.audio_name || '添付音源・動画')}</span>
-        <div class="flex items-center gap-1 shrink-0">
+        <div class="flex items-center gap-1.5 shrink-0">
           ${canInline ? `
-            <button type="button" data-toggle-play="${esc(m.id)}" class="toggle-play-btn px-2.5 py-1 rounded-xl ${isPlaying ? 'bg-slate-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-[10px] font-extrabold transition">
+            <button type="button" data-toggle-play="${esc(m.id)}" class="toggle-play-btn min-h-[40px] px-2.5 py-1 rounded-xl ${isPlaying ? 'bg-slate-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-[10px] font-extrabold transition">
               ${isPlaying ? '⏹️ 閉じる' : '▶️ ここで再生'}
             </button>
           ` : ''}
-          <a href="${esc(info.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">🔗 開く</a>
+          <a href="${esc(info.openUrl)}" target="_blank" rel="noopener noreferrer" class="min-h-[40px] inline-flex items-center px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">🔗 開く</a>
         </div>
       </div>
       ${(isPlaying && info.mode === 'iframe') ? `
         <iframe src="${esc(info.previewUrl)}" class="w-full h-44 rounded-xl border border-indigo-200 bg-black" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>
       ` : ''}
       ${(isPlaying && info.mode === 'audio') ? `
-        <audio controls src="${esc(info.previewUrl)}" class="w-full h-10"></audio>
+        <audio controls autoplay src="${esc(info.previewUrl)}" class="w-full h-10"></audio>
       ` : ''}
       ${(isPlaying && info.mode === 'video') ? `
-        <video controls src="${esc(info.previewUrl)}" class="w-full max-h-56 rounded-xl bg-black"></video>
+        <video controls autoplay src="${esc(info.previewUrl)}" class="w-full max-h-56 rounded-xl bg-black"></video>
       ` : ''}
     </div>
   `;
@@ -917,7 +950,7 @@ async function fetchAiEventSuggestionsForMemo({ text = '', songTitle = '', pract
 /**
  * つぶやきと本番の結びつけ／付け替え／解除モーダル
  */
-function openMemoEventLinkModal(memoId) {
+function openMemoEventLinkModal(memoId, modalOpts = {}) {
   const m = (db.memos || []).find(x => x.id === memoId);
   if (!m || !sb) return;
   if (typeof canLinkMemoToEvent === 'function' && !canLinkMemoToEvent(m)) {
@@ -1051,7 +1084,7 @@ function openMemoEventLinkModal(memoId) {
         db.postEventLinks = (db.postEventLinks || []).filter(l => l.memo_id !== m.id);
         if (upsertedLinks.length) db.postEventLinks = [...upsertedLinks, ...db.postEventLinks];
 
-        closeModal();
+        closeModal(true, { popStackOnForce: Boolean(modalOpts.pushStack) });
         renderView();
         showToast(normalizedIds.length ? `🔗 関連本番（${normalizedIds.length}件）を更新しました` : '🔗 本番との連携を解除しました', 'success');
       } catch (err) {
@@ -1067,7 +1100,7 @@ function openMemoEventLinkModal(memoId) {
       const pickedIds = Array.from(root.querySelectorAll('.memo-evlink-chk:checked')).map(chk => chk.value);
       applyLinkChange(pickedIds);
     });
-  });
+  }, { pushStack: modalOpts.pushStack });
 }
 
 // 添付プレビュー・本番連携・本番ジャンプのグローバル委譲（1回のみ登録）
@@ -1087,7 +1120,9 @@ if (!window._choirPostLinkDelegated) {
     const linkBtn = e.target.closest?.('[data-link-memo-event]');
     if (linkBtn) {
       e.stopPropagation();
-      openMemoEventLinkModal(linkBtn.dataset.linkMemoEvent);
+      const memoId = linkBtn.dataset.linkMemoEvent;
+      const inDetailModal = Boolean(linkBtn.closest('#modal-overlay'));
+      openMemoEventLinkModal(memoId, inDetailModal ? { pushStack: () => openVoiceMemoDetailModal(memoId) } : {});
       return;
     }
     const jumpEvBtn = e.target.closest?.('[data-jump-event-from-memo]');
@@ -1396,12 +1431,12 @@ function renderRecordView() {
   return `
     <div class="space-y-3.5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-5 items-start animate-fade">
       <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
-        <div class="flex items-start justify-between gap-2">
-          <div>
+        <div class="flex items-start justify-between gap-1.5 flex-wrap">
+          <div class="min-w-0 flex-1">
             <h2 class="text-sm font-extrabold text-slate-900">✏️ つぶやく・録音する</h2>
-            <p class="text-[10px] text-slate-500 mt-0.5">曲・録音・ひとことメモだけの最小画面（小節・公開範囲・添付は詳細へ集約）</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">曲を選んで録音やひとことメモを残せます</p>
           </div>
-          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '⚡ 自動仕分け' : (isOnlyEvent ? '🏆 大会記録専用' : (isOnlyEx ? '🤸 体操・発声' : `🎼 ${esc(pickedSongObj?.title || '1曲選択中')}`))}</span>
+          <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold max-w-[55%] truncate ${isAuto ? 'bg-indigo-50 text-indigo-700' : 'bg-navy-900 text-white'}">${isAuto ? '⚡ 自動仕分け' : (isOnlyEvent ? '🏆 大会記録専用' : (isOnlyEx ? '🤸 体操・発声' : `🎼 ${esc(pickedSongObj?.title || '1曲選択中')}`))}</span>
         </div>
 
         ${(() => {
@@ -1432,10 +1467,10 @@ function renderRecordView() {
                         </p>
                         ${snippet ? `<p class="text-[10px] text-slate-500 truncate">📝 ${esc(snippet)}</p>` : ''}
                       </div>
-                      <div class="flex items-center gap-1 shrink-0">
-                        <button type="button" data-rec-restore-id="${esc(bk.id || '')}" class="rec-restore-item-btn px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 text-[10px] font-extrabold shadow-sm">🔄 復元</button>
-                        <button type="button" data-rec-dl-id="${esc(bk.id || '')}" class="rec-dl-item-btn px-2 py-1 rounded-xl bg-slate-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">📥 保存</button>
-                        <button type="button" data-rec-discard-id="${esc(bk.id || '')}" class="rec-discard-item-btn px-2 py-1 rounded-xl text-rose-700 hover:bg-rose-50 text-[10px] font-extrabold">破棄</button>
+                      <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+                        <button type="button" data-rec-restore-id="${esc(bk.id || '')}" class="rec-restore-item-btn min-h-[44px] sm:min-h-[32px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-navy-950 text-[11px] font-extrabold shadow-sm">🔄 復元</button>
+                        <button type="button" data-rec-dl-id="${esc(bk.id || '')}" class="rec-dl-item-btn min-h-[44px] sm:min-h-[32px] px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold">📥 保存</button>
+                        <button type="button" data-rec-discard-id="${esc(bk.id || '')}" class="rec-discard-item-btn min-h-[44px] sm:min-h-[32px] px-2.5 py-1.5 rounded-xl text-rose-700 hover:bg-rose-50 text-[11px] font-extrabold">破棄</button>
                       </div>
                     </div>
                   `;
@@ -1447,19 +1482,26 @@ function renderRecordView() {
 
         <form id="record-form" class="space-y-2.5">
           <!-- ⓪ 練習日バー（過去日の振り返り・別日練習の追記にも対応） -->
-          <div class="px-3 py-2 rounded-2xl ${isPracticeToday ? 'bg-slate-50 border border-slate-200' : 'bg-amber-50 border border-amber-300'} flex items-center justify-between gap-2 flex-wrap">
-            <label for="rec-practice-date" class="inline-flex items-center gap-1.5 text-[11px] font-extrabold ${isPracticeToday ? 'text-slate-700' : 'text-amber-950'}">
-              <span>📅 練習日:</span>
-              <input id="rec-practice-date" type="date" value="${esc(practiceDate)}"
-                class="px-2 py-1 rounded-xl bg-white border ${isPracticeToday ? 'border-slate-200 text-slate-800' : 'border-amber-300 text-amber-950'} text-[11px] font-extrabold">
-            </label>
-            <div class="flex items-center gap-1.5">
-              ${!isPracticeToday ? `
-                <span class="text-[10px] font-extrabold text-amber-800">過去・別日として記録</span>
-                <button type="button" id="rec-reset-today-btn" class="px-2 py-0.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">今日に戻す</button>
-              ` : `<span class="text-[10px] font-bold text-slate-500">${esc(formatJPDate(practiceDate))}（今日）</span>`}
-            </div>
-          </div>
+          ${(() => {
+            const diffDaysRec = typeof daysUntil === 'function' ? daysUntil(practiceDate) : 0;
+            const isFutureRec = practiceDate > todayIso;
+            const isFarRec = Math.abs(diffDaysRec) > 90;
+            return `
+              <div class="px-3 py-2 rounded-2xl ${isPracticeToday ? 'bg-slate-50 border border-slate-200' : (isFutureRec ? 'bg-rose-50 border border-rose-300' : 'bg-amber-50 border border-amber-300')} flex items-center justify-between gap-2 flex-wrap">
+                <label for="rec-practice-date" class="inline-flex items-center gap-1.5 text-[11px] font-extrabold ${isPracticeToday ? 'text-slate-700' : (isFutureRec ? 'text-rose-950' : 'text-amber-950')}">
+                  <span>📅 練習日:</span>
+                  <input id="rec-practice-date" type="date" max="${esc(todayIso)}" value="${esc(practiceDate)}"
+                    class="min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-xl bg-white border ${isPracticeToday ? 'border-slate-200 text-slate-800' : (isFutureRec ? 'border-rose-300 text-rose-950' : 'border-amber-300 text-amber-950')} text-[11px] font-extrabold">
+                </label>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${!isPracticeToday ? `
+                    <span class="text-[10px] font-extrabold ${isFutureRec ? 'text-rose-800' : 'text-amber-800'}">${isFutureRec ? '⚠️ 未来の日付です' : '過去の日付として記録'}${isFarRec ? '（90日超前・後）' : ''}</span>
+                    <button type="button" id="rec-reset-today-btn" class="min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">今日に戻す</button>
+                  ` : `<span class="text-[10px] font-bold text-slate-500">${esc(formatJPDate(practiceDate))}（今日）</span>`}
+                </div>
+              </div>
+            `;
+          })()}
 
           <!-- ① ファーストビュー最優先：ワンタップ録音バー（mm:ss・推定サイズ・一時停止対応） -->
           <div class="p-3 rounded-2xl ${ui.isRecording ? (ui.isRecPaused ? 'bg-amber-50 border-2 border-amber-400' : 'bg-rose-50 border-2 border-rose-400') : 'bg-indigo-50/70 border border-indigo-200'} space-y-2 transition">
@@ -1479,9 +1521,9 @@ function renderRecordView() {
                   ${ui.isRecording ? `⏹️ 停止 (${recMmSs})` : (ui.isStartingRec ? '🎙️ マイク準備中...' : '🎙️ ここで録音')}
                 </button>
                 ${!ui.isRecording ? `
-                  <label class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer">
+                  <label class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500">
                     📎 音声選択
-                    <input id="rec-file-input" type="file" accept="audio/*,video/*" class="hidden">
+                    <input id="rec-file-input" type="file" accept="audio/*,video/*" class="sr-only">
                   </label>
                 ` : ''}
               </div>
@@ -1501,9 +1543,9 @@ function renderRecordView() {
                           ? `⚠️ 録音準備完了（${esc(ui.recExt)}${ui.recBlob?.size ? `・${esc(formatBytesShort(ui.recBlob.size))}` : ''} ／ 自動バックアップ不可：念のため「📥端末に保存」を推奨）`
                           : `✅ 録音準備完了（${esc(ui.recExt)}${ui.recBlob?.size ? `・${esc(formatBytesShort(ui.recBlob.size))}` : ''}）`)}
                   </span>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <button type="button" id="rec-download-local" class="px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[10px] font-extrabold text-indigo-700">📥 端末に保存</button>
-                    <button type="button" id="rec-clear-audio" class="text-[10px] font-extrabold text-rose-600">削除</button>
+                  <div class="flex items-center justify-between gap-3 w-full pt-1 border-t border-slate-100">
+                    <button type="button" id="rec-download-local" class="min-h-[44px] px-3 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-[11px] font-extrabold text-indigo-700">📥 端末に保存</button>
+                    <button type="button" id="rec-clear-audio" class="min-h-[44px] px-3 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-extrabold text-rose-700">🗑️ 削除</button>
                   </div>
                 </div>
                 ${isVideoPreview
@@ -1529,7 +1571,7 @@ function renderRecordView() {
                 return `<button type="button" data-rec-chip="${esc(s.id)}" class="rec-chip px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${picked ? 'bg-navy-900 text-white border-navy-900 shadow-sm' : 'bg-indigo-50/80 hover:bg-indigo-100 text-indigo-950 border-indigo-300'}">${picked ? '✓ ' : '🕒 '}${esc(s.title)}</button>`;
               }).join('')}
               ${todayPrioritySongs.length && otherActiveSongs.length ? `
-                <button type="button" id="rec-toggle-other-songs-btn" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-600">
+                <button type="button" id="rec-toggle-other-songs-btn" aria-expanded="${showOtherSongs ? 'true' : 'false'}" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-[10px] font-extrabold text-slate-600">
                   ${showOtherSongs ? '▲ 他曲を閉じる' : `＋ 他の曲 (${otherActiveSongs.length})`}
                 </button>
               ` : ''}
@@ -1574,10 +1616,10 @@ function renderRecordView() {
                       <span class="text-[10px] font-extrabold text-slate-600">公開範囲</span>
                       ${draftScope === 'personal' ? '<span class="text-[10px] font-bold text-indigo-700">🔒 他の部員には表示されません</span>' : ''}
                     </div>
-                    <div class="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 bg-slate-100 p-1.5 rounded-2xl">
                       ${scopeOptions.map(opt => `
                         <button type="button" data-rec-scope="${opt.id}"
-                          class="rec-scope-btn py-1.5 rounded-xl text-[10px] font-extrabold transition ${draftScope === opt.id ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500'}">
+                          class="rec-scope-btn min-h-[44px] py-2 px-1 rounded-xl text-[11px] font-extrabold transition ${draftScope === opt.id ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600'}">
                           ${opt.label}
                         </button>
                       `).join('')}
@@ -1690,9 +1732,9 @@ function renderRecordView() {
                     <span class="text-[11px] font-extrabold text-sky-950">📎 PDF・画像を添付（最大5件）</span>
                     <p class="text-[10px] text-sky-800/80">講評・配布資料など（1件15MBまで）</p>
                   </div>
-                  <label class="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer shrink-0">
+                  <label class="px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-300 text-sky-900 text-[10px] font-extrabold cursor-pointer shrink-0 focus-within:ring-2 focus-within:ring-indigo-500">
                     ＋ ファイルを選ぶ
-                    <input id="rec-doc-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
+                    <input id="rec-doc-files" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="sr-only">
                   </label>
                 </div>
                 ${pendingDocs.length ? `
@@ -1701,7 +1743,7 @@ function renderRecordView() {
                       <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-[11px]">
                         <span class="font-bold text-slate-800 truncate">${String(f.type || '').includes('pdf') || /\.pdf$/i.test(f.name || '') ? '📄' : '🖼️'} ${esc(f.name || 'ファイル')} <span class="text-slate-400 font-normal">(${esc(formatBytesShort(f.size))})</span></span>
                         <div class="flex items-center gap-1.5 shrink-0">
-                          <button type="button" data-rec-doc-del="${idx}" class="rec-doc-del-btn text-[10px] font-extrabold text-rose-600">削除</button>
+                          <button type="button" data-rec-doc-del="${idx}" class="rec-doc-del-btn min-h-[44px] px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-[11px] font-extrabold text-rose-700 shrink-0">削除</button>
                         </div>
                       </div>
                     `).join('')}
@@ -1790,7 +1832,11 @@ function bindRecordEvents() {
     ui.recBackupChecked = true;
     syncRecBackupsStateFromIDB().then(entries => {
       if (entries.length && ui.tab === 'record') {
-        renderView();
+        syncRecordDraftFromDOM();
+        const activeEl = document.activeElement;
+        if (!activeEl || (activeEl.id !== 'rec-raw' && activeEl.id !== 'rec-section')) {
+          renderView();
+        }
       }
     });
   }
@@ -1837,7 +1883,15 @@ function bindRecordEvents() {
   document.querySelectorAll('.rec-discard-item-btn').forEach(btn => btn.addEventListener('click', async () => {
     const targetId = btn.dataset.recDiscardId || '';
     if (!targetId) return;
-    if (!confirm('この録音バックアップを端末から破棄しますか？')) return;
+    const ok = await openConfirmDialog({
+      title: '録音バックアップの破棄',
+      message: 'この未送信録音バックアップを端末から完全に破棄しますか？（元に戻せません）',
+      confirmLabel: '破棄する',
+      cancelLabel: 'キャンセル',
+      tone: 'danger',
+      stackButtons: true
+    });
+    if (!ok) return;
     await clearPendingRecordingBackup(targetId);
     renderView();
     showToast('未送信バックアップを破棄しました', 'info');
@@ -2208,6 +2262,9 @@ function bindRecordEvents() {
 
       ui.recStream = stream;
       ui.mediaRecorder = mr;
+      ui.recStartedAtMs = Date.now();
+      ui.recPausedAccumMs = 0;
+      ui.recPausedAtMs = 0;
       ui.recSeconds = 0;
       ui.isRecPaused = false;
       ui.isRecording = true;
@@ -2215,9 +2272,7 @@ function bindRecordEvents() {
       mr.start(1000);
       clearInterval(ui.recTimer);
       ui.recTimer = setInterval(() => {
-        if (!ui.isRecPaused) {
-          ui.recSeconds = (Number(ui.recSeconds) || 0) + 1;
-        }
+        ui.recSeconds = computeRecSeconds();
         updateLiveRecordingDomIndicators();
       }, 1000);
       updateLiveRecordingDomIndicators();
@@ -2263,6 +2318,15 @@ function bindRecordEvents() {
   });
 
   document.getElementById('rec-clear-audio')?.addEventListener('click', async () => {
+    const ok = await openConfirmDialog({
+      title: '録音を削除しますか？',
+      message: '録音プレビューと端末のバックアップデータを削除します。\n（※残したい場合は先に「📥 端末に保存」を押してください）',
+      confirmLabel: '🗑️ 削除する',
+      cancelLabel: 'キャンセル',
+      tone: 'danger',
+      stackButtons: true
+    });
+    if (!ok) return;
     syncRecordDraftFromDOM();
     const curSessionId = ui.recBackupSessionId;
     ui.recBlob = null;
@@ -2492,7 +2556,7 @@ function bindRecordEvents() {
       const curBtn = document.getElementById('rec-submit-btn');
       if (curBtn && !ui.isRecording) {
         curBtn.disabled = false;
-        curBtn.textContent = ui.recIsDedicatedEventMemo ? '🎤 大会記録メモを保存する' : '✨ つぶやきを記録する';
+        curBtn.textContent = ui.recIsDedicatedEventMemo ? '🏆 大会記録メモを保存する' : '✨ つぶやきを記録する';
       }
     }
   });
@@ -2584,9 +2648,11 @@ function openVoiceMemoDetailModal(memoId) {
                 <a href="${esc(mediaInfo.openUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">🔗 開く</a>
               </div>
             </div>
-            ${(modalMediaOpen && mediaInfo.mode === 'iframe') ? `<iframe src="${esc(mediaInfo.previewUrl)}" class="w-full h-44 rounded-xl border border-indigo-200 bg-black" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>` : ''}
-            ${(modalMediaOpen && mediaInfo.mode === 'audio') ? `<audio controls autoplay src="${esc(mediaInfo.previewUrl)}" class="w-full h-10"></audio>` : ''}
-            ${(modalMediaOpen && mediaInfo.mode === 'video') ? `<video controls autoplay src="${esc(mediaInfo.previewUrl)}" class="w-full max-h-56 rounded-xl bg-black"></video>` : ''}
+            <div id="vmd-media-container" class="${modalMediaOpen ? '' : 'hidden'}">
+              ${(modalMediaOpen && mediaInfo.mode === 'iframe') ? `<iframe src="${esc(mediaInfo.previewUrl)}" class="w-full h-44 rounded-xl border border-indigo-200 bg-black" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>` : ''}
+              ${(modalMediaOpen && mediaInfo.mode === 'audio') ? `<audio controls autoplay src="${esc(mediaInfo.previewUrl)}" class="w-full h-10"></audio>` : ''}
+              ${(modalMediaOpen && mediaInfo.mode === 'video') ? `<video controls autoplay src="${esc(mediaInfo.previewUrl)}" class="w-full max-h-56 rounded-xl bg-black"></video>` : ''}
+            </div>
           </div>
         ` : ''}
 
@@ -2625,9 +2691,29 @@ function openVoiceMemoDetailModal(memoId) {
         ` : ''}
       </div>
     `, root => {
-      root.querySelector('#vmd-toggle-media')?.addEventListener('click', () => {
+      root.querySelector('#vmd-toggle-media')?.addEventListener('click', e => {
         modalMediaOpen = !modalMediaOpen;
-        renderModalContent();
+        const btn = e.currentTarget;
+        const box = root.querySelector('#vmd-media-container');
+        if (btn) {
+          btn.textContent = modalMediaOpen ? '⏹️ 閉じる' : '▶️ ここで再生';
+          btn.className = `px-2.5 py-1 rounded-xl ${modalMediaOpen ? 'bg-slate-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-[10px] font-extrabold transition`;
+        }
+        if (box) {
+          if (!modalMediaOpen) {
+            box.querySelectorAll('audio, video').forEach(el => { try { el.pause(); el.removeAttribute('src'); el.load(); } catch (_) {} });
+            box.querySelectorAll('iframe').forEach(el => { try { el.src = 'about:blank'; } catch (_) {} });
+            box.innerHTML = '';
+            box.classList.add('hidden');
+          } else {
+            box.innerHTML = mediaInfo.mode === 'iframe'
+              ? `<iframe src="${esc(mediaInfo.previewUrl)}" class="w-full h-44 rounded-xl border border-indigo-200 bg-black" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen loading="lazy"></iframe>`
+              : (mediaInfo.mode === 'audio'
+                  ? `<audio controls autoplay src="${esc(mediaInfo.previewUrl)}" class="w-full h-10"></audio>`
+                  : (mediaInfo.mode === 'video' ? `<video controls autoplay src="${esc(mediaInfo.previewUrl)}" class="w-full max-h-56 rounded-xl bg-black"></video>` : ''));
+            box.classList.remove('hidden');
+          }
+        }
       });
       root.querySelectorAll('.vmd-venue-jump').forEach(btn => {
         btn.addEventListener('click', () => closeModal());
@@ -2640,13 +2726,15 @@ function openVoiceMemoDetailModal(memoId) {
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
           const { error } = await sb.from('memos').update({ pinned: next }).eq('id', cur.id);
-          if (error) { showToast(error.message, 'error'); btn.disabled = false; return; }
+          if (error) { showToast(error.message, 'error'); return; }
           cur.pinned = next;
-          renderView();
-          renderModalContent();
+          btn.textContent = next ? '⭐ ピン解除' : '☆ ピン留め';
+          btn.className = `px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold ${next ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
+          if (!ui.playingMemoId) renderView();
         } catch (err) {
-          btn.disabled = false;
           showToast(`更新エラー：${err?.message || err}`, 'error');
+        } finally {
+          btn.disabled = false;
         }
       });
       root.querySelector('#vmd-clear-btn')?.addEventListener('click', async e => {
@@ -2657,13 +2745,16 @@ function openVoiceMemoDetailModal(memoId) {
         try {
           if (typeof markLocalWrite === 'function') markLocalWrite();
           const { error } = await sb.from('memos').update({ status: next }).eq('id', cur.id);
-          if (error) { showToast(error.message, 'error'); btn.disabled = false; return; }
+          if (error) { showToast(error.message, 'error'); return; }
           cur.status = next;
-          renderView();
-          renderModalContent();
+          const nowCleared = next === 'cleared';
+          btn.textContent = nowCleared ? '↩️ 未解決に戻す' : '✅ クリア済にする';
+          btn.className = `px-3 py-1.5 rounded-xl text-[11px] font-extrabold ${nowCleared ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}`;
+          if (!ui.playingMemoId) renderView();
         } catch (err) {
-          btn.disabled = false;
           showToast(`更新エラー：${err?.message || err}`, 'error');
+        } finally {
+          btn.disabled = false;
         }
       });
       bindDeleteMemoButtons(root, () => closeModal());
@@ -2809,23 +2900,23 @@ function renderVoicesView() {
 
   return `
     <div class="space-y-3 animate-fade">
-      <div class="grid grid-cols-5 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
-        <button type="button" data-vpersp="all" class="vpersp-btn py-1.5 px-0.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'all' ? 'bg-navy-900 text-white' : 'text-slate-600'}"><span>🏫</span><span class="truncate">全体(${allList.filter(m => m.status !== 'cleared').length})</span></button>
-        <button type="button" data-vpersp="part" class="vpersp-btn py-1.5 px-0.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'part' ? 'bg-violet-600 text-white' : 'text-slate-600'}"><span>🎵</span><span class="truncate">${esc(partTabLabel)}(${partList.filter(m => m.status !== 'cleared').length})</span></button>
-        <button type="button" data-vpersp="personal" class="vpersp-btn py-1.5 px-0.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'personal' ? 'bg-indigo-600 text-white' : 'text-slate-600'}"><span>👤</span><span class="truncate">個人(${personalList.filter(m => m.status !== 'cleared').length})</span></button>
-        <button type="button" data-vpersp="exercise" class="vpersp-btn py-1.5 px-0.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'exercise' ? 'bg-emerald-600 text-white' : 'text-slate-600'}"><span>🤸</span><span class="truncate">体操(${exList.length})</span></button>
-        <button type="button" data-vpersp="event" class="vpersp-btn py-1.5 px-0.5 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'event' ? 'bg-amber-600 text-white' : 'text-slate-600'}"><span>🎤</span><span class="truncate">本番(${eventListAll.length})</span></button>
+      <div class="flex overflow-x-auto no-scrollbar sm:grid sm:grid-cols-5 gap-1 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm">
+        <button type="button" data-vpersp="all" class="vpersp-btn shrink-0 min-w-[64px] min-h-[44px] py-1.5 px-2 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'all' ? 'bg-navy-900 text-white' : 'text-slate-600'}"><span>🏫</span><span class="max-w-full min-w-0 block truncate">全体(${allList.filter(m => m.status !== 'cleared').length})</span></button>
+        <button type="button" data-vpersp="part" class="vpersp-btn shrink-0 min-w-[64px] min-h-[44px] py-1.5 px-2 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'part' ? 'bg-violet-600 text-white' : 'text-slate-600'}"><span>🎵</span><span class="max-w-full min-w-0 block truncate">${esc(partTabLabel)}(${partList.filter(m => m.status !== 'cleared').length})</span></button>
+        <button type="button" data-vpersp="personal" class="vpersp-btn shrink-0 min-w-[64px] min-h-[44px] py-1.5 px-2 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'personal' ? 'bg-indigo-600 text-white' : 'text-slate-600'}"><span>👤</span><span class="max-w-full min-w-0 block truncate">個人(${personalList.filter(m => m.status !== 'cleared').length})</span></button>
+        <button type="button" data-vpersp="exercise" class="vpersp-btn shrink-0 min-w-[64px] min-h-[44px] py-1.5 px-2 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'exercise' ? 'bg-emerald-600 text-white' : 'text-slate-600'}"><span>🤸</span><span class="max-w-full min-w-0 block truncate">体操(${exList.length})</span></button>
+        <button type="button" data-vpersp="event" class="vpersp-btn shrink-0 min-w-[64px] min-h-[44px] py-1.5 px-2 rounded-xl text-[10px] sm:text-[11px] font-extrabold leading-none flex flex-col sm:flex-row items-center justify-center gap-1 ${p === 'event' ? 'bg-amber-600 text-white' : 'text-slate-600'}"><span>🎤</span><span class="max-w-full min-w-0 block truncate">本番(${eventListAll.length})</span></button>
       </div>
 
       ${p !== 'event' ? memoTagFilterBarHTML() : ''}
 
-      <div class="grid grid-cols-2 gap-2">
-        <select id="voices-song-filter" class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <select id="voices-song-filter" class="w-full min-w-0 max-w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
           <option value="">🎼 すべての曲</option>
           <option value="__none__" ${vSongFilter === '__none__' ? 'selected' : ''}>💬 曲未指定</option>
           ${songs.map(s => `<option value="${esc(s.id)}" ${vSongFilter === s.id ? 'selected' : ''}>${s.active === false ? '🗂️ ' : ''}${esc(s.title)}</option>`).join('')}
         </select>
-        <select id="voices-event-filter" class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
+        <select id="voices-event-filter" class="w-full min-w-0 max-w-full min-h-[44px] px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-[11px] font-bold text-slate-700">
           <option value="">🎤 ${p === 'event' ? `すべての本番 (${eventListAll.length})` : 'すべての関連本番'}</option>
           ${eventsList.map(ev => {
             const cnt = eventMemoCountMap.get(String(ev.id)) || 0;
@@ -2863,7 +2954,7 @@ function renderVoicesView() {
           ].filter(Boolean);
 
           return `
-            <article data-open-voice-detail="${esc(m.id)}" class="voice-memo-card cursor-pointer ${isPlayingThis ? 'md:col-span-2 ' : ''}p-3.5 rounded-2xl bg-white border transition ${isCleared ? 'border-slate-200 opacity-65' : 'border-slate-200 hover:border-indigo-300 shadow-sm'} space-y-1.5">
+            <article data-open-voice-detail="${esc(m.id)}" role="button" tabindex="0" class="voice-memo-card cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isPlayingThis ? 'md:col-span-2 ' : ''}p-3.5 rounded-2xl bg-white border transition ${isCleared ? 'border-slate-200 opacity-65' : 'border-slate-200 hover:border-indigo-300 shadow-sm'} space-y-1.5">
               <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0 flex items-center gap-1.5">
                   ${m.pinned ? '<span class="text-[11px] shrink-0" title="ピン留め">⭐</span>' : ''}
@@ -2872,7 +2963,7 @@ function renderVoicesView() {
                   ${isCleared ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[9px] font-extrabold shrink-0">解決済</span>' : ''}
                   <span class="text-[11px] font-extrabold text-indigo-950 truncate">${esc(primaryContext)}</span>
                 </div>
-                <span class="text-[10px] font-bold text-slate-400 shrink-0">${esc(displayMemoAuthor(m))}・${esc(formatShortDate(m.practice_date))} ›</span>
+                <span class="text-[10px] font-bold text-slate-500 shrink-0">${esc(displayMemoAuthor(m))}・${esc(formatShortDate(m.practice_date))} ›</span>
               </div>
               <p class="text-xs font-bold text-slate-900 leading-relaxed ${isPlayingThis ? '' : 'line-clamp-3'} whitespace-pre-wrap break-words ${isCleared ? 'line-through text-slate-500' : ''}">${esc(m.summary || m.raw_text)}</p>
               ${renderPostAttachmentsHTML(m)}
@@ -2894,7 +2985,7 @@ function renderVoicesView() {
           ${remainingVoices > 40 ? `
             <button type="button" id="voices-show-all-btn"
               class="px-3.5 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
-              全 ${shown.length}件を表示
+              ＋${Math.min(80, remainingVoices)}件を表示（残り ${remainingVoices}件）
             </button>
           ` : ''}
         </div>
@@ -2948,19 +3039,11 @@ function bindVoicesEvents() {
     renderView();
   }));
 
-  document.querySelectorAll('.voices-ev-chip').forEach(b => b.addEventListener('click', () => {
-    const val = b.dataset.voicesEv || '';
-    ui.voicesEventId = val;
-    ui.voicesEventFilter = val;
-    ui.voicesVisibleLimit = 40;
-    renderView();
-  }));
-
-  document.getElementById('voices-song-filter')?.addEventListener('change', e => {
+  document.querySelectorAll('#voices-song-filter').forEach(el => el.addEventListener('change', e => {
     ui.voicesSongFilter = e.target.value || '';
     ui.voicesVisibleLimit = 40;
     renderView();
-  });
+  }));
 
   document.getElementById('voices-event-filter')?.addEventListener('change', e => {
     const val = e.target.value || '';
@@ -2976,7 +3059,7 @@ function bindVoicesEvents() {
   });
 
   document.getElementById('voices-show-all-btn')?.addEventListener('click', () => {
-    ui.voicesVisibleLimit = 9999;
+    ui.voicesVisibleLimit = (Number(ui.voicesVisibleLimit) || 40) + 80;
     renderView();
   });
 
@@ -2986,62 +3069,18 @@ function bindVoicesEvents() {
     renderView();
   }));
 
-  document.querySelectorAll('.pin-memo-btn').forEach(b => b.addEventListener('click', async () => {
-    if (!sb) return;
-    const id = b.dataset.pinMemo;
-    const m = (db.memos || []).find(x => x.id === id);
-    if (!m) return;
-    const next = !m.pinned;
-    b.disabled = true;
-    try {
-      if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { error } = await sb.from('memos').update({ pinned: next }).eq('id', id);
-      if (error) { showToast(error.message, 'error'); return; }
-      m.pinned = next;
-      // 録音再生中はプレイヤーDOMを破棄せずボタン表示のみその場更新して再生を維持
-      if (ui.playingMemoId) {
-        b.textContent = next ? '⭐ ピン解除' : '☆ ピン留め';
-        b.className = `pin-memo-btn px-2 py-1 rounded-xl text-[10px] font-extrabold ${next ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600'}`;
-        return;
-      }
-      renderView();
-    } catch (err) {
-      showToast(`更新エラー：${err?.message || err}`, 'error');
-    } finally {
-      b.disabled = false;
-    }
-  }));
-
-  document.querySelectorAll('.clear-memo-btn').forEach(b => b.addEventListener('click', async () => {
-    if (!sb) return;
-    const id = b.dataset.clearMemo;
-    const m = (db.memos || []).find(x => x.id === id);
-    if (!m) return;
-    const next = m.status === 'cleared' ? 'active' : 'cleared';
-    b.disabled = true;
-    try {
-      if (typeof markLocalWrite === 'function') markLocalWrite();
-      const { error } = await sb.from('memos').update({ status: next }).eq('id', id);
-      if (error) { showToast(error.message, 'error'); return; }
-      m.status = next;
-      if (ui.playingMemoId) {
-        const nowCleared = next === 'cleared';
-        b.textContent = nowCleared ? '↩️ 未解決に戻す' : '✅ クリア済';
-        b.className = `clear-memo-btn px-2.5 py-1 rounded-xl text-[10px] font-extrabold ${nowCleared ? 'bg-slate-100 text-slate-600' : 'bg-emerald-50 text-emerald-800'}`;
-        return;
-      }
-      renderView();
-    } catch (err) {
-      showToast(`更新エラー：${err?.message || err}`, 'error');
-    } finally {
-      b.disabled = false;
-    }
-  }));
-
   document.querySelectorAll('.voice-memo-card[data-open-voice-detail]').forEach(card => {
-    card.addEventListener('click', e => {
-      if (e.target.closest('button, a, audio, video, iframe, input, select')) return;
+    const open = () => {
+      ui.playingMemoId = '';
       openVoiceMemoDetailModal(card.dataset.openVoiceDetail);
+    };
+    card.addEventListener('click', e => {
+      if (e.target.closest('button, a, audio, video, iframe, input, select, .media-player-box')) return;
+      open();
+    });
+    card.addEventListener('keydown', e => {
+      if (e.target !== card) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
     });
   });
 
@@ -3057,28 +3096,54 @@ function bindVoicesEvents() {
  */
 function renderArchiveSearchResultsHTML() {
   const songs = db.songs || [];
+  const songMap = new Map(songs.map(s => [String(s.id), s]));
+  const venueMap = new Map((db.venues || []).map(v => [String(v.id), v]));
   const eventsList = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []));
-  const eventTitleMap = new Map(eventsList.map(ev => [ev.id, ev.name || '']));
-  const activeSearchSongs = songs.filter(s => s.active !== false);
-  const archivedSearchSongs = songs.filter(s => s.active === false);
-  const selectedSearchSong = ui.searchSongId ? songs.find(s => s.id === ui.searchSongId) : null;
+  const eventTitleMap = new Map(eventsList.map(ev => [String(ev.id), ev.name || '']));
+  const memoAttCountMap = new Map();
+  (db.postAttachments || []).forEach(a => {
+    const mid = String(a?.memo_id || '');
+    if (!mid) return;
+    memoAttCountMap.set(mid, (memoAttCountMap.get(mid) || 0) + 1);
+  });
+  const memoEventIdSetMap = new Map();
+  (db.postEventLinks || []).forEach(l => {
+    const mid = String(l?.memo_id || '');
+    const eid = String(l?.event_id || '');
+    if (!mid || !eid) return;
+    if (!memoEventIdSetMap.has(mid)) memoEventIdSetMap.set(mid, new Set());
+    memoEventIdSetMap.get(mid).add(eid);
+  });
+  const getLinkedIdsFast = m => {
+    const set = memoEventIdSetMap.get(String(m?.id || ''));
+    if (m?.event_id) {
+      if (!set) return [String(m.event_id)];
+      if (set.has(String(m.event_id))) return [...set];
+      return [String(m.event_id), ...set];
+    }
+    return set ? [...set] : [];
+  };
   const q = (ui.searchQuery || '').trim().toLowerCase();
+  const isAdv = isAdvisor();
+  const myUid = currentUser?.id || '';
+  const searchEventIdStr = String(ui.searchEventId || '');
 
   const searchResults = (db.memos || []).filter(m => {
+    if (!m) return false;
     // 顧問のみ記録は顧問以外の検索結果から除外
-    if (m.scope === 'advisor_only' && !isAdvisor()) return false;
+    if (m.scope === 'advisor_only' && !isAdv) return false;
     // 他の部員の個人メモ（scope === 'personal'）は画面共有時のプライバシー保護のため除外
-    if (m.scope === 'personal' && m.author_id !== currentUser?.id) return false;
+    if (m.scope === 'personal' && m.author_id !== myUid) return false;
     if (!ui.searchShowCleared && m.status === 'cleared') return false;
     if (!memoMatchesTagFilter(m)) return false;
-    const hasAtts = typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0;
-    if (ui.searchOnlyMedia && !m.audio_url && !hasAtts) return false;
+    if (ui.searchOnlyMedia && !m.audio_url && !(memoAttCountMap.get(String(m.id)) > 0)) return false;
     if (ui.searchSongId === '__none__') {
       if (m.song_id) return false;
     } else if (ui.searchSongId && m.song_id !== ui.searchSongId) return false;
-    if (ui.searchEventId) {
-      const linkedEvs = typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : (m.event_id ? [m.event_id] : []);
-      if (!linkedEvs.includes(String(ui.searchEventId))) return false;
+    if (searchEventIdStr) {
+      const linkedSet = memoEventIdSetMap.get(String(m.id));
+      const directMatch = String(m.event_id || '') === searchEventIdStr;
+      if (!directMatch && !(linkedSet && linkedSet.has(searchEventIdStr))) return false;
     }
     if (ui.searchPart) {
       if (ui.searchPart === '__exercise__') {
@@ -3088,9 +3153,9 @@ function renderArchiveSearchResultsHTML() {
       }
     }
     if (q) {
-      const st = songs.find(s => s.id === m.song_id)?.title || '';
-      const venName = m.venue_id && typeof getVenueById === 'function' ? (getVenueById(m.venue_id)?.name || '') : '';
-      const evNames = (typeof getMemoLinkedEventIds === 'function' ? getMemoLinkedEventIds(m) : []).map(id => eventTitleMap.get(id) || '').join(' ');
+      const st = songMap.get(String(m.song_id || ''))?.title || '';
+      const venName = m.venue_id ? (venueMap.get(String(m.venue_id))?.name || '') : '';
+      const evNames = getLinkedIdsFast(m).map(id => eventTitleMap.get(id) || '').join(' ');
       const resolvedAuthor = displayMemoAuthor(m);
       const hay = `${m.summary || ''} ${m.raw_text || ''} ${m.section || ''} ${m.author_name || ''} ${resolvedAuthor} ${m.target_part || ''} ${st} ${evNames} ${venName}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -3098,11 +3163,14 @@ function renderArchiveSearchResultsHTML() {
     return true;
   });
 
-  const shown = searchResults.slice(0, 60);
-  const countLabel = searchResults.length > 60
-    ? `検索結果：${searchResults.length}件（最新60件を表示中）`
+  const archLimit = Math.max(50, Number(ui.archiveSearchVisibleLimit) || 50);
+  const shown = searchResults.slice(0, archLimit);
+  const remainArch = Math.max(0, searchResults.length - shown.length);
+  const countLabel = remainArch > 0
+    ? `検索結果：${searchResults.length}件（${shown.length}件を表示中）`
     : `検索結果：${searchResults.length}件`;
   const hitLimit = Boolean(db.archiveMemosHitLimit || (db.memos || []).length >= 2000);
+  const canLoadOlder = Boolean(db.archiveMemosHitLimit && db.archiveMemosHasMoreOlder !== false);
   const loadState = db.archiveMemosLoadState || (db.allMemosLoaded ? 'loaded' : 'idle');
   const statusBannerHtml = loadState === 'loading'
     ? `<div class="px-3 py-2 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-bold">⏳ 過去の全履歴を読み込み中...</div>`
@@ -3117,15 +3185,15 @@ function renderArchiveSearchResultsHTML() {
     ${statusBannerHtml}
     <div class="px-1 flex items-center justify-between gap-2 flex-wrap text-[11px] font-extrabold text-slate-500">
       <span>${esc(countLabel)}</span>
-      ${hitLimit ? '<span class="text-amber-700">※直近2,000件の履歴から検索中</span>' : ''}
+      ${hitLimit ? `<span class="text-amber-700">※直近${(db.memos || []).length.toLocaleString()}件の履歴から検索中</span>` : ''}
     </div>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
       ${shown.length ? shown.map(m => {
-        const songObj = songs.find(s => s.id === m.song_id) || null;
+        const songObj = songMap.get(String(m.song_id || '')) || null;
         const st = songObj?.title || '';
         const isArchivedSong = Boolean(songObj && songObj.active === false);
         const isEx = m.kind === 'exercise' || m.scope === 'exercise';
-        const hasAtts = typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0;
+        const hasAtts = (memoAttCountMap.get(String(m.id)) || 0) > 0;
         const hasAudio = Boolean(m.audio_url && parseMemoMediaUrl(m.audio_url).mode !== 'invalid');
         const pracIso = String(m.practice_date || '').slice(0, 10);
         const measureBadge = !isEx && m.section ? parseMeasureInfo(m.section).badge : '';
@@ -3136,8 +3204,7 @@ function renderArchiveSearchResultsHTML() {
           displayMemoAuthor(m)
         ].filter(Boolean);
         return `
-          <article data-open-arch-memo="${esc(m.id)}" role="button" tabindex="0"
-            class="arch-memo-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 cursor-pointer transition space-y-1.5 shadow-sm">
+          <article class="arch-memo-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 transition space-y-1.5 shadow-sm">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[10px]">
                 ${/^\d{4}-\d{2}-\d{2}$/.test(pracIso) ? `
@@ -3156,15 +3223,34 @@ function renderArchiveSearchResultsHTML() {
                 ${hasAudio ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700" title="録音・動画あり">🎙️</span>' : ''}
                 ${hasAtts ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700" title="添付あり">📎</span>' : ''}
                 ${m.status === 'cleared' ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">✓</span>' : ''}
-                <span class="text-slate-400 text-xs font-extrabold">›</span>
               </div>
             </div>
-            <p class="text-xs font-bold text-slate-900 leading-snug line-clamp-2 break-words ${m.status === 'cleared' ? 'line-through text-slate-500' : ''}">${esc(m.summary || m.raw_text)}</p>
-            <p class="text-[10px] font-bold text-slate-400 truncate">${esc(metaParts.join(' ・ '))}</p>
+            <button type="button" data-open-arch-memo="${esc(m.id)}"
+              class="arch-memo-open-btn w-full text-left flex items-end justify-between gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+              <span class="min-w-0 flex-1 space-y-1">
+                <span class="block text-xs font-bold text-slate-900 leading-snug line-clamp-2 break-words ${m.status === 'cleared' ? 'line-through text-slate-500' : ''}">${esc(m.summary || m.raw_text)}</span>
+                <span class="block text-[10px] font-bold text-slate-500 truncate">${esc(metaParts.join(' ・ '))}</span>
+              </span>
+              <span class="text-slate-500 text-xs font-extrabold shrink-0">›</span>
+            </button>
           </article>
         `;
-      }).join('') : `<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-400">${(ui.memoTagFilter || []).length ? '該当するつぶやきがありません' : '条件に一致するつぶやき・録音はありません'}</div>`}
+      }).join('') : `<div class="md:col-span-2 p-6 rounded-3xl bg-white border border-slate-200 text-center space-y-2.5"><p class="text-xs font-bold text-slate-500">${(ui.memoTagFilter || []).length ? '該当するつぶやきがありません' : '条件に一致するつぶやき・録音はありません'}</p><div class="flex items-center justify-center gap-2 flex-wrap"><button type="button" data-rd-cta="reset-arch" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">条件をリセット</button><button type="button" data-rd-cta="go-record" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✏️ つぶやきを記録する</button></div></div>`}
     </div>
+    ${(remainArch > 0 || canLoadOlder) ? `
+      <div class="flex items-center justify-center gap-2 pt-1 flex-wrap">
+        ${remainArch > 0 ? `
+          <button type="button" id="arch-show-more-btn" class="min-h-[44px] px-4 py-2 rounded-2xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-extrabold shadow-sm transition">
+            ▼ さらに${Math.min(50, remainArch)}件を表示（残り ${remainArch}件）
+          </button>
+        ` : ''}
+        ${canLoadOlder ? `
+          <button type="button" id="arch-load-older-btn" class="min-h-[44px] px-4 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition">
+            📥 さらに古い履歴をサーバーから読み込む
+          </button>
+        ` : ''}
+      </div>
+    ` : ''}
   `;
 }
 
@@ -3225,8 +3311,8 @@ function renderDiaryAndSearchView() {
           <div class="flex items-center gap-2">
             <div class="flex-1 min-w-0 relative">
               <input id="arch-q" type="text" value="${esc(ui.searchQuery)}" placeholder="🔍 キーワード（例：ブレス、24小節、子音...）"
-                class="w-full pl-3.5 pr-9 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <button type="button" id="arch-clear-q" class="${ui.searchQuery ? '' : 'hidden '}absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-xs font-bold">×</button>
+                class="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <button type="button" id="arch-clear-q" aria-label="検索をクリア" class="${ui.searchQuery ? '' : 'hidden '}absolute right-0.5 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full text-slate-600 hover:bg-slate-200/70 text-sm font-bold flex items-center justify-center">×</button>
             </div>
             <button type="button" id="arch-toggle-filter-btn" aria-expanded="${filterOpen ? 'true' : 'false'}"
               class="px-3 py-2.5 rounded-2xl border text-xs font-extrabold shrink-0 transition ${filterOpen || activeFilterCount ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'}">
@@ -3325,11 +3411,11 @@ function renderDiaryAndSearchView() {
         return `
         <section class="bg-white rounded-3xl border border-slate-200 p-3 space-y-2 shadow-sm">
           <div class="flex items-center justify-between gap-1.5 flex-wrap">
-            <div class="flex items-center gap-1 flex-1 justify-center sm:justify-start">
-              <button type="button" id="diary-prev-btn" class="px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700" title="1日前">‹ 前日</button>
-              <input id="diary-date-in" type="date" value="${esc(targetDate)}" class="px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-950">
-              ${targetDate !== getTodayISO() ? `<button type="button" id="diary-today-btn" class="px-2 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[10px] font-extrabold">今日</button>` : ''}
-              <button type="button" id="diary-next-btn" class="px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700" title="1日後">翌日 ›</button>
+            <div class="flex items-center gap-1.5 flex-wrap flex-1 justify-center sm:justify-start min-w-0">
+              <button type="button" id="diary-prev-btn" class="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700 shrink-0" title="1日前">‹ 前日</button>
+              <input id="diary-date-in" type="date" value="${esc(targetDate)}" class="flex-1 min-w-[140px] max-w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-950">
+              ${targetDate !== getTodayISO() ? `<button type="button" id="diary-today-btn" class="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-[11px] font-extrabold shrink-0">今日</button>` : ''}
+              <button type="button" id="diary-next-btn" class="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[11px] font-extrabold text-slate-700 shrink-0" title="1日後">翌日 ›</button>
             </div>
             <div class="flex items-center justify-between gap-1.5 w-full sm:w-auto">
               <button type="button" id="diary-prev-practice-btn" data-jump-pdate="${esc(prevPracticeDate)}"
@@ -3439,10 +3525,10 @@ function renderDiaryAndSearchView() {
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <h3 class="text-xs font-extrabold text-slate-900">✍️ 実施記録・振り返りメモ</h3>
                 <div class="flex items-center gap-1.5">
-                  <button type="button" id="toggle-diary-append-btn" class="px-2.5 py-1 rounded-xl ${isAppendOpen ? 'bg-indigo-100 text-indigo-900' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-[10px] font-extrabold transition">
+                  <button type="button" id="toggle-diary-append-btn" aria-expanded="${isAppendOpen ? 'true' : 'false'}" class="px-2.5 py-1 rounded-xl ${isAppendOpen ? 'bg-indigo-100 text-indigo-900' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-[10px] font-extrabold transition">
                     ${isAppendOpen ? '▲ 追記を閉じる' : '＋ 追記する'}
                   </button>
-                  <button type="button" id="toggle-diary-full-edit-btn" class="px-2.5 py-1 rounded-xl ${isFullEditOpen ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'} text-[10px] font-extrabold">
+                  <button type="button" id="toggle-diary-full-edit-btn" aria-expanded="${isFullEditOpen ? 'true' : 'false'}" class="px-2.5 py-1 rounded-xl ${isFullEditOpen ? 'bg-slate-200 text-slate-800' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'} text-[10px] font-extrabold">
                     ${isFullEditOpen ? '▲ 閉じる' : '✏️ 全文修正'}
                   </button>
                 </div>
@@ -3451,7 +3537,9 @@ function renderDiaryAndSearchView() {
               <!-- 現在の振り返りログ表示 -->
               ${dp.actual_log ? `
                 <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(dp.actual_log)}</div>
-              ` : '<p class="text-[11px] text-slate-400 px-1">まだこの日の振り返り記録はありません。</p>'}
+              ` : (db.fetchedDiaryDates?.[targetDate] === 'loading'
+                  ? '<div role="status" class="p-3 rounded-2xl bg-slate-50 border border-slate-200 animate-pulse text-xs font-bold text-slate-500">記録を読み込み中…</div>'
+                  : '<p class="text-[11px] text-slate-500 px-1">まだこの日の振り返り記録はありません。</p>')}
 
               <!-- 安全な「＋ 自分の振り返りを追記」クイックボックス（上書き事故防止・折りたたみ対応） -->
               <div id="diary-quick-append-wrap" class="${isAppendOpen ? 'p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2' : 'hidden'}">
@@ -3459,10 +3547,10 @@ function renderDiaryAndSearchView() {
                   <label for="diary-quick-append-in" class="text-[11px] font-extrabold text-indigo-950">＋ 自分の振り返りを追記（上書き防止）</label>
                   <span class="text-[10px] font-bold text-indigo-700">${esc(myTagExample)} 付き</span>
                 </div>
-                <div class="flex items-end gap-1.5">
-                  <textarea id="diary-quick-append-in" rows="2" maxlength="500" placeholder="例：通し練習で後半のテンポが走ったので次回メトロノーム確認したい"
-                    class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400">${esc((() => { if (ui.diaryAppendDrafts && Object.prototype.hasOwnProperty.call(ui.diaryAppendDrafts, targetDate)) return ui.diaryAppendDrafts[targetDate]; try { return localStorage.getItem(`choirlog_draft_diary_append_${targetDate}`) || ''; } catch (_) { return ''; } })())}</textarea>
-                  <button type="button" id="append-diary-log-btn" class="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0 shadow-sm transition">＋ 追記</button>
+                <div class="flex flex-col sm:flex-row sm:items-end gap-2">
+                  <textarea id="diary-quick-append-in" data-autogrow="1" rows="3" maxlength="500" placeholder="例：通し練習で後半のテンポが走ったので次回メトロノーム確認したい"
+                    class="w-full sm:flex-1 min-w-0 px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400">${esc((() => { if (ui.diaryAppendDrafts && Object.prototype.hasOwnProperty.call(ui.diaryAppendDrafts, targetDate)) return ui.diaryAppendDrafts[targetDate]; try { return localStorage.getItem(`choirlog_draft_diary_append_${targetDate}`) || ''; } catch (_) { return ''; } })())}</textarea>
+                  <button type="button" id="append-diary-log-btn" class="w-full sm:w-auto min-h-[44px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shrink-0 shadow-sm transition">＋ 追記</button>
                 </div>
               </div>
 
@@ -3491,7 +3579,12 @@ function renderDiaryAndSearchView() {
 
             <section class="space-y-2">
               <h3 class="px-1 text-xs font-extrabold text-slate-700">💭 この日のつぶやき・録音（${dayMemos.length}件）</h3>
-              ${dayMemos.length ? dayMemos.map(m => {
+              ${db.fetchedDiaryDates?.[targetDate] === 'loading' ? `
+                <div role="status" class="p-6 bg-white rounded-3xl border border-slate-200 text-center space-y-2 animate-pulse">
+                  <div class="h-3 rounded bg-slate-200 mx-auto" style="width:45%"></div>
+                  <p class="text-xs font-bold text-slate-500">この日のつぶやきを読み込み中…</p>
+                </div>
+              ` : (dayMemos.length ? dayMemos.map(m => {
                 const sObj = songs.find(s => s.id === m.song_id) || null;
                 const hasAtts = typeof getMemoAttachments === 'function' && getMemoAttachments(m.id).length > 0;
                 const hasAudio = Boolean(m.audio_url && parseMemoMediaUrl(m.audio_url).mode !== 'invalid');
@@ -3499,8 +3592,7 @@ function renderDiaryAndSearchView() {
                   ? `${sObj.active === false ? '🗂️ ' : '🎼 '}${sObj.title}${m.section ? ` (${m.section})` : ''}`
                   : `${m.kind === 'exercise' ? '🤸 体操・発声' : '全体'}${m.section ? ` (${m.section})` : ''}`;
                 return `
-                <article data-open-diary-memo="${esc(m.id)}" role="button" tabindex="0"
-                  class="diary-memo-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 cursor-pointer transition space-y-1 shadow-sm">
+                <article class="diary-memo-card p-3 rounded-2xl bg-white hover:bg-slate-50/90 border border-slate-200 transition space-y-1 shadow-sm">
                   <div class="flex items-center justify-between gap-2 text-[10px]">
                     <div class="flex items-center gap-1.5 min-w-0">
                       ${sObj ? `
@@ -3514,14 +3606,17 @@ function renderDiaryAndSearchView() {
                     <div class="flex items-center gap-1 shrink-0">
                       ${hasAudio ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-extrabold">🎙️</span>' : ''}
                       ${hasAtts ? '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-extrabold">📎</span>' : ''}
-                      <span class="text-slate-400 font-bold">${esc(displayMemoAuthor(m))}</span>
-                      <span class="text-slate-400 text-xs font-extrabold">›</span>
+                      <span class="text-slate-500 font-bold">${esc(displayMemoAuthor(m))}</span>
                     </div>
                   </div>
-                  <p class="text-xs text-slate-800 leading-snug line-clamp-2 break-words">${esc(m.summary || m.raw_text)}</p>
+                  <button type="button" data-open-diary-memo="${esc(m.id)}"
+                    class="diary-memo-open-btn w-full text-left flex items-center justify-between gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500">
+                    <span class="text-xs text-slate-800 leading-snug line-clamp-2 break-words flex-1 min-w-0">${esc(m.summary || m.raw_text)}</span>
+                    <span class="text-slate-500 text-xs font-extrabold shrink-0">›</span>
+                  </button>
                 </article>
                 `;
-              }).join('') : '<p class="text-center text-xs text-slate-400 py-6 bg-white rounded-3xl border border-slate-200">この日のつぶやきはありません</p>'}
+              }).join('') : '<div class="text-center py-6 bg-white rounded-3xl border border-slate-200 space-y-2.5"><p class="text-xs font-bold text-slate-500">この日のつぶやきはありません</p><button type="button" data-rd-cta="go-record" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✏️ つぶやきを記録する</button></div>')}
             </section>
           </div>
         </div>
@@ -3543,6 +3638,38 @@ function bindArchiveResultActions(container) {
     if (wrap) {
       wrap.innerHTML = renderArchiveSearchResultsHTML();
       bindArchiveResultActions(wrap);
+    }
+  });
+  container.querySelector('#arch-show-more-btn')?.addEventListener('click', () => {
+    ui.archiveSearchVisibleLimit = (Number(ui.archiveSearchVisibleLimit) || 50) + 50;
+    container.innerHTML = renderArchiveSearchResultsHTML();
+    bindArchiveResultActions(container);
+  });
+  container.querySelector('#arch-load-older-btn')?.addEventListener('click', async e => {
+    if (typeof loadOlderArchiveMemosPage !== 'function') return;
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = '読み込み中...';
+    try {
+      const res = await loadOlderArchiveMemosPage(500);
+      if (res.added > 0) {
+        ui.archiveSearchVisibleLimit = (Number(ui.archiveSearchVisibleLimit) || 50) + 50;
+        showToast(`古い履歴を ${res.added} 件読み込みました`, 'success');
+      } else {
+        showToast('これ以上古い履歴はありません', 'info');
+      }
+      const wrap = document.getElementById('arch-results-wrap');
+      if (wrap) {
+        wrap.innerHTML = renderArchiveSearchResultsHTML();
+        bindArchiveResultActions(wrap);
+      }
+    } catch (err) {
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = '📥 さらに古い履歴をサーバーから読み込む';
+      }
+      showToast(`読み込み失敗：${err?.message || err}`, 'error');
     }
   });
   container.querySelectorAll('.toggle-play-btn').forEach(b => b.addEventListener('click', () => {
@@ -3573,16 +3700,25 @@ function bindArchiveResultActions(container) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }));
-  container.querySelectorAll('.arch-memo-card').forEach(card => {
-    const open = () => {
-      const id = card.dataset.openArchMemo || '';
+  container.querySelectorAll('.arch-memo-open-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.openArchMemo || '';
       if (id) openVoiceMemoDetailModal(id);
-    };
-    card.addEventListener('click', open);
-    card.addEventListener('keydown', e => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
     });
   });
+  container.querySelectorAll('[data-rd-cta="reset-arch"]').forEach(btn => btn.addEventListener('click', () => {
+    ui.searchQuery = '';
+    ui.searchSongId = '';
+    ui.searchEventId = '';
+    ui.searchScope = 'all';
+    ui.memoTagFilter = [];
+    renderView();
+  }));
+  container.querySelectorAll('[data-rd-cta="go-record"]').forEach(btn => btn.addEventListener('click', () => {
+    ui.tab = 'record';
+    renderView();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
   bindDeleteMemoButtons(container);
 }
 
@@ -3919,16 +4055,17 @@ function bindDiaryAndSearchEvents() {
       const slot = Array.isArray(dp?.timetable) ? dp.timetable[idx] : null;
       if (slot) openDiarySlotDetailModal(slot, targetDate);
     }));
-    document.querySelectorAll('.diary-memo-card').forEach(card => {
-      const open = () => {
-        const id = card.dataset.openDiaryMemo || '';
+    document.querySelectorAll('.diary-memo-open-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.openDiaryMemo || '';
         if (id) openVoiceMemoDetailModal(id);
-      };
-      card.addEventListener('click', open);
-      card.addEventListener('keydown', e => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });
+    document.querySelectorAll('[data-rd-cta="go-record"]').forEach(btn => btn.addEventListener('click', () => {
+      ui.tab = 'record';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }));
     document.querySelectorAll('.toggle-play-btn').forEach(b => b.addEventListener('click', () => {
       const id = b.dataset.togglePlay;
       ui.playingMemoId = ui.playingMemoId === id ? '' : id;
@@ -3958,6 +4095,7 @@ function bindDiaryAndSearchEvents() {
   if (archQ && resultsWrap) {
     const updateResultsOnly = val => {
       ui.searchQuery = val;
+      ui.archiveSearchVisibleLimit = 50;
       clearQBtn?.classList.toggle('hidden', !val);
       resultsWrap.innerHTML = renderArchiveSearchResultsHTML();
       bindArchiveResultActions(resultsWrap);
@@ -3982,11 +4120,11 @@ function bindDiaryAndSearchEvents() {
     }
   });
 
-  document.getElementById('arch-song')?.addEventListener('change', e => { ui.searchSongId = e.target.value; renderView(); });
-  document.getElementById('arch-event')?.addEventListener('change', e => { ui.searchEventId = e.target.value; renderView(); });
-  document.getElementById('arch-part')?.addEventListener('change', e => { ui.searchPart = e.target.value; renderView(); });
-  document.getElementById('arch-media')?.addEventListener('change', e => { ui.searchOnlyMedia = e.target.checked; renderView(); });
-  document.getElementById('arch-cleared')?.addEventListener('change', e => { ui.searchShowCleared = e.target.checked; renderView(); });
+  document.getElementById('arch-song')?.addEventListener('change', e => { ui.searchSongId = e.target.value; ui.archiveSearchVisibleLimit = 50; renderView(); });
+  document.getElementById('arch-event')?.addEventListener('change', e => { ui.searchEventId = e.target.value; ui.archiveSearchVisibleLimit = 50; renderView(); });
+  document.getElementById('arch-part')?.addEventListener('change', e => { ui.searchPart = e.target.value; ui.archiveSearchVisibleLimit = 50; renderView(); });
+  document.getElementById('arch-media')?.addEventListener('change', e => { ui.searchOnlyMedia = e.target.checked; ui.archiveSearchVisibleLimit = 50; renderView(); });
+  document.getElementById('arch-cleared')?.addEventListener('change', e => { ui.searchShowCleared = e.target.checked; ui.archiveSearchVisibleLimit = 50; renderView(); });
 }
 
 // ----------------------------------------------------------------------------

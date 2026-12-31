@@ -22,9 +22,9 @@ const SYNC_SECRET_TOKEN = '';
 // ② ChoirLog 連携先エンドポイント（変更不要）
 const CHOIRLOG_SYNC_ENDPOINT = 'https://hcqthvfcmbhyrhqacqwx.supabase.co/functions/v1/google-sync';
 
-// ③ 対象 Classroom 名・Googleカレンダー名の初期値（ChoirLog側の連携設定で変更した場合はそちらが優先されます）
-const DEFAULT_CLASSROOM_NAME = 'R.8年度 合唱部';
-const DEFAULT_CALENDAR_NAME = 'R.8年度　合唱部 2026';
+// ③ 対象 Classroom 名・Googleカレンダー名の初期値（ChoirLog側の「⚙️ 連携設定」で設定された値が優先されます。未設定時のみ記入）
+const DEFAULT_CLASSROOM_NAME = '';
+const DEFAULT_CALENDAR_NAME = '';
 const DEFAULT_CALENDAR_ID = '';
 
 const TZ = 'Asia/Tokyo';

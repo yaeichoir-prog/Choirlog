@@ -1,9 +1,14 @@
 {
   "name": "choirlog",
-  "version": "20.65.0",
+  "version": "20.139.0",
   "private": true,
   "description": "ChoirLog - High School Choir Club Practice, Archive & Operations PWA",
   "scripts": {
-    "test": "node --test tests/pure.test.mjs"
+    "test": "node --test tests/pure.test.mjs",
+    "build:css": "tailwindcss -i css/tailwind-input.css -o css/tailwind.css --minify",
+    "sync:version": "node scripts/sync-version.mjs"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.17"
   }
 }

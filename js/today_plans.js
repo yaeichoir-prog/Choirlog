@@ -111,21 +111,35 @@ function normalizeSlotBranches(rawBranches) {
     }));
 }
 
+function refreshTodayNowSlotSpotlight() {
+  if (ui.tab !== 'today') return;
+  const selDate = getSelectedPlanDate();
+  const todayIso = getTodayISO();
+  const activeTag = document.activeElement?.tagName;
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+  if (ui._lastRenderedTodayIso && ui._lastRenderedTodayIso !== todayIso) {
+    ui._lastRenderedTodayIso = todayIso;
+    if (selDate !== todayIso && !ui.selectedPlanDateManual) ui.selectedPlanDate = todayIso;
+    renderView();
+    return;
+  }
+  ui._lastRenderedTodayIso = todayIso;
+  if (selDate !== todayIso) return;
+  const dp = getPlanByDate(todayIso);
+  const tt = Array.isArray(dp?.timetable) ? dp.timetable : [];
+  const nowMin = getNowJstMinutes();
+  const nowKey = tt.map((s, idx) => (isCurrentTimetableSlot(s, true, nowMin) ? `${s.id || idx}` : '')).filter(Boolean).join(',');
+  if (ui._lastTodayNowKey !== undefined && ui._lastTodayNowKey !== nowKey) {
+    ui._lastTodayNowKey = nowKey;
+    renderView();
+  }
+}
+window.refreshTodayNowSlotSpotlight = refreshTodayNowSlotSpotlight;
+
 function ensureTodayNowSlotTicker() {
   if (window._todayNowSlotTicker) return;
-  window._todayNowSlotTicker = setInterval(() => {
-    if (ui.tab !== 'today' || getSelectedPlanDate() !== getTodayISO()) return;
-    const activeTag = document.activeElement?.tagName;
-    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
-    const dp = getPlanByDate(getTodayISO());
-    const tt = Array.isArray(dp?.timetable) ? dp.timetable : [];
-    const nowMin = getNowJstMinutes();
-    const nowKey = tt.map((s, idx) => (isCurrentTimetableSlot(s, true, nowMin) ? `${s.id || idx}` : '')).filter(Boolean).join(',');
-    if (ui._lastTodayNowKey !== undefined && ui._lastTodayNowKey !== nowKey) {
-      ui._lastTodayNowKey = nowKey;
-      renderView();
-    }
-  }, 30000);
+  ui._lastRenderedTodayIso = getTodayISO();
+  window._todayNowSlotTicker = setInterval(refreshTodayNowSlotSpotlight, 30000);
 }
 
 /**
@@ -205,16 +219,25 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
     days.push({ iso, wd, md, rel, hasDot, isEffOff: isEffOff && !hasCalProject && !hasCalPartial, isGcalPlan, subLabel });
   }
   const isNotToday = targetDate !== today;
+  const isPastSelected = Boolean(targetDate && targetDate < today);
+  const curFy = typeof getCurrentFiscalYear === 'function' ? getCurrentFiscalYear() : null;
+  const selFy = typeof getFiscalYearFromISO === 'function' ? getFiscalYearFromISO(targetDate) : curFy;
+  const isOtherFy = Boolean(curFy && selFy && selFy !== curFy);
   return `
     <section class="bg-white rounded-2xl border border-slate-200 p-2 sm:p-2.5 shadow-sm space-y-1.5">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 min-w-0">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-1.5 min-w-0 flex-1">
           <span class="text-xs font-extrabold text-slate-800 truncate">📅 ${esc(labelPrefix)}：${esc(formatJPDate(targetDate))}${targetDate === today ? '（今日）' : ''}</span>
-          ${isNotToday ? `<button type="button" data-plan-date="${esc(today)}" class="plan-date-chip shrink-0 px-2 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">今日</button>` : ''}
+          ${isNotToday ? `<button type="button" data-plan-date="${esc(today)}" class="plan-date-chip shrink-0 min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[11px] font-extrabold">今日</button>` : ''}
         </div>
         <input type="date" id="plan-date-picker" value="${esc(targetDate)}" aria-label="別の日付を選択"
-          class="shrink-0 px-2 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
+          class="w-full sm:w-auto min-w-0 min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-extrabold text-slate-700">
       </div>
+      ${(isPastSelected || isOtherFy) && ui.tab === 'createPlan' ? `
+        <p class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950">
+          ${isOtherFy ? `⚠️ 今年度（${curFy}年度）以外の日付（${selFy}年度）が選択されています。` : '⚠️ 過去の日付が選択されています。編集・保存対象を確認してください。'}
+        </p>
+      ` : ''}
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         ${days.map(d => {
           const active = d.iso === targetDate;
@@ -223,12 +246,12 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
             : (d.isEffOff ? 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200' : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200');
           return `
             <button type="button" data-plan-date="${esc(d.iso)}"
-              class="plan-date-chip shrink-0 px-2.5 py-1 rounded-xl border text-left transition flex flex-col items-start gap-0.5 ${baseCls}">
+              class="plan-date-chip shrink-0 min-h-[44px] px-2.5 py-1.5 rounded-xl border text-left transition flex flex-col items-start justify-center gap-0.5 ${baseCls}">
               <span class="text-[11px] font-extrabold flex items-center gap-1">
                 <span>${d.rel ? `${d.rel} ` : ''}${esc(d.md)}(${esc(d.wd)})</span>
                 ${d.hasDot ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-amber-300' : 'bg-emerald-500'}" title="予定あり"></span>` : ''}
               </span>
-              <span class="text-[9px] font-bold ${active ? 'text-indigo-100' : (d.isEffOff ? 'text-slate-400' : 'text-indigo-700')}">${d.isGcalPlan && !d.isEffOff ? '📅 ' : ''}${esc(d.subLabel)}</span>
+              <span class="text-[9px] font-bold ${active ? 'text-indigo-100' : (d.isEffOff ? 'text-slate-500' : 'text-indigo-700')}">${d.isGcalPlan && !d.isEffOff ? '📅 ' : ''}${esc(d.subLabel)}</span>
             </button>
           `;
         }).join('')}
@@ -659,11 +682,11 @@ function renderTodayView() {
 
       <!-- 🎂 当日お誕生日（当日該当者がいる日のみコンパクトに表示） -->
       ${birthdayTodayList.length ? `
-        <section class="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-pink-500 via-rose-500 to-amber-500 text-white shadow-sm flex items-center justify-between gap-2 flex-wrap">
+        <section class="px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-pink-700 via-rose-700 to-amber-700 text-white shadow-sm flex items-center justify-between gap-2 flex-wrap">
           <p class="text-xs sm:text-sm font-extrabold">
             🎂 ${esc(birthdayTodayList.map(m => `${m.nickname || '部員'}さん${m.cohort ? `(${m.cohort}期)` : ''}`).join('・'))}、お誕生日おめでとうございます！
           </p>
-          <span class="text-[10px] font-bold text-pink-100">${esc(formatShortDate(today))}</span>
+          <span class="text-[10px] font-bold text-white">${esc(formatShortDate(today))}</span>
         </section>
       ` : ''}
 
@@ -682,26 +705,26 @@ function renderTodayView() {
               <div class="p-3 rounded-2xl bg-white border border-amber-200 space-y-2">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                   <span class="text-xs font-extrabold text-slate-800">📋 ${esc(dateWord)}の全体予定（作成：${esc(dp.updated_by || '学指揮')}）</span>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" data-approve-plan="approved" class="approve-plan-btn px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">✅ 承認</button>
-                    <button type="button" data-approve-plan="revision" class="approve-plan-btn px-2 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">↩️ 修正依頼</button>
-                  </div>
                 </div>
-                <input id="adv-plan-comment-in" type="text" value="${esc(dp.advisor_comment || '')}" placeholder="顧問コメント・修正メモ（任意：承認や修正依頼と一緒に保存されます）"
-                  class="w-full px-2.5 py-1.5 rounded-xl bg-amber-50/50 border border-amber-200 text-xs">
+                <textarea id="adv-plan-comment-in" data-autogrow="1" rows="2" placeholder="顧問コメント・修正メモ（任意：承認や修正依頼と一緒に保存されます）"
+                  class="w-full px-2.5 py-2 rounded-xl bg-amber-50/50 border border-amber-200 text-xs">${esc(dp.advisor_comment || '')}</textarea>
+                <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                  <button type="button" data-approve-plan="revision" class="approve-plan-btn min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">↩️ 修正依頼</button>
+                  <button type="button" data-approve-plan="approved" class="approve-plan-btn min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm">✅ 承認・公開</button>
+                </div>
               </div>
             ` : ''}
             ${ex.status === 'pending' ? `
               <div class="p-3 rounded-2xl bg-white border border-amber-200 space-y-2">
                 <div class="flex items-center justify-between gap-2 flex-wrap">
                   <span class="text-xs font-extrabold text-slate-800">🤸 発声・体操メニュー（作成：${esc(ex.updated_by || '発声担当')}）</span>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" data-approve-ex="approved" class="approve-ex-btn px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">✅ 承認</button>
-                    <button type="button" data-approve-ex="revision" class="approve-ex-btn px-2 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">↩️ 修正依頼</button>
-                  </div>
                 </div>
-                <input id="adv-ex-comment-in" type="text" value="${esc(ex.advisor_comment || '')}" placeholder="発声メニューへの顧問コメント（任意）"
-                  class="w-full px-2.5 py-1.5 rounded-xl bg-amber-50/50 border border-amber-200 text-xs">
+                <textarea id="adv-ex-comment-in" data-autogrow="1" rows="2" placeholder="発声メニューへの顧問コメント（任意）"
+                  class="w-full px-2.5 py-2 rounded-xl bg-amber-50/50 border border-amber-200 text-xs">${esc(ex.advisor_comment || '')}</textarea>
+                <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5">
+                  <button type="button" data-approve-ex="revision" class="approve-ex-btn min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">↩️ 修正依頼</button>
+                  <button type="button" data-approve-ex="approved" class="approve-ex-btn min-h-[44px] px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm">✅ 承認・公開</button>
+                </div>
               </div>
             ` : ''}
           </div>
@@ -715,12 +738,12 @@ function renderTodayView() {
           📋 全体予定
         </button>
         <button type="button" data-today-sub="exercise"
-          class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'exercise' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
-          🤸 発声${exItems.length ? `(${exItems.length})` : ''}
+          class="today-sub-btn min-h-[44px] py-2 px-1 rounded-xl text-[11px] font-extrabold transition ${sub === 'exercise' ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+          🤸 発声${exItems.length ? ` ${exItems.length}種目` : ''}
         </button>
         <button type="button" data-today-sub="part"
-          class="today-sub-btn py-2 rounded-xl text-xs font-extrabold transition ${sub === 'part' ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
-          🎵 パート練${filledPartCount ? `(${filledPartCount})` : ''}
+          class="today-sub-btn min-h-[44px] py-2 px-1 rounded-xl text-[11px] font-extrabold transition ${sub === 'part' ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'}">
+          🎵 パート練 ${filledPartCount}/${PARTS.length}
         </button>
       </div>
 
@@ -747,7 +770,7 @@ function renderTodayView() {
                 ${(isOffToday && !exItems.length) ? `
                   <span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 text-[11px] font-extrabold">🌿 お休み</span>
                 ` : `
-                  <span class="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold">
+                  <span class="px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[11px] font-extrabold">
                     🕒 ${esc(dp.exercise_time_range || '時間未設定')}
                   </span>
                   ${statusBadge(ex.status)}
@@ -787,12 +810,12 @@ function renderTodayView() {
             ` : `
               <div class="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
                 <p class="text-xs font-bold text-slate-500">発声・体操メニューはまだ未登録です</p>
-                ${canEditExercise() ? `<button type="button" data-jump-tab="createExercise" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">🤸 発声を作成する</button>` : ''}
+                ${canEditExercise() ? `<button type="button" data-jump-tab="createExercise" class="jump-tab-btn px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold">🤸 発声を作成する</button>` : ''}
               </div>
             `)}
 
             ${(!isOffToday || exItems.length) ? `
-              <button type="button" id="today-ex-feedback-btn" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+              <button type="button" id="today-ex-feedback-btn" class="w-full py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow-sm">
                 ✏️ 発声の感想をつぶやく
               </button>
             ` : ''}
@@ -874,7 +897,7 @@ function renderTodayView() {
               <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                 <h3 class="hidden lg:inline text-xs font-extrabold text-slate-900 mr-0.5">📋 全体予定</h3>
                 ${isOffToday ? `
-                  <span class="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold">
+                  <span class="px-2.5 py-0.5 rounded-lg bg-emerald-700 text-white text-xs font-extrabold">
                     🌿 ${isExplicitOff ? '練習お休み（OFF）' : (isCalEmptyOff ? 'お休み（予定なし）' : `定休日（${esc(dayJP)}）`)}
                   </span>
                   ${isExplicitOff ? statusBadge(dp.status) : ''}
@@ -901,11 +924,10 @@ function renderTodayView() {
               return `
                 <div class="px-3 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 space-y-1">
                   ${gcalPracticeItems.map(it => `
-                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                    <div class="flex items-center justify-between gap-2 flex-wrap text-[11px]">
                       <span class="font-extrabold text-sky-950 truncate min-w-0 flex-1">📅 ${esc(it.summary || '練習予定')}</span>
                       <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
-                        style="max-width:140px"
-                        class="quick-cal-kind-sel shrink-0 px-2 py-0.5 rounded-lg bg-white border border-sky-200 text-[10px] font-extrabold text-slate-700">
+                        class="quick-cal-kind-sel w-full sm:w-auto min-w-0 min-h-[44px] sm:min-h-[32px] px-2 py-1 rounded-lg bg-white border border-sky-200 text-[11px] font-extrabold text-slate-700">
                         <option value="practice" selected>🎵 練習</option>
                         <option value="project">🎉 企画へ変更</option>
                         <option value="partial">👥 一部部員・宣伝へ</option>
@@ -1183,7 +1205,7 @@ function renderTodayView() {
               }).join('')}
               <div class="flex items-center justify-between pt-0.5">
                 <span class="text-[10px] font-bold text-amber-800">${myUpcomingTasks.length > 3 ? `＋ 他 ${myUpcomingTasks.length - 3}件` : ''}</span>
-                <button type="button" class="jump-my-admin-tasks-btn px-2.5 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">事務タスクを開く ›</button>
+                <button type="button" class="jump-my-admin-tasks-btn px-2.5 py-1 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-extrabold">事務タスクを開く ›</button>
               </div>
             </div>
           </details>
@@ -1317,6 +1339,7 @@ function bindTodayEvents() {
     ui.todaySubTab = b.dataset.todaySub || 'plan';
     renderView();
   }));
+  if (typeof bindAutoGrowTextareas === 'function') bindAutoGrowTextareas(document.getElementById('main-root'));
 
   document.querySelectorAll('.today-song-btn').forEach(b => b.addEventListener('click', () => {
     const sid = b.dataset.todaySong;
@@ -1366,6 +1389,18 @@ function bindTodayEvents() {
     const nextStatus = b.dataset.approvePlan;
     const commentIn = document.getElementById('adv-plan-comment-in');
     const cur = getPlanByDate(today);
+    const nextCommentDraft = commentIn ? commentIn.value.trim() : (cur.advisor_comment || '');
+    const okPlan = await openConfirmDialog({
+      title: nextStatus === 'approved' ? '全体予定を承認・公開' : '修正依頼へ戻す',
+      message: nextStatus === 'approved'
+        ? `${formatJPDate(today)}の全体予定を承認し、全員へ公開しますか？`
+        : `${formatJPDate(today)}の全体予定を「修正依頼」に戻しますか？${!nextCommentDraft ? '\n（※コメントが空欄のままです）' : ''}`,
+      confirmLabel: nextStatus === 'approved' ? '✅ 承認して公開' : '↩️ 修正依頼にする',
+      cancelLabel: 'キャンセル',
+      tone: nextStatus === 'approved' ? 'primary' : 'danger',
+      stackButtons: true
+    });
+    if (!okPlan) return;
 
     planApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
@@ -1428,6 +1463,18 @@ function bindTodayEvents() {
     const nextStatus = b.dataset.approveEx;
     const commentIn = document.getElementById('adv-ex-comment-in');
     const cur = getExerciseByDate(today);
+    const nextCommentDraft = commentIn ? commentIn.value.trim() : (cur.advisor_comment || '');
+    const okEx = await openConfirmDialog({
+      title: nextStatus === 'approved' ? '発声メニューを承認・公開' : '修正依頼へ戻す',
+      message: nextStatus === 'approved'
+        ? `${formatJPDate(today)}の発声・体操メニューを承認し、全員へ公開しますか？`
+        : `${formatJPDate(today)}の発声・体操メニューを「修正依頼」に戻しますか？${!nextCommentDraft ? '\n（※コメントが空欄のままです）' : ''}`,
+      confirmLabel: nextStatus === 'approved' ? '✅ 承認して公開' : '↩️ 修正依頼にする',
+      cancelLabel: 'キャンセル',
+      tone: nextStatus === 'approved' ? 'primary' : 'danger',
+      stackButtons: true
+    });
+    if (!okEx) return;
 
     exApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
@@ -1694,19 +1741,21 @@ function buildSlotDisplayTitle(typeId, songId) {
   return song ? `${t.label}（${song.title}）` : t.label;
 }
 
+const PLAN_MAX_MIN = 23 * 60 + 59;
+
 function packTimetableSlotsSequentially(slots, practiceStartStr = '15:35', practiceEndStr = '') {
   const list = Array.isArray(slots) ? slots : [];
   if (!list.length) return [];
   const startBase = timeToMin(practiceStartStr) || (15 * 60 + 35);
   const firstStart = timeToMin(list[0]?.startTime);
   let cursor = firstStart > 0 ? firstStart : startBase;
-  const MAX_MIN = Math.max(20 * 60, timeToMin(practiceEndStr) || (23 * 60 + 59));
+  const maxMin = Math.min(PLAN_MAX_MIN, Math.max(PLAN_MAX_MIN, timeToMin(practiceEndStr) || PLAN_MAX_MIN));
   return list.map(slot => {
     const prevS = timeToMin(slot?.startTime);
     const prevE = timeToMin(slot?.endTime);
     const dur = (prevS > 0 && prevE > prevS) ? Math.max(5, prevE - prevS) : 20;
-    const sMin = Math.min(MAX_MIN - 5, cursor);
-    const eMin = Math.min(MAX_MIN, Math.max(sMin + 5, sMin + dur));
+    const sMin = Math.min(maxMin - 5, cursor);
+    const eMin = Math.min(maxMin, Math.max(sMin + 5, sMin + dur));
     cursor = eMin;
     return {
       ...slot,
@@ -1720,8 +1769,7 @@ function applySlotDurationMinutes(slot, minutes) {
   if (!slot || typeof slot !== 'object') return slot;
   const mins = Math.max(5, Number(minutes) || 20);
   const sMin = timeToMin(slot.startTime) || (15 * 60 + 35);
-  const MAX_MIN = 23 * 60 + 59;
-  const eMin = Math.min(MAX_MIN, Math.max(sMin + 5, sMin + mins));
+  const eMin = Math.min(PLAN_MAX_MIN, Math.max(sMin + 5, sMin + mins));
   return {
     ...slot,
     endTime: clampSelectableTime(eMin)
@@ -1798,28 +1846,30 @@ function renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet,
                   `).join('')}
                 </div>
               </div>
-              <div class="flex items-center gap-1 flex-wrap">
+              <div class="flex items-center gap-2 flex-wrap">
                 ${hasBranches ? `
-                  <button type="button" data-cp-br-disable="${idx}" class="cp-br-disable-btn px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[10px] font-extrabold">単一へ</button>
+                  <button type="button" data-cp-br-disable="${idx}" class="cp-br-disable-btn min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-extrabold">単一へ</button>
                 ` : `
-                  <button type="button" data-cp-br-enable="${idx}" class="cp-br-enable-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">🔀 分岐</button>
+                  <button type="button" data-cp-br-enable="${idx}" class="cp-br-enable-btn min-h-[44px] sm:min-h-[34px] px-2.5 py-1 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">🔀 分岐</button>
                 `}
-                <button type="button" data-cp-up="${idx}" ${idx === 0 ? 'disabled' : ''} class="cp-up-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
-                <button type="button" data-cp-down="${idx}" ${idx === draft.timetable.length - 1 ? 'disabled' : ''} class="cp-down-btn w-6 h-6 rounded-lg border text-[10px] font-extrabold ${idx === draft.timetable.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
-                ${draft.timetable.length > 1 ? `<button type="button" data-cp-del="${idx}" class="cp-del-btn px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold">×</button>` : ''}
+                <div class="flex items-center gap-1">
+                  <button type="button" data-cp-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="上へ移動" class="cp-up-btn min-w-[40px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg border text-xs font-extrabold ${idx === 0 ? 'bg-slate-50 border-slate-100 text-slate-500 opacity-60' : 'bg-white border-slate-200 text-slate-700'}">▲</button>
+                  <button type="button" data-cp-down="${idx}" ${idx === draft.timetable.length - 1 ? 'disabled' : ''} aria-label="下へ移動" class="cp-down-btn min-w-[40px] min-h-[44px] sm:w-9 sm:h-9 rounded-lg border text-xs font-extrabold ${idx === draft.timetable.length - 1 ? 'bg-slate-50 border-slate-100 text-slate-500 opacity-60' : 'bg-white border-slate-200 text-slate-700'}">▼</button>
+                </div>
+                ${draft.timetable.length > 1 ? `<button type="button" data-cp-del="${idx}" aria-label="コマを削除" class="cp-del-btn ml-auto min-w-[40px] min-h-[44px] sm:h-9 px-2.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">🗑️</button>` : ''}
               </div>
             </div>
 
             ${hasBranches ? `
               <div class="flex items-center justify-between gap-2 flex-wrap">
-                <div class="grid grid-cols-2 gap-1.5" style="min-width:180px">
+                <div class="grid grid-cols-2 gap-1.5 w-full sm:w-auto min-w-0">
                   <input type="time" step="60" value="${esc(slot.startTime || '')}" class="cp-slot-start w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">
                   <input type="time" step="60" value="${esc(slot.endTime || '')}" class="cp-slot-end w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-extrabold">
                 </div>
-                <div class="flex items-center gap-1 flex-wrap">
-                  <button type="button" data-cp-br-preset="fm" data-cp-slot="${idx}" class="cp-br-preset-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 女声/男声</button>
-                  <button type="button" data-cp-br-preset="satb" data-cp-slot="${idx}" class="cp-br-preset-btn px-2 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 4パート</button>
-                  <button type="button" data-cp-br-add="${idx}" class="cp-br-add-btn px-2 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">＋分岐</button>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button type="button" data-cp-br-preset="fm" data-cp-slot="${idx}" class="cp-br-preset-btn min-h-[40px] px-2.5 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 女声/男声</button>
+                  <button type="button" data-cp-br-preset="satb" data-cp-slot="${idx}" class="cp-br-preset-btn min-h-[40px] px-2.5 py-1 rounded-lg bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">⚡ 4パート</button>
+                  <button type="button" data-cp-br-add="${idx}" class="cp-br-add-btn min-h-[40px] px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-extrabold">＋分岐</button>
                 </div>
               </div>
 
@@ -1831,24 +1881,24 @@ function renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet,
                     : null;
                   return `
                     <div data-branch-id="${esc(br.id)}" data-branch-idx="${bIdx}" class="cp-branch-card p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5 shadow-sm">
-                      <div class="flex items-center justify-between gap-1.5">
+                      <div class="flex items-center justify-between gap-2">
                         <span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9px] font-extrabold shrink-0">分岐 ${bIdx + 1}</span>
-                        <input type="text" class="cp-br-group flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900"
+                        <input type="text" class="cp-br-group flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-900"
                           value="${esc(br.groupLabel)}" placeholder="対象（例：女声 / ソプラノ）">
-                        ${branches.length > 2 ? `<button type="button" data-cp-br-rm-slot="${idx}" data-cp-br-rm-idx="${bIdx}" class="cp-br-rm-btn px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-rose-600 text-[10px] font-extrabold shrink-0">×</button>` : ''}
+                        ${branches.length > 2 ? `<button type="button" data-cp-br-rm-slot="${idx}" data-cp-br-rm-idx="${bIdx}" aria-label="分岐を削除" class="cp-br-rm-btn min-w-[40px] min-h-[40px] px-2 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0">×</button>` : ''}
                       </div>
-                      <input type="text" class="cp-br-place w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
+                      <input type="text" class="cp-br-place w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
                         value="${esc(br.place || '')}" placeholder="📍 場所（例：音楽室 / 視聴覚室・任意）">
                       <div class="grid grid-cols-2 gap-1.5">
-                        <select class="cp-br-type ${brShowSong ? '' : 'col-span-2 '}px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
+                        <select class="cp-br-type ${brShowSong ? '' : 'col-span-2 '}w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
                           ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${br.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
                         </select>
-                        <select class="cp-br-song ${brShowSong ? '' : 'hidden '}px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
+                        <select class="cp-br-song ${brShowSong ? '' : 'hidden '}w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
                           ${buildSongSelectInner(br.songId, '曲未指定', brArchSong)}
                         </select>
                       </div>
-                      <input type="text" class="cp-br-detail w-full px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
-                        value="${esc(br.detail || '')}" placeholder="内容・重点ポイント（任意）">
+                      <textarea data-autogrow="1" rows="2" class="cp-br-detail w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs"
+                        placeholder="内容・重点ポイント（任意）">${esc(br.detail || '')}</textarea>
                     </div>
                   `;
                 }).join('')}
@@ -1864,8 +1914,8 @@ function renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet,
                   ${buildSongSelectInner(slot.songId, '曲を指定しない', archivedSelectedSong)}
                 </select>
               </div>
-              <input type="text" class="cp-slot-detail w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs"
-                value="${esc(slot.detail || '')}" placeholder="内容・重点ポイント（例：m.8〜32 子音タイミング確認）">
+              <textarea data-autogrow="1" rows="2" class="cp-slot-detail w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs"
+                placeholder="内容・重点ポイント（例：m.8〜32 子音タイミング確認）">${esc(slot.detail || '')}</textarea>
             `}
           </div>
         `;
@@ -1940,7 +1990,7 @@ function renderCreatePlanMsPanelInnerHTML(draft, activeSongs) {
       ${activeSongs.length > 1 && activeMilestones.length > 0 ? `
         <div class="flex items-center gap-1 flex-wrap">
           <button type="button" data-cp-ms-song=""
-            class="cp-ms-song-btn px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${!filterSongId ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-emerald-200 text-slate-700 hover:bg-emerald-50'}">
+            class="cp-ms-song-btn px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${!filterSongId ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white border-emerald-200 text-slate-700 hover:bg-emerald-50'}">
             全曲(${activeMilestones.length})
           </button>
           ${activeSongs.map(sg => {
@@ -1949,7 +1999,7 @@ function renderCreatePlanMsPanelInnerHTML(draft, activeSongs) {
             const active = filterSongId === sg.id;
             return `
               <button type="button" data-cp-ms-song="${esc(sg.id)}"
-                class="cp-ms-song-btn px-2 py-0.5 rounded-lg border text-[10px] font-extrabold truncate ${active ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-emerald-200 text-slate-700 hover:bg-emerald-50'}" style="max-width:160px">
+                class="cp-ms-song-btn max-w-[160px] px-2 py-0.5 rounded-lg border text-[10px] font-extrabold truncate ${active ? 'bg-emerald-700 text-white border-emerald-700' : 'bg-white border-emerald-200 text-slate-700 hover:bg-emerald-50'}">
                 ${esc(sg.title)}(${cnt})
               </button>
             `;
@@ -1966,7 +2016,7 @@ function renderCreatePlanMsPanelInnerHTML(draft, activeSongs) {
             const msOpenCount = getCombinedOpenTasksForMs(ms).length;
             return `
               <button type="button" data-cp-ms-id="${esc(ms.id)}"
-                class="cp-ms-btn px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold text-left transition max-w-full flex items-center gap-1.5 ${isSel ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : (isSubMs ? 'bg-indigo-50/70 hover:bg-indigo-100 border-indigo-200 text-slate-800' : 'bg-white hover:bg-emerald-100 border-emerald-200 text-slate-800')}">
+                class="cp-ms-btn px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold text-left transition max-w-full flex items-center gap-1.5 ${isSel ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm' : (isSubMs ? 'bg-indigo-50/70 hover:bg-indigo-100 border-indigo-200 text-slate-800' : 'bg-white hover:bg-emerald-100 border-emerald-200 text-slate-800')}">
                 <span class="truncate">${isSubMs ? '↳ ' : '🚩 '}${esc(!filterSongId && st ? `${st}：` : '')}${esc(ms.title)}</span>
                 ${ms.due_date ? `<span class="shrink-0 opacity-80">(${esc(ms.due_date.slice(5))})</span>` : ''}
                 ${msOpenCount ? `<span class="shrink-0 px-1.5 rounded-full text-[9px] ${isSel ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-800'}">課題${msOpenCount}</span>` : ''}
@@ -2139,9 +2189,9 @@ function renderCreatePlanView() {
                 <h2 class="text-sm font-extrabold text-slate-900">📝 ${esc(dateWord)}の練習予定</h2>
                 ${statusBadge(dp.status)}
               </div>
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <button type="button" id="cp-copy-prev-btn" class="px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">📋 前回コピー</button>
-                <button type="button" id="cp-reset-btn" class="px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">戻す</button>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" id="cp-copy-prev-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">📋 前回コピー</button>
+                <button type="button" id="cp-reset-btn" class="ml-auto min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-600 text-[11px] font-extrabold">↺ 戻す</button>
               </div>
             </div>
 
@@ -2200,11 +2250,11 @@ function renderCreatePlanView() {
                 <label for="cp-goal" class="block text-[11px] font-extrabold text-slate-700 mb-1">
                   ${isDraftOffMode ? '🌿 お休みの理由・連絡メモ（任意）' : '🎯 今日の練習ゴール'}
                 </label>
-                <textarea id="cp-goal" rows="2" placeholder="${isDraftOffMode ? '例：定期テスト1週間前のため練習休み' : '例：Salve Regina m.8〜32のブレス統一と縦のズレ解消'}"
+                <textarea id="cp-goal" data-autogrow="1" rows="3" placeholder="${isDraftOffMode ? '例：定期テスト1週間前のため練習休み' : '例：Salve Regina m.8〜32のブレス統一と縦のズレ解消'}"
                   class="w-full p-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold leading-relaxed">${esc(draft.goal)}</textarea>
               </div>
-              <input id="cp-source" type="text" value="${esc(draft.source_note)}" placeholder="${isDraftOffMode ? '📌 補足（任意：次回持ち物・自主練連絡など）' : '📌 逆算メモ・補足（任意）'}"
-                class="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <textarea id="cp-source" data-autogrow="1" rows="2" placeholder="${isDraftOffMode ? '📌 補足（任意：次回持ち物・自主練連絡など）' : '📌 逆算メモ・補足（任意）'}"
+                class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(draft.source_note)}</textarea>
             </div>
 
             <!-- 折りたたみ①：本番・会場・外部進行 -->
@@ -2236,7 +2286,7 @@ function renderCreatePlanView() {
                       🗓️ 外部練習・企画の当日進行${hasDs ? '（作成済）' : ''}
                     </span>
                     <button type="button" data-plan-open-day-builder="${esc(today)}"
-                      class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl ${hasDs ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
+                      class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl ${hasDs ? 'bg-emerald-700 hover:bg-emerald-800 text-white' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-[10px] font-extrabold shadow-sm">
                       ${hasDs ? '✏️ 編集' : '🗓️ 作成'}
                     </button>
                   </div>
@@ -2280,10 +2330,10 @@ function renderCreatePlanView() {
                 <button type="button" id="cp-fit-slots-btn" class="${draft.timetable.length ? '' : 'hidden '}px-2 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">⏱️ 枠に自動配分</button>
               ` : ''}
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button type="submit" data-cpmode="draft" class="cp-sub-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">💾 下書き</button>
+            <div class="hidden sm:flex items-center gap-1.5 shrink-0">
+              <button type="submit" data-cpmode="draft" class="cp-sub-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-extrabold transition">💾 下書き保存</button>
               <button type="submit" data-cpmode="${canPublishDirectly() ? 'approved' : 'pending'}" class="cp-sub-btn px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm transition">
-                ${canPublishDirectly() ? '✅ 公開' : '📨 申請'}
+                ${canPublishDirectly() ? '✅ 承認・公開する' : '📨 顧問へ申請する'}
               </button>
             </div>
           </div>
@@ -2337,7 +2387,20 @@ function bindCreatePlanEvents() {
     });
   });
 
-  document.getElementById('cp-reset-btn')?.addEventListener('click', () => {
+  document.getElementById('cp-reset-btn')?.addEventListener('click', async () => {
+    const draft = ensurePlanDraft();
+    const hasData = (Array.isArray(draft.timetable) && draft.timetable.length > 0) || String(draft.goal || '').trim().length > 0;
+    if (hasData) {
+      const ok = await openConfirmDialog({
+        title: '入力を保存済みの状態へ戻す',
+        message: '編集中のタイムテーブルやゴールを破棄し、保存済みの状態へ戻しますか？',
+        confirmLabel: '破棄して戻す',
+        cancelLabel: '編集を続ける',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!ok) return;
+    }
     const curDate = getSelectedPlanDate();
     if (ui.planDraftsByDate) delete ui.planDraftsByDate[curDate];
     ui.planDraft = null;
@@ -2348,6 +2411,17 @@ function bindCreatePlanEvents() {
   document.getElementById('cp-copy-prev-btn')?.addEventListener('click', async e => {
     const btn = e.currentTarget;
     const draft = ensurePlanDraft();
+    if (Array.isArray(draft.timetable) && draft.timetable.length > 0) {
+      const okCopy = await openConfirmDialog({
+        title: '前回の練習予定で上書き',
+        message: '現在編集中のコマ・ゴールを前回の練習予定で上書きしますか？',
+        confirmLabel: '上書きコピーする',
+        cancelLabel: 'キャンセル',
+        tone: 'primary',
+        stackButtons: true
+      });
+      if (!okCopy) return;
+    }
     const targetDate = getSelectedPlanDate();
     const isValidPlanSource = p => Boolean(
       p &&
@@ -2445,8 +2519,19 @@ function bindCreatePlanEvents() {
     switchDraftToPracticeWindow(b.dataset.cpPresetS, b.dataset.cpPresetE);
   }));
 
-  document.getElementById('cp-off-preset-btn')?.addEventListener('click', () => {
+  document.getElementById('cp-off-preset-btn')?.addEventListener('click', async () => {
     const draft = ensurePlanDraft();
+    if (!draft.isOffMode && Array.isArray(draft.timetable) && draft.timetable.length > 0) {
+      const okOff = await openConfirmDialog({
+        title: '練習休み（OFF）に切り替えますか？',
+        message: `現在入力中のタイムテーブル（${draft.timetable.length}コマ）を消去し、練習休み（OFF）モードに切り替えます。`,
+        confirmLabel: '休み（OFF）にする',
+        cancelLabel: 'キャンセル',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!okOff) return;
+    }
     draft.isOffMode = true;
     if (typeof normalizeOffPlanGoal === 'function') {
       draft.goal = normalizeOffPlanGoal(draft.goal);
@@ -2499,6 +2584,13 @@ function bindCreatePlanEvents() {
   document.getElementById('cp-end')?.addEventListener('change', e => {
     const draft = ensurePlanDraft();
     draft.practice_end = e.target.value;
+    const sMin = timeToMin(draft.practice_start);
+    const eMin = timeToMin(draft.practice_end);
+    if (sMin > 0 && eMin > 0 && eMin <= sMin) {
+      draft.practice_end = clampSelectableTime(Math.min(PLAN_MAX_MIN, sMin + 30));
+      e.target.value = draft.practice_end;
+      showToast('終了時刻は開始より後の時刻に自動補正しました', 'warn');
+    }
     if (!draft.isOffMode && timeToMin(draft.practice_end) > timeToMin(draft.practice_start) && isUntouchedDefaultTimetable(draft.timetable)) {
       draft.timetable = fitExistingSlotsToWindow(draft.timetable, draft.practice_start, draft.practice_end);
       rerenderTimetableOnly();
@@ -2509,6 +2601,7 @@ function bindCreatePlanEvents() {
   // 左カラムの単一フィールド直接更新（全DOM走査なし・超軽量）
   document.getElementById('cp-goal')?.addEventListener('input', e => { ensurePlanDraft().goal = e.target.value; });
   document.getElementById('cp-source')?.addEventListener('input', e => { ensurePlanDraft().source_note = e.target.value; });
+  if (typeof bindAutoGrowTextareas === 'function') bindAutoGrowTextareas(document.getElementById('main-root'));
   document.getElementById('cp-event-id')?.addEventListener('change', e => { ensurePlanDraft().event_id = e.target.value; });
   document.getElementById('cp-venue-id')?.addEventListener('change', e => { ensurePlanDraft().venue_id = e.target.value; });
   if (typeof bindPlanDayScheduleActions === 'function') bindPlanDayScheduleActions(document);
@@ -2630,7 +2723,7 @@ function bindCreatePlanEvents() {
         const mins = Number(btn.dataset.cpQuickAddMin) || 20;
         const last = draft.timetable[draft.timetable.length - 1];
         const practiceEndMin = timeToMin(draft.practice_end || '17:00') || (17 * 60);
-        const MAX_MIN = Math.max(20 * 60, practiceEndMin, 23 * 60 + 59);
+        const MAX_MIN = Math.max(practiceEndMin, PLAN_MAX_MIN);
         const rawStartMin = timeToMin(last?.endTime || draft.practice_start || '15:35') || (15 * 60 + 35);
         const safeStartMin = Math.min(MAX_MIN - 10, rawStartMin);
         const desiredEnd = safeStartMin + mins;
@@ -2668,11 +2761,27 @@ function bindCreatePlanEvents() {
       if (btn.classList.contains('cp-br-disable-btn')) {
         const slot = draft.timetable[Number(btn.dataset.cpBrDisable)];
         if (!slot) return;
-        const first = Array.isArray(slot.branches) ? slot.branches[0] : null;
-        if (first) {
-          slot.typeId = first.typeId || slot.typeId || 'all';
-          slot.songId = first.songId || '';
-          slot.detail = [first.groupLabel ? `[${first.groupLabel}]` : '', first.detail || ''].filter(Boolean).join(' ');
+        const brCount = Array.isArray(slot.branches) ? slot.branches.length : 0;
+        if (brCount > 1) {
+          openConfirmDialog({
+            title: '分岐を解除して単一コマに戻す',
+            message: '2つ目以降の分岐内容が統合・消去されます。単一コマに戻しますか？',
+            confirmLabel: '単一コマに戻す',
+            cancelLabel: 'キャンセル',
+            tone: 'danger',
+            stackButtons: true
+          }).then(ok => {
+            if (!ok) return;
+            const first = Array.isArray(slot.branches) ? slot.branches[0] : null;
+            if (first) {
+              slot.typeId = first.typeId || slot.typeId || 'all';
+              slot.songId = first.songId || '';
+              slot.detail = [first.groupLabel ? `[${first.groupLabel}]` : '', first.detail || ''].filter(Boolean).join(' ');
+            }
+            slot.branches = [];
+            rerenderTimetableOnly();
+          });
+          return;
         }
         slot.branches = [];
         rerenderTimetableOnly();
@@ -2722,8 +2831,19 @@ function bindCreatePlanEvents() {
         const slot = draft.timetable[Number(btn.dataset.cpBrRmSlot)];
         const bIdx = Number(btn.dataset.cpBrRmIdx);
         if (!slot || !Array.isArray(slot.branches) || slot.branches.length <= 2) return;
-        slot.branches.splice(bIdx, 1);
-        rerenderTimetableOnly();
+        const targetBr = slot.branches[bIdx];
+        openConfirmDialog({
+          title: '分岐の削除',
+          message: `「${targetBr?.groupLabel || `分岐 ${bIdx + 1}`}」を削除しますか？`,
+          confirmLabel: '削除する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        }).then(ok => {
+          if (!ok) return;
+          slot.branches.splice(bIdx, 1);
+          rerenderTimetableOnly();
+        });
         return;
       }
 
@@ -2748,8 +2868,19 @@ function bindCreatePlanEvents() {
       if (btn.classList.contains('cp-del-btn')) {
         const idx = Number(btn.dataset.cpDel);
         if (draft.timetable.length > 1) {
-          draft.timetable.splice(idx, 1);
-          rerenderTimetableOnly();
+          const targetSlot = draft.timetable[idx];
+          openConfirmDialog({
+            title: 'コマの削除',
+            message: `「${targetSlot?.startTime || ''}〜${targetSlot?.endTime || ''}」のコマを削除しますか？`,
+            confirmLabel: '削除する',
+            cancelLabel: 'キャンセル',
+            tone: 'danger',
+            stackButtons: true
+          }).then(ok => {
+            if (!ok) return;
+            draft.timetable.splice(idx, 1);
+            rerenderTimetableOnly();
+          });
         }
       }
     });

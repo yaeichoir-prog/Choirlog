@@ -91,7 +91,8 @@ function buildTutorialSteps() {
 function openTutorialModal(opts = {}) {
   const steps = buildTutorialSteps();
   let cur = 0;
-  let dontShowAgain = localStorage.getItem(TUTORIAL_SEEN_KEY) === '1';
+  let dontShowAgain = false;
+  try { dontShowAgain = localStorage.getItem(getWelcomeTutorialSeenKey()) === '1'; } catch (_) {}
 
   const renderStep = root => {
     const st = steps[cur] || steps[0];
@@ -104,7 +105,7 @@ function openTutorialModal(opts = {}) {
             <span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 text-[10px] font-extrabold shrink-0">${esc(st.badge)}</span>
             <span class="text-xs font-extrabold text-slate-500 truncate">📖 ChoirLog 使い方ガイド</span>
           </div>
-          <button type="button" id="tut-close-x" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold text-slate-600 shrink-0">×</button>
+          <button type="button" id="tut-close-x" aria-label="閉じる" class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold text-slate-600 shrink-0 flex items-center justify-center">×</button>
         </div>
 
         <div class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 via-navy-800 to-indigo-950 text-white space-y-1.5 shadow-sm">
@@ -149,11 +150,13 @@ function openTutorialModal(opts = {}) {
         ` : ''}
 
         <!-- ステップインジケータ -->
-        <div class="flex items-center justify-center gap-1.5">
+        <div class="flex items-center justify-center gap-0.5">
           ${steps.map((_, idx) => `
             <button type="button" data-tut-jump="${idx}"
-              class="tut-dot h-2 rounded-full transition-all ${idx === cur ? 'w-6 bg-indigo-600' : 'w-2 bg-slate-300 hover:bg-slate-400'}"
-              aria-label="ステップ${idx + 1}"></button>
+              class="tut-dot min-w-[32px] min-h-[44px] inline-flex items-center justify-center"
+              aria-label="ステップ${idx + 1}">
+              <span class="block h-2 rounded-full transition-all ${idx === cur ? 'w-6 bg-indigo-600' : 'w-2 bg-slate-300 hover:bg-slate-400'}"></span>
+            </button>
           `).join('')}
         </div>
 
@@ -166,7 +169,7 @@ function openTutorialModal(opts = {}) {
 
         <div class="flex items-center justify-between gap-2 pt-1">
           <button type="button" id="tut-prev-btn" ${isFirst ? 'disabled' : ''}
-            class="px-4 py-2.5 rounded-2xl border border-slate-200 text-xs font-extrabold ${isFirst ? 'text-slate-300 bg-slate-50 cursor-not-allowed' : 'text-slate-700 bg-white hover:bg-slate-50'}">
+            class="px-4 py-2.5 rounded-2xl border border-slate-200 text-xs font-extrabold ${isFirst ? 'text-slate-500 bg-slate-100 opacity-70 cursor-not-allowed' : 'text-slate-700 bg-white hover:bg-slate-50'}">
             ← 前へ
           </button>
           <button type="button" id="tut-next-btn"
@@ -180,7 +183,7 @@ function openTutorialModal(opts = {}) {
     const persistSeenIfNeeded = () => {
       if (opts.autoOpen || isLast) {
         const cb = root.querySelector('#tut-dont-show');
-        if (!cb || cb.checked || isLast) {
+        if (!cb || cb.checked) {
           try { localStorage.setItem(getWelcomeTutorialSeenKey(), '1'); } catch (_) {}
         }
       }
@@ -232,7 +235,7 @@ function openTutorialModal(opts = {}) {
     });
     root.querySelector('#tut-close-x')?.addEventListener('click', () => {
       if (opts.autoOpen) {
-        try { localStorage.setItem(TUTORIAL_SEEN_KEY, '1'); } catch (_) {}
+        try { localStorage.setItem(getWelcomeTutorialSeenKey(), '1'); } catch (_) {}
       }
       if (typeof markPushPromptSeenInSession === 'function') markPushPromptSeenInSession();
       closeModal();
@@ -480,7 +483,7 @@ function renderPageMiniTutorialHTML(tabKey) {
     return `
       <div class="flex justify-end mb-2">
         <button type="button" id="page-mini-tut-reopen" data-page-tut="${esc(tabKey)}"
-          class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200/80 text-indigo-700 text-[10px] font-extrabold transition">
+          class="inline-flex items-center gap-1 min-h-[44px] px-3 py-2 rounded-full bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200/80 text-indigo-700 text-[11px] font-extrabold transition">
           <span>💡</span>
           <span>このページの使い方</span>
         </button>
@@ -496,7 +499,7 @@ function renderPageMiniTutorialHTML(tabKey) {
           <span class="text-xs font-extrabold text-indigo-950 truncate">${def.icon} ${esc(def.title)}</span>
         </div>
         <button type="button" id="page-mini-tut-close" data-page-tut="${esc(tabKey)}"
-          class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0 transition">
+          class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shrink-0 transition">
           わかった ✓
         </button>
       </div>

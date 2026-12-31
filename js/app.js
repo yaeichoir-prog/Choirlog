@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.135';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.139';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -115,6 +115,10 @@ function loadScriptOnce(src) {
     el.onerror = () => {
       _loadedScriptPromises.delete(cleanSrc);
       el.remove();
+      if (window.__choirSwRegistration?.waiting) {
+        _swUpdateBannerShown = false;
+        promptServiceWorkerUpdate(window.__choirSwRegistration);
+      }
       reject(new Error(`スクリプトを読み込めませんでした: ${cleanSrc}`));
     };
     document.body.appendChild(el);
@@ -186,15 +190,35 @@ function canLeaveCurrentView(nextTab) {
 }
 
 function getHistoryViewKey() {
-  return `${ui.tab || 'today'}::${ui.tab === 'diary' ? (ui.diarySubTab || 'diary') : ''}`;
+  const t = ui.tab || 'today';
+  if (t === 'diary') return `diary::${ui.diarySubTab || 'diary'}`;
+  if (t === 'today') return `today::${ui.todaySubTab || 'plan'}`;
+  if (t === 'createExercise') return `createExercise::${ui.createExerciseSubTab || 'edit'}`;
+  if (t === 'muse') return `muse::${(typeof MUSE === 'object' && MUSE?.subTab) ? MUSE.subTab : 'review'}`;
+  if (t === 'tasks') return `tasks::${(typeof TK === 'object' && TK?.view) ? TK.view : 'tasks'}::${(typeof TK === 'object' && TK?.msId) ? TK.msId : ''}`;
+  if (t === 'adminTasks') return `adminTasks::${ui.adminTaskTab || 'all'}`;
+  if (t === 'songs') return `songs::${ui.songDetailTab || 'milestones'}`;
+  if (t === 'accounting') return `accounting::${(typeof ACC_STATE === 'object' && ACC_STATE?.subTab) ? ACC_STATE.subTab : 'ledger'}`;
+  if (t === 'advisorDocs') return `advisorDocs::${(typeof ADV_STATE === 'object' && ADV_STATE?.subTab) ? ADV_STATE.subTab : 'collections'}`;
+  return `${t}::`;
 }
 
 function pushCurrentHistoryState(replace = false) {
   try {
+    const t = ui.tab || 'today';
     const state = {
       choirlog: true,
-      tab: ui.tab || 'today',
-      diarySubTab: ui.tab === 'diary' ? (ui.diarySubTab || 'diary') : ''
+      tab: t,
+      diarySubTab: t === 'diary' ? (ui.diarySubTab || 'diary') : '',
+      todaySubTab: t === 'today' ? (ui.todaySubTab || 'plan') : '',
+      createExerciseSubTab: t === 'createExercise' ? (ui.createExerciseSubTab || 'edit') : '',
+      museSubTab: t === 'muse' ? ((typeof MUSE === 'object' && MUSE?.subTab) ? MUSE.subTab : 'review') : '',
+      tasksView: t === 'tasks' ? ((typeof TK === 'object' && TK?.view) ? TK.view : 'tasks') : '',
+      tasksMsId: t === 'tasks' ? ((typeof TK === 'object' && TK?.msId) ? TK.msId : '') : '',
+      adminTaskTab: t === 'adminTasks' ? (ui.adminTaskTab || 'all') : '',
+      songDetailTab: t === 'songs' ? (ui.songDetailTab || 'milestones') : '',
+      accountingSubTab: t === 'accounting' ? ((typeof ACC_STATE === 'object' && ACC_STATE?.subTab) ? ACC_STATE.subTab : 'ledger') : '',
+      advisorDocsSubTab: t === 'advisorDocs' ? ((typeof ADV_STATE === 'object' && ADV_STATE?.subTab) ? ADV_STATE.subTab : 'collections') : ''
     };
     if (replace) {
       window.history.replaceState(state, '', window.location.href);
@@ -214,6 +238,38 @@ function initAppHistoryNavigation() {
   } catch (_) {}
 
   window.addEventListener('popstate', e => {
+    const confirmEl = document.getElementById('confirm-sheet-overlay');
+    if (confirmEl) {
+      if (typeof confirmEl._confirmCancel === 'function') confirmEl._confirmCancel();
+      else confirmEl.remove();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
+    const promptEl = document.getElementById('prompt-sheet-overlay');
+    if (promptEl) {
+      if (typeof promptEl._confirmCancel === 'function') promptEl._confirmCancel();
+      else promptEl.remove();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
+    const memoEdEl = document.getElementById('memo-editor-overlay');
+    if (memoEdEl) {
+      if (typeof memoEdEl._memoEditorCancel === 'function') memoEdEl._memoEditorCancel();
+      else memoEdEl.remove();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
+    const pushGuideEl = document.getElementById('push-guide-modal');
+    if (pushGuideEl) {
+      if (typeof closePushGuideModal === 'function') closePushGuideModal({ withCooldown: true });
+      else pushGuideEl.remove();
+      pushCurrentHistoryState(false);
+      return;
+    }
+
     const notifPanel = document.getElementById('notif-panel');
     if (notifPanel) {
       if (typeof closeNotifPanel === 'function') closeNotifPanel();
@@ -246,6 +302,17 @@ function initAppHistoryNavigation() {
       try {
         ui.tab = st.tab;
         if (st.tab === 'diary' && st.diarySubTab) ui.diarySubTab = st.diarySubTab;
+        if (st.tab === 'today' && st.todaySubTab) ui.todaySubTab = st.todaySubTab;
+        if (st.tab === 'createExercise' && st.createExerciseSubTab) ui.createExerciseSubTab = st.createExerciseSubTab;
+        if (st.tab === 'muse' && st.museSubTab && typeof MUSE === 'object' && MUSE) MUSE.subTab = st.museSubTab;
+        if (st.tab === 'tasks' && typeof TK === 'object' && TK) {
+          if (st.tasksView) TK.view = st.tasksView;
+          TK.msId = st.tasksMsId || '';
+        }
+        if (st.tab === 'adminTasks' && st.adminTaskTab) ui.adminTaskTab = st.adminTaskTab;
+        if (st.tab === 'songs' && st.songDetailTab) ui.songDetailTab = st.songDetailTab;
+        if (st.tab === 'accounting' && st.accountingSubTab && typeof ACC_STATE === 'object' && ACC_STATE) ACC_STATE.subTab = st.accountingSubTab;
+        if (st.tab === 'advisorDocs' && st.advisorDocsSubTab && typeof ADV_STATE === 'object' && ADV_STATE) ADV_STATE.subTab = st.advisorDocsSubTab;
         _lastHistoryKey = getHistoryViewKey();
         renderView();
         window.scrollTo({ top: 0, behavior: 'auto' });
@@ -329,7 +396,9 @@ function renderView() {
 
   document.querySelectorAll('.nav-btn').forEach(btn => {
     const active = btn.dataset.nav === ui.tab;
-    btn.className = `nav-btn flex flex-col items-center py-1 rounded-xl text-[10px] sm:text-xs font-extrabold ${active ? 'text-indigo-600 bg-indigo-50/70' : 'text-slate-500'}`;
+    btn.className = `nav-btn min-h-[44px] flex flex-col items-center justify-center py-1 rounded-xl text-[10px] sm:text-xs font-extrabold ${active ? 'text-indigo-700 bg-indigo-50/70' : 'text-slate-600'}`;
+    if (active) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
   });
 
   renderDesktopSidebar();
@@ -505,7 +574,7 @@ function getNavMenuGroups() {
       defaultCollapsed: false,
       items: [
         { tab: 'tasks', label: '✅ 課題整理', badge: pendingAiTaskCount ? `承認待${pendingAiTaskCount}` : '', badgeTone: 'amber' },
-        { tab: 'adminTasks', label: '📋 事務タスク', badge: myOpenAdminTaskCount ? `自分${myOpenAdminTaskCount}` : '', badgeTone: 'amber' },
+        { tab: 'adminTasks', label: '📋 事務タスク', badge: myOpenAdminTaskCount ? `1か月内${myOpenAdminTaskCount}` : '', badgeTone: 'amber' },
         { tab: 'absence', label: '🗓️ 欠席・遅刻連絡', badge: todayAbsCount ? `今日${todayAbsCount}` : '' },
         { tab: 'advisorBox', label: isAdvisor() ? '💬 顧問BOX' : '💬 顧問へ相談', badge: unrepliedAdvCount ? `未返信${unrepliedAdvCount}` : '', badgeTone: 'amber' }
       ]
@@ -751,11 +820,11 @@ function openDrawer() {
         const sumBadge = collapsed ? getGroupCollapsedSummary(g) : null;
         return `
           <div class="rounded-2xl border ${hasActive && collapsed ? 'border-indigo-400' : 'border-slate-200'} overflow-hidden bg-slate-50/70">
-            <button type="button" data-dgrp="${esc(g.id)}" class="dgrp-btn w-full px-3 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-slate-800 bg-white">
+            <button type="button" data-dgrp="${esc(g.id)}" aria-expanded="${!collapsed}" class="dgrp-btn w-full px-3 py-2.5 flex items-center justify-between gap-2 text-xs font-extrabold text-slate-800 bg-white">
               <span class="truncate">${esc(g.label)}</span>
               <span class="flex items-center gap-1.5 shrink-0">
-                ${sumBadge ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${sumBadge.tone === 'amber' ? 'bg-amber-400 text-navy-950' : 'bg-rose-500 text-white'}">${esc(sumBadge.text)}</span>` : ''}
-                <span class="text-[10px] text-slate-400">${collapsed ? '▼' : '▲'}</span>
+                ${sumBadge ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${sumBadge.tone === 'amber' ? 'bg-amber-400 text-navy-950' : 'bg-rose-600 text-white'}">${esc(sumBadge.text)}</span>` : ''}
+                <span class="text-[10px] text-slate-500">${collapsed ? '▼' : '▲'}</span>
               </span>
             </button>
             ${collapsed ? '' : `
@@ -807,11 +876,28 @@ function openDrawer() {
   };
 
   drawGroups();
+  ui._drawerLastFocusedEl = document.activeElement || null;
   overlay.classList.remove('hidden');
+  document.getElementById('menu-open-btn')?.setAttribute('aria-expanded', 'true');
+  if (typeof ensureModalA11yKeyListener === 'function') ensureModalA11yKeyListener();
+  if (typeof lockBodyScroll === 'function') lockBodyScroll('drawer');
+  requestAnimationFrame(() => {
+    const target = overlay.querySelector('#drawer-close-btn') || overlay.querySelector('aside');
+    if (target) { try { target.focus({ preventScroll: true }); } catch (_) {} }
+  });
 }
 
 function closeDrawer() {
-  document.getElementById('drawer-overlay')?.classList.add('hidden');
+  const overlay = document.getElementById('drawer-overlay');
+  if (!overlay || overlay.classList.contains('hidden')) return;
+  overlay.classList.add('hidden');
+  document.getElementById('menu-open-btn')?.setAttribute('aria-expanded', 'false');
+  if (typeof unlockBodyScroll === 'function') unlockBodyScroll('drawer');
+  const prev = ui._drawerLastFocusedEl;
+  ui._drawerLastFocusedEl = null;
+  if (prev && prev.isConnected && typeof prev.focus === 'function') {
+    try { prev.focus({ preventScroll: true }); } catch (_) {}
+  }
 }
 
 // ----------------------------------------------------------------------------
@@ -835,7 +921,7 @@ function openProfileModal() {
       <!-- ログイン中アカウント情報 -->
       <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <p class="text-[10px] font-bold text-slate-400">ログイン中のアカウント</p>
+          <p class="text-[10px] font-bold text-slate-500">ログイン中のアカウント</p>
           <p class="text-xs font-extrabold text-slate-700 truncate">${esc(emailText)}</p>
         </div>
         <span class="px-2 py-0.5 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold shrink-0">
@@ -890,13 +976,13 @@ function openProfileModal() {
           </div>
         ` : ''}
         <div>
-          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">🎂 誕生日（月・日のみ／任意・ホームでお祝い表示）</label>
+          <span class="block text-[10px] font-extrabold text-slate-600 mb-1">🎂 誕生日（月・日のみ／任意・ホームでお祝い表示）</span>
           <div class="grid grid-cols-2 gap-2">
-            <select id="pe-birth-month" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <select id="pe-birth-month" aria-label="誕生月" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
               <option value="">月（未設定）</option>
               ${Array.from({ length: 12 }, (_, i) => i + 1).map(m => `<option value="${m}" ${Number(profile?.birth_month) === m ? 'selected' : ''}>${m}月</option>`).join('')}
             </select>
-            <select id="pe-birth-day" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <select id="pe-birth-day" aria-label="誕生日" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
               <option value="">日（未設定）</option>
               ${Array.from({ length: 31 }, (_, i) => i + 1).map(d => `<option value="${d}" ${Number(profile?.birth_day) === d ? 'selected' : ''}>${d}日</option>`).join('')}
             </select>
@@ -904,7 +990,7 @@ function openProfileModal() {
         </div>
         ${(isFixedStaffRole || profile?.role === 'accompanist') ? `
           <div>
-            <label class="block text-[10px] font-extrabold text-slate-600 mb-1">📅 カレンダー表示記号（任意・講師来校の自動連携用）</label>
+            <label for="pe-cal-mark" class="block text-[10px] font-extrabold text-slate-600 mb-1">📅 カレンダー表示記号（任意・講師来校の自動連携用）</label>
             <input id="pe-cal-mark" type="text" maxlength="16" value="${esc(profile?.calendar_mark || '')}" placeholder="例：☘ / 🐉 / ❤ / 🍉" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           </div>
         ` : ''}
@@ -933,23 +1019,23 @@ function openProfileModal() {
         <button type="button" id="toggle-pw-box-btn"
           class="w-full px-3.5 py-2.5 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-xs font-extrabold text-slate-800">
           <span>🔑 ログインパスワードを変更する</span>
-          <span id="toggle-pw-arrow" class="text-[10px] text-slate-400">▼</span>
+          <span id="toggle-pw-arrow" class="text-[10px] text-slate-500">▼</span>
         </button>
         <form id="pw-change-form" class="hidden p-3.5 bg-white border-t border-slate-200 space-y-2.5">
           <div>
-            <label class="block text-[10px] font-extrabold text-slate-600 mb-1">新しいパスワード（6文字以上）</label>
+            <label for="pw-new1" class="block text-[10px] font-extrabold text-slate-600 mb-1">新しいパスワード（6文字以上）</label>
             <div class="relative">
               <input id="pw-new1" type="password" minlength="6" required autocomplete="new-password" placeholder="新しいパスワードを入力"
                 class="w-full pl-3 pr-10 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <button type="button" data-pw-eye="pw-new1" class="modal-pw-eye absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/70 text-xs">👁️</button>
+              <button type="button" data-pw-eye="pw-new1" aria-label="新しいパスワード表示切替" aria-pressed="false" class="modal-pw-eye absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/70 text-xs">👁️</button>
             </div>
           </div>
           <div>
-            <label class="block text-[10px] font-extrabold text-slate-600 mb-1">新しいパスワード（確認用）</label>
+            <label for="pw-new2" class="block text-[10px] font-extrabold text-slate-600 mb-1">新しいパスワード（確認用）</label>
             <div class="relative">
               <input id="pw-new2" type="password" minlength="6" required autocomplete="new-password" placeholder="もう一度同じパスワードを入力"
                 class="w-full pl-3 pr-10 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <button type="button" data-pw-eye="pw-new2" class="modal-pw-eye absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/70 text-xs">👁️</button>
+              <button type="button" data-pw-eye="pw-new2" aria-label="確認用パスワード表示切替" aria-pressed="false" class="modal-pw-eye absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-200/70 text-xs">👁️</button>
             </div>
           </div>
           <p id="pw-change-msg" class="hidden text-[11px] font-bold p-2 rounded-xl"></p>
@@ -991,7 +1077,7 @@ function openProfileModal() {
               <button type="button" id="adv-reset-exec-btn" class="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm">
                 🔑 この仮パスワードに再設定する
               </button>
-            ` : '<p class="text-[11px] text-slate-400">まだ登録済みの部員がいません</p>'}
+            ` : '<p class="text-[11px] text-slate-500">まだ登録済みの部員がいません</p>'}
           </div>
         </div>
 
@@ -1066,7 +1152,7 @@ function openProfileModal() {
         if (typeof writeCachedApprovedProfile === 'function') writeCachedApprovedProfile(profile);
         const meInMembers = (db.members || []).find(m => m.id === currentUser.id);
         if (meInMembers) Object.assign(meInMembers, patch);
-        closeModal();
+        closeModal(true);
         renderView();
         showToast('✅ 氏名・役職設定を保存しました！', 'success');
       } catch (err) {
@@ -1096,7 +1182,9 @@ function openProfileModal() {
       btn.addEventListener('click', () => {
         const targetInput = root.querySelector(`#${btn.dataset.pwEye}`);
         if (!targetInput) return;
-        targetInput.type = targetInput.type === 'password' ? 'text' : 'password';
+        const show = targetInput.type === 'password';
+        targetInput.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
       });
     });
 
@@ -1252,18 +1340,20 @@ function openDriveSettingModal() {
         <label for="drv-url-in" class="block text-[10px] font-extrabold text-slate-700 mb-1">GAS ウェブアプリURL</label>
         <input id="drv-url-in" type="url" value="${esc(db.driveGasUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
       </div>
-      <div class="space-y-1">
-        <div class="flex items-center justify-between gap-2">
-          <label for="drv-token-in" class="block text-[10px] font-extrabold text-slate-700">共有シークレットトークン（16文字以上・GAS側の UPLOAD_SECRET_TOKEN と一致）</label>
-          <span id="drv-token-badge" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${initialTokConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">${initialTokConfigured ? '設定済（保護中）' : '未設定'}</span>
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap min-w-0">
+          <label for="drv-token-in" class="block text-[10px] font-extrabold text-slate-700 min-w-0">共有シークレットトークン（16文字以上・GAS側の UPLOAD_SECRET_TOKEN と一致）</label>
+          <span id="drv-token-badge" class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold shrink-0 ${initialTokConfigured ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">${initialTokConfigured ? '設定済（保護中）' : '未設定'}</span>
         </div>
-        <input id="drv-token-in" type="password" autocomplete="new-password" value="" placeholder="変更する場合のみ新しいトークン（16文字以上）を入力（空欄で現在値を維持）" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-        <label class="inline-flex items-center gap-1.5 text-[10px] font-bold text-slate-500 cursor-pointer pt-0.5">
-          <input id="drv-clear-tok-chk" type="checkbox" class="rounded border-slate-300 text-rose-600">
-          <span>登録済みのトークンをクリアする</span>
+        <input id="drv-token-in" type="password" autocomplete="new-password" value="" placeholder="変更する場合のみ新しいトークン（16文字以上）を入力（空欄で現在値を維持）" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+      </div>
+      <button type="button" id="drv-save-btn" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">秘匿保存する</button>
+      <div class="pt-3 mt-1 border-t border-rose-200">
+        <label class="flex items-center gap-2 min-h-[44px] px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200 text-[11px] font-bold text-rose-800 cursor-pointer">
+          <input id="drv-clear-tok-chk" type="checkbox" class="w-4 h-4 rounded border-rose-300 text-rose-600 shrink-0">
+          <span>⚠️ 登録済みのトークンをクリアする（保存時に確認が出ます）</span>
         </label>
       </div>
-      <button type="button" id="drv-save-btn" class="w-full py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">秘匿保存する</button>
     </div>
   `, root => {
     const statusEl = root.querySelector('#drv-status-box');
@@ -1272,7 +1362,9 @@ function openDriveSettingModal() {
     const badgeEl = root.querySelector('#drv-token-badge');
     const clearChk = root.querySelector('#drv-clear-tok-chk');
 
-    if (sb) {
+    const loadDriveCfg = () => {
+      if (!sb) return;
+      if (statusEl) statusEl.textContent = '現在の設定を確認中...';
       sb.rpc('manage_drive_upload_config', { p_mode: 'get' }).then(({ data, error }) => {
         if (error || !data?.ok) {
           if (statusEl) statusEl.textContent = '※ マイグレーション（migration_phase3_1_security_privacy_v20_64.sql）適用後に秘匿設定を利用できます';
@@ -1288,8 +1380,13 @@ function openDriveSettingModal() {
             ? `✅ Driveアップロード有効（シークレットトークン: ${data.tokenConfigured ? '登録済' : '未登録'}）`
             : '⚠️ GASウェブアプリURLが未登録です';
         }
-      }).catch(() => {});
-    }
+      }).catch(err => {
+        if (!statusEl) return;
+        statusEl.innerHTML = `<div class="flex items-center justify-between gap-2 flex-wrap"><span class="text-rose-700">⚠️ 設定の取得に失敗しました（${esc(err?.message || '通信エラー')}）</span><button type="button" id="drv-retry-cfg-btn" class="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 text-[10px] font-extrabold">🔄 再試行</button></div>`;
+        statusEl.querySelector('#drv-retry-cfg-btn')?.addEventListener('click', loadDriveCfg);
+      });
+    };
+    loadDriveCfg();
 
     root.querySelector('#drv-save-btn')?.addEventListener('click', async e => {
       if (!sb) { showToast('データベース未接続です', 'error'); return; }
@@ -1304,6 +1401,17 @@ function openDriveSettingModal() {
       if (!clearTok && tok && tok.length < 16) {
         showToast('共有シークレットトークンは16文字以上で入力してください', 'warn');
         return;
+      }
+      if (clearTok) {
+        const okClear = await openConfirmDialog({
+          title: 'トークンをクリアしますか？',
+          message: '登録済みのDrive共有シークレットトークンを消去します。\n消去すると新しいトークンを設定するまでDriveアップロードが停止します。',
+          confirmLabel: 'クリアして保存',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!okClear) return;
       }
       btn.disabled = true;
       btn.textContent = '保存中...';
@@ -1320,7 +1428,7 @@ function openDriveSettingModal() {
         }
         db.driveGasUrl = '';
         db.driveUploadConfig = data.config || { enabled: Boolean(data.enabled), tokenConfigured: Boolean(data.tokenConfigured) };
-        closeModal();
+        closeModal(true);
         showToast('🔒 Drive保存先の設定を秘匿保存しました', 'success');
       } catch (err) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
@@ -1360,9 +1468,9 @@ function openInstagramSettingModal() {
           📷 現在のリンクを開いて確認 ↗
         </a>
       ` : ''}
-      <div class="flex gap-2">
-        ${curUrl ? `<button type="button" id="ig-clear-btn" class="px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold shrink-0">クリア</button>` : ''}
-        <button type="button" id="ig-save-btn" class="flex-1 py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">保存する</button>
+      <div class="flex flex-col-reverse gap-2 pt-1">
+        ${curUrl ? `<button type="button" id="ig-clear-btn" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">🗑️ リンクをクリア</button>` : ''}
+        <button type="button" id="ig-save-btn" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-navy-900 hover:bg-navy-800 text-white text-xs font-extrabold">保存する</button>
       </div>
     </div>
   `, root => {
@@ -1391,7 +1499,7 @@ function openInstagramSettingModal() {
         db.instagramUrl = val;
         ui._lastSidebarSig = '';
         renderView();
-        closeModal();
+        closeModal(true);
         showToast(val ? '📷 Instagramリンクを保存しました' : 'Instagramリンクをクリアしました', 'success');
       } catch (err) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
@@ -1405,9 +1513,18 @@ function openInstagramSettingModal() {
       const val = root.querySelector('#ig-url-in')?.value || '';
       saveUrl(val, e.currentTarget);
     });
-    root.querySelector('#ig-clear-btn')?.addEventListener('click', e => {
-      if (!confirm('Instagramリンクをクリアしますか？')) return;
-      saveUrl('', e.currentTarget);
+    root.querySelector('#ig-clear-btn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      const ok = await openConfirmDialog({
+        title: 'Instagramリンクのクリア',
+        message: '登録済みのInstagramリンクをクリアして非表示にしますか？',
+        confirmLabel: 'クリアする',
+        cancelLabel: 'キャンセル',
+        tone: 'danger',
+        stackButtons: true
+      });
+      if (!ok) return;
+      saveUrl('', btn);
     });
   });
 }
@@ -1438,13 +1555,13 @@ function openPasscodeSettingModal() {
             <label for="pc-member-in" class="text-[11px] font-extrabold text-indigo-950">🎤 ① 部員用合言葉（6文字以上・初回登録用）</label>
             <div class="flex items-center gap-1.5">
               <span id="pc-member-badge" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">確認中...</span>
-              <button type="button" data-copy-pc="pc-member-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📋 コピー</button>
+              <button type="button" data-copy-pc="pc-member-in" class="pc-copy-btn min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-white border border-indigo-200 text-indigo-700 text-[10px] font-extrabold">📋 コピー</button>
             </div>
           </div>
           <div class="relative">
             <input id="pc-member-in" type="password" autocomplete="new-password" minlength="6" maxlength="64" placeholder="変更する場合のみ入力（6文字以上・空欄で維持）"
-              class="w-full pl-3 pr-10 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-mono font-extrabold text-slate-900">
-            <button type="button" data-eye-pc="pc-member-in" aria-label="表示切替" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
+              class="w-full min-h-[44px] pl-3 pr-12 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-mono font-extrabold text-slate-900">
+            <button type="button" data-eye-pc="pc-member-in" aria-label="表示切替" class="pc-eye-btn absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100 text-xs flex items-center justify-center">👁️</button>
           </div>
         </div>
 
@@ -1453,13 +1570,13 @@ function openPasscodeSettingModal() {
             <label for="pc-staff-in" class="text-[11px] font-extrabold text-teal-950">🗣️ ② 指導・伴奏スタッフ用合言葉（8文字以上）</label>
             <div class="flex items-center gap-1.5">
               <span id="pc-staff-badge" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">確認中...</span>
-              <button type="button" data-copy-pc="pc-staff-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-teal-200 text-teal-800 text-[10px] font-extrabold">📋 コピー</button>
+              <button type="button" data-copy-pc="pc-staff-in" class="pc-copy-btn min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-white border border-teal-200 text-teal-800 text-[10px] font-extrabold">📋 コピー</button>
             </div>
           </div>
           <div class="relative">
             <input id="pc-staff-in" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="変更する場合のみ入力（8文字以上・空欄で維持）"
-              class="w-full pl-3 pr-10 py-2 rounded-xl bg-white border border-teal-200 text-xs font-mono font-extrabold text-slate-900">
-            <button type="button" data-eye-pc="pc-staff-in" aria-label="表示切替" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
+              class="w-full min-h-[44px] pl-3 pr-12 py-2 rounded-xl bg-white border border-teal-200 text-xs font-mono font-extrabold text-slate-900">
+            <button type="button" data-eye-pc="pc-staff-in" aria-label="表示切替" class="pc-eye-btn absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100 text-xs flex items-center justify-center">👁️</button>
           </div>
           <p class="text-[10px] text-teal-900/80">※顧問BOX（生徒の個別相談）は閲覧不可のまま、計画作成・発声・書庫編集が行える専用コードです。</p>
         </div>
@@ -1469,13 +1586,13 @@ function openPasscodeSettingModal() {
             <label for="pc-advisor-in" class="text-[11px] font-extrabold text-amber-950">🏫 ③ 顧問専用パスワード（8文字以上）</label>
             <div class="flex items-center gap-1.5">
               <span id="pc-advisor-badge" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[10px] font-extrabold">確認中...</span>
-              <button type="button" data-copy-pc="pc-advisor-in" class="pc-copy-btn px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-amber-900 text-[10px] font-extrabold">📋 コピー</button>
+              <button type="button" data-copy-pc="pc-advisor-in" class="pc-copy-btn min-h-[44px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-900 text-[10px] font-extrabold">📋 コピー</button>
             </div>
           </div>
           <div class="relative">
             <input id="pc-advisor-in" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="変更する場合のみ入力（8文字以上・空欄で維持）"
-              class="w-full pl-3 pr-10 py-2 rounded-xl bg-white border border-amber-200 text-xs font-mono font-extrabold text-slate-900">
-            <button type="button" data-eye-pc="pc-advisor-in" aria-label="表示切替" class="pc-eye-btn absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-500 hover:bg-slate-100 text-xs">👁️</button>
+              class="w-full min-h-[44px] pl-3 pr-12 py-2 rounded-xl bg-white border border-amber-200 text-xs font-mono font-extrabold text-slate-900">
+            <button type="button" data-eye-pc="pc-advisor-in" aria-label="表示切替" class="pc-eye-btn absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 rounded-lg text-slate-500 hover:bg-slate-100 text-xs flex items-center justify-center">👁️</button>
           </div>
         </div>
 
@@ -1702,13 +1819,13 @@ function openMemberRosterModal() {
 
       if (statusBarEl) {
         const stTabs = [
-          { id: 'active', label: `🔥 現役 (${activeMembers.length})` },
-          { id: 'retired', label: `🎓 引退・OB (${retiredMembers.length})` },
-          { id: 'all', label: `📋 全員 (${members.length})` }
+          { id: 'active', label: `現役(${activeMembers.length})` },
+          { id: 'retired', label: `引退(${retiredMembers.length})` },
+          { id: 'all', label: `全員(${members.length})` }
         ];
         statusBarEl.innerHTML = stTabs.map(st => `
           <button type="button" data-ros-st="${st.id}"
-            class="ros-st-btn py-1.5 rounded-xl text-[10px] font-extrabold transition ${statusF === st.id ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
+            class="ros-st-btn min-h-[44px] px-1 py-1.5 rounded-xl text-[11px] font-extrabold transition ${statusF === st.id ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}">
             ${esc(st.label)}
           </button>
         `).join('');
@@ -1735,15 +1852,35 @@ function openMemberRosterModal() {
         const k = normRosterName(m.nickname);
         return Boolean(k && (nameBuckets.get(k) || 0) > 1);
       };
+      const memoCountByUid = new Map();
+      (db.memos || []).forEach(x => {
+        const aid = String(x?.author_id || '');
+        if (!aid) return;
+        memoCountByUid.set(aid, (memoCountByUid.get(aid) || 0) + 1);
+      });
+      const taskCountByUid = new Map();
+      (db.adminTasks || []).forEach(t => {
+        if (!t) return;
+        const seen = new Set();
+        if (Array.isArray(t.assignee_ids)) {
+          t.assignee_ids.forEach(aid => { if (aid) seen.add(String(aid)); });
+        }
+        if (Array.isArray(t.subtasks)) {
+          t.subtasks.forEach(s => {
+            if (Array.isArray(s?.assignee_ids)) {
+              s.assignee_ids.forEach(aid => { if (aid) seen.add(String(aid)); });
+            }
+          });
+        }
+        seen.forEach(aid => taskCountByUid.set(aid, (taskCountByUid.get(aid) || 0) + 1));
+      });
       const countMemberActivity = uid => {
         const idStr = String(uid || '');
         if (!idStr) return { memos: 0, tasks: 0 };
-        const memos = (db.memos || []).filter(x => String(x?.author_id || '') === idStr).length;
-        const tasks = (db.adminTasks || []).filter(t => {
-          if (Array.isArray(t?.assignee_ids) && t.assignee_ids.includes(idStr)) return true;
-          return Array.isArray(t?.subtasks) && t.subtasks.some(s => Array.isArray(s?.assignee_ids) && s.assignee_ids.includes(idStr));
-        }).length;
-        return { memos, tasks };
+        return {
+          memos: memoCountByUid.get(idStr) || 0,
+          tasks: taskCountByUid.get(idStr) || 0
+        };
       };
       const dupMembersInPool = statusFilteredPool.filter(isDuplicateMember);
 
@@ -1782,20 +1919,19 @@ function openMemberRosterModal() {
         const cohortRetired = cohortStudents.filter(m => isRet(m));
 
         if (pickedCohortNum && cohortStudents.length > 0) {
-          const isConfirming = bulkRetireConfirmCohort === curF;
           bulkBoxEl.innerHTML = `
             <div class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200 flex items-center justify-between gap-2 flex-wrap text-[11px]">
               <span class="font-extrabold text-amber-950">🎓 ${pickedCohortNum}期生の一括切替（現役${cohortActive.length}・引退${cohortRetired.length}）</span>
-              <div class="flex items-center gap-1.5">
+              <div class="flex items-center gap-2 flex-wrap">
                 ${cohortActive.length > 0 ? `
                   <button type="button" id="ros-bulk-retire-btn"
-                    class="px-2.5 py-1 rounded-xl ${isConfirming ? 'bg-rose-600 text-white' : 'bg-white hover:bg-amber-100 border border-amber-300 text-amber-950'} text-[10px] font-extrabold">
-                    ${isConfirming ? `⚠️ 本当に${pickedCohortNum}期(${cohortActive.length}名)を引退にする？` : `🎓 ${pickedCohortNum}期を一括引退・OBへ`}
+                    class="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-950 text-[11px] font-extrabold">
+                    🎓 ${pickedCohortNum}期を一括引退・OBへ
                   </button>
                 ` : ''}
                 ${cohortRetired.length > 0 ? `
                   <button type="button" id="ros-bulk-reactivate-btn"
-                    class="px-2.5 py-1 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-extrabold">
+                    class="min-h-[44px] px-3 py-2 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
                     🔥 ${pickedCohortNum}期を現役に戻す
                   </button>
                 ` : ''}
@@ -1804,12 +1940,16 @@ function openMemberRosterModal() {
           `;
           bulkBoxEl.querySelector('#ros-bulk-retire-btn')?.addEventListener('click', async e => {
             if (!sb) return;
-            if (bulkRetireConfirmCohort !== curF) {
-              bulkRetireConfirmCohort = curF;
-              drawRoster();
-              return;
-            }
             const btn = e.currentTarget;
+            const ok = await openConfirmDialog({
+              title: `${pickedCohortNum}期生を一括引退・OBにしますか？`,
+              message: `対象：現役メンバー ${cohortActive.length}名\n・在籍ステータスが「引退・OB」に変更されます。\n・役職・兼任役職（部長・副部長等）はすべて「一般部員」へリセットされます。\n※あとから「現役に戻す」ことも可能です。`,
+              confirmLabel: `🎓 ${cohortActive.length}名を引退・OBにする`,
+              cancelLabel: 'キャンセル',
+              tone: 'danger',
+              stackButtons: true
+            });
+            if (!ok) return;
             btn.disabled = true;
             try {
               const ids = cohortActive.map(m => m.id);
@@ -1855,7 +1995,7 @@ function openMemberRosterModal() {
                 showToast(`🎓 ${pickedCohortNum}期生（${updatedIdSet.size}名）を引退・OBへ切り替えました`, 'success');
               }
               if (lostManagePerm) {
-                closeModal();
+                closeModal(true);
                 renderView();
                 showToast('ご自身が引退・OBになったため、名簿管理画面を閉じました', 'info');
                 return;
@@ -1871,6 +2011,15 @@ function openMemberRosterModal() {
           bulkBoxEl.querySelector('#ros-bulk-reactivate-btn')?.addEventListener('click', async e => {
             if (!sb) return;
             const btn = e.currentTarget;
+            const ok = await openConfirmDialog({
+              title: `${pickedCohortNum}期生を現役に戻しますか？`,
+              message: `対象：引退・OBメンバー ${cohortRetired.length}名\n在籍ステータスを「現役」へ戻します（リセットされた役職は必要に応じて個別設定してください）。`,
+              confirmLabel: `🔥 ${cohortRetired.length}名を現役に戻す`,
+              cancelLabel: 'キャンセル',
+              tone: 'primary',
+              stackButtons: true
+            });
+            if (!ok) return;
             btn.disabled = true;
             try {
               const ids = cohortRetired.map(m => m.id);
@@ -2084,7 +2233,7 @@ function openMemberRosterModal() {
 
       if (listEl) {
         if (!filtered.length) {
-          listEl.innerHTML = '<p class="text-center text-xs text-slate-400 py-6">該当するメンバーはいません</p>';
+          listEl.innerHTML = '<p class="text-center text-xs text-slate-500 py-6">該当するメンバーはいません</p>';
         } else {
           // 指導・外部スタッフ / 期生ごとにグルーピングして見出し付きで表示
           const groups = [];
@@ -2105,7 +2254,7 @@ function openMemberRosterModal() {
             <section class="space-y-1.5">
               <div class="flex items-center justify-between px-1">
                 <h3 class="text-[11px] font-extrabold text-slate-600">${esc(g.label)}</h3>
-                <span class="text-[10px] font-bold text-slate-400">${g.items.length}名</span>
+                <span class="text-[10px] font-bold text-slate-500">${g.items.length}名</span>
               </div>
               <div class="space-y-1.5">
                 ${g.items.map(renderMemberCard).join('')}
@@ -2153,7 +2302,15 @@ function openMemberRosterModal() {
           const nextRole = nextStatus === 'retired' ? 'member' : (roleSel ? roleSel.value : targetMem.role);
           const isMe = Boolean(currentUser?.id && currentUser.id === targetId);
           if (isMe && profile?.role === 'advisor' && (nextRole !== 'advisor' || nextStatus === 'retired')) {
-            if (!window.confirm('ご自身の顧問権限を外すと、顧問専用機能へアクセスできなくなります。よろしいですか？')) return;
+            const okDemote = await openConfirmDialog({
+              title: '顧問権限の解除確認',
+              message: 'ご自身の顧問権限を外すと、顧問専用機能へアクセスできなくなります。よろしいですか？',
+              confirmLabel: '権限を変更する',
+              cancelLabel: 'キャンセル',
+              tone: 'danger',
+              stackButtons: true
+            });
+            if (!okDemote) return;
           }
           const nextSubRoles = nextStatus === 'retired'
             ? []
@@ -2195,7 +2352,7 @@ function openMemberRosterModal() {
               if (!canManageMemberRoles()) lostManagePerm = true;
             }
             if (lostManagePerm) {
-              closeModal();
+              closeModal(true);
               renderView();
               showToast(`✅ 設定を保存し、権限移行のため名簿管理画面を閉じました`, 'success');
               return;
@@ -2226,7 +2383,7 @@ function openMemberRosterModal() {
             <div class="space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <h2 class="text-sm font-extrabold text-rose-800">🗑️ 重複・不要アカウントの削除確認</h2>
-                <button type="button" id="ros-del-cancel-top" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+                <button type="button" id="ros-del-cancel-top" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold flex items-center justify-center shrink-0">×</button>
               </div>
               <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1 text-xs">
                 <p class="font-extrabold text-slate-900">削除対象：${esc(targetMem.nickname || '未設定')}${targetMem.cohort ? `（${esc(targetMem.cohort)}期生）` : ''}${targetMem.part ? ` / ${esc(targetMem.part)}` : ''}</p>
@@ -2234,7 +2391,7 @@ function openMemberRosterModal() {
                 <p class="text-[10px] font-bold text-rose-700 pt-0.5">※削除するとログインアカウント自体も消去され元に戻せません。普段使っていない方の重複アカウントかご確認ください。</p>
               </div>
               <div class="space-y-1">
-                <label class="block text-[11px] font-extrabold text-slate-800">🔄 投稿・欠席連絡・タスク担当の引き継ぎ先（任意・重複統合時に推奨）</label>
+                <label for="ros-del-merge-sel" class="block text-[11px] font-extrabold text-slate-800">🔄 投稿・欠席連絡・タスク担当の引き継ぎ先（任意・重複統合時に推奨）</label>
                 <select id="ros-del-merge-sel" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
                   <option value="">引き継がずに削除（空の誤登録アカウントなど）</option>
                   ${sameNamePeers.map(p => {
@@ -2247,13 +2404,13 @@ function openMemberRosterModal() {
                   )).join('')}
                 </select>
               </div>
-              <div class="flex items-center gap-2 pt-1">
+              <div class="flex flex-col-reverse gap-2.5 pt-2">
                 <button type="button" id="ros-del-back-btn"
-                  class="flex-1 py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
+                  class="w-full min-h-[44px] py-2.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
                   名簿へ戻る
                 </button>
                 <button type="button" id="ros-del-exec-btn"
-                  class="flex-1 py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
+                  class="w-full min-h-[44px] py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm">
                   🗑️ アカウントを削除する
                 </button>
               </div>
@@ -2336,9 +2493,24 @@ function openMemberRosterModal() {
       }
     };
 
-    searchInputEl?.addEventListener('input', () => {
-      rosterSearchQuery = searchInputEl.value || '';
+    let rosterSearchTimer = null;
+    let rosterSearchComposing = false;
+    const flushRosterSearch = () => {
+      clearTimeout(rosterSearchTimer);
+      rosterSearchQuery = searchInputEl?.value || '';
       drawRoster();
+    };
+    searchInputEl?.addEventListener('compositionstart', () => {
+      rosterSearchComposing = true;
+    });
+    searchInputEl?.addEventListener('compositionend', () => {
+      rosterSearchComposing = false;
+      flushRosterSearch();
+    });
+    searchInputEl?.addEventListener('input', () => {
+      if (rosterSearchComposing) return;
+      clearTimeout(rosterSearchTimer);
+      rosterSearchTimer = setTimeout(flushRosterSearch, 180);
     });
 
     drawRoster();
@@ -2448,9 +2620,23 @@ function clearSensitiveClientStorageOnLogout(uid) {
   } catch (_) {}
 }
 
+function closeAllOverlaysOnSignOut() {
+  if (typeof closeModal === 'function') closeModal(true, { skipStack: true });
+  if (typeof closeDrawer === 'function') closeDrawer();
+  if (typeof closeNotifPanel === 'function') closeNotifPanel();
+  if (typeof closePushGuideModal === 'function') closePushGuideModal({ withCooldown: false });
+  document.getElementById('confirm-sheet-overlay')?.remove();
+  document.getElementById('memo-editor-overlay')?.remove();
+  document.getElementById('ven-sheet-backdrop')?.remove();
+  if (typeof ui === 'object' && ui) ui.modalStack = [];
+  if (typeof resetAllBodyScrollLocks === 'function') resetAllBodyScrollLocks();
+  else if (typeof document !== 'undefined' && document.body) document.body.style.overflow = '';
+}
+
 async function performAppLogout() {
   const prevUid = currentUser?.id || '';
   _manualSignOutInProgress = true;
+  closeAllOverlaysOnSignOut();
   try {
     if (typeof detachPushSubscriptionOnLogout === 'function') await detachPushSubscriptionOnLogout();
     if (sb) await sb.auth.signOut();
@@ -2499,6 +2685,7 @@ function attachAuthStateListener() {
       if (_manualSignOutInProgress) return;
       const hadActiveUser = Boolean(currentUser || profile);
       const prevUid = currentUser?.id || '';
+      closeAllOverlaysOnSignOut();
       clearSensitiveClientStorageOnLogout(prevUid);
       currentUser = null;
       profile = null;
@@ -2590,11 +2777,17 @@ async function enterAppShell() {
     const rIcon = typeof getRoleIcon === 'function' ? getRoleIcon(profile?.role) : '👤';
     hdrProf.textContent = `${rIcon} ${profile.nickname}`;
   }
+  if (typeof ensureNotifBell === 'function') ensureNotifBell();
   const mainRoot = document.getElementById('main-root');
   if (mainRoot && !mainRoot.childElementCount) {
     mainRoot.innerHTML = renderMainSkeletonHTML('最新の練習計画を同期しています…');
   }
-  await loadAllData();
+  try {
+    await loadAllData();
+  } catch (err) {
+    console.warn('[enterAppShell loadAllData]', err);
+    showToast('データ同期に失敗しました。通信環境を確認し再試行してください', 'error');
+  }
   if (profile?.is_approved) writeCachedApprovedProfile(profile);
   let pendingNotifTarget = null;
   if (typeof setupRealtimeAndVisibilitySync === 'function') {
@@ -2755,7 +2948,9 @@ function bindAuthEvents() {
   document.querySelectorAll('.pw-eye-btn').forEach(btn => btn.addEventListener('click', () => {
     const inp = document.getElementById(btn.dataset.togglePw);
     if (!inp) return;
-    inp.type = inp.type === 'password' ? 'text' : 'password';
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
   }));
 
   let signupRoleMode = 'member';
@@ -3054,6 +3249,7 @@ function bindShellEvents() {
     }
   });
   initAppHistoryNavigation();
+  if (typeof initViewportAndHeaderObservers === 'function') initViewportAndHeaderObservers();
 }
 
 let _swUpdateBannerShown = false;
@@ -3062,33 +3258,38 @@ let _swReloadingOnControllerChange = false;
 function promptServiceWorkerUpdate(reg) {
   if (!reg?.waiting || _swUpdateBannerShown) return;
   _swUpdateBannerShown = true;
+  document.getElementById('sw-update-toast')?.remove();
   const wrap = document.getElementById('toast-wrap');
   if (!wrap) return;
   const bar = document.createElement('div');
   bar.id = 'sw-update-toast';
-  bar.className = 'pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-indigo-700 text-white shadow-xl flex items-center justify-between gap-2 text-xs font-extrabold animate-fade';
-  bar.style.backgroundColor = '#4338ca';
-  bar.style.color = '#ffffff';
+  bar.className = 'pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-indigo-700 text-white shadow-xl flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold animate-fade';
   bar.innerHTML = `
-    <span>✨ 新しいバージョンがあります</span>
-    <div class="flex items-center gap-1.5 shrink-0">
-      <button type="button" id="sw-apply-update-btn" class="px-2.5 py-1 rounded-xl bg-white text-indigo-800 text-[11px] font-extrabold">今すぐ更新</button>
-      <button type="button" id="sw-dismiss-update-btn" aria-label="閉じる" class="w-6 h-6 rounded-lg bg-white/15 text-white text-xs font-bold">×</button>
+    <span class="min-w-0">✨ 新しいバージョンがあります</span>
+    <div class="flex items-center gap-2 shrink-0">
+      <button type="button" id="sw-apply-update-btn" class="min-h-[44px] px-3 py-2 rounded-xl bg-white text-indigo-800 text-[11px] font-extrabold">今すぐ更新</button>
+      <button type="button" id="sw-dismiss-update-btn" aria-label="閉じる" class="w-11 h-11 rounded-xl bg-white/15 text-white text-sm font-bold flex items-center justify-center">×</button>
     </div>
   `;
   wrap.appendChild(bar);
   bar.querySelector('#sw-dismiss-update-btn')?.addEventListener('click', () => bar.remove());
-  bar.querySelector('#sw-apply-update-btn')?.addEventListener('click', () => {
+  bar.querySelector('#sw-apply-update-btn')?.addEventListener('click', e => {
+    const btn = e.currentTarget;
     if (ui.isRecording || ui.isSubmittingRec) {
       showToast('録音・送信が完了してから更新してください', 'warn');
       return;
+    }
+    if (btn) {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = '更新中...';
     }
     if ('serviceWorker' in navigator && !_swReloadingOnControllerChange) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (_swReloadingOnControllerChange) return;
         _swReloadingOnControllerChange = true;
         window.location.reload();
-      });
+      }, { once: true });
     }
     if (reg.waiting) {
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });

@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.140';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.141';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -35,7 +35,7 @@ const TAB_SCRIPT_DEPS = {
   advisorBox: ['js/absence_advisor.js'],
   muse: ['js/tasks.js', 'js/muse.js'],
   accounting: ['js/events.js', 'js/accounting.js'],
-  advisorDocs: ['js/accounting.js', 'js/advisor_docs.js']
+  advisorDocs: ['js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js']
 };
 
 const TODAY_ENHANCEMENT_SCRIPTS = [

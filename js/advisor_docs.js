@@ -21,6 +21,7 @@ const ADV_DOC_TYPE_LABELS = {
   parent_fee: '集金案内（原符・領収書付）',
   parent_notice: '行事・練習案内',
   parent_budget: '保護者会費・予算決算案内',
+  parent_assembly: '保護者会 定期総会資料',
   lecturer_receipt: '講師 出勤簿兼領収書',
   kian: '校内起案用紙',
   circulation: '顧問回覧表'
@@ -54,7 +55,11 @@ const ADV_STATE = {
   kianDocId: '',
   kianDraft: null,
   circDocId: '',
-  circDraft: null
+  circDraft: null,
+  // 保護者総会資料ドラフト
+  assemblyDocId: '',
+  assemblyDraft: null,
+  assemblySection: 'cover'
 };
 
 function resetAdvisorDocsState() {
@@ -79,6 +84,9 @@ function resetAdvisorDocsState() {
   ADV_STATE.kianDraft = null;
   ADV_STATE.circDocId = '';
   ADV_STATE.circDraft = null;
+  ADV_STATE.assemblyDocId = '';
+  ADV_STATE.assemblyDraft = null;
+  ADV_STATE.assemblySection = 'cover';
   if (typeof window !== 'undefined' && '__ADV_DOC_PREFILL__' in window) {
     delete window.__ADV_DOC_PREFILL__;
   }
@@ -1426,6 +1434,10 @@ function openAdvisorOfficeSettingsModal() {
           ADV_STATE.kianDraft.schoolName = nextSchool;
           ADV_STATE.kianDraft.advisorName = nextAdvisor;
         }
+        if (ADV_STATE.assemblyDraft) {
+          ADV_STATE.assemblyDraft.schoolName = nextSchool;
+          ADV_STATE.assemblyDraft.clubName = nextClub;
+        }
         closeModal(true);
         await loadAdvisorDocsData(true);
         if (ui.tab === 'advisorDocs') renderView();
@@ -2040,6 +2052,7 @@ function renderAdvisorDocsView() {
           ${[
             { id: 'collections', label: `📋 徴収・名簿 (${ADV_STATE.collections.length})` },
             { id: 'parent', label: '✉️ 保護者文書生成' },
+            { id: 'assembly', label: '📑 保護者総会資料' },
             { id: 'lecturer', label: '🎓 講師出勤簿・領収書' },
             { id: 'kian', label: '🏛️ 起案・回覧表' }
           ].map(t => `
@@ -2053,6 +2066,7 @@ function renderAdvisorDocsView() {
 
       ${ADV_STATE.subTab === 'collections' ? renderCollectionsSubTab() : ''}
       ${ADV_STATE.subTab === 'parent' ? renderParentDocsSubTab(s) : ''}
+      ${ADV_STATE.subTab === 'assembly' && typeof renderParentAssemblySubTab === 'function' ? renderParentAssemblySubTab(s) : ''}
       ${ADV_STATE.subTab === 'lecturer' ? renderLecturerSubTab(s) : ''}
       ${ADV_STATE.subTab === 'kian' ? renderKianSubTab(s) : ''}
     </div>
@@ -2556,6 +2570,8 @@ function bindAdvisorDocsView() {
     ADV_STATE.kianDraft = null;
     ADV_STATE.circDocId = '';
     ADV_STATE.circDraft = null;
+    ADV_STATE.assemblyDocId = '';
+    ADV_STATE.assemblyDraft = null;
     loadAdvisorDocsData(true).then(() => {
       if (ui.tab === 'advisorDocs') renderView();
     });
@@ -2582,6 +2598,8 @@ function bindAdvisorDocsView() {
     ADV_STATE.kianDraft = null;
     ADV_STATE.circDocId = '';
     ADV_STATE.circDraft = null;
+    ADV_STATE.assemblyDocId = '';
+    ADV_STATE.assemblyDraft = null;
     await loadAdvisorDocsData(true);
     renderView();
   });
@@ -3387,6 +3405,11 @@ function bindAdvisorDocsView() {
       if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, isKian ? (ADV_STATE.kianDraft.subject || '起案用紙') : '顧問回覧表', { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
+  }
+
+  // --- 5. 保護者総会資料タブ ---
+  if (ADV_STATE.subTab === 'assembly' && typeof bindParentAssemblySubTab === 'function') {
+    bindParentAssemblySubTab(s);
   }
 }
 

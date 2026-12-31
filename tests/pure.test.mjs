@@ -91,7 +91,7 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js', 'js/accounting.js', 'js/advisor_docs.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js', 'js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
@@ -3717,4 +3717,179 @@ test('v20.139: Phase 5 長期スケール・性能最適化・設定外出し・
   const elapsedMs = performance.now() - t0;
   assert.ok(s.openUnitCount > 0 && s.pastUnitCount > 0 && s.categories.length === 6);
   assert.ok(elapsedMs < 200, `summarizeAdminTasks(300 tasks x 5 subs) took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('v20.141 保護者総会資料（計算・年度送り・HTML出力・XSS防御・DB制約・非顧問隔離）', () => {
+  // 1. 和暦年度表記・差額△表記
+  assert.equal(Pure.toReiwaYearLabel(2026), '令和8年度');
+  assert.equal(Pure.toReiwaYearLabel(2019), '令和元年度');
+  assert.equal(Pure.toReiwaYearLabel(2018), '2018年度');
+  assert.equal(Pure.formatDiffTriangle(1200), '1,200');
+  assert.equal(Pure.formatDiffTriangle(-51380), '△ 51,380');
+  assert.equal(Pure.formatDiffTriangle(0), '0');
+
+  // 2. 決算報告の合計・小計・次年度繰越金・差額計算
+  const st = {
+    prevCarryoverBudget: 100000, prevCarryoverActual: 100000,
+    feeIncomeBudget: 200000, feeIncomeActual: 180000,
+    miscIncomeBudget: 0, miscIncomeActual: 25000,
+    studentCouncilBudget: 0, studentCouncilActual: 50000,
+    parentActivityBudget: 40000,
+    parentActivityItems: [
+      { label: 'お菓子代', amount: 15000, note: '' },
+      { label: 'お花代', amount: 5000, note: '' }
+    ],
+    schoolActivityBudget: 200000,
+    schoolActivityItems: [
+      { label: '会場費', amount: 120000, note: '' },
+      { label: '楽譜費', amount: 30000, note: '' }
+    ],
+    reserveBudget: 60000, reserveActual: 0
+  };
+  const stCalc = Pure.computeParentAssemblySettlement(st);
+  assert.equal(stCalc.incomeBudgetTotal, 300000);
+  assert.equal(stCalc.incomeActualTotal, 355000);
+  assert.equal(stCalc.incomeDiff, -55000);
+  assert.equal(stCalc.parentActivityActual, 20000);
+  assert.equal(stCalc.schoolActivityActual, 150000);
+  assert.equal(stCalc.expenseBudgetTotal, 300000);
+  assert.equal(stCalc.expenseActualTotal, 170000);
+  assert.equal(stCalc.expenseDiff, 130000);
+  assert.equal(stCalc.carryOverToNext, 185000);
+
+  // 3. 予算案の学年別会費・備考自動生成・推奨予備費計算
+  const bCalc = Pure.computeParentAssemblyBudget({
+    carryover: 185000,
+    gradeFees: [
+      { label: '1年次生', unitPrice: 12000, count: 10 },
+      { label: '2年次生', unitPrice: 12000, count: 5 },
+      { label: '3年次生', unitPrice: 3000, count: 8 }
+    ],
+    extraIncomeItems: [{ label: '寄付', amount: 1000, note: '' }],
+    expenseItems: [
+      { label: '保護者活動費', amount: 30000, note: '' },
+      { label: '学校活動費', amount: 250000, note: '' },
+      { label: '予備費', amount: 0, note: '', isReserve: true }
+    ]
+  });
+  assert.equal(bCalc.feeTotal, 204000);
+  assert.equal(bCalc.incomeTotal, 390000);
+  assert.equal(bCalc.nonReserveExpenseTotal, 280000);
+  assert.equal(bCalc.recommendedReserve, 110000);
+  assert.equal(bCalc.balance, 110000);
+  assert.deepEqual([...bCalc.feeNoteLines], [
+    '1年次生：12,000円×10名',
+    '2年次生：12,000円×5名',
+    '3年次生：3,000円×8名'
+  ]);
+
+  // 4. 学校活動費まとめ＆予算比較（null 相殺行除外）
+  const shCalc = Pure.computeSchoolActivityComparison({
+    incomeItems: [
+      { label: '保護者会費', prevActual: 400000, nextBudget: 300000 },
+      { label: '雑収入', prevActual: 50000, nextBudget: null },
+      { label: '生徒会費より', prevActual: 100000, nextBudget: 120000 }
+    ],
+    expenseItems: [
+      { label: '会場費', prevActual: 300000, nextBudget: 150000 },
+      { label: '雑費', prevActual: 50000, nextBudget: 0 }
+    ]
+  });
+  assert.equal(shCalc.prevIncomeTotal, 550000);
+  assert.equal(shCalc.nextIncomeTotal, 420000);
+  assert.equal(shCalc.prevExpenseTotal, 350000);
+  assert.equal(shCalc.nextExpenseTotal, 150000);
+  assert.equal(shCalc.prevBalance, 200000);
+  assert.equal(shCalc.nextBalance, 270000);
+
+  // 5. 名簿からの学年別人数集計
+  const gCounts = Pure.computeRosterGradeCounts([
+    { grade: 1, member_group: 'member', is_active: true },
+    { grade: 1, member_group: 'member', is_active: true },
+    { grade: 2, member_group: 'member', is_active: true },
+    { grade: 3, member_group: 'member', is_active: false },
+    { grade: 3, member_group: 'helper', is_active: true }
+  ]);
+  assert.deepEqual({ ...gCounts }, { 1: 2, 2: 1, 3: 0 });
+
+  // 6. 年度送り（前年度計画→当年度報告コピー、会則継承、役員氏名・実績金額リセット）
+  const prevDraft = Pure.createDefaultParentAssemblyDraft(2025, { school_name: 'テスト高校', club_name: '合唱部' });
+  prevDraft.activityPlan = [{ eraLabel: '令和7年', monthText: '6月', content: '総会実施テスト' }];
+  prevDraft.officers = [{ role: '代表', parentName: '仮保護者', studentGrade: '2年', studentName: '仮生徒' }];
+  prevDraft.settlement.feeIncomeActual = 123456;
+  prevDraft.bylawsText = '独自会則 {{SCHOOL_NAME}} {{CLUB_NAME}}';
+  const nextDraft = Pure.rolloverParentAssemblyDraft(prevDraft, 2026, { school_name: 'テスト高校', club_name: '合唱部' });
+  assert.equal(nextDraft.fiscalYear, 2026);
+  assert.equal(nextDraft.activityReport[0].content, '総会実施テスト');
+  assert.equal(nextDraft.officers[0].parentName, '');
+  assert.equal(nextDraft.officers[0].studentName, '');
+  assert.equal(nextDraft.settlement.feeIncomeActual, 0);
+  assert.equal(nextDraft.bylawsText, '独自会則 {{SCHOOL_NAME}} {{CLUB_NAME}}');
+
+  // 7. HTML出力・セクションOFF除外・XSS無害化・プレースホルダー置換
+  nextDraft.schoolName = 'テスト高校<script>alert(1)</script>';
+  nextDraft.meetingTitle = '定期総会<img src=x onerror=alert(1)>';
+  const fullHtml = Pure.buildParentAssemblyHTML(nextDraft, { school_name: 'テスト高校', club_name: '合唱部' });
+  assert.ok(!fullHtml.includes('<script>alert(1)</script>'), 'XSS scriptタグがエスケープされていること');
+  assert.ok(!fullHtml.includes('<img src=x onerror=alert(1)>'), 'XSS imgタグがエスケープされていること');
+  assert.ok(fullHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(fullHtml.includes('令和8年度'));
+  assert.ok(fullHtml.includes('学校活動費まとめ'));
+  assert.ok(fullHtml.includes('独自会則 テスト高校&lt;script&gt;alert(1)&lt;/script&gt; 合唱部'));
+  assert.ok(!fullHtml.includes('{{SCHOOL_NAME}}') && !fullHtml.includes('{{CLUB_NAME}}'));
+
+  nextDraft.sections.bylaws = false;
+  nextDraft.sections.schoolActivitySheet = false;
+  const partialHtml = Pure.buildParentAssemblyHTML(nextDraft, { school_name: 'テスト高校', club_name: '合唱部' });
+  assert.ok(!partialHtml.includes('独自会則'));
+  assert.ok(!partialHtml.includes('学校活動費まとめ'));
+
+  // 8. 会計スナップショット取込
+  const dummyDraft = Pure.createDefaultParentAssemblyDraft(2026, {});
+  Pure.applyAccountingSnapshotsToAssemblyDraft(
+    dummyDraft,
+    {
+      summary: { carryover: 50000 },
+      breakdown: {
+        income: [
+          { name: '学校活動費（保護者会費）', amount: 300000 },
+          { name: '雑収入', amount: 20000 },
+          { name: '生徒会費等補助', amount: 80000 }
+        ],
+        expense: [
+          { name: '楽譜費', amount: 90000, note: '課題曲' }
+        ]
+      }
+    },
+    {
+      breakdown: {
+        income: [{ name: '学校活動費（保護者会費）', budget: 280000 }],
+        expense: [{ name: '楽譜費', budget: 100000, note: '予算' }]
+      }
+    }
+  );
+  assert.equal(dummyDraft.settlement.prevCarryoverActual, 50000);
+  assert.equal(dummyDraft.settlement.feeIncomeActual, 300000);
+  assert.equal(dummyDraft.settlement.schoolActivityItems.find(x => x.label === '楽譜費').amount, 90000);
+  assert.equal(dummyDraft.schoolActivitySheet.expenseItems.find(x => x.label === '楽譜費').nextBudget, 100000);
+  assert.equal(dummyDraft.budget.carryover, 360000);
+
+  // 9. マイグレーションSQL・配線・個人情報非混入チェック
+  const paCode = fs.readFileSync(path.join(ROOT, 'js/parent_assembly.js'), 'utf8');
+  const advCode = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const appCode = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const migCode = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231030000_v20_141_parent_assembly_doc_type.sql'), 'utf8');
+
+  assert.ok(migCode.includes("'parent_assembly'"));
+  assert.ok(migCode.includes("NOTIFY pgrst, 'reload schema';"));
+  assert.ok(appCode.includes("advisorDocs: ['js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js']"));
+  assert.ok(swCode.includes("'parent_assembly.js'"));
+  assert.ok(advCode.includes("id: 'assembly'") && advCode.includes('renderParentAssemblySubTab') && advCode.includes('bindParentAssemblySubTab'));
+  assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(paCode), 'ネイティブダイアログ不使用');
+  assert.ok(!/\[.*2026,\s*2025.*\]/.test(paCode), '固定年度配列なし');
+  // 個人情報（実在校名・実在役員/生徒/会計担当者名）が公開コードに含まれないこと
+  for (const forbidden of ['相模原弥栄', '前田', '佐野', '穴見', '伊藤', '外島', '大濱', '今井', '小澤', '植野']) {
+    assert.ok(!paCode.includes(forbidden), `js/parent_assembly.js に個人情報 "${forbidden}" を含めないこと`);
+  }
 });

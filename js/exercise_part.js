@@ -585,6 +585,10 @@ function bindCreateExerciseEvents() {
       db.exercises[today] = savedEx;
       if (ui.exDraftsByDate) delete ui.exDraftsByDate[today];
       ui.exDraft = null;
+      if (_exDraftSaveTimer) {
+        clearTimeout(_exDraftSaveTimer);
+        _exDraftSaveTimer = null;
+      }
       try { localStorage.removeItem(`choirlog_draft_ex_${today}`); } catch (_) {}
       renderView();
       const effectiveMode = savedEx?.status || mode;
@@ -758,11 +762,16 @@ function renderCreatePartView() {
   `;
 }
 
+let _partDraftSaveTimer = null;
+
 function bindCreatePartEvents() {
   if (typeof bindPracticeDateSelectorEvents === 'function') bindPracticeDateSelectorEvents();
   if (typeof bindAutoGrowTextareas === 'function') bindAutoGrowTextareas(document.getElementById('main-root'));
 
-  let _partDraftSaveTimer = null;
+  if (_partDraftSaveTimer) {
+    clearTimeout(_partDraftSaveTimer);
+    _partDraftSaveTimer = null;
+  }
   const syncPartTextDraft = () => {
     const area = document.getElementById('cpart-text');
     if (!area) return;
@@ -902,6 +911,10 @@ function bindCreatePartEvents() {
         };
       }
       if (ui.partPlanDrafts) delete ui.partPlanDrafts[getPartDraftKey(today, targetPt)];
+      if (_partDraftSaveTimer) {
+        clearTimeout(_partDraftSaveTimer);
+        _partDraftSaveTimer = null;
+      }
       try { localStorage.removeItem(`choirlog_draft_part_${getPartDraftKey(today, targetPt)}`); } catch (_) {}
       renderView();
       const dateLabel = today === getTodayISO() ? '' : `${formatJPDate(today)}・`;

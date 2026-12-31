@@ -521,7 +521,7 @@ window.canSeeKobunrenSeasonalPrompt = canSeeKobunrenSeasonalPrompt;
 function renderKobunrenSeasonalPromptCardHTML() {
   if (typeof shouldShowKobunrenSeasonalPrompt !== 'function') return '';
   if (!canSeeKobunrenSeasonalPrompt()) return '';
-  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const fy = getCurrentFiscalYear();
   const show = shouldShowKobunrenSeasonalPrompt({
     todayISO,
@@ -708,7 +708,7 @@ function hasActiveAdminTaskUnitForUser(t, uid) {
 function getAdminTaskCutoffISO(withinMonths) {
   const m = Number(withinMonths);
   if (!Number.isFinite(m) || m <= 0) return '';
-  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   if (typeof addMonthsClampedISO === 'function') {
     return addMonthsClampedISO(todayISO, m);
   }
@@ -780,7 +780,7 @@ window.countAdminTaskUnits = countAdminTaskUnits;
 function getMyUpcomingAdminTaskItems(uid = currentUser?.id, { withinMonths = 1 } = {}) {
   if (!uid) return [];
   const cutoffISO = getAdminTaskCutoffISO(withinMonths);
-  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const items = [];
 
   for (const raw of (db.adminTasks || [])) {
@@ -863,7 +863,7 @@ function maybeShowDailyAdminTaskReminder() {
   if (modalOverlay && !modalOverlay.classList.contains('hidden')) return false;
   if (document.getElementById('push-guide-modal')) return false;
 
-  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const storeKey = `choirlog_daily_task_remind_${currentUser.id}`;
   try {
     if (localStorage.getItem(storeKey) === todayISO) return false;

@@ -5198,3 +5198,126 @@ test('v20.150 Step B-2: withButtonLock・非同期seq競合防止・CONFLICT保�
   assert.ok(!annualJs.includes('ui.annualPlanDrafts[String(fy)].updated_at = rpcRes.data.current.updated_at'));
   assert.ok(!adminTasksJs.includes('base.updated_at = fresh.updated_at'));
 });
+
+test('v20.151 Step C: 録音増分保存・SW/履歴/チュートリアル・A4/舞台図・うるう年誕生日・JST統一・DBインデックス/パージ/通知保護', () => {
+  const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const P = loadChoirPureContext();
+
+  // 1. うるう年（2/29）誕生日の平年判定 & 7日予告 & minToTime(23:59)
+  const coreCtx = {
+    db: {
+      members: [
+        { id: 'm_leap', nickname: 'うるうさん', cohort: 8, birth_month: 2, birth_day: 29, member_status: 'active' },
+        { id: 'm_ret', nickname: '引退さん', cohort: 5, birth_month: 2, birth_day: 29, member_status: 'retired' }
+      ]
+    },
+    isRetiredMember: m => m?.member_status === 'retired',
+    getTodayISO: P.getTodayISO,
+    offsetDateISO: P.offsetDateISO,
+    Number, String, Boolean, Array, Math, Date, RegExp
+  };
+  const coreJs = read('js/core.js');
+  vm.runInNewContext([
+    coreJs.match(/function isLeapYear\(year\) \{[\s\S]*?\n\}/)?.[0],
+    coreJs.match(/function getBirthdayMembersOnDate\(dateIso\) \{[\s\S]*?\n\}/)?.[0],
+    coreJs.match(/function getUpcomingBirthdayMembers\(baseDateIso, withinDays = 7\) \{[\s\S]*?\n\}/)?.[0]
+  ].join('\n'), coreCtx);
+
+  assert.equal(coreCtx.isLeapYear(2026), false);
+  assert.equal(coreCtx.isLeapYear(2028), true);
+  assert.equal(coreCtx.isLeapYear(1900), false);
+  assert.equal(coreCtx.isLeapYear(2000), true);
+  assert.deepEqual(Array.from(coreCtx.getBirthdayMembersOnDate('2026-02-28').map(m => m.id)), ['m_leap']);
+  assert.deepEqual(Array.from(coreCtx.getBirthdayMembersOnDate('2028-02-29').map(m => m.id)), ['m_leap']);
+  assert.equal(coreCtx.getBirthdayMembersOnDate('2028-02-28').length, 0);
+  const upcoming = coreCtx.getUpcomingBirthdayMembers('2026-02-25', 7);
+  assert.equal(upcoming.length, 1);
+  assert.equal(upcoming[0].iso, '2026-02-28');
+  assert.equal(upcoming[0].daysUntil, 3);
+  assert.equal(P.minToTime(23 * 60 + 59), '23:59');
+
+  // 2. 全 js/*.js でネイティブ confirm() 0件 & UTCフォールバック 0件
+  const jsFiles = fs.readdirSync(path.join(ROOT, 'js')).filter(f => f.endsWith('.js'));
+  for (const f of jsFiles) {
+    const src = read(`js/${f}`);
+    const stripped = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    assert.ok(!/\bconfirm\s*\(/.test(stripped), `${f} にネイティブ confirm() が残っていないこと`);
+    assert.ok(!/new Date\(\)\.toISOString\(\)\.slice\(0,\s*10\)/.test(stripped), `${f} に UTC new Date().toISOString().slice(0, 10) が残っていないこと`);
+  }
+
+  // 3. 録音増分保存 & タイマー解除
+  const recJs = read('js/record_diary.js');
+  assert.ok(recJs.includes('REC_BACKUP_CHUNK_STORE') && recJs.includes('REC_BACKUP_DB_VERSION = 2'));
+  assert.ok(recJs.includes('flushedChunkCount'));
+  assert.ok(!recJs.includes('new Blob(st.chunks'));
+  assert.ok(recJs.includes('clearRecordDraftTimer'));
+  const exJs = read('js/exercise_part.js');
+  assert.ok(exJs.includes('let _partDraftSaveTimer = null;') && exJs.includes('clearTimeout(_exDraftSaveTimer)'));
+
+  // 4. SW更新タイムアウト・ensureScriptsLoaded重複除去・popstate/dayScheduleBuilder
+  const appJs = read('js/app.js');
+  const dsbJs = read('js/event_schedule_builder.js');
+  assert.ok(appJs.includes('_swUpdateFallbackTimer') && appJs.includes('_swUpdateDismissedAt'));
+  assert.ok(appJs.includes('const uniq = [...new Set(') && appJs.includes('hasActiveDayScheduleBuilderSession'));
+  assert.ok(dsbJs.includes('scrollIntoView({ block: \'center\'') && dsbJs.includes('hasActiveDayScheduleBuilderSession'));
+
+  // 5. チュートリアル dirtyGuard: false & 5画面追加
+  const tutJs = read('js/tutorial.js');
+  assert.ok(tutJs.includes('{ dirtyGuard: false }'));
+  for (const k of ['venues:', 'dayScheduleBuilder:', 'muse:', 'accounting:', 'advisorDocs:']) {
+    assert.ok(tutJs.includes(k), `js/tutorial.js に ${k} ミニチュートリアルが追加されていること`);
+  }
+
+  // 6. 会計A4フィット修正・顧問事務Sticky背景色同期・舞台図署名URL・プレビュー@page除去
+  const accJs = read('js/accounting.js');
+  const advJs = read('js/advisor_docs.js');
+  const csJs = read('js/concert_sheet.js');
+  const todayJs = read('js/today_plans.js');
+  const annualJs = read('js/annual_plan.js');
+  assert.ok(accJs.includes('if (ACC_STATE.subTab === \'reports\')') && accJs.includes('_accPreviewScaler?.refresh()'));
+  assert.ok(advJs.includes("tr.querySelectorAll('td.sticky').forEach") && advJs.includes('destroyParentAssemblyPreview()'));
+  assert.ok(csJs.includes('resolveConcertStageMapsSignedUrls') && csJs.includes('stripPrintAtRulesForPreview'));
+  assert.ok(csJs.includes('cur.isBanner && i + 1 < rows.length && rows[i + 1].isSong'));
+  assert.ok(todayJs.includes('bindAutoGrowTextareas(wrap)'));
+  assert.ok(annualJs.includes('day_overrides: {}'));
+
+  // 7. updateSyncStatusBadgeDom / renderNotifBadge / チェックリスト実メール除去
+  assert.ok(coreJs.includes('function updateSyncStatusBadgeDom()'));
+  assert.ok(!read('js/notify.js').includes('updateNotifBadge'));
+  assert.ok(!read('docs/MIGRATION_CHECKLIST.md').includes('Yaeichoir@gmail.com'));
+
+  // 8. stripPrintAtRulesForPreview のネストブレース除去動作検証
+  const stripFnMatch = csJs.match(/function stripPrintAtRulesForPreview\(cssHtml\) \{[\s\S]*?\n\}/);
+  assert.ok(stripFnMatch);
+  const stripCtx = { String };
+  vm.runInNewContext(stripFnMatch[0], stripCtx);
+  const cleaned = stripCtx.stripPrintAtRulesForPreview(
+    '<style>@page { size: A4; @bottom-center { content: "1"; } } @media print { .x { color: red; } } .keep { color: blue; }</style>'
+  );
+  assert.ok(!cleaned.includes('@page') && !cleaned.includes('@media print') && cleaned.includes('.keep { color: blue; }'));
+
+  // 9. v20.151 DBマイグレーション必須シンボル
+  const migSql = read('supabase/migrations/20261231090000_v20_151_step_c_indexes_purge_and_guards.sql');
+  for (const sym of [
+    'idx_push_delivery_logs_created_at',
+    'idx_notifications_dedup_created',
+    'idx_notifications_created_at',
+    'idx_security_audit_logs_actor_created',
+    'idx_security_audit_logs_action_created',
+    'idx_admin_tasks_created_at',
+    'idx_admin_tasks_assignee_ids_gin',
+    'idx_tasks_song_review_status_measure',
+    'idx_memos_unprocessed_task',
+    'idx_accounting_tx_book_pending_reimb',
+    'idx_advisor_collections_linked_tx',
+    'idx_advisor_documents_linked_tx',
+    'idx_advisor_messages_created_at',
+    'deleted_notifications',
+    'deleted_audit_logs',
+    'EXCEPTION WHEN OTHERS',
+    'SET search_path = public, pg_temp',
+    "NOTIFY pgrst, 'reload schema';"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.151 SQL に ${sym} が含まれること`);
+  }
+});

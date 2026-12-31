@@ -258,7 +258,7 @@ function tkSourceListItemsHtml(ids) {
     }
     if (m === undefined || (m === null && !TK.memoCache.has(id))) return '<li class="text-[11px] text-slate-500">読み込み中…</li>';
     if (!m) return '<li class="text-[11px] text-slate-500">（閲覧できない、または削除されたつぶやき）</li>';
-    const when = m.created_at ? new Date(m.created_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    const when = m.created_at ? new Date(m.created_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const author = typeof displayMemoAuthor === 'function' ? displayMemoAuthor(m) : (m.author_name || '');
     return `<li class="text-xs text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 break-words">
       <span class="text-[10px] font-extrabold text-slate-500">${esc(when)} ${esc(author)}</span>
@@ -398,7 +398,7 @@ function tkDraftBannerHtml(song, edit) {
   if (!edit) return '';
   const draft = song ? tkDraftForSong(song.id) : null;
   if (!draft) return '';
-  const when = draft.generated_at ? new Date(draft.generated_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const when = draft.generated_at ? new Date(draft.generated_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   return `
     <div class="p-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 space-y-2">
       <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -417,7 +417,7 @@ function tkNightlyStatusHtml() {
   if (!isAdvisor()) return '';
   const st = db.nightlyBatchStatus;
   if (!st || !st.ran_at) return '';
-  const when = new Date(st.ran_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const when = new Date(st.ran_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const isErr = st.status === 'error';
   const isWarn = st.status === 'partial' || st.status === 'skipped';
   const summaryParts = [];

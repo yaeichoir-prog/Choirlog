@@ -841,7 +841,7 @@ async function runGoogleCalendarSync(options = {}) {
     if (!silent) {
       if (data.passiveRefresh) {
         const lastStr = data.config?.lastSyncedAt
-          ? new Date(data.config.lastSyncedAt).toLocaleString('ja-JP')
+          ? new Date(data.config.lastSyncedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })
           : '';
         showToast(
           lastStr
@@ -927,7 +927,7 @@ function openGoogleSyncSettingModal(preservedCfg = null) {
               ? (isPushConfigured ? '✅ 学校GAS 自動送信（Pushモード）設定済み（秘匿保護中）' : '✅ Google読み取り連携ブリッジ設定済み（秘匿保護中）')
               : '⚠️ Google連携の認証トークンが未登録です'}
           </p>
-          ${cfg.lastSyncedAt ? `<span class="text-[10px] font-bold opacity-80">最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}</span>` : ''}
+          ${cfg.lastSyncedAt ? `<span class="text-[10px] font-bold opacity-80">最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }))}</span>` : ''}
         </div>
         <p class="text-[11px] opacity-90 leading-relaxed">
           認証トークン・URLは Supabase の非公開領域（<code>app_secrets</code>）に保管され、画面やコンソールログには一切表示されません。
@@ -1245,7 +1245,7 @@ function openGoogleSyncSettingModal(preservedCfg = null) {
           showMsg(data?.error || error?.message || '接続テストに失敗しました', false);
         } else if (data.syncMode === 'push') {
           if (data.lastSyncedAt) {
-            showMsg(`✅ 学校GAS連携（Pushモード）稼働中！最終受信: ${new Date(data.lastSyncedAt).toLocaleString('ja-JP')}（カレンダー「${data.calendarName || '設定済'}」取得 ${data.totalFetched || 0}件）`, true);
+            showMsg(`✅ 学校GAS連携（Pushモード）稼働中！最終受信: ${new Date(data.lastSyncedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}（カレンダー「${data.calendarName || '設定済'}」取得 ${data.totalFetched || 0}件）`, true);
           } else {
             showMsg('✅ シークレットトークン登録済みです！学校GASに同じ SYNC_SECRET_TOKEN を設定して pushCalendarToChoirLog を実行してください。', true);
           }
@@ -3439,6 +3439,7 @@ async function copyPreviousYearAnnualPlan(targetFy) {
   ui.annualPlanDrafts[String(targetFy)] = {
     ...normalizedSrc,
     fiscal_year: Number(targetFy),
+    day_overrides: {},
     updated_at: db.annualPlans?.[String(targetFy)]?.updated_at || curDraft.updated_at || '',
     advisor_names: curDraft.advisor_names.trim() || normalizedSrc.advisor_names || getDefaultAdvisorNames()
   };
@@ -3749,7 +3750,7 @@ function renderAnnualPlanView() {
 
         <div class="${syncToolsOpen ? 'pt-2 border-t border-slate-100 space-y-2' : 'hidden'}">
           <p class="text-[11px] text-slate-600 break-words">
-            Classroom: <b>${esc(cfg.classroomName || '未設定')}</b> ／ カレンダー: <b>${esc(cfg.calendarName || '未設定')}</b>${cfg.lastSyncedAt ? ` <span class="text-[10px] text-slate-400">（最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP'))}）</span>` : ''}
+            Classroom: <b>${esc(cfg.classroomName || '未設定')}</b> ／ カレンダー: <b>${esc(cfg.calendarName || '未設定')}</b>${cfg.lastSyncedAt ? ` <span class="text-[10px] text-slate-400">（最終同期: ${esc(new Date(cfg.lastSyncedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }))}）</span>` : ''}
           </p>
           <div class="flex items-center gap-1.5 flex-wrap">
             ${canEdit ? `
@@ -3999,7 +4000,7 @@ function renderAnnualPlanView() {
       <!-- 下部アクションバー -->
       <section class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm flex items-center justify-between gap-2 flex-wrap">
         <div class="text-[11px] text-slate-500 font-bold">
-          ${draft.updated_at ? `最終保存: ${esc(new Date(draft.updated_at).toLocaleString('ja-JP'))}（${esc(draft.updated_by || '')}）` : 'まだこの年度の計画はDBに保存されていません'}
+          ${draft.updated_at ? `最終保存: ${esc(new Date(draft.updated_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' }))}（${esc(draft.updated_by || '')}）` : 'まだこの年度の計画はDBに保存されていません'}
         </div>
         <div class="flex items-center gap-2 flex-wrap">
           ${canEdit ? `

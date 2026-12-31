@@ -2390,6 +2390,7 @@ function bindCreatePlanEvents() {
     const activeSongIdSet = new Set(activeSongs.map(s => s.id));
     const isOverallInvalid = timeToMin(draft.practice_end) <= timeToMin(draft.practice_start);
     wrap.innerHTML = renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet, isOverallInvalid);
+    if (typeof bindAutoGrowTextareas === 'function') bindAutoGrowTextareas(wrap);
     const cntEl = document.getElementById('cp-slot-count');
     if (cntEl) cntEl.textContent = `⏱️ タイムテーブル（${draft.timetable.length}コマ）`;
     document.getElementById('cp-pack-slots-btn')?.classList.toggle('hidden', draft.timetable.length < 2);

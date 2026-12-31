@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.150';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.151';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -97,10 +97,29 @@ function loadScriptOnce(src) {
     const attr = el.getAttribute('src') || '';
     return attr === cleanSrc || attr.startsWith(`${cleanSrc}?`) || el.dataset.choirSrc === cleanSrc;
   });
-  if (existing && !existing.dataset.choirLoading) {
-    const done = Promise.resolve();
-    _loadedScriptPromises.set(cleanSrc, done);
-    return done;
+  if (existing) {
+    if (!existing.dataset.choirLoading) {
+      const done = Promise.resolve();
+      _loadedScriptPromises.set(cleanSrc, done);
+      return done;
+    }
+    const waitExisting = new Promise((resolve, reject) => {
+      const onLoad = () => {
+        existing.removeEventListener('load', onLoad);
+        existing.removeEventListener('error', onErr);
+        resolve();
+      };
+      const onErr = () => {
+        existing.removeEventListener('load', onLoad);
+        existing.removeEventListener('error', onErr);
+        _loadedScriptPromises.delete(cleanSrc);
+        reject(new Error(`スクリプトを読み込めませんでした: ${cleanSrc}`));
+      };
+      existing.addEventListener('load', onLoad);
+      existing.addEventListener('error', onErr);
+    });
+    _loadedScriptPromises.set(cleanSrc, waitExisting);
+    return waitExisting;
   }
 
   const promise = new Promise((resolve, reject) => {
@@ -131,7 +150,8 @@ function loadScriptOnce(src) {
 function ensureScriptsLoaded(scripts = []) {
   const list = Array.isArray(scripts) ? scripts.filter(Boolean) : [];
   if (!list.length) return Promise.resolve();
-  return Promise.all(list.map(loadScriptOnce));
+  const uniq = [...new Set(list.map(s => String(s).trim()).filter(Boolean))];
+  return Promise.all(uniq.map(loadScriptOnce));
 }
 
 function ensureTabScriptsLoaded(tab) {
@@ -181,10 +201,13 @@ let _historyInitialized = false;
 let _isRestoringHistory = false;
 let _lastHistoryKey = '';
 
-function canLeaveCurrentView(nextTab) {
+async function canLeaveCurrentView(nextTab) {
   if (ui.tab === 'dayScheduleBuilder' && nextTab !== 'dayScheduleBuilder') {
+    if (typeof window.confirmLeaveDayScheduleBuilderAsync === 'function') {
+      return await window.confirmLeaveDayScheduleBuilderAsync();
+    }
     if (typeof window.confirmLeaveDayScheduleBuilder === 'function') {
-      return window.confirmLeaveDayScheduleBuilder();
+      return Boolean(window.confirmLeaveDayScheduleBuilder());
     }
   }
   return true;
@@ -238,7 +261,7 @@ function initAppHistoryNavigation() {
     pushCurrentHistoryState(false);
   } catch (_) {}
 
-  window.addEventListener('popstate', e => {
+  window.addEventListener('popstate', async e => {
     const confirmEl = document.getElementById('confirm-sheet-overlay');
     if (confirmEl) {
       if (typeof confirmEl._confirmCancel === 'function') confirmEl._confirmCancel();
@@ -295,26 +318,30 @@ function initAppHistoryNavigation() {
 
     const st = e.state;
     if (st && st.choirlog && !st.guard && st.tab) {
-      if (!canLeaveCurrentView(st.tab)) {
+      if (!(await canLeaveCurrentView(st.tab))) {
         pushCurrentHistoryState(false);
         return;
       }
+      const nextTab = (st.tab === 'dayScheduleBuilder' && typeof window.hasActiveDayScheduleBuilderSession === 'function' && !window.hasActiveDayScheduleBuilderSession())
+        ? 'events'
+        : st.tab;
       _isRestoringHistory = true;
       try {
-        ui.tab = st.tab;
-        if (st.tab === 'diary' && st.diarySubTab) ui.diarySubTab = st.diarySubTab;
-        if (st.tab === 'today' && st.todaySubTab) ui.todaySubTab = st.todaySubTab;
-        if (st.tab === 'createExercise' && st.createExerciseSubTab) ui.createExerciseSubTab = st.createExerciseSubTab;
-        if (st.tab === 'muse' && st.museSubTab && typeof MUSE === 'object' && MUSE) MUSE.subTab = st.museSubTab;
-        if (st.tab === 'tasks' && typeof TK === 'object' && TK) {
+        ui.tab = nextTab;
+        if (nextTab === 'diary' && st.diarySubTab) ui.diarySubTab = st.diarySubTab;
+        if (nextTab === 'today' && st.todaySubTab) ui.todaySubTab = st.todaySubTab;
+        if (nextTab === 'createExercise' && st.createExerciseSubTab) ui.createExerciseSubTab = st.createExerciseSubTab;
+        if (nextTab === 'muse' && st.museSubTab && typeof MUSE === 'object' && MUSE) MUSE.subTab = st.museSubTab;
+        if (nextTab === 'tasks' && typeof TK === 'object' && TK) {
           if (st.tasksView) TK.view = st.tasksView;
           TK.msId = st.tasksMsId || '';
         }
-        if (st.tab === 'adminTasks' && st.adminTaskTab) ui.adminTaskTab = st.adminTaskTab;
-        if (st.tab === 'songs' && st.songDetailTab) ui.songDetailTab = st.songDetailTab;
-        if (st.tab === 'accounting' && st.accountingSubTab && typeof ACC_STATE === 'object' && ACC_STATE) ACC_STATE.subTab = st.accountingSubTab;
-        if (st.tab === 'advisorDocs' && st.advisorDocsSubTab && typeof ADV_STATE === 'object' && ADV_STATE) ADV_STATE.subTab = st.advisorDocsSubTab;
+        if (nextTab === 'adminTasks' && st.adminTaskTab) ui.adminTaskTab = st.adminTaskTab;
+        if (nextTab === 'songs' && st.songDetailTab) ui.songDetailTab = st.songDetailTab;
+        if (nextTab === 'accounting' && st.accountingSubTab && typeof ACC_STATE === 'object' && ACC_STATE) ACC_STATE.subTab = st.accountingSubTab;
+        if (nextTab === 'advisorDocs' && st.advisorDocsSubTab && typeof ADV_STATE === 'object' && ADV_STATE) ADV_STATE.subTab = st.advisorDocsSubTab;
         _lastHistoryKey = getHistoryViewKey();
+        if (nextTab !== st.tab) pushCurrentHistoryState(true);
         renderView();
         window.scrollTo({ top: 0, behavior: 'auto' });
       } finally {
@@ -324,7 +351,7 @@ function initAppHistoryNavigation() {
     }
 
     if ((ui.tab || 'today') !== 'today') {
-      if (!canLeaveCurrentView('today')) {
+      if (!(await canLeaveCurrentView('today'))) {
         pushCurrentHistoryState(false);
         return;
       }
@@ -480,9 +507,9 @@ function bindViewEvents() {
   if (typeof bindPageMiniTutorialEvents === 'function') {
     bindPageMiniTutorialEvents(ui.tab);
   }
-  document.querySelectorAll('.jump-tab-btn').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('.jump-tab-btn').forEach(btn => btn.addEventListener('click', async () => {
     const nextTab = btn.dataset.jumpTab;
-    if (!canLeaveCurrentView(nextTab)) return;
+    if (!(await canLeaveCurrentView(nextTab))) return;
     ui.tab = nextTab;
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -507,7 +534,7 @@ function getNavMenuGroups() {
     : 0;
   const myUid = currentUser?.id || '';
   const sidebarTaskCutoffISO = (() => {
-    const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+    const todayISO = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     if (typeof addMonthsClampedISO === 'function') {
       return addMonthsClampedISO(todayISO, 1);
     }
@@ -645,9 +672,9 @@ function getGroupCollapsedSummary(group) {
   };
 }
 
-function handleNavMenuAction(tab, subTab, action) {
+async function handleNavMenuAction(tab, subTab, action) {
   if (tab) {
-    if (!canLeaveCurrentView(tab)) return;
+    if (!(await canLeaveCurrentView(tab))) return;
     if (subTab) ui.diarySubTab = subTab;
     ui.tab = tab;
     renderView();
@@ -2602,6 +2629,9 @@ function clearSensitiveClientStorageOnLogout(uid) {
     if (typeof window !== 'undefined') delete window.__ADV_DOC_PREFILL__;
   } catch (_) {}
   try {
+    if (typeof window !== 'undefined' && typeof window.clearRecordDraftTimer === 'function') {
+      window.clearRecordDraftTimer();
+    }
     if (typeof window !== 'undefined' && typeof window.clearAllPendingRecordingBackups === 'function') {
       window.clearAllPendingRecordingBackups();
     } else if (typeof indexedDB !== 'undefined' && indexedDB && typeof indexedDB.deleteDatabase === 'function') {
@@ -3205,9 +3235,9 @@ function bindAuthEvents() {
 // 6. グローバルナビ・ヘッダー・起動ブートストラップ
 // ----------------------------------------------------------------------------
 function bindShellEvents() {
-  document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', () => {
+  document.querySelectorAll('.nav-btn').forEach(btn => btn.addEventListener('click', async () => {
     const nextTab = btn.dataset.nav;
-    if (!canLeaveCurrentView(nextTab)) return;
+    if (!(await canLeaveCurrentView(nextTab))) return;
     ui.tab = nextTab;
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3259,10 +3289,19 @@ function bindShellEvents() {
 }
 
 let _swUpdateBannerShown = false;
+let _swUpdateDismissedAt = 0;
+let _swUpdateDismissedUrl = '';
 let _swReloadingOnControllerChange = false;
+let _swUpdateFallbackTimer = null;
 
 function promptServiceWorkerUpdate(reg) {
-  if (!reg?.waiting || _swUpdateBannerShown) return;
+  if (!reg?.waiting) return;
+  const waitingUrl = String(reg.waiting.scriptURL || '');
+  const now = Date.now();
+  if (_swUpdateBannerShown) return;
+  if (_swUpdateDismissedUrl === waitingUrl && _swUpdateDismissedAt > 0 && (now - _swUpdateDismissedAt) < 10 * 60 * 1000) {
+    return;
+  }
   _swUpdateBannerShown = true;
   document.getElementById('sw-update-toast')?.remove();
   const wrap = document.getElementById('toast-wrap');
@@ -3278,7 +3317,12 @@ function promptServiceWorkerUpdate(reg) {
     </div>
   `;
   wrap.appendChild(bar);
-  bar.querySelector('#sw-dismiss-update-btn')?.addEventListener('click', () => bar.remove());
+  bar.querySelector('#sw-dismiss-update-btn')?.addEventListener('click', () => {
+    _swUpdateBannerShown = false;
+    _swUpdateDismissedAt = Date.now();
+    _swUpdateDismissedUrl = waitingUrl;
+    bar.remove();
+  });
   bar.querySelector('#sw-apply-update-btn')?.addEventListener('click', e => {
     const btn = e.currentTarget;
     if (ui.isRecording || ui.isSubmittingRec) {
@@ -3294,12 +3338,24 @@ function promptServiceWorkerUpdate(reg) {
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (_swReloadingOnControllerChange) return;
         _swReloadingOnControllerChange = true;
+        if (_swUpdateFallbackTimer) {
+          clearTimeout(_swUpdateFallbackTimer);
+          _swUpdateFallbackTimer = null;
+        }
         window.location.reload();
       }, { once: true });
     }
+    if (_swUpdateFallbackTimer) clearTimeout(_swUpdateFallbackTimer);
+    _swUpdateFallbackTimer = setTimeout(() => {
+      if (_swReloadingOnControllerChange) return;
+      _swReloadingOnControllerChange = true;
+      window.location.reload();
+    }, 4000);
     if (reg.waiting) {
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
     } else {
+      clearTimeout(_swUpdateFallbackTimer);
+      _swUpdateFallbackTimer = null;
       window.location.reload();
     }
   });

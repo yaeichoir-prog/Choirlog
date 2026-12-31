@@ -1,6 +1,6 @@
 # ChoirLog 合唱部専用アカウント環境 構築・運用・マイグレーション手順書
 
-対象アカウント: `Yaeichoir@gmail.com`  
+対象アカウント: `<club-account@example.com>`  
 本番 Supabase Project ID: `hcqthvfcmbhyrhqacqwx` (`https://hcqthvfcmbhyrhqacqwx.supabase.co`)
 
 ---

@@ -260,13 +260,24 @@ function normalizeConcertStageMaps(raw) {
       mime: String(m.mime || '').trim(),
       name: String(m.name || '').trim(),
       note: String(m.note || '').trim(),
-      storage: String(m.storage || '').trim()
+      storage: String(m.storage || '').trim(),
+      path: String(m.path || '').trim(),
+      bucket: String(m.bucket || '').trim()
     }))
-    .filter(m => m.url || m.title || m.note);
+    .filter(m => m.url || m.path || m.title || m.note);
 }
 
-function resolveConcertStageMapImageUrl(sm) {
+function resolveConcertStageMapImageUrl(sm, signedUrlMap = null) {
   if (!sm || typeof sm !== 'object') return '';
+  if (signedUrlMap instanceof Map && sm.id && signedUrlMap.has(sm.id)) {
+    const sUrl = signedUrlMap.get(sm.id) || '';
+    const mime = String(sm.mime || '').toLowerCase();
+    const isPdf = mime.includes('pdf') || /\.pdf(\?|$)/i.test(String(sm.url || sm.name || sm.path || ''));
+    return isPdf ? '' : sUrl;
+  }
+  if (typeof isSupabaseStorageScheduleFile === 'function' && isSupabaseStorageScheduleFile(sm)) {
+    return '';
+  }
   if (sm.thumbnailUrl) return sm.thumbnailUrl;
   const fid = sm.driveFileId || (typeof extractGoogleDriveFileId === 'function' ? extractGoogleDriveFileId(sm.url) : '');
   const mime = String(sm.mime || '').toLowerCase();
@@ -278,6 +289,48 @@ function resolveConcertStageMapImageUrl(sm) {
     return sm.url || '';
   }
   return '';
+}
+
+async function resolveConcertStageMapsSignedUrls(stageMaps) {
+  const out = new Map();
+  if (!Array.isArray(stageMaps) || !stageMaps.length || typeof resolveScheduleFileSignedUrl !== 'function') return out;
+  const targets = stageMaps.filter(sm => sm && typeof isSupabaseStorageScheduleFile === 'function' && isSupabaseStorageScheduleFile(sm));
+  if (!targets.length) return out;
+  await Promise.all(targets.map(async sm => {
+    try {
+      const signed = await resolveScheduleFileSignedUrl(sm, 300);
+      if (signed && sm.id) out.set(sm.id, signed);
+    } catch (_) {}
+  }));
+  return out;
+}
+
+function stripPrintAtRulesForPreview(cssHtml) {
+  const src = String(cssHtml || '');
+  if (!src) return '';
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const rest = src.slice(i);
+    const m = rest.match(/^@(?:page|media\s+print)\b/);
+    if (m) {
+      const openIdx = src.indexOf('{', i);
+      if (openIdx === -1) break;
+      let depth = 1;
+      let j = openIdx + 1;
+      while (j < src.length && depth > 0) {
+        const ch = src[j];
+        if (ch === '{') depth += 1;
+        else if (ch === '}') depth -= 1;
+        j += 1;
+      }
+      i = j;
+      continue;
+    }
+    out += src[i];
+    i += 1;
+  }
+  return out;
 }
 
 /**
@@ -2481,20 +2534,22 @@ function renderConcertProgramTabHTML(draft, ev) {
           ${stageMaps.length ? `
             <div class="space-y-2">
               ${stageMaps.map((sm, smIdx) => {
+                const isPrivateSb = typeof isSupabaseStorageScheduleFile === 'function' && isSupabaseStorageScheduleFile(sm);
                 const imgUrl = resolveConcertStageMapImageUrl(sm);
+                const signedAttr = isPrivateSb ? `data-smap-signed-id="${esc(sm.id)}" data-smap-bucket="${esc(sm.bucket || 'event-schedules')}" data-smap-path="${esc(sm.path || '')}" data-smap-url="${esc(sm.url || '')}" data-smap-mime="${esc(sm.mime || '')}" data-smap-name="${esc(sm.name || '')}"` : '';
                 return `
-                  <div data-sm-id="${esc(sm.id)}" class="cs-smap-card p-2.5 rounded-xl bg-white border border-amber-200 flex items-start gap-2.5 flex-wrap sm:flex-nowrap">
+                  <div data-sm-id="${esc(sm.id)}" ${signedAttr} class="cs-smap-card p-2.5 rounded-xl bg-white border border-amber-200 flex items-start gap-2.5 flex-wrap sm:flex-nowrap">
                     <div class="shrink-0">
                       ${imgUrl ? `
                         <a href="${esc(sm.url || imgUrl)}" target="_blank" rel="noopener noreferrer" title="別タブで拡大表示"
-                          style="width:6rem;height:5rem;" class="block rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
+                          style="width:6rem;height:5rem;" class="cs-sm-preview-link block rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
                           <img src="${esc(imgUrl)}" alt="${esc(sm.title || '舞台図')}" class="w-full h-full" style="object-fit:contain;">
                         </a>
                       ` : `
-                        <a href="${esc(sm.url || '#')}" target="_blank" rel="noopener noreferrer"
-                          style="width:6rem;height:5rem;" class="flex flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 text-[10px] font-extrabold text-center p-1 hover:bg-slate-100">
-                          <span class="text-base">📄</span>
-                          <span>開く ↗</span>
+                        <a href="${esc(isPrivateSb ? '#' : (sm.url || '#'))}" target="_blank" rel="noopener noreferrer"
+                          style="width:6rem;height:5rem;" class="cs-sm-preview-link flex flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 text-[10px] font-extrabold text-center p-1 hover:bg-slate-100">
+                          <span class="text-base">${isPrivateSb ? '⏳' : '📄'}</span>
+                          <span>${isPrivateSb ? '読込中…' : '開く ↗'}</span>
                         </a>
                       `}
                     </div>
@@ -3383,6 +3438,32 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
 
   // --- 舞台図・立ち位置図 ---
   if (!Array.isArray(draft.stageMaps)) draft.stageMaps = [];
+  if (typeof resolveScheduleFileSignedUrl === 'function') {
+    root.querySelectorAll('.cs-smap-card[data-smap-signed-id]').forEach(async card => {
+      if (card.dataset.smapSignedLoaded === '1') return;
+      card.dataset.smapSignedLoaded = '1';
+      const smRef = {
+        storage: 'supabase',
+        bucket: card.dataset.smapBucket || 'event-schedules',
+        path: card.dataset.smapPath || '',
+        url: card.dataset.smapUrl || ''
+      };
+      const signed = await resolveScheduleFileSignedUrl(smRef, 300);
+      if (!signed || !card.isConnected) return;
+      const linkEl = card.querySelector('.cs-sm-preview-link');
+      if (!linkEl) return;
+      linkEl.href = signed;
+      const mime = String(card.dataset.smapMime || '').toLowerCase();
+      const nameOrUrl = String(card.dataset.smapName || card.dataset.smapUrl || '');
+      const isPdf = mime.includes('pdf') || /\.pdf(\?|$)/i.test(nameOrUrl);
+      if (!isPdf) {
+        linkEl.className = 'cs-sm-preview-link block rounded-lg overflow-hidden border border-slate-200 bg-slate-50';
+        linkEl.innerHTML = `<img src="${esc(signed)}" alt="舞台図" class="w-full h-full" style="object-fit:contain;">`;
+      } else {
+        linkEl.innerHTML = '<span class="text-base">📄</span><span>PDF ↗</span>';
+      }
+    });
+  }
   let _smapUploading = false;
   root.querySelector('#cs-smap-upload')?.addEventListener('change', async e => {
     if (_smapUploading) { e.target.value = ''; return; }
@@ -3413,7 +3494,9 @@ function bindConcertTabActions(root, draft, ev, venueName, onRerender, onSwitchT
           mime: String(meta?.mime || file.type || ''),
           name: String(meta?.name || file.name || ''),
           note: '',
-          storage: String(meta?.storage || '')
+          storage: String(meta?.storage || ''),
+          path: String(meta?.path || ''),
+          bucket: String(meta?.bucket || '')
         });
         addedCount++;
       }
@@ -5647,6 +5730,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
   const showGaps = opts.showGaps !== false;
   const omitVenuePrefix = opts.omitVenuePrefix !== false;
   const includeEmptyRoleNotes = Boolean(opts.includeEmptyRoleNotes);
+  const stageMapSignedUrls = opts.stageMapSignedUrls instanceof Map ? opts.stageMapSignedUrls : null;
 
   const vObj = ev?.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
   const venueName = String(vObj?.name || ev?.venue || ds?.destinationPlace || '').trim();
@@ -6116,7 +6200,8 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
   const stageMaps = normalizeConcertStageMaps(ds?.stageMaps);
   if (incStageMaps && stageMaps.length) {
     stageMaps.forEach((sm, smIdx) => {
-      const imgUrl = resolveConcertStageMapImageUrl(sm);
+      const imgUrl = resolveConcertStageMapImageUrl(sm, stageMapSignedUrls);
+      const dispUrl = (stageMapSignedUrls && sm.id && stageMapSignedUrls.get(sm.id)) || sm.url || '';
       logicalSheets.push({
         tag: `舞台図 ${smIdx + 1}/${stageMaps.length}`,
         title: evTitle,
@@ -6131,7 +6216,7 @@ function buildConcertLogicalSheets(ev, ds, opts = {}) {
                 <img src="${esc(imgUrl)}" alt="${esc(sm.title || '舞台図')}" style="max-width:100%;max-height:860px;object-fit:contain;display:inline-block;">
               </div>
             ` : `
-              <div class="cs-note-box"><strong>【参照ファイル / URL】</strong>\n${esc(sm.name || sm.title || '舞台図資料')}${sm.url ? `\n${esc(sm.url)}` : ''}</div>
+              <div class="cs-note-box"><strong>【参照ファイル / URL】</strong>\n${esc(sm.name || sm.title || '舞台図資料')}${dispUrl ? `\n${esc(dispUrl)}` : ''}</div>
             `}
             ${sm.note ? `<div class="cs-note-box"><strong>【配置・動線メモ】</strong>\n${esc(sm.note)}</div>` : ''}
           `
@@ -6568,6 +6653,16 @@ function buildConcertVectorPrintHTML(ev, ds, opts = {}) {
               tbodies.push(`<tbody class="cs-prog-break-after-page">${cur.html}</tbody>`);
               continue;
             }
+            if (cur.isBanner && i + 1 < rows.length && rows[i + 1].isSong) {
+              const bundle = [cur.html, rows[i + 1].html];
+              i += 1;
+              while (i + 1 < rows.length && rows[i + 1].attachToPrevSong) {
+                i += 1;
+                bundle.push(rows[i].html);
+              }
+              tbodies.push(`<tbody class="cs-song-group-keep">${bundle.join('')}</tbody>`);
+              continue;
+            }
             if (cur.isSong) {
               const bundle = [cur.html];
               while (i + 1 < rows.length && rows[i + 1].attachToPrevSong) {
@@ -6819,6 +6914,10 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
     let previewOpen = false;
     let previewScaler = null;
     let previewSeq = 0;
+    ui.onModalClose = () => {
+      previewScaler?.destroy();
+      previewScaler = null;
+    };
     const syncActionCheckState = () => {
       const progChk = root.querySelector('#csp-inc-prog');
       const actChk = root.querySelector('#csp-inc-actions');
@@ -6841,7 +6940,12 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
         return;
       }
       wrap.classList.remove('hidden');
-      const built = buildConcertLogicalSheets(ev, ds, getOpts());
+      const reqOpts = getOpts();
+      if (reqOpts.stageMaps && hasStageMaps) {
+        reqOpts.stageMapSignedUrls = await resolveConcertStageMapsSignedUrls(stageMaps);
+        if (seq !== previewSeq || !previewOpen || !wrap.isConnected) return;
+      }
+      const built = buildConcertLogicalSheets(ev, ds, reqOpts);
       if (!built || !built.logicalSheets.length) {
         if (meta) meta.textContent = '出力するシートが選択されていません';
         stage.innerHTML = '';
@@ -6862,7 +6966,7 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       let injectedStyle = '';
       const strippedPages = pages.map(p => {
         const m = p.match(/<style[^>]*>[\s\S]*?<\/style>/i);
-        if (m && !injectedStyle) injectedStyle = m[0];
+        if (m && !injectedStyle) injectedStyle = stripPrintAtRulesForPreview(m[0]);
         return p
           .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
           .replace('class="ap-a4-page cs-sheet"', 'class="ap-a4-page ap-a4-preview-page cs-sheet"');
@@ -6893,8 +6997,11 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
     syncActionCheckState();
     updateModeUI();
 
-    root.querySelector('#csp-print-btn')?.addEventListener('click', () => {
+    root.querySelector('#csp-print-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const opts = getOpts();
+      if (opts.stageMaps && hasStageMaps) {
+        opts.stageMapSignedUrls = await resolveConcertStageMapsSignedUrls(stageMaps);
+      }
       const vectorHtml = buildConcertVectorPrintHTML(ev, ds, opts);
       if (!vectorHtml) { showToast('出力するシートを1つ以上選択してください', 'warn'); return; }
       const mode = getMode();
@@ -6904,16 +7011,14 @@ function openConcertPrintModal(ev, dsOverride = null, modalOpts = {}) {
       if (typeof printHtmlViaPrintRoot === 'function') {
         printHtmlViaPrintRoot(vectorHtml, title);
       } else {
-        (async () => {
-          try {
-            if (document.fonts && typeof document.fonts.ready?.then === 'function') {
-              await Promise.race([document.fonts.ready, new Promise(res => setTimeout(res, 1200))]);
-            }
-          } catch (_) {}
-          window.print();
-        })();
+        try {
+          if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+            await Promise.race([document.fonts.ready, new Promise(res => setTimeout(res, 1200))]);
+          }
+        } catch (_) {}
+        window.print();
       }
-    });
+    }, { lockKey: 'csp_print' }));
   }, { wide: true, ...(onReturn ? { lockClose: true } : {}) });
 }
 
@@ -6926,6 +7031,8 @@ if (typeof window !== 'undefined') {
   window.normalizeConcertPacking = normalizeConcertPacking;
   window.normalizeConcertStageMaps = normalizeConcertStageMaps;
   window.resolveConcertStageMapImageUrl = resolveConcertStageMapImageUrl;
+  window.resolveConcertStageMapsSignedUrls = resolveConcertStageMapsSignedUrls;
+  window.stripPrintAtRulesForPreview = stripPrintAtRulesForPreview;
   window.computeConcertProgramSchedule = computeConcertProgramSchedule;
   window.buildConcertTimelineRowsFromProgram = buildConcertTimelineRowsFromProgram;
   window.isProgramSyncedTimelineRow = isProgramSyncedTimelineRow;
@@ -6982,6 +7089,8 @@ if (typeof globalThis !== 'undefined') {
     normalizeConcertPacking,
     normalizeConcertStageMaps,
     resolveConcertStageMapImageUrl,
+    resolveConcertStageMapsSignedUrls,
+    stripPrintAtRulesForPreview,
     computeConcertProgramSchedule,
     buildConcertTimelineRowsFromProgram,
     isProgramSyncedTimelineRow,

@@ -12,7 +12,9 @@ const MAX_DRIVE_UPLOAD_BYTES = 25 * 1024 * 1024;
 // 音楽室・ホール等の弱電波環境でも高速送信＆長時間録音できるよう最適化した音声ビットレート（64kbps ≒ 約0.48MB/分）
 const TARGET_AUDIO_BITS_PER_SEC = 64000;
 const REC_BACKUP_DB_NAME = 'choirlog_rec_backup_db';
+const REC_BACKUP_DB_VERSION = 2;
 const REC_BACKUP_STORE = 'pending_recordings';
+const REC_BACKUP_CHUNK_STORE = 'pending_recording_chunks';
 const REC_BACKUP_LEGACY_KEY = 'latest';
 const MAX_REC_BACKUP_ENTRIES = 8;
 const LIVE_REC_CHUNK_FLUSH_INTERVAL_CHUNKS = 5;
@@ -222,11 +224,14 @@ function openRecBackupIDB() {
       return;
     }
     try {
-      const req = indexedDB.open(REC_BACKUP_DB_NAME, 1);
+      const req = indexedDB.open(REC_BACKUP_DB_NAME, REC_BACKUP_DB_VERSION);
       req.onupgradeneeded = () => {
         const idb = req.result;
         if (!idb.objectStoreNames.contains(REC_BACKUP_STORE)) {
           idb.createObjectStore(REC_BACKUP_STORE);
+        }
+        if (!idb.objectStoreNames.contains(REC_BACKUP_CHUNK_STORE)) {
+          idb.createObjectStore(REC_BACKUP_CHUNK_STORE);
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -234,6 +239,32 @@ function openRecBackupIDB() {
     } catch (err) {
       reject(err);
     }
+  });
+}
+
+function makeRecBackupChunkRange(sessionId) {
+  return IDBKeyRange.bound([String(sessionId), 0], [String(sessionId), Number.MAX_SAFE_INTEGER]);
+}
+
+function hasRecChunkStore(idb) {
+  return Boolean(idb && idb.objectStoreNames && idb.objectStoreNames.contains(REC_BACKUP_CHUNK_STORE));
+}
+
+async function loadRecBackupBlobFromIDB(idb, key, record) {
+  if (record?.blob) return record.blob;
+  if (Array.isArray(record?.chunks) && record.chunks.length) {
+    return new Blob(record.chunks, { type: record.mimeType || 'audio/webm' });
+  }
+  if (!hasRecChunkStore(idb)) return null;
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(REC_BACKUP_CHUNK_STORE, 'readonly');
+    const st = tx.objectStore(REC_BACKUP_CHUNK_STORE);
+    const req = st.getAll(makeRecBackupChunkRange(key));
+    req.onsuccess = () => {
+      const chunks = Array.isArray(req.result) ? req.result.filter(Boolean) : [];
+      resolve(chunks.length ? new Blob(chunks, { type: record?.mimeType || 'audio/webm' }) : null);
+    };
+    req.onerror = () => reject(req.error);
   });
 }
 
@@ -273,7 +304,7 @@ function buildRecBackupPayload(blob, sessionId, meta = {}) {
   };
 }
 
-async function readAllRecBackupsFromIDB(idb) {
+async function readAllRecBackupsFromIDB(idb, { includeBlobs = false } = {}) {
   return new Promise((resolve, reject) => {
     const entries = [];
     const tx = idb.transaction(REC_BACKUP_STORE, 'readonly');
@@ -284,9 +315,12 @@ async function readAllRecBackupsFromIDB(idb) {
       if (!cursor) return;
       const key = String(cursor.key || '');
       const val = cursor.value;
-      if (val && (val.blob || (Array.isArray(val.chunks) && val.chunks.length))) {
-        const blob = val.blob || new Blob(val.chunks, { type: val.mimeType || 'audio/webm' });
-        entries.push({ key, record: { ...val, id: key, blob, size: val.size || blob.size || 0 } });
+      if (val && (val.blob || (Array.isArray(val.chunks) && val.chunks.length) || val.chunked === true)) {
+        const blob = val.blob || ((includeBlobs && Array.isArray(val.chunks) && val.chunks.length)
+          ? new Blob(val.chunks, { type: val.mimeType || 'audio/webm' })
+          : null);
+        const size = Number(val.size || blob?.size || 0);
+        entries.push({ key, record: { ...val, id: key, blob, size } });
       }
       cursor.continue();
     };
@@ -342,9 +376,14 @@ async function syncRecBackupsStateFromIDB(existingIdb = null) {
       }
       if (toDelete.length) {
         await new Promise(resolve => {
-          const tx = idb.transaction(REC_BACKUP_STORE, 'readwrite');
+          const stores = hasRecChunkStore(idb) ? [REC_BACKUP_STORE, REC_BACKUP_CHUNK_STORE] : [REC_BACKUP_STORE];
+          const tx = idb.transaction(stores, 'readwrite');
           const st = tx.objectStore(REC_BACKUP_STORE);
-          toDelete.forEach(k => st.delete(k));
+          const chSt = hasRecChunkStore(idb) ? tx.objectStore(REC_BACKUP_CHUNK_STORE) : null;
+          toDelete.forEach(k => {
+            st.delete(k);
+            if (chSt) chSt.delete(makeRecBackupChunkRange(k));
+          });
           tx.oncomplete = () => resolve();
           tx.onerror = () => resolve();
         });
@@ -385,8 +424,12 @@ async function savePendingRecordingBackup(blob, meta = {}) {
     }
     const payload = buildRecBackupPayload(blob, sessionId, meta);
     await new Promise((resolve, reject) => {
-      const tx = idb.transaction(REC_BACKUP_STORE, 'readwrite');
+      const stores = hasRecChunkStore(idb) ? [REC_BACKUP_STORE, REC_BACKUP_CHUNK_STORE] : [REC_BACKUP_STORE];
+      const tx = idb.transaction(stores, 'readwrite');
       tx.objectStore(REC_BACKUP_STORE).put(payload, sessionId);
+      if (hasRecChunkStore(idb)) {
+        tx.objectStore(REC_BACKUP_CHUNK_STORE).delete(makeRecBackupChunkRange(sessionId));
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
       tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
@@ -406,7 +449,7 @@ async function savePendingRecordingBackup(blob, meta = {}) {
 }
 
 /**
- * 録音中チャンクの即時・pagehide フラッシュ（事前オープン済みのIDB接続を使い unload 時も同期トランザクション開始）
+ * 録音中チャンクの即時・pagehide フラッシュ（事前オープン済みのIDB接続を使い増分チャンクのみ同期追記）
  */
 function flushActiveLiveRecordingChunksSync(reason = 'periodic') {
   const st = _liveRecState;
@@ -423,21 +466,40 @@ function flushActiveLiveRecordingChunksSync(reason = 'periodic') {
     ui.recLastBackupStatus = 'failed';
     return false;
   }
+  const prevFlushed = Number(st.flushedChunkCount) || 0;
+  const newChunks = st.chunks.slice(prevFlushed);
+  if (!newChunks.length && reason === 'periodic') return false;
+  if (!hasRecChunkStore(idb)) {
+    ui.recLastBackupStatus = 'failed';
+    return false;
+  }
   try {
-    const snapBlob = new Blob(st.chunks, { type: st.mimeType || 'audio/webm' });
-    if (!snapBlob.size) return false;
-    const payload = buildRecBackupPayload(snapBlob, st.sessionId, {
-      sessionId: st.sessionId,
-      mimeType: st.mimeType,
-      ext: st.ext,
-      durationSec: ui.recSeconds || 0,
-      isPartialLive: true
-    });
+    const totalSize = Number(ui.recLiveBytes) || st.chunks.reduce((sum, ch) => sum + (ch?.size || 0), 0);
+    if (!totalSize) return false;
+    const payload = {
+      ...buildRecBackupPayload(null, st.sessionId, {
+        sessionId: st.sessionId,
+        mimeType: st.mimeType,
+        ext: st.ext,
+        durationSec: ui.recSeconds || 0,
+        isPartialLive: true
+      }),
+      blob: null,
+      chunked: true,
+      chunkCount: st.chunks.length,
+      size: totalSize
+    };
+    const nextFlushed = prevFlushed + newChunks.length;
     st.flushing = true;
     st.dirtyChunks = 0;
-    const tx = idb.transaction(REC_BACKUP_STORE, 'readwrite');
+    const tx = idb.transaction([REC_BACKUP_STORE, REC_BACKUP_CHUNK_STORE], 'readwrite');
+    const chunkStore = tx.objectStore(REC_BACKUP_CHUNK_STORE);
+    newChunks.forEach((chunk, i) => {
+      chunkStore.put(chunk, [st.sessionId, prevFlushed + i]);
+    });
     tx.objectStore(REC_BACKUP_STORE).put(payload, st.sessionId);
     tx.oncomplete = () => {
+      st.flushedChunkCount = nextFlushed;
       st.flushing = false;
       if (ui.recLastBackupStatus !== 'saved') {
         ui.recLastBackupStatus = 'saved';
@@ -502,7 +564,13 @@ async function loadPendingRecordingBackup(targetId = '') {
     const hit = targetId
       ? (candidates.find(x => x.key === String(targetId)) || null)
       : candidates[0];
-    return hit ? hit.record : null;
+    if (!hit) return null;
+    if (hit.record?.chunked && !hit.record.blob) {
+      const rebuiltBlob = await loadRecBackupBlobFromIDB(idb, hit.key, hit.record);
+      if (!rebuiltBlob || !rebuiltBlob.size) return null;
+      return { ...hit.record, blob: rebuiltBlob, size: hit.record.size || rebuiltBlob.size };
+    }
+    return hit.record;
   } catch (_) {
     return null;
   } finally {
@@ -524,8 +592,12 @@ async function clearPendingRecordingBackup(targetId = '') {
     }
     if (idToDelete) {
       await new Promise((resolve, reject) => {
-        const tx = idb.transaction(REC_BACKUP_STORE, 'readwrite');
+        const stores = hasRecChunkStore(idb) ? [REC_BACKUP_STORE, REC_BACKUP_CHUNK_STORE] : [REC_BACKUP_STORE];
+        const tx = idb.transaction(stores, 'readwrite');
         tx.objectStore(REC_BACKUP_STORE).delete(idToDelete);
+        if (hasRecChunkStore(idb)) {
+          tx.objectStore(REC_BACKUP_CHUNK_STORE).delete(makeRecBackupChunkRange(idToDelete));
+        }
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -558,8 +630,12 @@ async function clearAllPendingRecordingBackups() {
     idb = await openRecBackupIDB();
     if (!idb) return;
     await new Promise((resolve, reject) => {
-      const tx = idb.transaction(REC_BACKUP_STORE, 'readwrite');
+      const stores = hasRecChunkStore(idb) ? [REC_BACKUP_STORE, REC_BACKUP_CHUNK_STORE] : [REC_BACKUP_STORE];
+      const tx = idb.transaction(stores, 'readwrite');
       tx.objectStore(REC_BACKUP_STORE).clear();
+      if (hasRecChunkStore(idb)) {
+        tx.objectStore(REC_BACKUP_CHUNK_STORE).clear();
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -1343,6 +1419,14 @@ function syncRecordDraftFromDOM() {
   }, 400);
 }
 
+function clearRecordDraftTimer() {
+  if (_recDraftSaveTimer) {
+    clearTimeout(_recDraftSaveTimer);
+    _recDraftSaveTimer = null;
+  }
+}
+if (typeof window !== 'undefined') window.clearRecordDraftTimer = clearRecordDraftTimer;
+
 function revokeRecPreviewUrl() {
   if (ui.recUrl) {
     try { URL.revokeObjectURL(ui.recUrl); } catch (_) {}
@@ -1485,7 +1569,7 @@ function renderRecordView() {
               <p class="text-[10px] text-amber-900 leading-relaxed">電波不良や画面終了で未送信だった録音を個別に復元・端末保存できます。</p>
               <div class="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
                 ${backups.map((bk, idx) => {
-                  const savedLabel = bk.savedAt ? new Date(bk.savedAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+                  const savedLabel = bk.savedAt ? new Date(bk.savedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
                   const durLabel = bk.durationSec ? `・${formatRecDurationMMSS(bk.durationSec)}` : '';
                   const sizeLabel = bk.size ? `・${formatBytesShort(bk.size)}` : '';
                   const snippet = String(bk.draftRaw || '').trim().slice(0, 32);
@@ -2202,6 +2286,7 @@ function bindRecordEvents() {
         ext: liveExt,
         idb: liveIdb,
         dirtyChunks: 0,
+        flushedChunkCount: 0,
         flushing: false
       };
       ui.recBackupSessionId = liveSessionId;

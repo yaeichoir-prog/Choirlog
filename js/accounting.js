@@ -122,9 +122,12 @@ const ACC_STATE = {
 };
 
 let _accLoadSeq = 0;
+let _accPreviewScaler = null;
 
 function resetAccountingState() {
   _accLoadSeq += 1;
+  _accPreviewScaler?.destroy();
+  _accPreviewScaler = null;
   ACC_STATE.loaded = false;
   ACC_STATE.loading = false;
   ACC_STATE.error = '';
@@ -1677,7 +1680,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
   const isEdit = Boolean(existingTx);
   const allCats = getCategoriesForBook(book.id);
   const bookTxs = getTransactionsForBook(book.id);
-  const initDate = existingTx?.transaction_date || (typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10));
+  const initDate = existingTx?.transaction_date || (typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
   const initVoucher = existingTx?.voucher_no || suggestNextAccountingVoucherNo(book, bookTxs);
   const initPm = existingTx?.payment_method || 'cash';
   const initReimb = existingTx?.reimbursement_status || (initPm === 'advisor_advance' ? 'pending' : 'none');
@@ -2409,6 +2412,8 @@ function renderAccountingView() {
 }
 
 function bindAccountingView() {
+  _accPreviewScaler?.destroy();
+  _accPreviewScaler = null;
   if (!ensureAdvisorAccessForAccounting()) {
     ui.tab = 'today';
     renderView();
@@ -2644,7 +2649,7 @@ function bindAccountingView() {
       if (!ok) return;
       btn.disabled = true;
       try {
-        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+        const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
         const { data: updatedTx, error } = await sb.from('accounting_transactions').update({
           reimbursement_status: 'settled',
           reimbursed_at: todayIso
@@ -2710,6 +2715,14 @@ function bindAccountingView() {
   bindOpt('acc-opt-zero', 'optShowZeroCats');
   bindOpt('acc-opt-actual', 'optShowActualBreakdown');
 
+  // 帳票タブは決算書・出納帳・領収書すべてにレスポンシブA4フィットを適用
+  if (ACC_STATE.subTab === 'reports') {
+    const stage = document.getElementById('acc-preview-stage');
+    if (stage && typeof bindResponsiveA4Preview === 'function') {
+      _accPreviewScaler = bindResponsiveA4Preview(stage, { baseWidth: 794, toggleBtnEl: document.getElementById('acc-preview-fit-toggle'), defaultFit: true });
+    }
+  }
+
   // 領収書シートプレビュー時は署名付きURLを非同期解決して差し替え（staleブック切替防止）
   if (ACC_STATE.subTab === 'reports' && ACC_STATE.reportType === 'receipts') {
     const targetBookId = book.id;
@@ -2719,12 +2732,9 @@ function bindAccountingView() {
         .then(pairs => {
           const map = new Map(pairs.filter(([, u]) => Boolean(u)));
           const paper = document.getElementById('acc-preview-paper');
-  const stage = document.getElementById('acc-preview-stage');
-  if (stage && typeof bindResponsiveA4Preview === 'function') {
-    bindResponsiveA4Preview(stage, { baseWidth: 794, toggleBtnEl: document.getElementById('acc-preview-fit-toggle'), defaultFit: true });
-  }
           if (paper && ui.tab === 'accounting' && ACC_STATE.selectedBookId === targetBookId && ACC_STATE.subTab === 'reports' && ACC_STATE.reportType === 'receipts') {
             paper.innerHTML = buildReceiptsSheetHTML(book, cats, txs, map);
+            _accPreviewScaler?.refresh();
           }
         })
         .catch(() => {});
@@ -2826,7 +2836,7 @@ async function quickInsertAccountingFromAdvisorDocs(prefill = {}) {
   const keyword = String(prefill.categoryHint || '');
   const cat = cats.find(c => keyword && c.name.includes(keyword)) || cats[0];
   if (!cat) throw new Error('記帳先の科目が見つかりません。');
-  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const txStatus = prefill.status || 'confirmed';
   const payload = {
     book_id: book.id,

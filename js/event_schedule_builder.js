@@ -714,7 +714,7 @@ function buildTransitSearchLinks({ origin, destination, stationDest, dateIso, ar
   const cleanDest = String(destination || stationDest || '').trim();
   const cleanStation = String(stationDest || destination || '').trim();
 
-  const fallbackIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date().toISOString().slice(0, 10);
+  const fallbackIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const dMatch = String(dateIso || fallbackIso).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/)
     || fallbackIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const y = dMatch ? dMatch[1] : String(new Date().getFullYear());
@@ -1111,16 +1111,18 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
                     <p class="text-[10px] font-extrabold text-amber-950">📐 舞台図・立ち位置図（${ds.stageMaps.length}枚・タップで拡大）</p>
                     <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       ${ds.stageMaps.map(sm => {
-                        const imgUrl = typeof resolveConcertStageMapImageUrl === 'function' ? resolveConcertStageMapImageUrl(sm) : (sm.thumbnailUrl || '');
+                        const isPrivateSb = typeof isSupabaseStorageScheduleFile === 'function' && isSupabaseStorageScheduleFile(sm);
+                        const imgUrl = typeof resolveConcertStageMapImageUrl === 'function' ? resolveConcertStageMapImageUrl(sm) : (isPrivateSb ? '' : (sm.thumbnailUrl || ''));
+                        const signedAttr = isPrivateSb ? `data-smap-signed-id="${esc(sm.id)}" data-smap-bucket="${esc(sm.bucket || 'event-schedules')}" data-smap-path="${esc(sm.path || '')}" data-smap-url="${esc(sm.url || '')}" data-smap-mime="${esc(sm.mime || '')}" data-smap-name="${esc(sm.name || '')}"` : '';
                         return `
-                          <a href="${esc(sm.url || imgUrl || '#')}" target="_blank" rel="noopener noreferrer"
+                          <a ${signedAttr} href="${esc(isPrivateSb ? '#' : (sm.url || imgUrl || '#'))}" target="_blank" rel="noopener noreferrer"
                             class="block p-1.5 rounded-xl bg-white border border-amber-200 hover:bg-amber-50 transition space-y-1">
                             ${imgUrl ? `
                               <div style="height:6rem;" class="w-full rounded-lg overflow-hidden bg-slate-50 border border-slate-100">
                                 <img src="${esc(imgUrl)}" alt="${esc(sm.title || '舞台図')}" class="w-full h-full" style="object-fit:contain;">
                               </div>
                             ` : `
-                              <div style="height:6rem;" class="w-full rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center text-xs font-extrabold text-slate-600">📄 舞台図を開く ↗</div>
+                              <div style="height:6rem;" class="w-full rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center text-xs font-extrabold text-slate-600">${isPrivateSb ? '⏳ 読込中…' : '📄 舞台図を開く ↗'}</div>
                             `}
                             <p class="text-[10px] font-extrabold text-slate-900 truncate">${esc(sm.part ? `[${sm.part}] ` : '')}${esc(sm.title || '舞台図')}</p>
                             ${sm.note ? `<p class="text-[9px] text-slate-500 truncate">${esc(sm.note)}</p>` : ''}
@@ -1207,6 +1209,34 @@ function bindEventDayScheduleActions(scopeEl = document) {
     });
   });
   bindDayScheduleCheckActions(scopeEl);
+  if (typeof resolveScheduleFileSignedUrl === 'function') {
+    scopeEl.querySelectorAll('a[data-smap-signed-id]').forEach(async aEl => {
+      if (aEl.dataset.smapSignedLoaded === '1') return;
+      aEl.dataset.smapSignedLoaded = '1';
+      const smRef = {
+        storage: 'supabase',
+        bucket: aEl.dataset.smapBucket || 'event-schedules',
+        path: aEl.dataset.smapPath || '',
+        url: aEl.dataset.smapUrl || ''
+      };
+      const signed = await resolveScheduleFileSignedUrl(smRef, 300);
+      if (!signed || !aEl.isConnected) return;
+      aEl.href = signed;
+      const mime = String(aEl.dataset.smapMime || '').toLowerCase();
+      const nameOrUrl = String(aEl.dataset.smapName || aEl.dataset.smapUrl || '');
+      const isPdf = mime.includes('pdf') || /\.pdf(\?|$)/i.test(nameOrUrl);
+      if (!isPdf) {
+        const box = aEl.querySelector('div');
+        if (box) {
+          box.className = 'w-full rounded-lg overflow-hidden bg-slate-50 border border-slate-100';
+          box.innerHTML = `<img src="${esc(signed)}" alt="舞台図" class="w-full h-full" style="object-fit:contain;">`;
+        }
+      } else {
+        const box = aEl.querySelector('div');
+        if (box) box.textContent = '📄 舞台図PDFを開く ↗';
+      }
+    });
+  }
 }
 window.bindEventDayScheduleActions = bindEventDayScheduleActions;
 
@@ -1822,6 +1852,11 @@ function ensureDsbBeforeUnloadGuard() {
   });
 }
 
+function hasActiveDayScheduleBuilderSession() {
+  return Boolean(_dsbActiveSession);
+}
+window.hasActiveDayScheduleBuilderSession = hasActiveDayScheduleBuilderSession;
+
 function confirmLeaveDayScheduleBuilder() {
   const sess = _dsbActiveSession;
   if (!sess) return true;
@@ -1829,8 +1864,7 @@ function confirmLeaveDayScheduleBuilder() {
     sess.syncDomToDraft(sess.rootEl);
   }
   if (isDayScheduleDraftDirty(sess.draft, sess.initialSnapshot)) {
-    const ok = confirm('編集中の内容が保存されていません。保存せずに移動しますか？');
-    if (!ok) return false;
+    return false;
   }
   _dsbActiveSession = null;
   return true;
@@ -2707,11 +2741,12 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     updateTabCounters(root);
   };
 
-  const leaveToReturnTab = (force = false) => {
-    if (!force && !confirmLeaveDayScheduleBuilder()) return;
+  const leaveToReturnTab = async (force = false) => {
+    if (!force && !(await confirmLeaveDayScheduleBuilderAsync())) return;
     _dsbActiveSession = null;
     ui.tab = safeReturnTab;
     renderView();
+    if (typeof pushCurrentHistoryState === 'function') pushCurrentHistoryState(true);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
@@ -2882,11 +2917,17 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     const blankPreset = { kind: 'normal', title: '', dur: 15, place: '' };
     const focusRowTitle = rowObj => {
       if (!rowObj) return;
-      root.querySelector(`[data-tl-id="${String(rowObj.id).replace(/"/g, '')}"] .dsb-tl-title`)?.focus();
+      const el = root.querySelector(`[data-tl-id="${String(rowObj.id).replace(/"/g, '')}"] .dsb-tl-title`);
+      if (!el) return;
+      el.focus();
+      try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
     };
     const focusCheckInput = chkObj => {
       if (!chkObj) return;
-      root.querySelector(`[data-chk-id="${String(chkObj.id).replace(/"/g, '')}"] .dsb-chk-text`)?.focus();
+      const el = root.querySelector(`[data-chk-id="${String(chkObj.id).replace(/"/g, '')}"] .dsb-chk-text`);
+      if (!el) return;
+      el.focus();
+      try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
     };
 
     // O(1) 入力同期（再描画ゼロ・全DOM走査ゼロ）

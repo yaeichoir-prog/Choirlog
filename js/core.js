@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.150';
+const CHOIR_APP_VERSION = '20.151';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -2952,6 +2952,17 @@ function scheduleSafeRenderFromRealtime(changedTable = '') {
 }
 
 let _rtReconnectTimer = null;
+function updateSyncStatusBadgeDom() {
+  if (typeof document === 'undefined') return;
+  const icon = (typeof ui === 'object' && ui && ui.syncStatusIcon) ? ui.syncStatusIcon : '⚡';
+  const deskSync = document.getElementById('desk-sync');
+  if (deskSync) deskSync.textContent = icon;
+  document.querySelectorAll('[data-sync-status-icon]').forEach(el => {
+    el.textContent = icon;
+  });
+}
+if (typeof window !== 'undefined') window.updateSyncStatusBadgeDom = updateSyncStatusBadgeDom;
+
 let _rtReconnectAttempts = 0;
 
 function teardownRealtimeSync() {
@@ -3390,7 +3401,7 @@ function getCurrentFiscalYear() {
 }
 
 function minToTime(totalMin) {
-  const safe = Math.max(0, Math.min(23 * 60 + 55, Number(totalMin) || 0));
+  const safe = Math.max(0, Math.min(23 * 60 + 59, Number(totalMin) || 0));
   const h = Math.floor(safe / 60);
   const m = safe % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
@@ -5657,21 +5668,30 @@ function formatBirthdayMD(member) {
   return `${m}/${d}`;
 }
 
+function isLeapYear(year) {
+  const y = Number(year);
+  return Number.isInteger(y) && ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0);
+}
+
 /**
- * 指定日（YYYY-MM-DD）が誕生日の現役メンバー一覧を返す
+ * 指定日（YYYY-MM-DD）が誕生日の現役メンバー一覧を返す（平年の2/29生まれは2/28にマップ）
  */
 function getBirthdayMembersOnDate(dateIso) {
   const clean = String(dateIso || getTodayISO()).slice(0, 10);
   const parts = clean.split('-');
   if (parts.length !== 3) return [];
+  const targetY = Number(parts[0]);
   const targetM = Number(parts[1]);
   const targetD = Number(parts[2]);
   if (!targetM || !targetD) return [];
+  const matchFeb29On28 = !isLeapYear(targetY) && targetM === 2 && targetD === 28;
   return (db.members || [])
     .filter(mem => {
       if (!mem) return false;
       if (typeof isRetiredMember === 'function' && isRetiredMember(mem)) return false;
-      return Number(mem.birth_month) === targetM && Number(mem.birth_day) === targetD;
+      const bm = Number(mem.birth_month);
+      const bd = Number(mem.birth_day);
+      return (bm === targetM && bd === targetD) || (matchFeb29On28 && bm === 2 && bd === 29);
     })
     .sort((a, b) => ((Number(a.cohort) || 999) - (Number(b.cohort) || 999)) || String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ja'));
 }
@@ -5955,6 +5975,10 @@ if (typeof globalThis !== 'undefined') {
     getNowJstMinutes,
     daysUntilFromBase,
     getFiscalYearFromISO,
+    minToTime,
+    isLeapYear,
+    getBirthdayMembersOnDate,
+    getUpcomingBirthdayMembers,
     normalizeSongTitleKey,
     parseChoirMediaUrl,
     escapeCsvCell,

@@ -91,8 +91,10 @@ function buildTutorialSteps() {
 function openTutorialModal(opts = {}) {
   const steps = buildTutorialSteps();
   let cur = 0;
-  let dontShowAgain = false;
-  try { dontShowAgain = localStorage.getItem(getWelcomeTutorialSeenKey()) === '1'; } catch (_) {}
+  let dontShowAgain = Boolean(opts.autoOpen);
+  if (!opts.autoOpen) {
+    try { dontShowAgain = localStorage.getItem(getWelcomeTutorialSeenKey()) === '1'; } catch (_) {}
+  }
 
   const renderStep = root => {
     const st = steps[cur] || steps[0];
@@ -181,11 +183,13 @@ function openTutorialModal(opts = {}) {
     `;
 
     const persistSeenIfNeeded = () => {
-      if (opts.autoOpen || isLast) {
+      if (opts.autoOpen) {
         const cb = root.querySelector('#tut-dont-show');
         if (!cb || cb.checked) {
           try { localStorage.setItem(getWelcomeTutorialSeenKey(), '1'); } catch (_) {}
         }
+      } else if (isLast) {
+        try { localStorage.setItem(getWelcomeTutorialSeenKey(), '1'); } catch (_) {}
       }
     };
 
@@ -234,11 +238,11 @@ function openTutorialModal(opts = {}) {
       dontShowAgain = Boolean(e.target.checked);
     });
     root.querySelector('#tut-close-x')?.addEventListener('click', () => {
-      if (opts.autoOpen) {
-        try { localStorage.setItem(getWelcomeTutorialSeenKey(), '1'); } catch (_) {}
+      if (!opts.autoOpen) {
+        // 手動起動時の「×」では既存設定を維持
       }
       if (typeof markPushPromptSeenInSession === 'function') markPushPromptSeenInSession();
-      closeModal();
+      closeModal(true);
       if (typeof syncPushUi === 'function') {
         syncPushUi({ allowAutoPopup: false });
       }
@@ -270,7 +274,7 @@ function openTutorialModal(opts = {}) {
 
   openModal('<div id="tut-body"></div>', root => {
     renderStep(root);
-  });
+  }, { dirtyGuard: false });
 }
 
 function shouldAutoOpenWelcomeTutorial() {
@@ -447,6 +451,46 @@ const PAGE_MINI_TUTORIALS = {
       '年度ごとの目標・月別行事・練習の重点を編集でき、本番予定・大会記録・会場DBが自動で並びます。',
       '連携するGoogle Classroom／カレンダーから部活予定を取り込み、活動日数・時間が自動集計されます。',
       '「管理職提出用PDFを生成」または「A4印刷」ボタン1つで提出書類を出力できます。'
+    ]
+  },
+  venues: {
+    icon: '🏛️',
+    title: '会場データベース',
+    points: [
+      '本番・練習で使うホールの住所・Googleマップ・アクセス・音響メモをまとめて管理できます。',
+      '各会場の詳細画面から過去の本番結果や「会場・音響」の振り返りメモを確認できます。'
+    ]
+  },
+  dayScheduleBuilder: {
+    icon: '🗓️',
+    title: '当日予定・進行表ビルダー',
+    points: [
+      '進行表・プログラム・係分担・持ち物をタブで編集し、A4テキストPDFや係別/個人別予定表を出力できます。',
+      '編集内容は下の「保存・公開する」または「下書き保存」で確定してください（未保存離脱時は確認が出ます）。'
+    ]
+  },
+  muse: {
+    icon: '🕊️',
+    title: 'Muse連携・AI候補レビュー',
+    points: [
+      '夜間バッチや手動依頼で届いた仕分け候補・テンプレート見直し案を顧問が確認して採用・見送りできます。',
+      '連携トークンの発行・失効管理もこの画面から行えます。'
+    ]
+  },
+  accounting: {
+    icon: '💴',
+    title: '会計管理・決算書出力',
+    points: [
+      '年度別・ブック別に入出金・立替精算・支払予定・領収書画像を顧問専用で管理できます。',
+      '帳票タブから決算報告書・出納帳・領収書シートをA4プレビュー＆印刷/PDF出力できます。'
+    ]
+  },
+  advisorDocs: {
+    icon: '🔒',
+    title: '顧問事務・文書作成',
+    points: [
+      '集金・名簿管理、保護者向け文書・総会資料、講師出勤簿・領収書、起案・回覧表を一括管理できます。',
+      '会計データやカレンダーの講師来校予定とも連携し、二重入力を防げます。'
     ]
   }
 };

@@ -63,7 +63,11 @@ const ADV_STATE = {
   assemblyDirty: false
 };
 
+let _advPreviewScaler = null;
+
 function resetAdvisorDocsState() {
+  _advPreviewScaler?.destroy();
+  _advPreviewScaler = null;
   ADV_STATE.loaded = false;
   ADV_STATE.loading = false;
   ADV_STATE.error = '';
@@ -2641,6 +2645,11 @@ function renderKianSubTab(s) {
 }
 
 function bindAdvisorDocsView() {
+  _advPreviewScaler?.destroy();
+  _advPreviewScaler = null;
+  if (ADV_STATE.subTab !== 'assembly' && typeof destroyParentAssemblyPreview === 'function') {
+    destroyParentAssemblyPreview();
+  }
   if (!ensureAdvisorAccessForDocs()) {
     ui.tab = 'today';
     renderView();
@@ -2797,13 +2806,25 @@ function bindAdvisorDocsView() {
           const next = Boolean(chk.checked);
           curCol.entries[idx][key] = next;
           const tr = chk.closest('tr');
-          if (tr && key === 'paid') tr.classList.toggle('bg-emerald-50/40', next);
+          if (tr && key === 'paid') {
+            tr.classList.toggle('bg-emerald-50/40', next);
+            tr.querySelectorAll('td.sticky').forEach(td => {
+              td.classList.toggle('bg-emerald-50', next);
+              td.classList.toggle('bg-white', !next);
+            });
+          }
           updateCollectionStatsUI();
           const ok = await persistEntries();
           if (!ok) {
             curCol.entries[idx][key] = prev;
             chk.checked = prev;
-            if (tr && key === 'paid') tr.classList.toggle('bg-emerald-50/40', prev);
+            if (tr && key === 'paid') {
+              tr.classList.toggle('bg-emerald-50/40', prev);
+              tr.querySelectorAll('td.sticky').forEach(td => {
+                td.classList.toggle('bg-emerald-50', prev);
+                td.classList.toggle('bg-white', !prev);
+              });
+            }
             updateCollectionStatsUI();
           }
         }
@@ -2911,7 +2932,7 @@ function bindAdvisorDocsView() {
     const d = ADV_STATE.parentDraft;
     const parentStage = document.getElementById('adv-parent-stage');
     if (parentStage && typeof bindResponsiveA4Preview === 'function') {
-      bindResponsiveA4Preview(parentStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-parent-fit-toggle'), defaultFit: true });
+      _advPreviewScaler = bindResponsiveA4Preview(parentStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-parent-fit-toggle'), defaultFit: true });
     }
     const syncParentPreview = () => {
       const box = document.getElementById('adv-parent-preview');
@@ -3430,7 +3451,7 @@ function bindAdvisorDocsView() {
     });
     const kcStage = document.getElementById('adv-kc-stage');
     if (kcStage && typeof bindResponsiveA4Preview === 'function') {
-      bindResponsiveA4Preview(kcStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-kc-fit-toggle'), defaultFit: true });
+      _advPreviewScaler = bindResponsiveA4Preview(kcStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-kc-fit-toggle'), defaultFit: true });
     }
     if (ADV_STATE.kianMode === 'kian') {
       const k = ADV_STATE.kianDraft;
@@ -3486,11 +3507,7 @@ function bindAdvisorDocsView() {
       renderView();
     });
     document.getElementById('adv-kc-new')?.addEventListener('click', () => {
-      const kcStage = document.getElementById('adv-kc-stage');
-    if (kcStage && typeof bindResponsiveA4Preview === 'function') {
-      bindResponsiveA4Preview(kcStage, { baseWidth: 794, toggleBtnEl: document.getElementById('adv-kc-fit-toggle'), defaultFit: true });
-    }
-    if (ADV_STATE.kianMode === 'kian') {
+      if (ADV_STATE.kianMode === 'kian') {
         ADV_STATE.kianDocId = '';
         ADV_STATE.kianDraft = null;
       } else {

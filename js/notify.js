@@ -309,7 +309,7 @@ function openNotifPanel() {
             el.classList.remove('bg-indigo-50', 'border-indigo-200');
             el.classList.add('bg-white', 'border-slate-100');
           });
-          if (typeof updateNotifBadge === 'function') updateNotifBadge();
+          if (typeof renderNotifBadge === 'function') renderNotifBadge();
         }
       } catch (err) {
         if (typeof showToast === 'function') showToast(`既読処理に失敗しました：${err?.message || err}`, 'error');

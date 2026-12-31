@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.152';
+const CHOIR_APP_VERSION = '20.153';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1209,7 +1209,14 @@ function readRepertoireLocalCache() {
     const raw = localStorage.getItem(REP_CACHE_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0 && typeof parsed.maxUpdatedAt === 'string') {
+    if (
+      parsed
+      && Array.isArray(parsed.items)
+      && parsed.items.length > 0
+      && typeof parsed.maxUpdatedAt === 'string'
+      && typeof parsed.count === 'number'
+      && parsed.count === parsed.items.length
+    ) {
       return parsed;
     }
   } catch (_) {}
@@ -1218,12 +1225,14 @@ function readRepertoireLocalCache() {
 
 function writeRepertoireLocalCache(items, maxUpdatedAt) {
   try {
+    localStorage.removeItem('choirlog_rep_cache_v1');
     if (!Array.isArray(items) || !items.length) {
       localStorage.removeItem(REP_CACHE_STORAGE_KEY);
       return true;
     }
     localStorage.setItem(REP_CACHE_STORAGE_KEY, JSON.stringify({
       maxUpdatedAt: String(maxUpdatedAt || new Date().toISOString()),
+      count: items.length,
       items
     }));
     return true;
@@ -1562,7 +1571,7 @@ async function loadAllData(options = {}) {
     const cachedRep = !forceFull ? readRepertoireLocalCache() : null;
     const repHeadPromise = sb
       .from('repertoire_items')
-      .select('updated_at')
+      .select('updated_at', { count: 'exact' })
       .order('updated_at', { ascending: false })
       .limit(1);
 
@@ -1782,7 +1791,12 @@ async function loadAllData(options = {}) {
         db.songDatabase = cachedRep.items;
         db.songDatabaseInitialized = true;
       }
-    } else if (cachedRep && latestRepUpd && cachedRep.maxUpdatedAt === latestRepUpd) {
+    } else if (
+      cachedRep
+      && latestRepUpd
+      && cachedRep.maxUpdatedAt === latestRepUpd
+      && (typeof repHeadRes?.count !== 'number' || cachedRep.count === repHeadRes.count)
+    ) {
       db.songDatabase = cachedRep.items;
       db.songDatabaseInitialized = true;
     } else if (latestRepUpd) {
@@ -1802,6 +1816,7 @@ async function loadAllData(options = {}) {
     } else {
       db.songDatabase = [];
       db.songDatabaseInitialized = true;
+      writeRepertoireLocalCache([], '');
     }
 
     if (!songAttrTableRes?.error && Array.isArray(songAttrTableRes?.data)) {
@@ -2334,14 +2349,31 @@ async function saveSongDatabaseToSupabase(nextList) {
   const safeList = Array.isArray(nextList) ? nextList : [];
   const prevInDb = Array.isArray(db.songDatabase) ? db.songDatabase : [];
   const nowIso = new Date().toISOString();
+  let usedLegacyFallback = false;
   try {
     await syncNormalizedTableDiff('repertoire_items', prevInDb, safeList, mapRepertoireAppToRow);
   } catch (err) {
     if (!isMissingRepertoireExtColError(err)) throw err;
+    usedLegacyFallback = true;
     await syncNormalizedTableDiff('repertoire_items', prevInDb, safeList, (it, i, ts) => stripRepertoireExtCols(mapRepertoireAppToRow(it, i, ts)));
     if (typeof showToast === 'function') {
       showToast('DBマイグレーション適用後に組曲・実績欄が保存されます（今回は既存項目のみ保存しました）', 'warn');
     }
+  }
+  if (usedLegacyFallback) {
+    const prevById = new Map(prevInDb.map(x => [String(x?.id || ''), x]));
+    db.songDatabase = safeList.map(it => {
+      const prev = prevById.get(String(it?.id || ''));
+      return {
+        ...it,
+        suiteName: prev ? String(prev.suiteName || '') : '',
+        suiteOrder: prev ? (prev.suiteOrder ?? null) : null,
+        performanceHistory: prev ? String(prev.performanceHistory || '') : ''
+      };
+    });
+    db.songDatabaseInitialized = true;
+    try { localStorage.removeItem(REP_CACHE_STORAGE_KEY); } catch (_) {}
+    return;
   }
   db.songDatabase = safeList;
   db.songDatabaseInitialized = true;

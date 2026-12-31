@@ -393,12 +393,12 @@ function extractRepertoireSuiteFromTitle(rawTitle) {
   let suiteOrder = null;
 
   // 先頭の曲番（例：「Ⅳ 花と画家...」「Ⅰ.はる...」「1. ...」）を抽出
-  const leadMatch = cleanTitle.match(/^([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|(?:X|IX|IV|V?I{1,3})|\d+)[\.\s．・]+(.+)$/i);
+  const leadMatch = cleanTitle.match(/^(?:([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|\d+)[\.\s．・]+|((?:X|IX|IV|VI{0,3}|I{1,3}))[\.．・]\s*)(.+)$/);
   if (leadMatch) {
-    const ord = parseRomanOrArabicOrder(leadMatch[1]);
+    const ord = parseRomanOrArabicOrder(leadMatch[1] || leadMatch[2]);
     if (ord) {
       suiteOrder = ord;
-      cleanTitle = leadMatch[2].trim();
+      cleanTitle = leadMatch[3].trim();
     }
   }
 
@@ -412,13 +412,13 @@ function extractRepertoireSuiteFromTitle(rawTitle) {
   if (parenQuote) {
     cleanTitle = parenQuote[1].trim();
     suiteName = parenQuote[2].trim().replace(/より$/, '').trim();
-  } else if (quoteMore) {
+  } else if (quoteMore && !cleanTitle.includes('/') && !/(?:のための|組曲|曲集|合唱)$/.test(quoteMore[1].trim())) {
     cleanTitle = quoteMore[1].trim();
     suiteName = quoteMore[2].trim().replace(/より$/, '').trim();
   } else if (plainMore) {
     cleanTitle = plainMore[1].trim();
     suiteName = plainMore[2].trim();
-  } else if (parenPlain && !/^(全曲|混声|女声|男声|重唱|無伴奏|抜粋|ピアノ|アカペラ|ショート版|一部あり)$/.test(parenPlain[2].trim())) {
+  } else if (parenPlain && !/^(全曲|混声|女声|男声|同声|重唱|(?:混声|女声|男声|同声)[0-9０-９]+部|無伴奏|抜粋|ピアノ|アカペラ|ショート版|短縮版|一部あり|原調|移調|日本語版|原語版|ラテン語|英語版|編曲|再|全国.*|関東.*)$/.test(parenPlain[2].trim())) {
     cleanTitle = parenPlain[1].trim();
     suiteName = parenPlain[2].trim().replace(/より$/, '').trim();
   } else if (headQuote && !headQuote[2].includes('/')) {
@@ -561,6 +561,7 @@ async function upsertOrLinkSongToRepertoire(payload = {}) {
     if (!nameHit) return false;
     const repSuite = String(rep.suiteName || inferred.suiteName || '').trim();
     if (suiteKey && repSuite && normalizeTitleKey(repSuite) !== suiteKey) return false;
+    if (!areComposersCompatible(rep.composer, cleanComposer)) return false;
     const rv = String(rep.voicing || '').trim();
     if (rv && baseVoicing && !rv.includes(baseVoicing)) return false;
     return true;
@@ -934,15 +935,18 @@ function buildRepertoireLookupContext() {
       compHistByNormTitle.get(nk).push(entry);
     }
   };
+  const songsById = new Map((db.songs || []).map(s => [String(s.id), s]));
   (db.competitionSongs || []).forEach(cs => {
     const ev = eventsById.get(String(cs.event_id || ''));
     if (!ev) return;
     const rec = visibleRecByEventId.get(String(ev.id)) || null;
+    const linkedSong = cs.song_id ? songsById.get(String(cs.song_id)) : null;
     registerCompHistEntry(cs.repertoire_id, cs.song_title_snapshot, {
       eventId: ev.id,
       eventName: ev.name || '',
       eventDate: ev.date || '',
       categoryLabel: cs.category_label || '',
+      composer: String(cs.composer_snapshot || cs.composer || linkedSong?.composer || '').trim(),
       rankText: rec ? (rec.rank_label || (rec.rank_num ? `${rec.rank_num}位` : '') || rec.award_label || '') : ''
     });
   });
@@ -958,6 +962,7 @@ function buildRepertoireLookupContext() {
         eventName: ev.name || '',
         eventDate: ev.date || '',
         categoryLabel: categoryLabel || '',
+        composer: String(s.composer || '').trim(),
         rankText
       });
     };
@@ -974,6 +979,7 @@ function buildRepertoireLookupContext() {
           eventName: ev.name || '',
           eventDate: ev.date || '',
           categoryLabel: String(ms.stage || '').trim(),
+          composer: String(ms.composer || '').trim(),
           rankText
         });
       });
@@ -982,16 +988,17 @@ function buildRepertoireLookupContext() {
   const getCompHistory = item => {
     const merged = [];
     const seen = new Set();
-    const pushAll = list => (list || []).forEach(x => {
+    const pushAll = (list, checkComposer = false) => (list || []).forEach(x => {
+      if (checkComposer && !areComposersCompatible(item.composer, x.composer)) return;
       const sig = `${x.eventId}::${x.categoryLabel}`;
       if (seen.has(sig)) return;
       if (!x.categoryLabel && merged.some(m => m.eventId === x.eventId)) return;
       seen.add(sig);
       merged.push(x);
     });
-    pushAll(compHistByRepId.get(String(item.id)));
+    pushAll(compHistByRepId.get(String(item.id)), false);
     const nk = normRepKey(item.title);
-    if (nk.length >= 2) pushAll(compHistByNormTitle.get(nk));
+    if (nk.length >= 2) pushAll(compHistByNormTitle.get(nk), true);
     return merged.sort((a, b) => String(b.eventDate || '').localeCompare(String(a.eventDate || '')));
   };
 
@@ -1158,6 +1165,8 @@ function openRepertoireDetailModal(itemId) {
       const comp = e.currentTarget.dataset.repModalComp || '';
       ui.playingRepId = '';
       ui.repComposer = comp;
+      ui.repQuery = '';
+      ui.repSuite = '';
       ui.repVisibleLimit = 48;
       closeModal();
       renderView();
@@ -1166,13 +1175,23 @@ function openRepertoireDetailModal(itemId) {
       const sn = e.currentTarget.dataset.repModalSuite || '';
       ui.playingRepId = '';
       ui.repSuite = sn;
+      ui.repQuery = '';
+      ui.repComposer = '';
       ui.repVisibleLimit = 48;
       closeModal();
       renderView();
     });
-    body.querySelectorAll('.rep-modal-ev-btn').forEach(btn => btn.addEventListener('click', () => {
+    body.querySelectorAll('.rep-modal-ev-btn').forEach(btn => btn.addEventListener('click', e => {
+      e.stopPropagation();
+      const evId = btn.dataset.repOpenEvent || '';
       ui.playingRepId = '';
-      closeModal();
+      closeModal(true);
+      if (typeof jumpToEventCardInEventsTab === 'function' && evId) {
+        jumpToEventCardInEventsTab(evId);
+      } else {
+        ui.tab = 'events';
+        renderView();
+      }
     }));
     body.querySelector('#rep-modal-edit-btn')?.addEventListener('click', () => {
       ui.playingRepId = '';
@@ -1207,7 +1226,11 @@ function openRepertoireDetailModal(itemId) {
   };
 
   ui.playingRepId = '';
-  openModal(buildModalHTML(), bindModalBody);
+  openModal(buildModalHTML(), bindModalBody, {
+    onClose: () => {
+      ui.playingRepId = '';
+    }
+  });
 }
 
 function renderRepertoireResultsSectionHTML() {
@@ -1245,8 +1268,8 @@ function renderRepertoireResultsSectionHTML() {
       ` : ''}
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 items-start">
-      ${shownItems.length ? shownItems.map(it => {
+    ${shownItems.length ? (() => {
+      const preparedRows = shownItems.map((it, rowIdx) => {
         const vText = String(it.voicing || '').trim();
         const accompShort = it.accompaniment === 'piano' && !vText.includes('ピアノ') ? 'ピアノ' : (it.accompaniment === 'acapella' ? '無伴奏' : '');
         const voicingDisplay = [vText, accompShort].filter(Boolean).join('・');
@@ -1257,59 +1280,104 @@ function renderRepertoireResultsSectionHTML() {
         const hasRef = getRepertoireAllReferences(it).length > 0;
         const histCount = getCompHistory(it).length;
         const perfCount = String(it.performanceHistory || '').split('\n').filter(l => l.trim()).length;
-        const subMeta = [
-          it.composer || '作曲者未記載',
-          voicingDisplay,
-          it.duration || ''
-        ].filter(Boolean).join(' ・ ');
-
         const usageRaw = String(it.usage || '').trim();
         const isRecommended = usageRaw === 'コンクール〇';
         const usageTone = isRecommended
           ? 'bg-amber-50 text-amber-900 border border-amber-200'
           : 'bg-slate-100 text-slate-600';
-
-        return `
-          <article data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
-            class="rep-card cursor-pointer p-3.5 rounded-2xl bg-white border ${isRecommended ? 'border-amber-300' : 'border-slate-200'} hover:border-indigo-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 shadow-sm transition space-y-1.5">
-            ${it.suiteName ? `
-              <div class="text-[10px] font-extrabold text-violet-800 bg-violet-50 border border-violet-200/80 px-2 py-0.5 rounded-md inline-block max-w-full truncate">
-                📚 ${esc(it.suiteName)}${it.suiteOrder ? ` #${esc(it.suiteOrder)}` : ''}
-              </div>
-            ` : ''}
-            <div class="flex items-start justify-between gap-2">
-              <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</h3>
-              <div class="flex items-center gap-1.5 shrink-0">
-                ${practiceSong ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">練習中</span>` : (archivedSong ? `<span class="text-[10px] font-bold text-amber-700">過去曲</span>` : '')}
-                <span class="text-xs font-extrabold text-slate-500">›</span>
-              </div>
-            </div>
-
-            <p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>
-
-            ${(usageRaw || hasSheet || hasPrac || hasRef || histCount > 0 || perfCount > 0) ? `
-              <div class="pt-1 border-t border-slate-100 flex items-center justify-between gap-2">
-                <div>
-                  ${usageRaw ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${usageTone}">${esc(usageRaw)}</span>` : ''}
-                </div>
-                <div class="flex items-center gap-2 text-[10px] font-bold text-slate-500 shrink-0">
-                  ${hasSheet ? '<span title="楽譜あり">📁 楽譜</span>' : ''}
-                  ${hasPrac ? '<span title="音取り音源あり">🎧 音取り</span>' : ''}
-                  ${hasRef ? '<span title="参考音源あり">▶️ 音源</span>' : ''}
-                  ${perfCount > 0 ? `<span class="text-amber-800" title="演奏・コンクール実績">🏅 ${perfCount}</span>` : ''}
-                  ${histCount > 0 ? `<span class="text-amber-700" title="登録本番実績">🏆 ${histCount}</span>` : ''}
-                </div>
-              </div>
-            ` : ''}
-          </article>
-        `;
-      }).join('') : `
-        <div class="md:col-span-2 xl:col-span-3 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
-          <p class="text-xs font-extrabold text-slate-700">条件に一致する楽曲が見つかりませんでした</p>
-          <p class="text-[11px] text-slate-500">キーワードや絞り込み条件を解除して探してみてください</p>
+        const metaIcons = [
+          hasSheet ? '<span title="楽譜あり">📁</span>' : '',
+          hasPrac ? '<span title="音取り音源あり">🎧</span>' : '',
+          hasRef ? '<span title="参考音源あり">▶️</span>' : '',
+          perfCount > 0 ? `<span class="text-amber-800 whitespace-nowrap" title="演奏・コンクール実績">🏅${perfCount}</span>` : '',
+          histCount > 0 ? `<span class="text-amber-700 whitespace-nowrap" title="登録本番実績">🏆${histCount}</span>` : ''
+        ].filter(Boolean).join('');
+        return { it, rowIdx, voicingDisplay, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons };
+      });
+      return `
+        <!-- PC / タブレット向けテーブル -->
+        <div class="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold text-slate-600">
+                <th class="px-3 py-2.5">曲名 / 組曲</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">作曲者</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">編成・伴奏</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap text-right">分数</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">用途</th>
+                <th class="px-2.5 py-2.5 whitespace-nowrap">資料・実績</th>
+                <th class="w-6 py-2.5 pr-3"></th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200/80 text-xs">
+              ${preparedRows.map(({ it, rowIdx, voicingDisplay, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons }) => `
+                <tr data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
+                  class="rep-row cursor-pointer transition hover:bg-indigo-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${isRecommended ? 'bg-amber-50/40' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')}">
+                  <td class="px-3 py-2 align-middle">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</span>
+                      ${practiceSong ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold whitespace-nowrap">練習中</span>' : (archivedSong ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-extrabold whitespace-nowrap">過去曲</span>' : '')}
+                    </div>
+                    ${it.suiteName ? `<div class="text-[10px] font-bold text-violet-800 mt-0.5 break-words">📚 ${esc(it.suiteName)}${it.suiteOrder ? ` #${esc(it.suiteOrder)}` : ''}</div>` : ''}
+                  </td>
+                  <td class="px-2.5 py-2 align-middle text-[11px] font-bold text-slate-600">${it.composer ? esc(it.composer) : '<span class="text-slate-300">—</span>'}</td>
+                  <td class="px-2.5 py-2 align-middle text-[11px] font-bold text-slate-600 whitespace-nowrap">${voicingDisplay ? esc(voicingDisplay) : '<span class="text-slate-300">—</span>'}</td>
+                  <td class="px-2.5 py-2 align-middle text-[11px] font-bold text-slate-600 whitespace-nowrap text-right tabular-nums">${it.duration ? esc(it.duration) : '<span class="text-slate-300">—</span>'}</td>
+                  <td class="px-2.5 py-2 align-middle whitespace-nowrap">${usageRaw ? `<span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap ${usageTone}">${esc(usageRaw)}</span>` : '<span class="text-slate-300">—</span>'}</td>
+                  <td class="px-2.5 py-2 align-middle whitespace-nowrap">
+                    ${metaIcons ? `<div class="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">${metaIcons}</div>` : '<span class="text-slate-300">—</span>'}
+                  </td>
+                  <td class="w-6 py-2 pr-3 align-middle text-slate-400 font-extrabold text-right">›</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
         </div>
-      `}
-    </div>
+
+        <!-- モバイル向け表ライク一覧 -->
+        <div class="md:hidden bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[10px] font-extrabold text-slate-500">
+            <span>曲名・作曲者・編成</span>
+            <span>分数・資料</span>
+          </div>
+          <div class="divide-y divide-slate-200/80">
+            ${preparedRows.map(({ it, rowIdx, voicingDisplay, practiceSong, archivedSong, usageRaw, isRecommended, usageTone, metaIcons }) => {
+              const subLine = [it.composer || '作曲者未記載', voicingDisplay].filter(Boolean).join(' ・ ');
+              return `
+                <div data-rep-detail="${esc(it.id)}" role="button" tabindex="0"
+                  class="rep-row cursor-pointer px-3 py-2.5 transition hover:bg-indigo-50/50 active:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${isRecommended ? 'bg-amber-50/40 border-l-4 border-l-amber-400' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')} space-y-1">
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(it.title || '（曲名未設定）')}</span>
+                        ${practiceSong ? '<span class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold whitespace-nowrap">練習中</span>' : (archivedSong ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[9px] font-extrabold whitespace-nowrap">過去曲</span>' : '')}
+                      </div>
+                      ${it.suiteName ? `<div class="text-[10px] font-bold text-violet-800 truncate">📚 ${esc(it.suiteName)}${it.suiteOrder ? ` #${esc(it.suiteOrder)}` : ''}</div>` : ''}
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      ${it.duration ? `<span class="whitespace-nowrap text-[11px] font-bold text-slate-500 tabular-nums">${esc(it.duration)}</span>` : ''}
+                      <span class="text-xs font-extrabold text-slate-400">›</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 flex-wrap text-[10px] font-bold text-slate-500">
+                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                      <span class="truncate max-w-[200px]">${esc(subLine)}</span>
+                      ${usageRaw ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-bold whitespace-nowrap ${usageTone}">${esc(usageRaw)}</span>` : ''}
+                    </div>
+                    ${metaIcons ? `<div class="flex items-center gap-1 text-[10px] font-bold text-slate-500 shrink-0">${metaIcons}</div>` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    })() : `
+      <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
+        <p class="text-xs font-extrabold text-slate-700">条件に一致する楽曲が見つかりませんでした</p>
+        <p class="text-[11px] text-slate-500">キーワードや絞り込み条件を解除して探してみてください</p>
+      </div>
+    `}
 
     ${remainCount > 0 ? `
       <div class="flex items-center justify-center gap-2 pt-1 flex-wrap">
@@ -1350,7 +1418,8 @@ function renderRepertoireView() {
     .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'ja'))
     .slice(0, 10);
 
-  const topSuites = getAllRepertoireSuiteNames(allItems).slice(0, 12);
+  const allSuites = getAllRepertoireSuiteNames(allItems);
+  const topSuites = allSuites.slice(0, 12);
 
   const advChips = [];
   if (voicingF !== 'all') {
@@ -1486,18 +1555,27 @@ function renderRepertoireView() {
             </div>
           </div>
 
-          ${topSuites.length ? `
-            <div id="rep-top-suites" class="flex items-center gap-1 flex-wrap pt-2 border-t border-slate-100">
-              <span class="text-[10px] font-bold text-slate-500">📚 組曲：</span>
-              ${topSuites.map(st => {
-                const active = ui.repSuite === st.name;
-                return `
-                  <button type="button" data-rep-suite="${esc(st.name)}"
-                    class="rep-suite-chip min-h-[40px] px-3 py-2 rounded-lg text-[11px] font-extrabold border transition ${active ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50/50 hover:bg-violet-100 text-violet-900 border-violet-200'}">
-                    ${esc(st.name)} (${st.count})
-                  </button>
-                `;
-              }).join('')}
+          ${allSuites.length ? `
+            <div id="rep-top-suites" class="space-y-1.5 pt-2 border-t border-slate-100">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-[10px] font-bold text-slate-500 shrink-0">📚 組曲：</span>
+                <select id="rep-suite-sel" aria-label="組曲で絞り込み"
+                  class="w-full sm:w-auto min-w-0 max-w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-violet-50/50 border border-violet-200 text-xs font-extrabold text-violet-900">
+                  <option value="">すべての組曲（${allSuites.length}件）</option>
+                  ${allSuites.map(st => `<option value="${esc(st.name)}" ${ui.repSuite === st.name ? 'selected' : ''}>${esc(st.name)}（${st.count}曲）</option>`).join('')}
+                </select>
+              </div>
+              <div class="flex items-center gap-1 flex-wrap">
+                ${topSuites.map(st => {
+                  const active = ui.repSuite === st.name;
+                  return `
+                    <button type="button" data-rep-suite="${esc(st.name)}"
+                      class="rep-suite-chip min-h-[40px] px-3 py-2 rounded-lg text-[11px] font-extrabold border transition ${active ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50/50 hover:bg-violet-100 text-violet-900 border-violet-200'}">
+                      ${esc(st.name)} (${st.count})
+                    </button>
+                  `;
+                }).join('')}
+              </div>
             </div>
           ` : ''}
 
@@ -1537,7 +1615,6 @@ function openRepertoireFormModal(existingItem) {
     return;
   }
   const isEdit = Boolean(existingItem);
-  let confirmDeleteStep = false;
   const folderInitVal = existingItem
     ? (existingItem.folderUrl || (existingItem.sheetStatus === 'available' ? 'あり' : (existingItem.sheetStatus === 'none' ? 'なし' : '')))
     : '';
@@ -1631,7 +1708,7 @@ function openRepertoireFormModal(existingItem) {
           </div>
           <label class="block text-[10px] font-extrabold text-violet-950 pt-1">伴奏</label>
           <select id="rf-accomp" class="w-full px-3 py-1.5 rounded-xl bg-white border border-violet-200 text-xs font-bold">
-            <option value="" ${!existingItem?.accompaniment ? 'selected' : ''}>未設定</option>
+            <option value="" ${!existingItem?.accompaniment ? 'selected' : ''}>未設定（編成から自動判定）</option>
             <option value="piano" ${existingItem?.accompaniment === 'piano' ? 'selected' : ''}>🎹 ピアノ伴奏あり</option>
             <option value="acapella" ${existingItem?.accompaniment === 'acapella' ? 'selected' : ''}>🎤 無伴奏</option>
           </select>
@@ -1759,13 +1836,27 @@ function openRepertoireFormModal(existingItem) {
 
     const delBtn = root.querySelector('#rf-del-btn');
     if (delBtn && isEdit) {
-      delBtn.addEventListener('click', () => {
-        if (!confirmDeleteStep) {
-          confirmDeleteStep = true;
-          delBtn.textContent = '本当に削除？';
-          delBtn.className = 'px-3 py-2.5 rounded-2xl bg-rose-600 text-white text-xs font-extrabold shrink-0';
-          return;
-        }
+      delBtn.addEventListener('click', async () => {
+        const linkedSongsCount = (db.songs || []).filter(s => {
+          if (!s) return false;
+          const attrs = typeof getSongAttrs === 'function' ? getSongAttrs(s.id) : {};
+          return String(attrs.repertoireId || '').trim() === String(existingItem.id);
+        }).length;
+        const linkedCompCount = (db.competitionSongs || []).filter(cs => String(cs?.repertoire_id || '').trim() === String(existingItem.id)).length;
+        const refNotes = [];
+        if (linkedSongsCount > 0) refNotes.push(`練習曲 ${linkedSongsCount}件`);
+        if (linkedCompCount > 0) refNotes.push(`大会記録 ${linkedCompCount}件`);
+        const refWarn = refNotes.length
+          ? `\n\n※現在 ${refNotes.join('・')} と紐づいています。削除しても練習曲・大会記録自体は残りますが書庫リンクが外れます。`
+          : '';
+        const ok = await openConfirmDialog({
+          title: '書庫の楽曲を削除',
+          message: `『${existingItem.title || '（無題）'}』を書庫から削除しますか？${refWarn}`,
+          confirmLabel: '削除する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger'
+        });
+        if (!ok) return;
         return withButtonLock(delBtn, async () => {
           try {
             if (typeof deleteSingleRepertoireItemInSupabase === 'function') {
@@ -1810,14 +1901,16 @@ function openRepertoireFormModal(existingItem) {
         validExtraRefs.push({ id: er.id || genId('rref'), label: er.label, url: er.url });
       }
 
+      const suiteName = root.querySelector('#rf-suite-name')?.value.trim() || '';
       const ordRaw = Number(root.querySelector('#rf-suite-order')?.value);
-      const suiteOrder = Number.isFinite(ordRaw) && ordRaw > 0 ? Math.trunc(ordRaw) : null;
+      const suiteOrder = (suiteName && Number.isFinite(ordRaw) && ordRaw > 0) ? Math.trunc(ordRaw) : null;
+      const sp = splitRepVoicingAccomp(root.querySelector('#rf-voicing')?.value, root.querySelector('#rf-accomp')?.value || '');
       const nextEntry = {
         id: isEdit ? existingItem.id : genId('rep'),
         usage: root.querySelector('#rf-usage')?.value.trim() || '',
-        voicing: splitRepVoicingAccomp(root.querySelector('#rf-voicing')?.value, '').voicing,
-        accompaniment: root.querySelector('#rf-accomp')?.value || splitRepVoicingAccomp(root.querySelector('#rf-voicing')?.value, '').accompaniment,
-        suiteName: root.querySelector('#rf-suite-name')?.value.trim() || '',
+        voicing: sp.voicing,
+        accompaniment: sp.accompaniment,
+        suiteName,
         suiteOrder,
         title,
         composer: root.querySelector('#rf-composer')?.value.trim() || '',
@@ -1920,7 +2013,7 @@ function parseDelimitedSheetText(rawText) {
 
 function convertSheetRowsToRepertoireItems(rows) {
   const result = [];
-  let isNew12Col = false;
+  let formatMode = 'auto';
   rows.forEach(r => {
     if (!Array.isArray(r)) return;
     const cols = r.map(c => String(c || '').trim());
@@ -1928,15 +2021,16 @@ function convertSheetRowsToRepertoireItems(rows) {
     // 見出し行・タイトル行はスキップ＆12列/旧9列フォーマット自動判別
     if (cols[0] === '合唱部デジタル書庫') return;
     if (cols[0] === '用途' && (cols[2] === '組曲名' || cols[4] === '曲名')) {
-      isNew12Col = true;
+      formatMode = '12col';
       return;
     }
     if (cols[0] === '用途' && (cols[2] === '曲名' || cols[1] === '編成')) {
-      isNew12Col = false;
+      formatMode = '9col';
       return;
     }
 
-    if (isNew12Col || cols.length >= 12) {
+    const use12Col = formatMode === '12col' || (formatMode === 'auto' && cols.length >= 12);
+    if (use12Col) {
       const title = cols[4] || '';
       if (!title && !cols[5] && !cols[9] && !cols[11]) return;
       const folderRaw = cols[9] || '';
@@ -1994,27 +2088,86 @@ function convertSheetRowsToRepertoireItems(rows) {
   return result;
 }
 
+function normalizeRepVoicingAccomp(item) {
+  const vRaw = item?.voicing;
+  const aRaw = item?.accompaniment;
+  if (typeof splitRepVoicingAccomp === 'function') {
+    const sp = splitRepVoicingAccomp(vRaw, aRaw);
+    return { voicing: sp.voicing, accompaniment: sp.accompaniment };
+  }
+  const v = String(vRaw || '').trim();
+  let acc = String(aRaw || '').trim();
+  const hasPiano = /ピアノ|piano/i.test(v);
+  const voicing = v.replace(/[、,\s]*(ピアノ伴奏|ピアノ|piano)/ig, '').replace(/^[、,\s]+|[、,\s]+$/g, '');
+  if (acc !== 'piano' && acc !== 'acapella') acc = hasPiano ? 'piano' : (v ? 'acapella' : '');
+  return { voicing, accompaniment: acc };
+}
+
 function mergeRepertoireLists(baseList, incomingList) {
-  const merged = baseList.map(x => ({ ...x }));
+  const merged = baseList.map(x => {
+    const sp = normalizeRepVoicingAccomp(x);
+    return { ...x, voicing: sp.voicing, accompaniment: sp.accompaniment };
+  });
   const makeKey = item => `${normalizeTitleKey(item.title)}__${String(item.voicing || '').trim()}`;
   const makeStrictKey = item => `${normalizeTitleKey(item.suiteName || '')}__${normalizeTitleKey(item.title)}__${String(item.voicing || '').trim()}`;
-  const strictToIdx = new Map();
-  const keyToIdx = new Map();
+  const idToIdx = new Map();
+  const strictToIdxs = new Map();
+  const keyToIdxs = new Map();
+  const pushIdx = (mp, key, idx) => {
+    if (!mp.has(key)) mp.set(key, []);
+    mp.get(key).push(idx);
+  };
   merged.forEach((it, idx) => {
-    strictToIdx.set(makeStrictKey(it), idx);
-    keyToIdx.set(makeKey(it), idx);
+    if (it && it.id && !idToIdx.has(String(it.id))) {
+      idToIdx.set(String(it.id), idx);
+    }
+    pushIdx(strictToIdxs, makeStrictKey(it), idx);
+    pushIdx(keyToIdxs, makeKey(it), idx);
   });
+
+  const pickBestMatchIdx = (idxs, inc, checkSuite) => {
+    if (!Array.isArray(idxs) || !idxs.length) return undefined;
+    const incCompKey = normalizeComposerCompareKey(inc.composer);
+    const incSuiteKey = normalizeTitleKey(inc.suiteName || '');
+    const eligible = idxs.filter(idx => {
+      const prev = merged[idx];
+      if (!prev) return false;
+      if (!areComposersCompatible(prev.composer, inc.composer)) return false;
+      if (checkSuite && incSuiteKey && prev.suiteName && normalizeTitleKey(prev.suiteName) !== incSuiteKey) return false;
+      return true;
+    });
+    if (!eligible.length) return undefined;
+    if (incCompKey) {
+      const exactComp = eligible.find(idx => normalizeComposerCompareKey(merged[idx].composer) === incCompKey);
+      if (exactComp !== undefined) return exactComp;
+    }
+    return eligible[0];
+  };
 
   let added = 0;
   let updated = 0;
-  incomingList.forEach(inc => {
+  incomingList.forEach(rawInc => {
+    const sp = normalizeRepVoicingAccomp(rawInc);
+    const inc = { ...rawInc, voicing: sp.voicing, accompaniment: sp.accompaniment };
     const sk = makeStrictKey(inc);
     const k = makeKey(inc);
-    const hitIdx = strictToIdx.has(sk)
-      ? strictToIdx.get(sk)
-      : (keyToIdx.has(k) && (!inc.suiteName || !merged[keyToIdx.get(k)]?.suiteName || normalizeTitleKey(inc.suiteName) === normalizeTitleKey(merged[keyToIdx.get(k)]?.suiteName))
-        ? keyToIdx.get(k)
-        : undefined);
+    let hitIdx;
+    if (inc.id && idToIdx.has(String(inc.id))) {
+      const byIdIdx = idToIdx.get(String(inc.id));
+      const prevById = merged[byIdIdx];
+      const prevTk = normalizeTitleKey(prevById?.title);
+      const incTk = normalizeTitleKey(inc.title);
+      const titleOk = !prevTk || !incTk || prevTk === incTk;
+      if (prevById && titleOk && areComposersCompatible(prevById.composer, inc.composer)) {
+        hitIdx = byIdIdx;
+      }
+    }
+    if (hitIdx === undefined) {
+      hitIdx = pickBestMatchIdx(strictToIdxs.get(sk), inc, false);
+    }
+    if (hitIdx === undefined) {
+      hitIdx = pickBestMatchIdx(keyToIdxs.get(k), inc, true);
+    }
     if (hitIdx !== undefined) {
       const prev = merged[hitIdx];
       merged[hitIdx] = {
@@ -2040,13 +2193,60 @@ function mergeRepertoireLists(baseList, incomingList) {
       };
       updated++;
     } else {
-      strictToIdx.set(sk, merged.length);
-      keyToIdx.set(k, merged.length);
-      merged.push(inc);
+      const nextId = (!inc.id || idToIdx.has(String(inc.id))) ? genId('rep') : inc.id;
+      const toPush = nextId === inc.id ? inc : { ...inc, id: nextId };
+      const newIdx = merged.length;
+      if (toPush.id) idToIdx.set(String(toPush.id), newIdx);
+      pushIdx(strictToIdxs, sk, newIdx);
+      pushIdx(keyToIdxs, k, newIdx);
+      merged.push(toPush);
       added++;
     }
   });
   return { merged, added, updated };
+}
+
+function matchRepertoireItemsForReplace(currentItems, incomingItems) {
+  const cur = Array.isArray(currentItems) ? currentItems.filter(Boolean) : [];
+  const inc = Array.isArray(incomingItems) ? incomingItems.filter(Boolean) : [];
+  const fullPool = new Map();
+  const strictPool = new Map();
+  const loosePool = new Map();
+  const pushPool = (mp, key, item) => {
+    if (!mp.has(key)) mp.set(key, []);
+    mp.get(key).push(item);
+  };
+  cur.forEach(oldIt => {
+    if (!oldIt || !oldIt.id) return;
+    const oldV = normalizeRepVoicingAccomp(oldIt).voicing;
+    const fk = `${normalizeTitleKey(oldIt.suiteName || '')}__${normalizeTitleKey(oldIt.title)}__${oldV}__${normalizeComposerCompareKey(oldIt.composer)}`;
+    const sk = `${normalizeTitleKey(oldIt.title)}__${oldV}__${normalizeComposerCompareKey(oldIt.composer)}`;
+    const lk = `${normalizeTitleKey(oldIt.title)}__${oldV}`;
+    pushPool(fullPool, fk, oldIt);
+    pushPool(strictPool, sk, oldIt);
+    pushPool(loosePool, lk, oldIt);
+  });
+  const usedIds = new Set();
+  const matches = inc.map(item => {
+    const incV = normalizeRepVoicingAccomp(item).voicing;
+    const fk = `${normalizeTitleKey(item.suiteName || '')}__${normalizeTitleKey(item.title)}__${incV}__${normalizeComposerCompareKey(item.composer)}`;
+    const sk = `${normalizeTitleKey(item.title)}__${incV}__${normalizeComposerCompareKey(item.composer)}`;
+    const lk = `${normalizeTitleKey(item.title)}__${incV}`;
+    const incSuiteKey = normalizeTitleKey(item.suiteName || '');
+    const pick = (arr, checkSuite) => (arr || []).find(o => {
+      if (usedIds.has(o.id)) return false;
+      if (!areComposersCompatible(o.composer, item.composer)) return false;
+      if (checkSuite && incSuiteKey && o.suiteName && normalizeTitleKey(o.suiteName) !== incSuiteKey) return false;
+      return true;
+    });
+    const match = pick(fullPool.get(fk), false)
+      || pick(strictPool.get(sk), true)
+      || pick(loosePool.get(lk), true)
+      || null;
+    if (match) usedIds.add(match.id);
+    return match;
+  });
+  return { matches, updatedCount: usedIds.size };
 }
 
 function decodeCsvArrayBufferAuto(buffer) {
@@ -2072,32 +2272,10 @@ function computeRepertoireImportPreview(currentItems, incomingItems, mode = 'mer
   const cur = Array.isArray(currentItems) ? currentItems.filter(Boolean) : [];
   const inc = Array.isArray(incomingItems) ? incomingItems.filter(Boolean) : [];
   if (mode === 'replace') {
-    const strictPool = new Map();
-    const loosePool = new Map();
-    cur.forEach(oldIt => {
-      if (!oldIt || !oldIt.id) return;
-      const sk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}__${normalizeComposerCompareKey(oldIt.composer)}`;
-      const lk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}`;
-      if (!strictPool.has(sk)) strictPool.set(sk, []);
-      strictPool.get(sk).push(oldIt);
-      if (!loosePool.has(lk)) loosePool.set(lk, []);
-      loosePool.get(lk).push(oldIt);
-    });
-    const usedIds = new Set();
-    let updated = 0;
-    inc.forEach(item => {
-      const sk = `${normalizeTitleKey(item.title)}__${String(item.voicing || '').trim()}__${normalizeComposerCompareKey(item.composer)}`;
-      const lk = `${normalizeTitleKey(item.title)}__${String(item.voicing || '').trim()}`;
-      const match = (strictPool.get(sk) || []).find(o => !usedIds.has(o.id))
-        || (loosePool.get(lk) || []).find(o => !usedIds.has(o.id));
-      if (match) {
-        usedIds.add(match.id);
-        updated++;
-      }
-    });
-    const added = Math.max(0, inc.length - updated);
-    const deleted = Math.max(0, cur.length - updated);
-    return { added, updated, deleted, totalAfter: inc.length };
+    const { updatedCount } = matchRepertoireItemsForReplace(cur, inc);
+    const added = Math.max(0, inc.length - updatedCount);
+    const deleted = Math.max(0, cur.length - updatedCount);
+    return { added, updated: updatedCount, deleted, totalAfter: inc.length };
   }
   const res = mergeRepertoireLists(cur, inc);
   return { added: res.added, updated: res.updated, deleted: 0, totalAfter: res.merged.length };
@@ -2204,7 +2382,7 @@ function openRepertoireImportModal() {
       const parsedRows = parseDelimitedSheetText(raw);
       const incoming = convertSheetRowsToRepertoireItems(parsedRows);
       if (!incoming.length) {
-        showToast('有効な楽曲データが見つかりませんでした（9列のCSVまたはシート貼り付けを確認してください）', 'warn');
+        showToast('有効な楽曲データが見つかりませんでした（12列または旧9列のCSV／シート貼り付けを確認してください）', 'warn');
         return;
       }
       const mode = root.querySelector('input[name="rep-imp-mode"]:checked')?.value || 'merge';
@@ -2232,25 +2410,10 @@ function openRepertoireImportModal() {
         await mutateSongDatabaseInSupabase(cur => {
           if (mode === 'replace') {
             // 全件入れ替え時も既存曲の ID（repertoireId 参照先）と extraReferences を可能な限り引き継いで孤児化を防止
-            const strictPool = new Map();
-            const loosePool = new Map();
-            (cur || []).forEach(oldIt => {
-              if (!oldIt || !oldIt.id) return;
-              const sk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}__${normalizeComposerCompareKey(oldIt.composer)}`;
-              const lk = `${normalizeTitleKey(oldIt.title)}__${String(oldIt.voicing || '').trim()}`;
-              if (!strictPool.has(sk)) strictPool.set(sk, []);
-              strictPool.get(sk).push(oldIt);
-              if (!loosePool.has(lk)) loosePool.set(lk, []);
-              loosePool.get(lk).push(oldIt);
-            });
-            const usedIds = new Set();
-            return incoming.map(inc => {
-              const sk = `${normalizeTitleKey(inc.title)}__${String(inc.voicing || '').trim()}__${normalizeComposerCompareKey(inc.composer)}`;
-              const lk = `${normalizeTitleKey(inc.title)}__${String(inc.voicing || '').trim()}`;
-              const match = (strictPool.get(sk) || []).find(o => !usedIds.has(o.id))
-                || (loosePool.get(lk) || []).find(o => !usedIds.has(o.id));
+            const { matches } = matchRepertoireItemsForReplace(cur, incoming);
+            return incoming.map((inc, idx) => {
+              const match = matches[idx];
               if (!match) return inc;
-              usedIds.add(match.id);
               return {
                 ...inc,
                 id: match.id,
@@ -2284,21 +2447,28 @@ function openRepertoireImportModal() {
       const btn = e.currentTarget;
       const seeds = Array.isArray(window.DEFAULT_SONG_DATABASE) ? window.DEFAULT_SONG_DATABASE : [];
       if (!seeds.length) return;
-      btn.disabled = true;
-      try {
-        let stats = { added: 0, updated: 0 };
-        await mutateSongDatabaseInSupabase(cur => {
-          const res = mergeRepertoireLists(cur, seeds);
-          stats = { added: res.added, updated: res.updated };
-          return res.merged;
-        });
-        closeModal(true);
-        renderView();
-        showToast(`🔄 初期147曲データをマージしました（追加 ${stats.added}曲 ／ 補完 ${stats.updated}曲）`, 'success');
-      } catch (err) {
-        btn.disabled = false;
-        showToast(`復元エラー：${err?.message || err}`, 'error');
-      }
+      const ok = await openConfirmDialog({
+        title: '初期147曲をマージ復元',
+        message: '初期収録のデジタル書庫（147曲）を現在の書庫にマージしますか？\n※既存の曲は作曲者・編成・組曲を照合して補完されます。',
+        confirmLabel: 'マージ復元する',
+        cancelLabel: 'キャンセル'
+      });
+      if (!ok) return;
+      return withButtonLock(btn, async () => {
+        try {
+          let stats = { added: 0, updated: 0 };
+          await mutateSongDatabaseInSupabase(cur => {
+            const res = mergeRepertoireLists(cur, seeds);
+            stats = { added: res.added, updated: res.updated };
+            return res.merged;
+          });
+          closeModal(true);
+          renderView();
+          showToast(`🔄 初期147曲データをマージしました（追加 ${stats.added}曲 ／ 補完 ${stats.updated}曲）`, 'success');
+        } catch (err) {
+          showToast(`復元エラー：${err?.message || err}`, 'error');
+        }
+      });
     });
   });
 }
@@ -2507,6 +2677,12 @@ function bindRepertoireEvents() {
 
   document.getElementById('rep-tog-ref')?.addEventListener('click', () => {
     ui.repOnlyRefAudio = !ui.repOnlyRefAudio;
+    ui.repVisibleLimit = 48;
+    renderView();
+  });
+
+  document.getElementById('rep-suite-sel')?.addEventListener('change', e => {
+    ui.repSuite = e.target.value || '';
     ui.repVisibleLimit = 48;
     renderView();
   });

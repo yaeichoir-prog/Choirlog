@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.152';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.153';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -24,7 +24,7 @@ const TAB_SCRIPT_DEPS = {
   manageEvents: ['js/venues.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/song_database.js', 'js/events.js'],
   stageHistory: ['js/venues.js', 'js/event_records.js', 'js/events.js', 'js/song_database.js', 'js/event_ops_pack.js', 'js/stage_history.js'],
   venues: ['js/events.js', 'js/venues.js'],
-  repertoire: ['js/events.js', 'js/songs_events.js', 'js/song_database.js'],
+  repertoire: ['js/events.js', 'js/event_records.js', 'js/songs_events.js', 'js/song_database.js'],
   library: ['js/library.js'],
   createExercise: ['js/library.js', 'js/exercise_part.js'],
   createPart: ['js/exercise_part.js'],

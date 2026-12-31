@@ -651,26 +651,29 @@ function renderSongsView() {
 
         <!-- サブタブ（マイルストーン / 課題 / つぶやき）：参考音源再生中の部分更新対象コンテナ -->
         <div id="song-subtab-panel" class="space-y-3.5">
-        <div class="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-sm flex items-center gap-1 flex-wrap">
-          <div class="grid grid-cols-3 gap-1 flex-1 min-w-[240px]">
+        <div class="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-sm flex items-center gap-1.5 flex-wrap">
+          <div class="grid grid-cols-3 gap-1 flex-1 min-w-0">
             <button type="button" data-song-dtab="milestones"
-              class="song-dtab-btn min-h-[44px] py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'milestones' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
-              🚩 マイルストーン <span class="text-[10px] opacity-85">(${(() => {
+              class="song-dtab-btn min-h-[44px] py-1.5 px-1.5 rounded-xl text-[11px] font-extrabold transition flex flex-col items-center justify-center leading-tight gap-0.5 ${songSubTab === 'milestones' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              <span class="whitespace-nowrap">🚩 マイルストーン</span>
+              <span class="text-[10px] opacity-85 whitespace-nowrap">${(() => {
                 const subAll = milestones.flatMap(m => Array.isArray(m.children) ? m.children : []);
                 const subDone = subAll.filter(c => c.done).length;
-                return subAll.length ? `親${doneMsCount}/${milestones.length}・子${subDone}/${subAll.length}` : `${doneMsCount}/${milestones.length}`;
-              })()})</span>
+                return subAll.length ? `${doneMsCount}/${milestones.length}・子${subDone}/${subAll.length}` : `親${doneMsCount}/${milestones.length}`;
+              })()}</span>
             </button>
             <button type="button" data-song-dtab="tasks"
-              class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'tasks' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
-              ✅ 課題 <span class="text-[10px] opacity-85">(${openSongTasksCount})</span>
+              class="song-dtab-btn min-h-[44px] py-1.5 px-1.5 rounded-xl text-[11px] font-extrabold transition flex flex-col items-center justify-center leading-tight gap-0.5 ${songSubTab === 'tasks' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              <span class="whitespace-nowrap">✅ 課題</span>
+              <span class="text-[10px] opacity-85 whitespace-nowrap">(${openSongTasksCount})</span>
             </button>
             <button type="button" data-song-dtab="memos"
-              class="song-dtab-btn py-2 px-2 rounded-xl text-[11px] font-extrabold transition ${songSubTab === 'memos' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
-              💭 つぶやき <span class="text-[10px] opacity-85">(${allIssues.length})</span>
+              class="song-dtab-btn min-h-[44px] py-1.5 px-1.5 rounded-xl text-[11px] font-extrabold transition flex flex-col items-center justify-center leading-tight gap-0.5 ${songSubTab === 'memos' ? 'bg-navy-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}">
+              <span class="whitespace-nowrap">💭 つぶやき</span>
+              <span class="text-[10px] opacity-85 whitespace-nowrap">(${allIssues.length})</span>
             </button>
           </div>
-          ${(!isArchivedSong && songSubTab !== 'memos') ? `<button type="button" class="song-quick-record-trigger px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold shrink-0">✏️ つぶやく</button>` : ''}
+          ${(!isArchivedSong && songSubTab !== 'memos') ? `<button type="button" class="song-quick-record-trigger w-full sm:w-auto min-h-[40px] px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold shrink-0 text-center">✏️ つぶやく</button>` : ''}
         </div>
 
         ${songSubTab === 'milestones' ? (() => {
@@ -690,9 +693,9 @@ function renderSongsView() {
               const tDone = t.status === 'done';
               const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : (!isArchivedSong && canEditPartPlan()));
               return `
-                <div class="flex items-start gap-1.5 bg-white/90 px-2 py-1.5 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
+                <div class="flex items-start gap-2 bg-white/90 px-2.5 py-2 rounded-xl border border-slate-200/80 ${tDone ? 'opacity-70' : ''}">
                   <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'} aria-label="課題の完了を切替"
-                    class="song-toggle-task-btn min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0">
+                    class="song-toggle-task-btn w-6 h-6 rounded-lg hover:bg-emerald-50 flex items-center justify-center shrink-0">
                     <span class="w-5 h-5 rounded border flex items-center justify-center text-[10px] font-extrabold ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</span>
                   </button>
                   <div class="min-w-0 flex-1">
@@ -739,7 +742,7 @@ function renderSongsView() {
           </div>
 
           ${milestones.length ? `
-            <div class="grid grid-cols-1 ${milestones.some(m => (m.children || []).length > 0) ? '' : 'md:grid-cols-2'} gap-2.5">
+            <div class="space-y-2.5">
               ${milestones.map(ms => {
                 const hasDue = Boolean(ms.due);
                 const cd = hasDue ? countdownBadge(daysUntil(ms.due)) : null;
@@ -758,38 +761,36 @@ function renderSongsView() {
                 const readableHistoryMode = isArchivedSong;
                 return `
                   <div class="p-3 rounded-2xl border ${ms.done ? (readableHistoryMode ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : (readableHistoryMode ? 'bg-slate-50 border-slate-200' : 'bg-emerald-50/40 border-emerald-200')} space-y-2">
-                    <div class="flex items-start justify-between gap-2">
-                      <div class="flex items-start gap-2 min-w-0">
-                        <button type="button" data-toggle-ms="${esc(ms.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'} aria-label="親目標の達成を切替"
-                          class="toggle-ms-btn min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0">
-                          <span class="w-5 h-5 rounded-lg border flex items-center justify-center text-xs font-extrabold ${ms.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</span>
-                        </button>
-                        <div class="min-w-0">
-                          <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">🚩 親目標</span>
-                            <span class="text-[10px] font-extrabold text-slate-600">📅 ${hasDue ? `${formatShortDate(ms.due)}締切` : '期日未定'}</span>
-                            ${ms.done
-                              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済' + (ms.done_at ? ' ' + formatShortDate(ms.done_at) : '') + '</span>'
-                              : (readableHistoryMode
-                                  ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-extrabold">当時未完</span>'
-                                  : (cd ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''))}
-                            ${subs.length ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">小目標 ${subDoneCnt}/${subs.length}</span>` : ''}
-                            ${totalMsTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">課題 ${totalMsTaskDone}/${totalMsTasks.length} 完了</span>` : ''}
-                          </div>
-                          <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${(ms.done && !readableHistoryMode) ? 'line-through text-slate-500' : ''}">${esc(ms.label)}</p>
-                          ${ms.description ? `<p class="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(ms.description)}</p>` : ''}
+                    <div class="flex items-start gap-2 min-w-0">
+                      <button type="button" data-toggle-ms="${esc(ms.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'} aria-label="親目標の達成を切替"
+                        class="toggle-ms-btn w-7 h-7 -mt-0.5 -ml-0.5 rounded-lg hover:bg-emerald-100/70 flex items-center justify-center shrink-0">
+                        <span class="w-5 h-5 rounded-lg border flex items-center justify-center text-xs font-extrabold ${ms.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-300 text-transparent'}">✓</span>
+                      </button>
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">🚩 親目標</span>
+                          <span class="text-[10px] font-extrabold text-slate-600">📅 ${hasDue ? `${formatShortDate(ms.due)}締切` : '期日未定'}</span>
+                          ${ms.done
+                            ? '<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-extrabold">✅ 達成済' + (ms.done_at ? ' ' + formatShortDate(ms.done_at) : '') + '</span>'
+                            : (readableHistoryMode
+                                ? '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[9px] font-extrabold">当時未完</span>'
+                                : (cd ? `<span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold ${cd.cls}">${cd.text}</span>` : ''))}
+                          ${subs.length ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9px] font-extrabold">小目標 ${subDoneCnt}/${subs.length}</span>` : ''}
+                          ${totalMsTasks.length ? `<span class="px-1.5 py-0.5 rounded bg-white border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">課題 ${totalMsTaskDone}/${totalMsTasks.length} 完了</span>` : ''}
                         </div>
+                        <p class="text-xs font-extrabold text-slate-900 mt-0.5 break-words ${(ms.done && !readableHistoryMode) ? 'line-through text-slate-500' : ''}">${esc(ms.label)}</p>
+                        ${ms.description ? `<p class="text-[11px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">${esc(ms.description)}</p>` : ''}
                       </div>
-                      ${(!isArchivedSong && canEditPartPlan()) ? `
-                        <div class="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                          ${!ms.done ? `<button type="button" data-add-sub-ms="${esc(ms.id)}" class="add-sub-ms-btn min-h-[40px] px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50">＋小目標</button>` : ''}
-                          <button type="button" data-edit-ms="${esc(ms.id)}" aria-label="目標を編集" class="edit-ms-btn min-h-[40px] px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold text-indigo-700 hover:bg-indigo-50">✏️ 編集</button>
-                          <button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn ml-2 min-h-[40px] px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold text-rose-700 hover:bg-rose-50 border border-rose-200/70">削除</button>
-                        </div>
-                      ` : ''}
                     </div>
+                    ${(!isArchivedSong && canEditPartPlan()) ? `
+                      <div class="pt-1.5 border-t border-emerald-200/60 flex items-center justify-end gap-1.5 flex-wrap">
+                        ${!ms.done ? `<button type="button" data-add-sub-ms="${esc(ms.id)}" class="add-sub-ms-btn min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold bg-white border border-emerald-300 text-emerald-800 hover:bg-emerald-50">＋小目標</button>` : ''}
+                        <button type="button" data-edit-ms="${esc(ms.id)}" aria-label="目標を編集" class="edit-ms-btn min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-indigo-700 hover:bg-indigo-50 border border-indigo-200/70 bg-white">✏️ 編集</button>
+                        <button type="button" data-del-ms="${esc(ms.id)}" class="del-ms-btn min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-rose-700 hover:bg-rose-50 border border-rose-200/70 bg-white">削除</button>
+                      </div>
+                    ` : ''}
                     ${subs.length ? `
-                      <details class="pl-4 pt-1.5 border-t border-emerald-200/70">
+                      <details class="pl-2.5 sm:pl-4 pt-1.5 border-t border-emerald-200/70">
                         <summary class="text-[10px] font-extrabold text-indigo-900 cursor-pointer select-none py-0.5">↳ 小マイルストーン（${subDoneCnt}/${subs.length} 達成）</summary>
                         <div class="mt-1.5 space-y-1.5">
                         ${subs.map(sub => {
@@ -799,14 +800,14 @@ function renderSongsView() {
                             .sort((a, b) => (a.status === 'done') - (b.status === 'done') || (a.measure_sort ?? 9999) - (b.measure_sort ?? 9999));
                           const subTaskDone = subTasks.filter(t => t.status === 'done').length;
                           return `
-                            <div class="p-2.5 rounded-xl border ${sub.done ? (readableHistoryMode ? 'bg-white border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : 'bg-white border-emerald-200/90'} space-y-1">
-                              <div class="flex items-start justify-between gap-2">
-                                <div class="flex items-start gap-2 min-w-0">
+                            <div class="p-2.5 rounded-xl border ${sub.done ? (readableHistoryMode ? 'bg-white border-emerald-200' : 'bg-slate-50 border-slate-200 opacity-75') : 'bg-white border-emerald-200/90'} space-y-1.5">
+                              <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                                <div class="flex items-start gap-2 min-w-0 flex-1">
                                   <button type="button" data-toggle-ms="${esc(sub.id)}" ${(canEditPartPlan() && !isArchivedSong) ? '' : 'disabled'} aria-label="小目標の達成を切替"
-                                    class="toggle-ms-btn min-w-[44px] min-h-[44px] -m-2 flex items-center justify-center shrink-0">
+                                    class="toggle-ms-btn w-6 h-6 -mt-0.5 -ml-0.5 rounded-lg hover:bg-emerald-50 flex items-center justify-center shrink-0">
                                     <span class="w-4 h-4 rounded border flex items-center justify-center text-[10px] font-extrabold ${sub.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-400 text-transparent'}">✓</span>
                                   </button>
-                                  <div class="min-w-0">
+                                  <div class="min-w-0 flex-1">
                                     <div class="flex items-center gap-1.5 flex-wrap">
                                       <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-100 text-[9px] font-extrabold">↳ 小目標</span>
                                       ${sub.due ? `<span class="text-[10px] font-bold text-slate-500">📅 ${formatShortDate(sub.due)}</span>` : ''}
@@ -818,14 +819,14 @@ function renderSongsView() {
                                   </div>
                                 </div>
                                 ${(!isArchivedSong && canEditPartPlan()) ? `
-                                  <div class="flex items-center gap-2 shrink-0">
-                                    <button type="button" data-edit-ms="${esc(sub.id)}" class="edit-ms-btn min-w-[40px] min-h-[40px] px-2 py-1 rounded-lg text-[11px] font-extrabold text-indigo-600 hover:bg-indigo-50 flex items-center justify-center" aria-label="小目標を編集">✏️</button>
-                                    <button type="button" data-del-ms="${esc(sub.id)}" class="del-ms-btn ml-1 min-h-[40px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-rose-500 hover:bg-rose-50 border border-rose-200/70">削除</button>
+                                  <div class="flex items-center justify-end gap-1.5 shrink-0">
+                                    <button type="button" data-edit-ms="${esc(sub.id)}" class="edit-ms-btn min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-indigo-700 hover:bg-indigo-50 border border-indigo-200/70 bg-white flex items-center justify-center" aria-label="小目標を編集">✏️ 編集</button>
+                                    <button type="button" data-del-ms="${esc(sub.id)}" class="del-ms-btn min-h-[36px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold text-rose-600 hover:bg-rose-50 border border-rose-200/70 bg-white">削除</button>
                                   </div>
                                 ` : ''}
                               </div>
                               ${(subTasks.length || subLinked.length) ? `
-                                <details class="pl-6">
+                                <details class="pl-2.5 sm:pl-6">
                                   <summary class="text-[10px] font-extrabold text-emerald-800 cursor-pointer select-none py-0.5">
                                     課題（${subTasks.length ? `${subTaskDone}/${subTasks.length} 完了` : `${subLinked.length}件`}）
                                   </summary>
@@ -841,7 +842,7 @@ function renderSongsView() {
                       </details>
                     ` : ''}
                     ${(directTasks.length || linked.length) ? `
-                      <details class="pl-7">
+                      <details class="pl-2.5 sm:pl-6">
                         <summary class="text-[10px] font-extrabold text-emerald-900 cursor-pointer select-none py-0.5">
                           ${subs.length ? '親目標に直接紐づく課題' : '紐づく課題'}（${directTasks.length ? `${directTaskDone}/${directTasks.length} 完了` : `${linked.length}件`}）
                         </summary>
@@ -868,9 +869,11 @@ function renderSongsView() {
                     const tDone = t.status === 'done';
                     const canThisTask = !isArchivedSong && (typeof canToggleMusicalTask === 'function' ? canToggleMusicalTask(t, { isArchivedSong }) : canToggleTask);
                     return `
-                      <div class="flex items-start gap-1.5 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 ${tDone ? 'opacity-70' : ''}">
-                        <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'}
-                          class="song-toggle-task-btn w-4 h-4 mt-0.5 rounded border flex items-center justify-center text-[10px] font-extrabold shrink-0 ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</button>
+                      <div class="flex items-start gap-2 bg-white px-2.5 py-2 rounded-xl border border-slate-200 ${tDone ? 'opacity-70' : ''}">
+                        <button type="button" data-song-toggle-task="${esc(t.id)}" ${canThisTask ? '' : 'disabled'} aria-label="課題の完了を切替"
+                          class="song-toggle-task-btn w-6 h-6 rounded-lg hover:bg-emerald-50 flex items-center justify-center shrink-0">
+                          <span class="w-5 h-5 rounded border flex items-center justify-center text-[10px] font-extrabold ${tDone ? 'bg-emerald-600 border-emerald-600 text-white' : (canThisTask ? 'bg-white border-emerald-400 text-transparent' : 'bg-slate-100 border-slate-200 text-transparent cursor-not-allowed')}">✓</span>
+                        </button>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1 flex-wrap">
                             ${t.measure ? `<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 text-[9px] font-extrabold">${esc(t.measure)}小節</span>` : ''}
@@ -1247,6 +1250,7 @@ function bindSongsEvents(opts = {}) {
     ui.repUsage = 'all';
     ui.repVoicing = 'all';
     ui.repAccomp = 'all';
+    ui.repSuite = '';
     ui.repComposer = '';
     ui.repOnlySheet = false;
     ui.repOnlyPracticeAudio = false;

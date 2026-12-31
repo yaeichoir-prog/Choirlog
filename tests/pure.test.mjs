@@ -5415,3 +5415,118 @@ test('v20.152: 楽曲DBに組曲名/曲順・演奏実績カラム＆UIを追加
     assert.ok(migSql.includes(sym), `v20.152 SQL に ${sym} が含まれること`);
   }
 });
+
+test('v20.153: 楽曲DB点検修正（同名異曲衝突防止・旧9列＋空列判定・英語曲I誤認防止・連携・キャッシュ・CSS）', () => {
+  const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const coreJs = read('js/core.js');
+  const appJs = read('js/app.js');
+  const seJs = read('js/songs_events.js');
+  const csJs = read('js/concert_sheet.js');
+  const sdJs = read('js/song_database.js');
+  const migSql = read('supabase/migrations/20261231100000_v20_152_repertoire_suite_and_history.sql');
+  const setupSql = read('docs/supabase_setup.sql');
+  const css = read('css/tailwind.css');
+  const P = loadChoirPureContext();
+
+  // 1. mergeRepertoireLists: 同名・同編成・別作曲者が衝突しない
+  const merged = P.mergeRepertoireLists(
+    [{ id: 'rep_a', title: 'Ave Maria', voicing: '混声', composer: 'ストラヴィンスキー', suiteName: '' }],
+    [{ id: 'rep_b', title: 'Ave Maria', voicing: '混声', composer: 'F. Biebl', suiteName: '' }]
+  );
+  assert.equal(merged.added, 1);
+  assert.equal(merged.updated, 0);
+  assert.equal(merged.merged.length, 2);
+
+  // DEFAULT_SONG_DATABASE 自身のマージ復元で147件・作曲者不変
+  const seedMatch = sdJs.match(/window\.DEFAULT_SONG_DATABASE = (\[[\s\S]*?\n\]);/);
+  assert.ok(seedMatch);
+  const seedList = JSON.parse(seedMatch[1]);
+  const selfMerged = P.mergeRepertoireLists(seedList, seedList);
+  assert.equal(selfMerged.merged.length, 147);
+  assert.equal(selfMerged.added, 0);
+  assert.equal(selfMerged.merged.find(x => x.id === 'rep_035').composer, 'ストラヴィンスキー');
+  assert.equal(selfMerged.merged.find(x => x.id === 'rep_087').composer, 'F. Biebl');
+
+  // 2. replace モードも同名・同編成・別作曲者を別曲扱い
+  const repPrev = P.computeRepertoireImportPreview(
+    [{ id: 'rep_a', title: 'Ave Maria', voicing: '混声', composer: 'ストラヴィンスキー' }],
+    [{ id: 'tmp_b', title: 'Ave Maria', voicing: '混声', composer: 'F. Biebl' }],
+    'replace'
+  );
+  assert.deepEqual({ ...repPrev }, { added: 1, updated: 0, deleted: 1, totalAfter: 1 });
+
+  // 3. 旧9列ヘッダ＋末尾空列3つ（計12列）でも旧9列としてパース
+  const legacyWithBlanks = P.convertSheetRowsToRepertoireItems([
+    ['用途', '編成', '曲名', '作曲者', '分数', '備考', '楽譜・音源フォルダ', '音取り音源', '参考音源', '', '', ''],
+    ['アンサンブル', '混声', 'Ⅰ.はる（「そのあと」より）', '上田真樹', '2:40', '2026 弥栄校外\n歌いやすい', 'あり', '〇', '', '', '', '']
+  ]);
+  assert.equal(legacyWithBlanks.length, 1);
+  assert.equal(legacyWithBlanks[0].title, 'はる');
+  assert.equal(legacyWithBlanks[0].suiteName, 'そのあと');
+  assert.equal(legacyWithBlanks[0].composer, '上田真樹');
+  assert.equal(legacyWithBlanks[0].performanceHistory, '2026 弥栄校外');
+
+  // 4. 英語曲先頭 I や混声合唱のための「」・（混声4部）を誤分離しない
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('I Will Lift Mine Eyes (Suite)'))),
+    { title: 'I Will Lift Mine Eyes', suiteName: 'Suite', suiteOrder: null }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('混声合唱のための「レクイエム」'))),
+    { title: '混声合唱のための「レクイエム」', suiteName: '', suiteOrder: null }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('大地讃頌（混声4部）'))),
+    { title: '大地讃頌（混声4部）', suiteName: '', suiteOrder: null }
+  );
+
+  // 5. 他モジュール連携・モーダル閉鎖・組曲セレクト・キャッシュ件数照合
+  assert.ok(csJs.includes('getSongDatabaseList') && !csJs.includes('db?.repertoire'));
+  assert.match(appJs, /repertoire:\s*\[[^\]]*'js\/event_records\.js'/);
+  assert.match(seJs, /jump-song-rep-btn[\s\S]{0,300}ui\.repSuite\s*=\s*''/);
+  assert.ok(sdJs.includes('id="rep-suite-sel"') && /openModal\(buildModalHTML\(\), bindModalBody,[\s\S]{0,80}onClose:/.test(sdJs));
+  assert.ok(coreJs.includes("select('updated_at', { count: 'exact' })") && coreJs.includes('cachedRep.count === repHeadRes.count'));
+
+  // 6. SQL updated_at 更新・setup SQL カラム完備
+  assert.ok(migSql.includes('updated_at = now()'));
+  assert.ok(!/regexp_match\(v_title,[^;]+,\s*'i'\)/.test(migSql));
+  for (const col of ['accompaniment text', 'suite_name text', 'suite_order integer', 'performance_history text', 'idx_repertoire_items_suite_name']) {
+    assert.ok(setupSql.includes(col), `docs/supabase_setup.sql に ${col} が含まれること`);
+  }
+
+  // 7. ビルド済み Tailwind CSS クラス確認
+  for (const cls of ['bg-violet-50/40', 'bg-violet-50/50', 'border-violet-200/80', 'bg-amber-50/60', 'bg-amber-50/40', 'sm:grid-cols-[1fr_110px]', 'sm:w-auto']) {
+    const escaped = '.' + cls.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+    assert.ok(css.includes(escaped), `css/tailwind.css に ${cls} が含まれること`);
+  }
+
+  // 8. 再点検修正：正規化済みDB配列 × DEFAULT_SONG_DATABASE マージ復元で重複0・ID一意
+  const dbNormalized = seedList.map(x => {
+    const v = String(x.voicing || '');
+    const hasPiano = /ピアノ|piano/i.test(v);
+    const voicing = v.replace(/[、,\s]*(ピアノ伴奏|ピアノ|piano)/ig, '').replace(/^[、,\s]+|[、,\s]+$/g, '');
+    return { ...x, voicing, accompaniment: hasPiano ? 'piano' : (voicing ? 'acapella' : '') };
+  });
+  const restoreMerged = P.mergeRepertoireLists(dbNormalized, seedList);
+  assert.equal(restoreMerged.merged.length, 147);
+  assert.equal(restoreMerged.added, 0);
+  assert.equal(new Set(restoreMerged.merged.map(x => x.id)).size, 147);
+
+  // 9. 再点検修正：単独ローマ数字 V. の抽出・#rep-suite-sel レスポンシブ・SQL/0件キャッシュ
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('V. Finale（「天使のいる構図」より）'))),
+    { title: 'Finale', suiteName: '天使のいる構図', suiteOrder: 5 }
+  );
+  assert.match(sdJs, /id="rep-suite-sel"[\s\S]{0,160}w-full sm:w-auto min-w-0[\s\S]{0,80}min-h-\[44px\]/);
+  assert.ok(migSql.includes('VI{0,3}|I{1,3}'));
+  assert.ok(coreJs.includes("writeRepertoireLocalCache([], '')"));
+
+  // 10. 楽曲DBテーブル化・曲マイルストーン崩れ修正・新規CSS確認
+  assert.ok(sdJs.includes('<table') && sdJs.includes('<thead>') && sdJs.includes('<tbody') && sdJs.includes('data-rep-detail='));
+  assert.ok(!seJs.includes('-m-2') && !seJs.includes("milestones.some(m => (m.children || []).length > 0) ? '' : 'md:grid-cols-2'"));
+  assert.equal((seJs.match(/class="song-dtab-btn min-h-\[44px\]/g) || []).length, 3);
+  for (const cls of ['divide-slate-200/80', 'border-l-amber-400', 'tabular-nums', 'min-h-[36px]']) {
+    const escaped = '.' + cls.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
+    assert.ok(css.includes(escaped), `css/tailwind.css に ${cls} が含まれること`);
+  }
+});

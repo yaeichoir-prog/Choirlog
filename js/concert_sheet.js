@@ -2084,7 +2084,9 @@ function extractEventSongsForProgram(ev, songPool = null, repPool = null) {
       ];
   const repList = Array.isArray(repPool)
     ? repPool
-    : (Array.isArray(db?.repertoire) ? db.repertoire : []);
+    : (typeof getSongDatabaseList === 'function'
+      ? getSongDatabaseList()
+      : (Array.isArray(db?.songDatabase) ? db.songDatabase : []));
   const findSong = sid => allSongs.find(s => String(s.id) === String(sid)) || null;
   const normKey = s => String(s || '').replace(/[\s　]+/g, ' ').trim().toLowerCase();
   const findRep = s => {

@@ -88,9 +88,13 @@ CREATE TABLE IF NOT EXISTS public.repertoire_items (
   sort_index integer NOT NULL DEFAULT 1000,
   usage text NOT NULL DEFAULT ''::text,
   voicing text NOT NULL DEFAULT ''::text,
+  accompaniment text NOT NULL DEFAULT ''::text,
+  suite_name text NOT NULL DEFAULT ''::text,
+  suite_order integer,
   title text NOT NULL DEFAULT ''::text,
   composer text NOT NULL DEFAULT ''::text,
   duration text NOT NULL DEFAULT ''::text,
+  performance_history text NOT NULL DEFAULT ''::text,
   note text NOT NULL DEFAULT ''::text,
   folder_url text NOT NULL DEFAULT ''::text,
   sheet_status text NOT NULL DEFAULT ''::text,
@@ -263,6 +267,7 @@ CREATE INDEX IF NOT EXISTS idx_notifications_created ON public.notifications USI
 CREATE INDEX IF NOT EXISTS idx_notifications_target_user_id ON public.notifications USING btree (target_user_id);
 
 CREATE INDEX IF NOT EXISTS idx_repertoire_items_sort ON public.repertoire_items USING btree (sort_index);
+CREATE INDEX IF NOT EXISTS idx_repertoire_items_suite_name ON public.repertoire_items (suite_name) WHERE suite_name <> '';
 
 -- ============================================================================
 -- 4. 権限判定ヘルパー & RPC関数（全10関数）

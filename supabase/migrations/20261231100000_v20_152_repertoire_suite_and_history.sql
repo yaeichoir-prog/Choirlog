@@ -18,37 +18,37 @@ CREATE INDEX IF NOT EXISTS idx_repertoire_items_suite_name
   WHERE suite_name <> '';
 
 -- 2. 初期収録曲のうちスペース区切り等で誤爆しやすい既知組曲ケースを正確に分離（未設定行のみ）
-UPDATE public.repertoire_items SET title = '原文 国破れて山河在り', suite_name = '超訳 恋愛詩集Ⅰ', suite_order = COALESCE(suite_order, 1)
+UPDATE public.repertoire_items SET title = '原文 国破れて山河在り', suite_name = '超訳 恋愛詩集Ⅰ', suite_order = COALESCE(suite_order, 1), updated_at = now()
   WHERE id = 'rep_012' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '超訳 国破れて山河あり', suite_name = '超訳 恋愛詩集Ⅰ', suite_order = COALESCE(suite_order, 1)
+UPDATE public.repertoire_items SET title = '超訳 国破れて山河あり', suite_name = '超訳 恋愛詩集Ⅰ', suite_order = COALESCE(suite_order, 1), updated_at = now()
   WHERE id = 'rep_013' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '原文 夜露のように消え失せろ', suite_name = '超訳 恋愛詩集Ⅰ'
+UPDATE public.repertoire_items SET title = '原文 夜露のように消え失せろ', suite_name = '超訳 恋愛詩集Ⅰ', updated_at = now()
   WHERE id = 'rep_014' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '超訳 夜露のように消え失せろ', suite_name = '超訳 恋愛詩集Ⅰ'
+UPDATE public.repertoire_items SET title = '超訳 夜露のように消え失せろ', suite_name = '超訳 恋愛詩集Ⅰ', updated_at = now()
   WHERE id = 'rep_015' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '影絵', suite_name = 'たましいのスケジュール'
+UPDATE public.repertoire_items SET title = '影絵', suite_name = 'たましいのスケジュール', updated_at = now()
   WHERE id = 'rep_038' AND suite_name = '';
-UPDATE public.repertoire_items SET title = 'たましいのスケジュール', suite_name = 'たましいのスケジュール'
+UPDATE public.repertoire_items SET title = 'たましいのスケジュール', suite_name = 'たましいのスケジュール', updated_at = now()
   WHERE id = 'rep_077' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '日ごとに', suite_name = '天草雅歌（第二集）', suite_order = COALESCE(suite_order, 1)
+UPDATE public.repertoire_items SET title = '日ごとに', suite_name = '天草雅歌（第二集）', suite_order = COALESCE(suite_order, 1), updated_at = now()
   WHERE id = 'rep_057' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '鵠', suite_name = '天草雅歌（第二集）', suite_order = COALESCE(suite_order, 2)
+UPDATE public.repertoire_items SET title = '鵠', suite_name = '天草雅歌（第二集）', suite_order = COALESCE(suite_order, 2), updated_at = now()
   WHERE id = 'rep_058' AND suite_name = '';
-UPDATE public.repertoire_items SET title = 'さならずば', suite_name = '天草雅歌（第二集）', suite_order = COALESCE(suite_order, 3)
+UPDATE public.repertoire_items SET title = 'さならずば', suite_name = '天草雅歌（第二集）', suite_order = COALESCE(suite_order, 3), updated_at = now()
   WHERE id = 'rep_059' AND suite_name = '';
-UPDATE public.repertoire_items SET title = 'あなたのことを', suite_name = '終わりのない歌'
+UPDATE public.repertoire_items SET title = 'あなたのことを', suite_name = '終わりのない歌', updated_at = now()
   WHERE id = 'rep_075' AND suite_name = '';
-UPDATE public.repertoire_items SET title = 'Tempestoso', suite_name = '天使のいる構図', suite_order = COALESCE(suite_order, 3)
+UPDATE public.repertoire_items SET title = 'Tempestoso', suite_name = '天使のいる構図', suite_order = COALESCE(suite_order, 3), updated_at = now()
   WHERE id = 'rep_084' AND suite_name = '';
-UPDATE public.repertoire_items SET title = 'Finale', suite_name = '天使のいる構図', suite_order = COALESCE(suite_order, 5)
+UPDATE public.repertoire_items SET title = 'Finale', suite_name = '天使のいる構図', suite_order = COALESCE(suite_order, 5), updated_at = now()
   WHERE id = 'rep_085' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '一詩人の最後の歌', suite_name = '新しい歌'
+UPDATE public.repertoire_items SET title = '一詩人の最後の歌', suite_name = '新しい歌', updated_at = now()
   WHERE id = 'rep_092' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '祝福', suite_name = 'ティオの夜の旅'
+UPDATE public.repertoire_items SET title = '祝福', suite_name = 'ティオの夜の旅', updated_at = now()
   WHERE id IN ('rep_109', 'rep_110') AND suite_name = '';
-UPDATE public.repertoire_items SET title = '子守唄', suite_name = '立原道造の詩による小さなレクイエム'
+UPDATE public.repertoire_items SET title = '子守唄', suite_name = '立原道造の詩による小さなレクイエム', updated_at = now()
   WHERE id = 'rep_144' AND suite_name = '';
-UPDATE public.repertoire_items SET title = '相聞', suite_name = '混声合唱のための「レクイエム」―人麻呂と古代歌謡、ミサ典礼文による―', suite_order = COALESCE(suite_order, 3)
+UPDATE public.repertoire_items SET title = '相聞', suite_name = '混声合唱のための「レクイエム」―人麻呂と古代歌謡、ミサ典礼文による―', suite_order = COALESCE(suite_order, 3), updated_at = now()
   WHERE id = 'rep_145' AND suite_name = '';
 
 -- 3. song_attributes（練習曲属性）で紐づいている組曲情報をバックフィル（未設定行のみ）
@@ -58,9 +58,10 @@ BEGIN
     UPDATE public.repertoire_items ri
     SET
       suite_name = CASE WHEN ri.suite_name = '' THEN sa.suite_name ELSE ri.suite_name END,
-      suite_order = COALESCE(ri.suite_order, sa.suite_order)
+      suite_order = COALESCE(ri.suite_order, sa.suite_order),
+      updated_at = now()
     FROM (
-      SELECT
+      SELECT DISTINCT ON (meta_elem ->> 'repertoireId')
         (meta_elem ->> 'repertoireId') AS rep_id,
         btrim(sa0.suite_name) AS suite_name,
         sa0.suite_order
@@ -69,6 +70,7 @@ BEGIN
       WHERE (meta_elem ->> 'kind' = 'meta' OR meta_elem ->> 'id' = '__meta__')
         AND btrim(COALESCE(meta_elem ->> 'repertoireId', '')) <> ''
         AND btrim(COALESCE(sa0.suite_name, '')) <> ''
+      ORDER BY (meta_elem ->> 'repertoireId'), sa0.updated_at DESC NULLS LAST
     ) sa
     WHERE ri.id = sa.rep_id
       AND ri.suite_name = '';
@@ -109,13 +111,13 @@ BEGIN
     v_suite := '';
     v_ord := rec.suite_order;
 
-    -- 先頭曲番（Ⅰ〜Ⅹ / I〜X / 算用数字 + 区切り）を一時抽出
-    v_m := regexp_match(v_title, '^([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|(?:X|IX|IV|V?I{1,3})|\d+)[\.\s．・]+(.+)$', 'i');
+    -- 先頭曲番（全角Ⅰ〜Ⅹ / 算用数字はスペース可、半角I〜Xは区切り記号必須）を一時抽出
+    v_m := regexp_match(v_title, '^(?:([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|\d+)[\.\s．・]+|((?:X|IX|IV|VI{0,3}|I{1,3}))[\.．・]\s*)(.+)$');
     v_ord_tok := NULL;
     v_rest := v_title;
     IF v_m IS NOT NULL THEN
-      v_ord_tok := v_m[1];
-      v_rest := btrim(v_m[2]);
+      v_ord_tok := COALESCE(v_m[1], v_m[2]);
+      v_rest := btrim(v_m[3]);
     END IF;
 
     -- パターンA: 末尾（「組曲」より）
@@ -126,9 +128,9 @@ BEGIN
     END IF;
 
     -- パターンB: 末尾 「組曲」より / 「組曲」
-    IF v_suite = '' THEN
+    IF v_suite = '' AND v_rest !~ '/' THEN
       v_m := regexp_match(v_rest, '^([^「『]+?)\s*[「『]([^」』]+)[」』]\s*(?:より)?$');
-      IF v_m IS NOT NULL THEN
+      IF v_m IS NOT NULL AND btrim(v_m[1]) !~ '(のための|組曲|曲集|合唱)$' THEN
         v_rest := btrim(v_m[1]);
         v_suite := btrim(regexp_replace(v_m[2], 'より$', ''));
       END IF;
@@ -146,7 +148,7 @@ BEGIN
     -- パターンD: 末尾（組曲名） ※「全曲」「混声」等の注記は除外
     IF v_suite = '' THEN
       v_m := regexp_match(v_rest, '^(.+?)\s*[（(]([^）)]+)[）)]$');
-      IF v_m IS NOT NULL AND btrim(v_m[2]) !~ '^(全曲|混声|女声|男声|重唱|無伴奏|抜粋|ピアノ|アカペラ|ショート版|一部あり)$' THEN
+      IF v_m IS NOT NULL AND btrim(v_m[2]) !~ '^(全曲|混声|女声|男声|同声|重唱|(?:混声|女声|男声|同声)[0-9０-９]+部|無伴奏|抜粋|ピアノ|アカペラ|ショート版|短縮版|一部あり|原調|移調|日本語版|原語版|ラテン語|英語版|編曲|再|全国.*|関東.*)$' THEN
         v_rest := btrim(v_m[1]);
         v_suite := btrim(regexp_replace(v_m[2], 'より$', ''));
       END IF;
@@ -175,7 +177,8 @@ BEGIN
       UPDATE public.repertoire_items
       SET title = v_rest,
           suite_name = v_suite,
-          suite_order = v_ord
+          suite_order = v_ord,
+          updated_at = now()
       WHERE id = rec.id
         AND btrim(COALESCE(suite_name, '')) = '';
       v_updated_suite := v_updated_suite + 1;
@@ -214,7 +217,8 @@ BEGIN
     IF array_length(v_hist, 1) > 0 THEN
       UPDATE public.repertoire_items
       SET performance_history = array_to_string(v_hist, E'\n'),
-          note = array_to_string(v_keep, E'\n')
+          note = array_to_string(v_keep, E'\n'),
+          updated_at = now()
       WHERE id = rec.id
         AND btrim(COALESCE(performance_history, '')) = '';
       v_updated_hist := v_updated_hist + 1;

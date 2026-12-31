@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.151';
+const CHOIR_APP_VERSION = '20.152';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -298,6 +298,7 @@ function createInitialUi() {
     repUsage: 'all',
     repVoicing: 'all',
     repAccomp: 'all',
+    repSuite: '',
     repComposer: '',
     repOnlySheet: false,
     repOnlyPracticeAudio: false,
@@ -1097,15 +1098,19 @@ function splitRepVoicingAccomp(voicingRaw, accompRaw) {
 function mapRepertoireRowToApp(r) {
   const sp = splitRepVoicingAccomp(r.voicing, r.accompaniment);
   const parsedSort = Number(r.sort_index);
+  const parsedSuiteOrd = Number(r.suite_order);
   return {
     id: String(r.id),
     sortIndex: Number.isFinite(parsedSort) ? parsedSort : 1000,
     usage: String(r.usage || ''),
     voicing: sp.voicing,
     accompaniment: sp.accompaniment,
+    suiteName: String(r.suite_name || '').trim(),
+    suiteOrder: Number.isFinite(parsedSuiteOrd) && parsedSuiteOrd > 0 ? Math.trunc(parsedSuiteOrd) : null,
     title: String(r.title || ''),
     composer: String(r.composer || ''),
     duration: String(r.duration || ''),
+    performanceHistory: String(r.performance_history || '').trim(),
     note: String(r.note || ''),
     folderUrl: String(r.folder_url || ''),
     sheetStatus: String(r.sheet_status || ''),
@@ -1119,15 +1124,19 @@ function mapRepertoireRowToApp(r) {
 function mapRepertoireAppToRow(it, idx, nowIso) {
   const sp = splitRepVoicingAccomp(it.voicing, it.accompaniment);
   const hasExplicitSort = it.sortIndex !== undefined && it.sortIndex !== null && it.sortIndex !== '' && Number.isFinite(Number(it.sortIndex));
+  const parsedSuiteOrd = Number(it.suiteOrder);
   return {
     id: String(it.id || genId('rep')),
     sort_index: hasExplicitSort ? Math.trunc(Number(it.sortIndex)) : ((idx + 1) * 10),
     usage: String(it.usage || ''),
     voicing: sp.voicing,
     accompaniment: sp.accompaniment,
+    suite_name: String(it.suiteName || '').trim(),
+    suite_order: Number.isFinite(parsedSuiteOrd) && parsedSuiteOrd > 0 ? Math.trunc(parsedSuiteOrd) : null,
     title: String(it.title || ''),
     composer: String(it.composer || ''),
     duration: String(it.duration || ''),
+    performance_history: String(it.performanceHistory || '').trim(),
     note: String(it.note || ''),
     folder_url: String(it.folderUrl || ''),
     sheet_status: String(it.sheetStatus || ''),
@@ -1137,6 +1146,21 @@ function mapRepertoireAppToRow(it, idx, nowIso) {
     extra_references: Array.isArray(it.extraReferences) ? it.extraReferences : [],
     updated_at: nowIso
   };
+}
+
+function isMissingRepertoireExtColError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  if (!['PGRST204', '42703'].includes(code) && !/Could not find the '.*' column|column .* does not exist/i.test(msg)) {
+    return false;
+  }
+  return /\b(suite_name|suite_order|performance_history)\b/i.test(msg);
+}
+
+function stripRepertoireExtCols(row) {
+  if (!row || typeof row !== 'object') return row;
+  const { suite_name: _sn, suite_order: _so, performance_history: _ph, ...legacyRow } = row;
+  return legacyRow;
 }
 
 function cleanSingleSongAttr(attr) {
@@ -1174,7 +1198,7 @@ function serializeSongAttrRefLinks(cleaned) {
   return refs;
 }
 
-const REP_CACHE_STORAGE_KEY = 'choirlog_rep_cache_v1';
+const REP_CACHE_STORAGE_KEY = 'choirlog_rep_cache_v2';
 
 function markLocalWrite() {
   ui.lastLocalWriteAt = Date.now();
@@ -2310,7 +2334,15 @@ async function saveSongDatabaseToSupabase(nextList) {
   const safeList = Array.isArray(nextList) ? nextList : [];
   const prevInDb = Array.isArray(db.songDatabase) ? db.songDatabase : [];
   const nowIso = new Date().toISOString();
-  await syncNormalizedTableDiff('repertoire_items', prevInDb, safeList, mapRepertoireAppToRow);
+  try {
+    await syncNormalizedTableDiff('repertoire_items', prevInDb, safeList, mapRepertoireAppToRow);
+  } catch (err) {
+    if (!isMissingRepertoireExtColError(err)) throw err;
+    await syncNormalizedTableDiff('repertoire_items', prevInDb, safeList, (it, i, ts) => stripRepertoireExtCols(mapRepertoireAppToRow(it, i, ts)));
+    if (typeof showToast === 'function') {
+      showToast('DBマイグレーション適用後に組曲・実績欄が保存されます（今回は既存項目のみ保存しました）', 'warn');
+    }
+  }
   db.songDatabase = safeList;
   db.songDatabaseInitialized = true;
   writeRepertoireLocalCache(safeList, nowIso);
@@ -2387,11 +2419,23 @@ async function upsertSingleRepertoireItemInSupabase(entry, { prepend = false } =
   const itemWithSort = { ...entry, sortIndex };
   const row = mapRepertoireAppToRow(itemWithSort, 0, nowIso);
   markLocalWrite();
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from('repertoire_items')
     .upsert(row)
     .select('*')
     .single();
+  if (error && isMissingRepertoireExtColError(error)) {
+    const retry = await sb
+      .from('repertoire_items')
+      .upsert(stripRepertoireExtCols(row))
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+    if (!error && typeof showToast === 'function') {
+      showToast('DBマイグレーション適用後に組曲・実績欄が保存されます（今回は既存項目のみ保存しました）', 'warn');
+    }
+  }
   if (error) throw error;
 
   const savedApp = data ? mapRepertoireRowToApp(data) : itemWithSort;

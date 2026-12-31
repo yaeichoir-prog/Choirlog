@@ -443,5 +443,6 @@
 - 反映・確認済(2026-12-31 v20.148 / `f2c6068`): `AUDIT_REPORT.md` Step A-後半DB修正10項目＋`v20_147` SQL本番適用、`muse-api`再デプロイ＆無認証401、`npm test` 70/70 PASS。公開URL（`?v=20.148`・SW更新・顧問ログイン）でコンソール/HTTPエラー0・3大検索全PASS・テンプレ一括照合＆Museトークン管理UI・モバイル390x844横はみ出し0を確認済（DB無変更）。
 - 完了(2026-12-31 v20.149 Step B-1): `assertAffectedRows`導入＆全JSの`.update()`/`.delete()`件数・エラー検証統一（主キー厳守）、`openConfirmDialog` 41箇所統一、会計ブック作成RPC切替・`club_trial_autumn`優先判定・聴講券サマリー重複防止・`tkMeasureNum` nullソート統一・`personal`メモ本人限定統一・公開コメント警告/Muse事前サニタイズ/各画面RBAC入口ガードを実装（版数`20.149`同期・`npm test` 71/71 PASS・DB無変更・`origin/main` push済）。
 - 完了・反映済(2026-12-31 v20.150 / `26cacbf`): `withButtonLock`導入＆確認前ロック/`finally`復元、非同期`seq`競合防止・`forceFull` `eventOps`初期化・`CONFLICT`暗黙上書き抑止、事務タスク集計/担当判定/権限別WeakMapキャッシュ一元化を `origin/main` へ push 済（`npm test` 72/72 PASS）。
-- 完了(2026-12-31 v20.151 Step C): 録音増分チャンク保存（IDB v2）・タイマー整理・SW更新タイムアウト・履歴/同期`confirm()`撤廃・チュートリアル修正＆5画面追加・会計A4/舞台図署名URL/Sticky背景色/部見出し`tbody`結合/プレビュー`@page`隔離・うるう年2/29誕生日＆JST統一・DBインデックス14本/自動パージ/全通知トリガー例外保護/`search_path`統一SQLを作成（版数`20.151`・未push）。
-- 次: 本番Supabase SQL Editorで `supabase/migrations/20261231090000_v20_151_step_c_indexes_purge_and_guards.sql` を先行適用後、確認を得て `v20.151` を `git commit & push`（`AUDIT_REPORT.md` 除外）→ 公開URL実機最終確認。
+- 反映・確認済(2026-12-31 v20.151 / `250c146`): 本番SQL適用済・`origin/main` push済。公開URL（`?v=20.151`・`choirlog-cache-v20.151`更新確認・顧問セッション・モバイル390x844）で主要画面・楽曲DB(176曲)のHTTP/コンソールエラー0件・横はみ出し0を確認。
+- 完了(2026-12-31 v20.152): 楽曲DB（`repertoire_items`）に組曲名/曲順・演奏実績カラム＆UI・組曲絞込/組曲順ソート・CSV12列/旧9列互換・DB未適用フォールバックを追加し、初期147曲・シードSQL・移行SQL（`20261231100000_v20_152_repertoire_suite_and_history.sql`）で全件自動分離。
+- 次: 本番Supabase SQL Editorで `supabase/migrations/20261231100000_v20_152_repertoire_suite_and_history.sql` を実行して既存176曲を分離整理し、公開URLで楽曲DB表示・編集を確認する。

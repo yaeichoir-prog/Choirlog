@@ -5321,3 +5321,97 @@ test('v20.151 Step C: 録音増分保存・SW/履歴/チュートリアル・A4/
     assert.ok(migSql.includes(sym), `v20.151 SQL に ${sym} が含まれること`);
   }
 });
+
+test('v20.152: 楽曲DBに組曲名/曲順・演奏実績カラム＆UIを追加し初期147曲・CSV12列/旧9列互換を検証', () => {
+  const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const coreJs = read('js/core.js');
+  const sdJs = read('js/song_database.js');
+  const migSql = read('supabase/migrations/20261231100000_v20_152_repertoire_suite_and_history.sql');
+  const P = loadChoirPureContext();
+
+  // 1. パーサー単体テスト
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('Ⅳ 花と画家（「そのあと」より）'))),
+    { title: '花と画家', suiteName: 'そのあと', suiteOrder: 4 }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('Ⅰ.はる（「そのあと」より）'))),
+    { title: 'はる', suiteName: 'そのあと', suiteOrder: 1 }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('「影絵」たましいのスケジュール'))),
+    { title: '影絵', suiteName: 'たましいのスケジュール', suiteOrder: null }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.extractRepertoireSuiteFromTitle('恋の色彩（全曲）'))),
+    { title: '恋の色彩（全曲）', suiteName: '', suiteOrder: null }
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(P.splitRepertoireNoteAndHistory('埼玉芸総 2026冬関東\n最大8声、約20人程度は必須\nトロサール国際合唱コンクール課題曲'))),
+    {
+      performanceHistory: '埼玉芸総 2026冬関東\nトロサール国際合唱コンクール課題曲',
+      note: '最大8声、約20人程度は必須'
+    }
+  );
+
+  // 2. 内蔵147曲の全件分離チェック
+  const seedMatch = sdJs.match(/window\.DEFAULT_SONG_DATABASE = (\[[\s\S]*?\n\]);/);
+  assert.ok(seedMatch);
+  const seedList = JSON.parse(seedMatch[1]);
+  assert.equal(seedList.length, 147);
+  const byId = new Map(seedList.map(x => [x.id, x]));
+  assert.equal(byId.get('rep_007').suiteName, 'そのあと');
+  assert.equal(byId.get('rep_007').suiteOrder, 4);
+  assert.equal(byId.get('rep_007').title, '花と画家');
+  assert.ok(byId.get('rep_007').performanceHistory.includes('2026'));
+  assert.equal(byId.get('rep_038').title, '影絵');
+  assert.equal(byId.get('rep_038').suiteName, 'たましいのスケジュール');
+  assert.equal(byId.get('rep_057').suiteName, '天草雅歌（第二集）');
+  assert.equal(byId.get('rep_057').suiteOrder, 1);
+  assert.equal(byId.get('rep_057').title, '日ごとに');
+  assert.equal(byId.get('rep_074').suiteName, '未確認飛行物体');
+  assert.equal(byId.get('rep_074').title, '風');
+  assert.equal(byId.get('rep_084').suiteName, '天使のいる構図');
+  assert.equal(byId.get('rep_084').suiteOrder, 3);
+  assert.ok(byId.get('rep_004').performanceHistory.includes('2026冬関東'));
+  assert.ok(byId.get('rep_004').note.includes('最大8声'));
+  assert.ok(byId.get('rep_010').performanceHistory.includes('2025武庫川'));
+  assert.ok(byId.get('rep_010').note.includes('ボカリーゼ'));
+
+  // 3. CSV新12列＆旧9列互換
+  const parsed9 = P.convertSheetRowsToRepertoireItems([
+    ['用途', '編成', '曲名', '作曲者', '分数', '備考', '楽譜・音源フォルダ', '音取り音源', '参考音源'],
+    ['アンサンブル', '混声', 'Ⅰ.はる（「そのあと」より）', '上田真樹', '2:40', '2026 弥栄校外\n歌いやすい', 'あり', '〇', '']
+  ]);
+  assert.equal(parsed9.length, 1);
+  assert.equal(parsed9[0].suiteName, 'そのあと');
+  assert.equal(parsed9[0].suiteOrder, 1);
+  assert.equal(parsed9[0].title, 'はる');
+  assert.equal(parsed9[0].performanceHistory, '2026 弥栄校外');
+  assert.equal(parsed9[0].note, '歌いやすい');
+
+  const parsed12 = P.convertSheetRowsToRepertoireItems([
+    ['用途', '編成', '組曲名', '曲順', '曲名', '作曲者', '分数', '実績', '備考', '楽譜・音源フォルダ', '音取り音源', '参考音源'],
+    ['コンクール', '女声', 'たましいのスケジュール', '4', '影絵', '横山潤子', '5:40', '2025仁愛女子（全国A）', 'ピアノ難', 'あり', '', '']
+  ]);
+  assert.equal(parsed12.length, 1);
+  assert.equal(parsed12[0].suiteName, 'たましいのスケジュール');
+  assert.equal(parsed12[0].suiteOrder, 4);
+  assert.equal(parsed12[0].title, '影絵');
+  assert.equal(parsed12[0].performanceHistory, '2025仁愛女子（全国A）');
+  assert.equal(parsed12[0].note, 'ピアノ難');
+
+  // 4. core.js / UI / マイグレーション契約
+  assert.ok(coreJs.includes("suite_name:") && coreJs.includes("performance_history:") && coreJs.includes('choirlog_rep_cache_v2'));
+  assert.ok(sdJs.includes('id="rf-suite-name"') && sdJs.includes('id="rf-suite-order"') && sdJs.includes('id="rf-history"'));
+  for (const sym of [
+    'ADD COLUMN IF NOT EXISTS suite_name',
+    'ADD COLUMN IF NOT EXISTS suite_order',
+    'ADD COLUMN IF NOT EXISTS performance_history',
+    'idx_repertoire_items_suite_name',
+    'song_attributes',
+    "NOTIFY pgrst, 'reload schema';"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.152 SQL に ${sym} が含まれること`);
+  }
+});

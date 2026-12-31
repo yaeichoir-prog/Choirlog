@@ -36,6 +36,7 @@
 28. `20261231070000_v20_147_template_review_and_muse_auth.sql`（v20.147：テンプレ見直し機能修正・二重承認防止・提案到着通知・混在親タスク保護）
 29. `20261231080000_v20_148_step_a_db_security_fixes.sql`（v20.148：Step A-後半 DBセキュリティ・整合性修正10項目［`classroom_keywords` 復元・`save_admin_task_atomic` 明示更新保護・`app.choirlog_date_sync` 復元・`has_advisor_only_subtasks` 強化・`admin_tasks_update`/`event_operation_packs_delete` 顧問限定化・`choir_events` 削除保護・`enqueue_muse_task_request` 列修正・旧テーブル閉鎖・`is_active_approved_member()` 統一］）
 30. `20261231090000_v20_151_step_c_indexes_purge_and_guards.sql`（v20.151：Step C パフォーマンスインデックス14本追加・`cleanup_old_operational_logs()` 自動パージ拡張［`notifications` 180日超/`security_audit_logs` 365日超］・全通知トリガーの `EXCEPTION WHEN OTHERS` ベストエフォート保護・全 `public` ユーザー定義関数 `search_path = public, pg_temp` 統一）
+31. `20261231100000_v20_152_repertoire_suite_and_history.sql`（v20.152：楽曲DB `repertoire_items` に `suite_name` / `suite_order` / `performance_history` カラムを追加し、既存全レコードから組曲・曲順・演奏/コンクール実績を自動分離バックフィル）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

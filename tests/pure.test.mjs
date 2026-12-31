@@ -4164,3 +4164,215 @@ test('v20.143: 大会・行事テンプレート＆年度変数パック（Nコ�
     }
   }
 });
+
+test('v20.144: 高文連合唱（業務テンプレ＆大会記録連携）＋部活動体験（8月末・10月末 広報強化＆サマリーボード）', () => {
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const eopJs = fs.readFileSync(path.join(ROOT, 'js/event_ops_pack.js'), 'utf8');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const evRecJs = fs.readFileSync(path.join(ROOT, 'js/event_records.js'), 'utf8');
+  const todayJs = fs.readFileSync(path.join(ROOT, 'js/today_plans.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261231050000_v20_144_kobunren_and_club_trial.sql'), 'utf8');
+
+  const ctxObj = {
+    window: {},
+    globalThis: {},
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    RegExp,
+    isFinite,
+    isNaN,
+    parseInt,
+    parseFloat
+  };
+  ctxObj.window = ctxObj;
+  ctxObj.globalThis = ctxObj;
+  vm.runInNewContext(tplJs, ctxObj, { filename: 'js/admin_task_templates.js' });
+  vm.runInNewContext(eopJs, ctxObj, { filename: 'js/event_ops_pack.js' });
+  const P = ctxObj.ChoirPure;
+
+  // 1. 高文連合唱テンプレート（全10項目・条件フラグ・12:00期限・非顧問遮断）
+  const kbAdv = ctxObj.buildAdminTaskTemplateItems('kobunren_chorus', '2026-12-20', {
+    includeAdvisorOnly: true,
+    enabledConditions: { dispatch: true, award: true }
+  });
+  assert.equal(kbAdv.length, 10, '高文連テンプレートは全10項目');
+  const kbKeys = new Set(kbAdv.map(x => x.item_key));
+  for (const k of [
+    'entry_confirm', 'stage_form_intro', 'briefing_meeting', 'flyer_check',
+    'dispatch_scores', 'score_ranking_record', 'critique_message_share',
+    'song_reflection_post', 'award_report', 'award_arrangement'
+  ]) {
+    assert.ok(kbKeys.has(k), `高文連必須キー ${k} が含まれること`);
+  }
+  const dispatchItem = kbAdv.find(x => x.item_key === 'dispatch_scores');
+  assert.equal(dispatchItem.due_time, '12:00');
+  assert.equal(dispatchItem.is_conditional, true);
+  assert.equal(dispatchItem.condition_type, 'dispatch');
+  const awardArrItem = kbAdv.find(x => x.item_key === 'award_arrangement');
+  assert.equal(awardArrItem.advisor_only, true);
+  assert.ok(awardArrItem.completion_criteria.includes('7・8・9期生'));
+
+  const kbStu = ctxObj.buildAdminTaskTemplateItems('kobunren_chorus', '2026-12-20', {
+    includeAdvisorOnly: false,
+    enabledConditions: { dispatch: true, award: true }
+  });
+  assert.equal(kbStu.length, 8, '非顧問には表彰対応2項目が返らないこと');
+  assert.ok(kbStu.every(x => !x.advisor_only && x.visibility === 'all'));
+
+  // 既定（条件未指定）では条件付き項目は checked: false
+  const kbDefaultCond = ctxObj.buildAdminTaskTemplateItems('kobunren_chorus', '2026-12-20', { includeAdvisorOnly: true });
+  assert.equal(kbDefaultCond.find(x => x.item_key === 'dispatch_scores').checked, false);
+  assert.equal(kbDefaultCond.find(x => x.item_key === 'award_report').checked, false);
+  assert.equal(kbDefaultCond.find(x => x.item_key === 'entry_confirm').checked, true);
+
+  // 2. 音楽科3学年期生算出＆カスタム上書き
+  assert.deepEqual(JSON.parse(JSON.stringify(P.computeMusicDeptCohortsForFiscalYear(2026))), [7, 8, 9]);
+  assert.equal(P.formatMusicDeptCohortsLabel(2026), '7・8・9期生');
+  assert.equal(P.formatMusicDeptCohortsLabel(2027), '8・9・10期生');
+  assert.equal(P.formatMusicDeptCohortsLabel(2026, '特例期生'), '特例期生');
+
+  // 3. 11/1〜12/25 高文連季節提案判定
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({ todayISO: '2026-11-01', fiscalYear: 2026, canManage: true }), true);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({ todayISO: '2026-12-25', fiscalYear: 2026, canManage: true }), true);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({ todayISO: '2026-10-31', fiscalYear: 2026, canManage: true }), false);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({ todayISO: '2026-12-26', fiscalYear: 2026, canManage: true }), false);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({ todayISO: '2026-11-10', fiscalYear: 2026, canManage: false }), false);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({ todayISO: '2026-11-10', fiscalYear: 2026, canManage: true, dismissed: true }), false);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({
+    todayISO: '2026-11-10',
+    fiscalYear: 2026,
+    canManage: true,
+    adminTasks: [{ fiscal_year: 2026, template_key: 'kobunren_chorus', status: 'open' }]
+  }), false);
+  assert.equal(P.shouldShowKobunrenSeasonalPrompt({
+    todayISO: '2026-11-10',
+    fiscalYear: 2026,
+    canManage: true,
+    eventOperationPacks: { ev1: { fiscal_year: 2026, pack_type: 'kobunren_chorus' } }
+  }), false);
+
+  // 4. イベント形式推論：神奈川県高等学校合唱祭 → competition
+  const inferEvMatch = coreJs.match(/function inferEventTypeFromName\([\s\S]*?\n\}/);
+  assert.ok(inferEvMatch, 'inferEventTypeFromName が core.js に存在すること');
+  const inferEvCtx = {};
+  vm.runInNewContext(inferEvMatch[0], inferEvCtx);
+  assert.equal(inferEvCtx.inferEventTypeFromName('神奈川県高等学校合唱祭'), 'competition');
+
+  // 5. 重複防止＆未完了のみ期限再計算（planTemplateTaskMerge）
+  const atCtx = { ...ctxObj, window: ctxObj, globalThis: ctxObj };
+  const mergeFnMatch = adminJs.match(/function getSubtaskDedupKey[\s\S]*?\n\}\n\nfunction canSeeKobunrenSeasonalPrompt/);
+  assert.ok(mergeFnMatch, 'planTemplateTaskMerge 定義が存在すること');
+  atCtx.sortSubtasksByDueDate = arr => [...arr].sort((a, b) => String(a.due_date || '9999-12-31').localeCompare(String(b.due_date || '9999-12-31')));
+  atCtx.shiftDateISOByDays = (iso, delta) => {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  };
+  vm.runInNewContext(mergeFnMatch[0].replace(/\n\nfunction canSeeKobunrenSeasonalPrompt$/, ''), atCtx);
+  const planRes = atCtx.planTemplateTaskMerge({
+    existingTask: {
+      subtasks: [
+        { item_key: 'entry_confirm', title: '参加申込', done: true, offset_days: -35, due_date: '2026-11-10' },
+        { item_key: 'flyer_check', title: 'チラシ確認', done: false, offset_days: -1, due_date: '2026-12-19' }
+      ]
+    },
+    candidateSubtasks: [
+      { item_key: 'entry_confirm', title: '参加申込', done: false, offset_days: -35, due_date: '2026-11-15' },
+      { item_key: 'dispatch_scores', title: '派遣楽譜3部', done: false, offset_days: 0, due_date: '2026-12-22' }
+    ],
+    newBaseDate: '2026-12-22',
+    recalcUndoneDates: true
+  });
+  assert.equal(planRes.addedCount, 1);
+  assert.equal(planRes.skippedCount, 1);
+  assert.equal(planRes.recalculatedCount, 1);
+  assert.equal(planRes.mergedSubtasks.find(s => s.item_key === 'entry_confirm').due_date, '2026-11-10', '完了済みサブタスクの期限は変更しない');
+  assert.equal(planRes.mergedSubtasks.find(s => s.item_key === 'flyer_check').due_date, '2026-12-21', '未完了サブタスクの期限のみ再計算');
+  assert.equal(planRes.mergedSubtasks.find(s => s.item_key === 'dispatch_scores').due_date, '2026-12-22');
+
+  // 6. 部活動体験（8月末12項目 / 10月末11項目・お盆前倒し・印刷部数・非顧問遮断）
+  const ctSumAdv = ctxObj.buildAdminTaskTemplateItems('club_trial_summer', '2027-08-29', { includeAdvisorOnly: true, obonShift: true });
+  const ctSumStu = ctxObj.buildAdminTaskTemplateItems('club_trial_summer', '2027-08-29', { includeAdvisorOnly: false, obonShift: true });
+  assert.equal(ctSumAdv.length, 12, '8月末部活動体験は全12項目');
+  assert.equal(ctSumStu.length, 9, '8月末部活動体験の非顧問は顧問専用3項目が除外');
+  assert.ok(ctSumStu.every(x => !x.advisor_only && (!x.classroom_keywords || x.classroom_keywords.length === 0)));
+  assert.ok(ctSumAdv.find(x => x.item_key === 'ct_s_06_advisor_count1').classroom_keywords.length > 0);
+  assert.ok(ctSumAdv.find(x => x.item_key === 'ct_s_06_advisor_count1').obon_shifted === true, '2027-08-15 はお盆前倒し対象');
+  assert.equal(ctSumAdv.find(x => x.item_key === 'ct_s_06_advisor_count1').due_date, '2027-08-09');
+
+  const ctAutAdv = ctxObj.buildAdminTaskTemplateItems('club_trial_autumn', '2027-10-31', { includeAdvisorOnly: true });
+  const ctAutStu = ctxObj.buildAdminTaskTemplateItems('club_trial_autumn', '2027-10-31', { includeAdvisorOnly: false });
+  assert.equal(ctAutAdv.length, 11, '10月末部活動体験は全11項目');
+  assert.equal(ctAutStu.length, 8, '10月末部活動体験の非顧問は顧問専用3項目が除外');
+
+  // 旧キー後方互換 & 推論
+  assert.equal(P.getAdminTaskTemplateByKey('club_trial').key, 'club_trial_summer');
+  assert.equal(P.inferAdminTaskTemplateKey('10月末 第2回部活動体験'), 'club_trial_autumn');
+  assert.equal(P.inferAdminTaskTemplateKey('高文連 神奈川県高等学校合唱祭'), 'kobunren_chorus');
+  assert.equal(P.inferAdminTaskTemplateKey('もみの木 依頼演奏'), 'regional_kobenren');
+
+  // お盆閉庁前倒し単体
+  assert.equal(P.applyObonClosureShiftISO('2027-08-14', true).dueDate, '2027-08-09');
+  assert.equal(P.applyObonClosureShiftISO('2027-08-14', false).dueDate, '2027-08-14');
+  assert.equal(P.applyObonClosureShiftISO('2027-08-18', true).dueDate, '2027-08-18');
+
+  // 必要印刷部数自動計算（予備10部デフォルト）
+  const pSum = P.computeClubTrialPrintSummary({ expected_students_count: 18, expected_parents_count: 12 });
+  assert.equal(pSum.spare, 10);
+  assert.equal(pSum.requiredCopies, 40);
+
+  // 7. DBマイグレーション・配線・セキュリティチェック
+  for (const sym of [
+    "'kobunren_chorus', 'club_trial'",
+    'guard_event_operation_packs_fields',
+    'kobunren_award_qualifying',
+    'preserve_advisor_only_subtasks',
+    'idx_admin_tasks_fy_tpl',
+    "elem - 'accounting_meta' - 'classroom_keywords'",
+    'DROP FUNCTION IF EXISTS public.sync_admin_tasks_for_event_date_atomic(text, date, date, text);',
+    'p_only_undone boolean DEFAULT true',
+    'ADD COLUMN IF NOT EXISTS rank_points numeric(6,2)',
+    'ADD COLUMN IF NOT EXISTS tech_score numeric(6,2)',
+    'ADD COLUMN IF NOT EXISTS note_type text',
+    "NOTIFY pgrst, 'reload schema';"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.144 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(todayJs.includes('renderKobunrenSeasonalPromptCardHTML'));
+  assert.ok(evRecJs.includes('isKobunrenEvent') && evRecJs.includes('song_reflection') && evRecJs.includes('rank_points'));
+  assert.ok(coreJs.includes("adminTaskPhaseFilter: 'all'"));
+
+  // 7b. 点検回帰チェック（未定義 all.flatMap 除去・遅延読込・イベント遷移キー・空投稿防止）
+  const editorFnBody = adminJs.match(/function openAdminTaskEditorModal\([\s\S]*?\nfunction open/);
+  const tplFnBody = adminJs.match(/async function openAdminTaskTemplateModal\([\s\S]*?\nwindow\.openAdminTaskTemplateModal/);
+  assert.ok(editorFnBody && !editorFnBody[0].includes('all.flatMap'), 'openAdminTaskEditorModal に未定義 all.flatMap が残らないこと');
+  assert.ok(tplFnBody && !tplFnBody[0].includes('all.flatMap'), 'openAdminTaskTemplateModal に未定義 all.flatMap が残らないこと');
+  assert.ok(adminJs.includes('ui.openEventRecordIds = ui.openEventRecordIds || {};') && !adminJs.includes('ui.evRecordsOpenIds'), '大会記録ジャンプは events.js の実キーを使用すること');
+  assert.ok(/async function openClubTrialHandoverModal\([\s\S]*?loadLazyGroupOnce\('competition'\)/.test(eopJs), 'openClubTrialHandoverModal は competition 遅延読込を行うこと');
+  assert.ok(/if \(\(isSongRef \? \(!issues && !nextActions\) : !rawBody\) && !files\.length\)/.test(evRecJs), '曲別振り返りは指摘/課題がともに空の場合に送信をブロックすること');
+  assert.ok(eopJs.includes('id="eop-ct-req-total"') && eopJs.includes('eop-ct-req-detail'), '人数変更時の印刷部数更新は部分DOM更新であること');
+  assert.ok(eopJs.includes("nextPackType === 'kobunren_chorus'") && eopJs.includes('mergedVars.kobunren_award_qualifying'), '非顧問の kobunren_award_qualifying 上書きをクライアント側でも防止すること');
+
+  // 8. 個人情報・ネイティブダイアログ非混入チェック
+  for (const [name, src] of [
+    ['js/admin_task_templates.js', tplJs],
+    ['js/event_ops_pack.js', eopJs],
+    ['js/event_records.js', evRecJs],
+    ['v20.144.sql', migSql]
+  ]) {
+    assert.ok(!/0[789]0[-(\s]?\d{4}[-)\s]?\d{4}/.test(src), `${name} に携帯電話番号を含めないこと`);
+    assert.ok(!/(?:県立|市立|都立|府立|道立)(?![^\s<"'`{}]*[〇○])[^\s<"'`{}]{1,10}(?:高校|高等学校)/.test(src), `${name} に実在校名を含めないこと`);
+    if (name.endsWith('.js')) {
+      assert.ok(!/\b(?:alert|confirm|prompt)\s*\(/.test(src), `${name} にネイティブダイアログを含めないこと`);
+    }
+  }
+});

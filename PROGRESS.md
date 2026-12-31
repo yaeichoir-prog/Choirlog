@@ -427,5 +427,6 @@
 - 次: ① v20.142 をユーザー確認後に `git commit & push` し公開URL（`?v=20.142`）で保護者総会資料を実機確認。
   ② 次期大型タスク「Nコン業務の完全統合・機能追加・タスクテンプレート化」（仕様書全文: `local_private/ncon_implementation_spec.md`）を Step 0（既存コード/DB全件調査→統合設計サマリー提示・承認取得）から着手（公開コードへの実在校名・外部連絡先ハードコード禁止）。
 
-- 完了(2026-12-31 v20.143・未push): `v20.142` (`64f75eb`) を `origin/main` へ反映後、大会・行事テンプレート＆年度変数管理（Nコン予選/本選/ブロック・コーラルフェスト、コンプライアンス＆動的タスク注入、別紙2ビルダー＆A4印刷、12分刻み進行＆しおり逆算、聴講券カウンター、提出物4段階＆会計メタ、顧問機密分離テーブル）を実装（`20261231040000_v20_143_event_ops_templates.sql`, `js/event_ops_pack.js`, `js/admin_task_templates.js`, `js/admin_tasks.js`, `js/events.js`, `js/core.js`, `js/app.js`, `sw.js`, `index.html`, `tests/pure.test.mjs`）。
-- 次: Supabase SQL Editor で `supabase/migrations/20261231040000_v20_143_event_ops_templates.sql` を適用してから `v20.143` を `git commit & push` し、公開URLで動作・A4印刷を確認する。
+- 完了・反映済(2026-12-31 v20.143 / `d7b5918`): 大会・行事テンプレート＆年度変数管理（Nコン/コーラルフェスト、別紙2ビルダー＆A4印刷、進行/しおり逆算、聴講券カウンター、顧問機密分離テーブル）を `origin/main` へ push 済（未適用なら `20261231040000_v20_143_event_ops_templates.sql` を本番SQL実行）。
+- 完了・修正済(2026-12-31 v20.144): 高文連合唱＆部活動体験パックを統合実装し、点検で検出したモーダル起動 `ReferenceError`・行事別 `phaseFilter`・大会記録ジャンプキー・遅延読込・人数入力フォーカス・曲別振り返り空投稿/曲ID・SQL非顧問保護（`kobunren_award_qualifying`/`classroom_keywords`）を修正して `origin/main` へ push（`npm test` 66/66 PASS）。
+- 次: Supabase SQL Editor で `20261231050000_v20_144_kobunren_and_club_trial.sql`（未適用なら `v20.143` も先行）を実行後、公開URLで高文連・部活動体験の実機確認を実施。

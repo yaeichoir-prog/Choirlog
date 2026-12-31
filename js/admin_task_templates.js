@@ -13,6 +13,150 @@ const ADMIN_TASK_OWNER_ROLE_LABELS = {
   member: '担当者'
 };
 
+const ADMIN_TASK_ASSIGNEE_ROLE_LABELS = {
+  advisor: '顧問',
+  president: '部長',
+  vicePresident: '副部長',
+  leader: '部長・副部長',
+  conductor: '学指揮',
+  partLeader: 'パーリー',
+  pr: '広報',
+  librarian: '楽譜係',
+  committee: '生徒委員',
+  pr_design_team: '広報デザイン班',
+  plan_mc_team: '企画・MC班（部長・副部長）',
+  workshop_team: 'ワークショップ指導班（パートリーダー）',
+  hospitality_team: 'おもてなし・誘導班（1年生中心）',
+  all_members: '全員',
+  member: '担当者'
+};
+
+const ADMIN_TASK_PR_WORKFLOW_STATUS_LABELS = {
+  not_started: '① 企画・ラフ',
+  in_progress: '② 原稿/デザイン作成',
+  reviewed: '③ 顧問チェック（印刷・HP申請許可）',
+  submitted: '④ 完了/配布準備OK'
+};
+
+const DEFAULT_CLASSROOM_SEARCH_KEYWORDS = [
+  '部活動体験',
+  '学校説明会',
+  '希望者名簿',
+  '会場割当',
+  'HP掲載依頼',
+  '実施要項'
+];
+
+const BUILTIN_AUTO_SUPPLEMENT_TEMPLATE_KEYS = new Set([
+  'kobunren_chorus',
+  'club_trial_summer',
+  'club_trial_autumn',
+  'ncon_kanagawa_prelim',
+  'ncon_kanagawa_final',
+  'ncon_kanto_block',
+  'kanagawa_coral_fest'
+]);
+
+function computeMusicDeptCohortsForFiscalYear(fy) {
+  const y = Number(fy) || 2026;
+  return [y - 2019, y - 2018, y - 2017].filter(n => n > 0);
+}
+
+function formatMusicDeptCohortsLabel(fy, customText = '') {
+  const custom = String(customText || '').trim();
+  if (custom) return custom;
+  const list = computeMusicDeptCohortsForFiscalYear(fy);
+  return list.length ? `${list.join('・')}期生` : '該当3学年';
+}
+
+function suggestKobunrenDefaultDateISO(fy) {
+  const y = Number(fy) || 2026;
+  const dec1Dow = new Date(Date.UTC(y, 11, 1)).getUTCDay();
+  const firstSun = 1 + ((7 - dec1Dow) % 7);
+  const thirdSun = firstSun + 14;
+  return `${y}-12-${String(thirdSun).padStart(2, '0')}`;
+}
+
+function shouldShowKobunrenSeasonalPrompt({
+  todayISO = '',
+  fiscalYear = 2026,
+  canManage = false,
+  adminTasks = [],
+  eventOperationPacks = {},
+  dismissed = false
+} = {}) {
+  if (!canManage || dismissed) return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(todayISO || '').slice(0, 10));
+  if (!m) return false;
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const inSeason = month === 11 || (month === 12 && day <= 25);
+  if (!inSeason) return false;
+  const fyNum = Number(fiscalYear);
+  const hasTask = (Array.isArray(adminTasks) ? adminTasks : []).some(t =>
+    t && t.status !== 'archived' &&
+    Number(t.fiscal_year) === fyNum &&
+    String(t.template_key || '') === 'kobunren_chorus'
+  );
+  if (hasTask) return false;
+  const packs = eventOperationPacks && typeof eventOperationPacks === 'object'
+    ? Object.values(eventOperationPacks)
+    : [];
+  const hasPack = packs.some(p =>
+    p && Number(p.fiscal_year) === fyNum && String(p.pack_type || '') === 'kobunren_chorus'
+  );
+  if (hasPack) return false;
+  return true;
+}
+
+function applyObonClosureShiftISO(dueDateISO, enabled = false) {
+  const raw = String(dueDateISO || '').trim().slice(0, 10);
+  if (!enabled || !raw) {
+    return { dueDate: raw, shifted: false, originalDueDate: raw };
+  }
+  const m = /^(\d{4})-08-(1[0-6])$/.exec(raw);
+  if (!m) {
+    return { dueDate: raw, shifted: false, originalDueDate: raw };
+  }
+  return {
+    dueDate: `${m[1]}-08-09`,
+    shifted: true,
+    originalDueDate: raw
+  };
+}
+
+function getFiscalYearForTemplateDate(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').slice(0, 10));
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    return mo >= 4 ? y : (y - 1);
+  }
+  const now = new Date();
+  const jst = new Date(now.getTime() + 9 * 3600000);
+  return (jst.getUTCMonth() + 1) >= 4 ? jst.getUTCFullYear() : (jst.getUTCFullYear() - 1);
+}
+
+function normalizeTemplateChecklist(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .map((c, idx) => {
+      if (typeof c === 'string') {
+        const label = c.trim();
+        return label ? { id: `chk_${idx + 1}`, label, done: false } : null;
+      }
+      if (!c || typeof c !== 'object') return null;
+      const label = String(c.label || '').trim();
+      if (!label) return null;
+      return {
+        id: String(c.id || `chk_${idx + 1}`).trim() || `chk_${idx + 1}`,
+        label,
+        done: Boolean(c.done)
+      };
+    })
+    .filter(Boolean);
+}
+
 const ADMIN_TASK_SUBMIT_METHOD_LABELS = {
   email: '📧 メール送付',
   mail: '📮 郵送・提出',
@@ -903,41 +1047,711 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
     ]
   },
   {
-    key: 'club_trial',
+    key: 'kobunren_chorus',
     group: 'event',
-    label: '部活動体験（中学生向け）',
-    category: '合宿・行事',
+    pack_type: 'kobunren_chorus',
+    label: '高文連・県高等学校合唱祭（全国高総文祭派遣選考会）',
+    category: 'コンクール',
     dateMode: 'event',
-    includeCommonDefault: true,
-    keywords: ['部活動体験', '体験', '中学生', '学校説明会'],
+    includeCommonDefault: false,
+    keywords: ['高文連', '県高等学校合唱祭', '神奈川県高等学校合唱祭', '高等学校合唱祭', '高総文祭', '派遣選考'],
     items: [
       {
-        title: '受付・開始時刻の周知、前日の学校説明会での宣伝（練り歩き）準備',
-        offset_days: -14,
-        owner_role: 'leader',
-        note: '役割分担・宣伝動線・声かけ内容の確認',
+        key: 'entry_confirm',
+        item_key: 'entry_confirm',
+        phase: 'kobunren_prep',
+        phase_label: '事前申込・説明会',
+        title: '参加申込・派遣選考エントリー確認',
+        offset_days: -35,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'all',
+        advisor_only: false,
+        completion_criteria: '参加申込書提出、全国高総文祭派遣選考へのエントリー有無・運営補助役員希望の確定',
+        attachment_location: '大会記録 ＞ 要項・運営資料欄',
+        attachment_target: 'event_records',
+        note: '参加申込書提出、全国高総文祭派遣選考へのエントリー有無・運営補助役員希望の確定',
         require_submission: false
       },
       {
-        title: '体験用楽譜の印刷（10部目安）・定期演奏会チラシの配布準備',
-        offset_days: -10,
-        owner_role: 'leader',
-        note: '予備部数を含めて印刷・セット組み',
+        key: 'stage_form_intro',
+        item_key: 'stage_form_intro',
+        phase: 'kobunren_prep',
+        phase_label: '事前申込・説明会',
+        title: '舞台確認Googleフォーム入力・自校紹介文（250字）提出',
+        offset_days: -17,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor', 'president'],
+        visibility: 'all',
+        advisor_only: false,
+        submit_method: 'form',
+        completion_criteria: 'ピアノ使用有無、撮影人数（最大2名）、貸切バス有無、入場アナウンス用自校紹介文（250字程度）をフォーム送信完了',
+        attachment_location: '大会記録 ＞ 備考・タイムラインに紹介文テキストと舞台参考平面図PDFを保存',
+        attachment_target: 'event_timeline',
+        note: 'ピアノ使用有無・撮影人数（最大2名）・貸切バス有無・自校紹介文（250字程度）を入力して送信',
         require_submission: false
       },
       {
-        title: '参加者名簿に基づく名札作成',
-        offset_days: -3,
-        owner_role: 'member',
-        note: '名簿の表記ミスに注意して作成',
+        key: 'briefing_meeting',
+        item_key: 'briefing_meeting',
+        phase: 'kobunren_prep',
+        phase_label: '事前申込・説明会',
+        title: '参加団体説明会・生徒委員打合せ出席＆進行表周知',
+        offset_days: -7,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor', 'committee'],
+        visibility: 'all',
+        advisor_only: false,
+        completion_criteria: '説明会出席、本番2週間前送付の「進行表」による集合・出演時間の部員周知（更衣不可、メッセージカード用筆記用具持参、後方指定席2名のみの撮影許可証ルール徹底、ネット公開非許諾がある場合は申出済）',
+        attachment_location: '大会記録 ＞ 資料欄に進行表PDF・出演ブロック表PDFを保存',
+        attachment_target: 'event_records',
+        note: '更衣不可・メッセージカード用筆記用具持参・後方指定席2名のみの撮影許可証ルール・ネット公開非許諾申出を徹底周知',
         require_submission: false
       },
       {
-        title: 'プラカードとアンケートQRの受け取り・返却手配',
+        key: 'flyer_check',
+        item_key: 'flyer_check',
+        phase: 'kobunren_day',
+        phase_label: '直前・当日',
+        title: '定期演奏会チラシの持ち込み部数・現物確認',
         offset_days: -1,
-        owner_role: 'member',
-        note: '前日までに受け取り、体験終了後の返却まで確認',
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor', 'pr'],
+        visibility: 'all',
+        advisor_only: false,
+        completion_criteria: '本番前日夜までに、持参する定演チラシの部数と現物（束・梱包）を確認し当日荷物へセット完了',
+        attachment_location: 'タスク詳細メモに持参部数を記録（チラシPDFは定演資料欄）',
+        attachment_target: 'task_memo',
+        note: '本番前日夜までに、持参する定演チラシの部数と現物（束・梱包）を確認し当日荷物へセット',
         require_submission: false
+      },
+      {
+        key: 'dispatch_scores',
+        item_key: 'dispatch_scores',
+        phase: 'kobunren_day',
+        phase_label: '直前・当日',
+        title: '【派遣選考】提出用楽譜原本3部の受付提出（当日12:00厳守）',
+        offset_days: 0,
+        due_time: '12:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor', 'librarian'],
+        visibility: 'all',
+        advisor_only: false,
+        is_conditional: true,
+        condition_type: 'dispatch',
+        submit_method: 'in_person',
+        completion_criteria: 'コピー譜不可（プリント楽譜は購入原本）の楽譜3部を揃え、後半ブロック出演であっても当日12:00までに受付へ提出完了',
+        attachment_location: 'タスク詳細メモに提出曲・版・部数確認を記録',
+        attachment_target: 'task_memo',
+        note: 'コピー譜不可（プリント楽譜は購入原本）。後半ブロック出演でも当日12:00までに受付提出厳守',
+        require_submission: false
+      },
+      {
+        key: 'score_ranking_record',
+        item_key: 'score_ranking_record',
+        phase: 'kobunren_post',
+        phase_label: '大会記録・振り返り',
+        title: '点数・順位の大会記録登録（全体公開）',
+        offset_days: 1,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'all',
+        advisor_only: false,
+        completion_criteria: '審査員ごとの技術・表現・総合・順位、合計点、順位点を大会記録に登録し、全体公開で保存完了',
+        attachment_location: '大会記録 ＞ 高文連のスコア記録欄（全体公開）',
+        attachment_target: 'event_scores',
+        note: '審査員別「技術・表現・総合・順位」と全体の「合計点・順位点」を全体公開で保存',
+        require_submission: false
+      },
+      {
+        key: 'critique_message_share',
+        item_key: 'critique_message_share',
+        phase: 'kobunren_post',
+        phase_label: '大会記録・振り返り',
+        title: '講評カード・生徒メッセージカードPDF共有と文字起こし記録',
+        offset_days: 2,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'all',
+        advisor_only: false,
+        completion_criteria: '講評カードPDFと生徒メッセージカードPDFを大会記録タイムラインへ全体公開で投稿し、講評本文の文字起こしを審査員ごとの点数・順位と一緒に記録完了',
+        attachment_location: '大会記録 ＞ 高文連タイムライン（PDF添付＋審査員別講評文字起こし欄）',
+        attachment_target: 'event_timeline',
+        note: '講評カードPDF・生徒メッセージカードPDFを全体公開投稿し、講評文字起こしを点数・順位と並べて記録',
+        require_submission: false
+      },
+      {
+        key: 'song_reflection_post',
+        item_key: 'song_reflection_post',
+        phase: 'kobunren_post',
+        phase_label: '大会記録・振り返り',
+        title: '演奏曲ごとの振り返り・次への課題投稿',
+        offset_days: 3,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'all',
+        advisor_only: false,
+        completion_criteria: '演奏曲ごとの指摘と次への課題を整理し、大会記録に紐づけて投稿完了',
+        attachment_location: '大会記録 ＞ 高文連タイムライン（曲別振り返り投稿）',
+        attachment_target: 'event_timeline',
+        note: '演奏曲ごとに指摘事項と次への課題を大会記録タイムラインへ投稿',
+        require_submission: false
+      },
+      {
+        key: 'award_report',
+        item_key: 'award_report',
+        phase: 'kobunren_award',
+        phase_label: '表彰対応（顧問のみ）',
+        title: '【表彰①：報告】管理職報告・朝の表彰報告',
+        offset_days: 2,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'advisor_only',
+        advisor_only: true,
+        is_conditional: true,
+        condition_type: 'award',
+        completion_criteria: '管理職への結果報告および朝の職員打ち合わせ等での表彰報告を完了（※表彰手配完了とは分けて管理）',
+        attachment_location: '事務タスク（顧問用）の完了記録',
+        attachment_target: 'task_memo',
+        note: '管理職報告と朝の職員打ち合わせでの表彰報告（※表彰手配とは別管理）',
+        require_submission: false
+      },
+      {
+        key: 'award_arrangement',
+        item_key: 'award_arrangement',
+        phase: 'kobunren_award',
+        phase_label: '表彰対応（顧問のみ）',
+        title: '【表彰②：手配】音楽科Classroomへの表彰状原本回収案内・表彰手配',
+        offset_days: 5,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        visibility: 'advisor_only',
+        advisor_only: true,
+        is_conditional: true,
+        condition_type: 'award',
+        completion_criteria: '該当する音楽科3学年分の各期生（{{MUSIC_COHORTS}}）へ「期限までに表彰状原本を顧問へ持ってくること」をClassroomで案内し、原本回収と校内表彰手配を完了',
+        attachment_location: '事務タスク（顧問用）メモにClassroom案内日・提出期限・回収状況を記録',
+        attachment_target: 'task_memo',
+        note: '対象期生（{{MUSIC_COHORTS}}）へClassroomで原本回収を案内し、回収日・提出期限・校内表彰手配状況をメモへ記録',
+        require_submission: false
+      }
+    ]
+  },
+  {
+    key: 'club_trial_summer',
+    group: 'event',
+    pack_type: 'club_trial',
+    supportsObonShift: true,
+    label: '部活動体験（8月末・夏休み広報＆体感編）',
+    category: '合宿・行事',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['8月体験', '8月末', '夏の部活動体験', '夏休み体験', '部活動体験', '体験', '中学生', '学校説明会'],
+    items: [
+      {
+        key: 'ct_s_01_classroom_guide',
+        item_key: 'ct_s_01_classroom_guide',
+        phase: 'advisor_support',
+        phase_label: '顧問後方支援（ロック）',
+        title: '【顧問専用】Classroom要項回収＆学校HP広報ルートの確認',
+        offset_days: -35,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        recommended_role_label: '顧問',
+        visibility: 'advisor_only',
+        advisor_only: true,
+        classroom_keywords: ['部活動体験', '学校説明会', '希望者名簿', '会場割当', 'HP掲載依頼'],
+        note: '教員用Classroomで「学校説明会」「部活動体験」「実施要項」「HP掲載」を検索し、開催日時・全体タイムテーブル・事前申込の有無・学校公式HP/SNSへの部活PR掲載締切を確認してリンクを保存する。',
+        checklist: [
+          { id: 'chk_1', label: 'Classroom要項URLの保存', done: false },
+          { id: 'chk_2', label: '使用教室（音楽室・パート練習室）の確保確認', done: false },
+          { id: 'chk_3', label: '総務・広報担当へHP事前PR記事の掲載可否確認', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_02_concept_teams',
+        item_key: 'ct_s_02_concept_teams',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: '広報コンセプト決定＆4班リーダー・担当割り振り',
+        offset_days: -30,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['plan_mc_team'],
+        recommended_role_label: '企画・MC班（部長・副部長）',
+        visibility: 'all',
+        advisor_only: false,
+        note: '8月回のテーマ（例：「響きを浴びる＆3分でハモる楽しさ体感」）を決め、①広報デザイン班 ②企画・MC班 ③ワークショップ指導班 ④おもてなし・誘導班 の担当者を全員に割り振る。',
+        checklist: [
+          { id: 'chk_1', label: '全体コンセプト決定', done: false },
+          { id: 'chk_2', label: '4班のメンバー割当とアプリ上の担当者設定', done: false },
+          { id: 'chk_3', label: '昨年度の配布ビラ・反省ログの確認', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_03_pr_flyer',
+        item_key: 'ct_s_03_pr_flyer',
+        phase: 'pre_pr',
+        phase_label: '事前広報・集客',
+        title: '【事前広報】学校HP・説明会配布用「部活PR記事＆フライヤー」制作',
+        offset_days: -28,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['pr_design_team', 'pr'],
+        recommended_role_label: '広報デザイン班',
+        visibility: 'all',
+        advisor_only: false,
+        doc_status_mode: 'pr_workflow',
+        doc_status: 'not_started',
+        note: '申込前の中学生・保護者の目を引くPR素材を作る。「音楽科も普通科も一緒に活動」「初心者スタートの先輩の割合」「夏コンや演奏会の写真」「体験当日にできること」を盛り込む。',
+        checklist: [
+          { id: 'chk_1', label: 'キャッチコピーと掲載写真（顔出し配慮済みの活動風景）選定', done: false },
+          { id: 'chk_2', label: 'A4フライヤー＆HP掲載用紹介文の作成', done: false },
+          { id: 'chk_3', label: '顧問チェック依頼（著作権・表記確認）', done: false },
+          { id: 'chk_4', label: '校内掲示・HP掲載提出', done: false }
+        ],
+        require_submission: true,
+        submission_prompt: 'フライヤー案・HP掲載用紹介文（またはDrive URL）を提出してください'
+      },
+      {
+        key: 'ct_s_04_mini_zine',
+        item_key: 'ct_s_04_mini_zine',
+        phase: 'materials_space',
+        phase_label: '配布物・空間広報',
+        title: '【配布物広報】持ち帰り用「合唱部紹介ミニZINE（リーフレット）」制作',
+        offset_days: -21,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['pr_design_team', 'pr'],
+        recommended_role_label: '広報デザイン班',
+        visibility: 'all',
+        advisor_only: false,
+        doc_status_mode: 'pr_workflow',
+        doc_status: 'not_started',
+        note: '当日来た中学生が家に帰って保護者と見返せる1枚（二つ折り等）の保存版カードを作る。1週間の練習スケジュール、年間イベント図鑑、先輩のリアル時間割（勉強との両立）、10月末の第2回体験＆次回本番の予告を掲載する。',
+        checklist: [
+          { id: 'chk_1', label: '先輩インタビュー（普通科・音楽科から各1〜2名）収録', done: false },
+          { id: 'chk_2', label: '年間行事＆週間スケジュール図の作成', done: false },
+          { id: 'chk_3', label: '保護者向け安心Q&A（部費・朝練/休日練の頻度・進路）欄の追加', done: false },
+          { id: 'chk_4', label: '顧問チェック＆原稿FIX', done: false }
+        ],
+        require_submission: true,
+        submission_prompt: 'ミニZINE原稿（またはDrive URL）を提出してください'
+      },
+      {
+        key: 'ct_s_05_menu_design',
+        item_key: 'ct_s_05_menu_design',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: '当日60分メニュー設計＆体感ワークショップ企画',
+        offset_days: -21,
+        due_time: '09:00',
+        owner_role: 'partLeader',
+        assignee_roles: ['plan_mc_team', 'workshop_team', 'partLeader'],
+        recommended_role_label: '企画・MC班・パートリーダー',
+        visibility: 'all',
+        advisor_only: false,
+        note: '見学だけで終わらせない参加型メニューを組む。①アイスブレイク（カノンやリズム遊び） ②ハンドサイン和音シャワー（中学生を円で囲んで純正律の響きを至近距離で浴びせる） ③ミニ披露（2曲：コンクール曲＋耳馴染みのあるJ-POP合唱等）。',
+        checklist: [
+          { id: 'chk_1', label: '分刻みタイムテーブル（45分短縮版／60分標準版）作成', done: false },
+          { id: 'chk_2', label: 'ミニ披露曲と体験フレーズの決定', done: false },
+          { id: 'chk_3', label: '顧問への使用楽譜・コピー範囲確認', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_06_advisor_count1',
+        item_key: 'ct_s_06_advisor_count1',
+        phase: 'advisor_support',
+        phase_label: '顧問後方支援（ロック）',
+        title: '【顧問専用】1次申込人数の確認＆サマリーボード更新',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        recommended_role_label: '顧問',
+        visibility: 'advisor_only',
+        advisor_only: true,
+        classroom_keywords: ['希望者名簿', '部活動体験', '学校説明会'],
+        note: 'Classroomで事前申込の中間集計を確認。氏名や中学校名などの個人情報は伏せ、「参加予定中学生数・保護者数・学年や経験有無の傾向」だけをサマリーボードに転記して生徒へ共有する。',
+        checklist: [
+          { id: 'chk_1', label: 'Classroom名簿の1次確認', done: false },
+          { id: 'chk_2', label: 'サマリーボードの想定人数・教室情報の更新', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_07_qa_cards',
+        item_key: 'ct_s_07_qa_cards',
+        phase: 'followup_pr',
+        phase_label: '座談会・フォロー広報',
+        title: '【座談会広報】「質問トランプ」＆バディ配置表の作成',
+        offset_days: -12,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['hospitality_team'],
+        recommended_role_label: 'おもてなし・誘導班（1年生中心）',
+        visibility: 'all',
+        advisor_only: false,
+        note: '中学生が緊張して質問できない時間をゼロにするため、引くだけでトークが弾む「よくある質問カード（勉強との両立、テスト前休み、初心者でもついていける？、音楽科と普通科の仲、昼休みの過ごし方など15枚）」を作る。また中学生1〜2人に高校生1人が隣につくバディ割当を決める。',
+        checklist: [
+          { id: 'chk_1', label: '質問カード15項目の作成・ラミネートまたは厚紙印刷', done: false },
+          { id: 'chk_2', label: '参加想定人数に応じたバディ担当仮決め', done: false },
+          { id: 'chk_3', label: 'ニックネーム＆合唱経験シール付き名札のデザイン', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_08_blackboard_pop',
+        item_key: 'ct_s_08_blackboard_pop',
+        phase: 'materials_space',
+        phase_label: '配布物・空間広報',
+        title: '【空間広報】ウェルカム黒板アート案＆校内誘導POP準備',
+        offset_days: -7,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['hospitality_team'],
+        recommended_role_label: 'おもてなし・誘導班・1年生',
+        visibility: 'all',
+        advisor_only: false,
+        note: '昇降口から音楽室まで絶対に迷わせない歓迎案内POPと、音楽室に入った瞬間に「わっ！」となる黒板ウェルカムボード＆活動フォトギャラリー（過去の演奏会や合宿・普段のオフショット）を準備する。',
+        checklist: [
+          { id: 'chk_1', label: '校舎入口〜階段〜音楽室の誘導POP作成（矢印・残り距離入り）', done: false },
+          { id: 'chk_2', label: '黒板アートの下絵デザインとチョーク色確認', done: false },
+          { id: 'chk_3', label: '音楽室背面の活動フォトボード展示準備', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_09_advisor_final',
+        item_key: 'ct_s_09_advisor_final',
+        phase: 'advisor_support',
+        phase_label: '顧問後方支援（ロック）',
+        title: '【顧問専用】最終確定人数・欠席連絡ルート・保険確認',
+        offset_days: -3,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        recommended_role_label: '顧問',
+        visibility: 'advisor_only',
+        advisor_only: true,
+        classroom_keywords: ['希望者名簿', '部活動体験', '会場割当'],
+        note: 'Classroomで最終名簿・当日受付場所・傷害保険対象ルール・完了後の校内報告フォームを確認し、サマリーボードの確定人数を更新する。',
+        checklist: [],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_10_print_rehearsal',
+        item_key: 'ct_s_10_print_rehearsal',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: '配布物一斉印刷＆15分模擬リハーサル（中学生役ロールプレイ）',
+        offset_days: -2,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['all_members'],
+        recommended_role_label: '全員',
+        visibility: 'all',
+        advisor_only: false,
+        note: '確定人数＋保護者＋予備10部でリーフレット・体験用歌詞カード・名札を印刷してセット組みする。部活内の15分を使い、1年生が中学生役になって受付→誘導→MC→和音シャワー→座談会の通しリハを行う。',
+        checklist: [
+          { id: 'chk_1', label: 'リーフレット・名札・アンケートの人数分セット封入', done: false },
+          { id: 'chk_2', label: 'MC〜ワークショップ〜座談会の時間計測リハ', done: false },
+          { id: 'chk_3', label: '空調・冷水または休憩導線の確認', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_11_event_day',
+        item_key: 'ct_s_11_event_day',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: 'T-1日〜当日｜会場ブランディング設営・誘導配置・体験本番',
+        offset_days: 0,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['all_members'],
+        recommended_role_label: '全員',
+        visibility: 'all',
+        advisor_only: false,
+        note: '開始45分前までに黒板アート完成・椅子と譜面台配置・フォトギャラリー掲示を完了。開始20分前に昇降口・階段へ誘導係（1年生）を配置し、笑顔で迎え入れる。終了前に必ず「10月末の体験ではパート別音取りができるよ！」と次回予告を行う。',
+        checklist: [
+          { id: 'chk_1', label: '黒板アート＆フォト展示仕上げ', done: false },
+          { id: 'chk_2', label: '誘導係の配置完了（開始20分前）', done: false },
+          { id: 'chk_3', label: '体験＆座談会本番・感想ミニカード回収', done: false },
+          { id: 'chk_4', label: '【顧問】保護者個別質問対応＆校内出欠報告', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_s_12_post_report',
+        item_key: 'ct_s_12_post_report',
+        phase: 'followup_pr',
+        phase_label: '座談会・フォロー広報',
+        title: '【事後広報】学校HP用「体験レポート記事」作成＆10月回への引き継ぎ記録',
+        offset_days: 2,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['pr_design_team', 'president'],
+        recommended_role_label: '広報デザイン班・部長',
+        visibility: 'all',
+        advisor_only: false,
+        doc_status_mode: 'pr_workflow',
+        doc_status: 'not_started',
+        note: '来てくれた中学生へのお礼と、今回来られなかった中学生へのアピールを兼ねて、当日の盛り上がり（黒板アート写真や後ろ姿の活動風景※個人情報・顔出し厳守）を300字程度のレポート記事にまとめ、顧問経由で学校HPへ掲載依頼する。また出た質問と反省を日誌に記録する。',
+        checklist: [
+          { id: 'chk_1', label: '中学生アンケート・出た質問の集計', done: false },
+          { id: 'chk_2', label: '学校HP掲載用レポート文＆写真の提出', done: false },
+          { id: 'chk_3', label: '10月末体験に向けた改善メモをアプリ日誌に保存', done: false }
+        ],
+        require_submission: true,
+        submission_prompt: 'HPレポート記事（約300字）と改善メモの記録完了を報告してください'
+      }
+    ]
+  },
+  {
+    key: 'club_trial_autumn',
+    group: 'event',
+    pack_type: 'club_trial',
+    supportsObonShift: false,
+    label: '部活動体験（10月末・秋のリピーター＆実践編）',
+    category: '合宿・行事',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['10月体験', '10月末', '秋の部活動体験', '第2回体験', '第2回部活動体験', '秋体験'],
+    items: [
+      {
+        key: 'ct_a_01_classroom_link',
+        item_key: 'ct_a_01_classroom_link',
+        phase: 'advisor_support',
+        phase_label: '顧問後方支援（ロック）',
+        title: '【顧問専用】10月回Classroom要項確認＆8月回ログの紐づけ',
+        offset_days: -30,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        recommended_role_label: '顧問',
+        visibility: 'advisor_only',
+        advisor_only: true,
+        classroom_keywords: ['部活動体験', '学校説明会', '希望者名簿', '会場割当', 'HP掲載依頼'],
+        note: '教員用Classroomで秋の説明会・部活動体験要項を確認し、サマリーボードを立ち上げる。8月回の振り返りログと配布資料フォルダを引き継ぎリンクに設定する。',
+        checklist: [],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_02_theme_review',
+        item_key: 'ct_a_02_theme_review',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: '8月回振り返り分析＆「リピーター歓迎＋実践型」広報テーマ設計',
+        offset_days: -25,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['plan_mc_team'],
+        recommended_role_label: '企画・MC班（部長・副部長）',
+        visibility: 'all',
+        advisor_only: false,
+        note: '8月回で出た質問とアンケートを見返し、10月回のテーマ（例：「先輩と一緒に1フレーズ仕上げる実践体験＆リアル高校生活トーク」）を決定する。8月にも来てくれたリピーター中学生を飽きさせない別メニュー／特別パート割当も用意する。',
+        checklist: [
+          { id: 'chk_1', label: '8月回ログの確認と改善点3つの決定', done: false },
+          { id: 'chk_2', label: 'リピーター確認方法と歓迎演出の決定', done: false },
+          { id: 'chk_3', label: '4班の担当再割当（2年生・パートリーダーを指導前面へ）', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_03_autumn_pr',
+        item_key: 'ct_a_03_autumn_pr',
+        phase: 'pre_pr',
+        phase_label: '事前広報・集客',
+        title: '【事前広報】学校HP秋号PR「受検生応援＆実践体験のお知らせ」発信',
+        offset_days: -21,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['pr_design_team', 'pr'],
+        recommended_role_label: '広報デザイン班',
+        visibility: 'all',
+        advisor_only: false,
+        doc_status_mode: 'pr_workflow',
+        doc_status: 'not_started',
+        note: '受検勉強が本格化する中3生に向けて、「8月とは違う曲・パート別ミニクリニックを実施！」「勉強や実技対策との両立も先輩に直接聞ける！」と打ち出した秋仕様の告知記事・フライヤーを作成し、顧問経由でHP等へ出す。',
+        checklist: [
+          { id: 'chk_1', label: '秋仕様の告知文＆写真選定', done: false },
+          { id: 'chk_2', label: '8月参加者の感想コメント（匿名抜粋）を盛り込んだフライヤー更新', done: false },
+          { id: 'chk_3', label: '顧問チェック＆HP掲載依頼', done: false }
+        ],
+        require_submission: true,
+        submission_prompt: '秋仕様フライヤー・HP告知文（またはDrive URL）を提出してください'
+      },
+      {
+        key: 'ct_a_04_leaflet_card',
+        item_key: 'ct_a_04_leaflet_card',
+        phase: 'materials_space',
+        phase_label: '配布物・空間広報',
+        title: '【配布物広報】部紹介リーフレット秋版アップデート＆受検応援メッセージカード作成',
+        offset_days: -18,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['pr_design_team', 'pr'],
+        recommended_role_label: '広報デザイン班',
+        visibility: 'all',
+        advisor_only: false,
+        doc_status_mode: 'pr_workflow',
+        doc_status: 'not_started',
+        note: '8月版リーフレットの最新情報（秋〜冬の演奏会予定・コンクール結果等）を更新し、さらに部員手書き（または印刷＋一言手書き）の「受検応援＆春に音楽室で待ってるよ栞（メッセージカード）」をノベルティとして準備する。',
+        checklist: [
+          { id: 'chk_1', label: 'リーフレットの秋冬スケジュール更新', done: false },
+          { id: 'chk_2', label: '受検応援しおり（メッセージカード）の作成', done: false },
+          { id: 'chk_3', label: '保護者向け学業・進路・年間費用目安シートの点検', done: false }
+        ],
+        require_submission: true,
+        submission_prompt: 'リーフレット秋版と応援カードの確認状況を報告してください'
+      },
+      {
+        key: 'ct_a_05_clinic_menu',
+        item_key: 'ct_a_05_clinic_menu',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: '実践メニュー設計（パート別15分音取りクリニック＆合同ミニ録音）',
+        offset_days: -14,
+        due_time: '09:00',
+        owner_role: 'partLeader',
+        assignee_roles: ['workshop_team', 'partLeader'],
+        recommended_role_label: 'ワークショップ指導班・パートリーダー',
+        visibility: 'all',
+        advisor_only: false,
+        note: '高校生が先生役になって各パートに分かれ、発声のコツ（姿勢・ブレス・母音）と短い合唱フレーズ（3〜4声のサビ等）を15分で音取りし、最後に全員で合わせてその場で録音・聴き合いをして達成感を共有するプログラムを組む。',
+        checklist: [
+          { id: 'chk_1', label: '体験用3〜4声フレーズの選定とパート別指導ポイント統一', done: false },
+          { id: 'chk_2', label: 'パートリーダーの教え方打ち合わせ（専門用語を噛み砕く工夫）', done: false },
+          { id: 'chk_3', label: '披露曲（秋冬のレパートリー）の決定', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_06_advisor_count1',
+        item_key: 'ct_a_06_advisor_count1',
+        phase: 'advisor_support',
+        phase_label: '顧問後方支援（ロック）',
+        title: '【顧問専用】1次申込人数＆リピーター有無の確認・サマリー共有',
+        offset_days: -10,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        recommended_role_label: '顧問',
+        visibility: 'advisor_only',
+        advisor_only: true,
+        classroom_keywords: ['希望者名簿', '部活動体験', '学校説明会'],
+        note: 'Classroomの名簿から想定人数（および可能なら8月参加との重複人数傾向※氏名は伏せる）を確認し、サマリーボードを更新する。',
+        checklist: [],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_07_talk_theme',
+        item_key: 'ct_a_07_talk_theme',
+        phase: 'followup_pr',
+        phase_label: '座談会・フォロー広報',
+        title: '【座談会広報】「入部後のリアル＆受検期の乗り切り方」トークテーマ準備',
+        offset_days: -7,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['hospitality_team'],
+        recommended_role_label: '座談会・おもてなし班',
+        visibility: 'all',
+        advisor_only: false,
+        note: '10月の中学生が本当に聞きたい「秋〜直前期のモチベーション維持」「入学後すぐの部活仮入部の流れ」「普通科と音楽科それぞれの授業後の動き」「兼部や通学時間のリアル」を話せるトークシートとバディ割当を作る。',
+        checklist: [
+          { id: 'chk_1', label: '秋用トークカード追加作成', done: false },
+          { id: 'chk_2', label: '普通科・音楽科バランスの取れた座談会グループ編成案作成', done: false }
+        ],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_08_advisor_final',
+        item_key: 'ct_a_08_advisor_final',
+        phase: 'advisor_support',
+        phase_label: '顧問後方支援（ロック）',
+        title: '【顧問専用】最終確定人数の反映＆会場・受付確認',
+        offset_days: -3,
+        due_time: '09:00',
+        owner_role: 'advisor',
+        assignee_roles: ['advisor'],
+        recommended_role_label: '顧問',
+        visibility: 'advisor_only',
+        advisor_only: true,
+        classroom_keywords: ['希望者名簿', '会場割当', '部活動体験'],
+        note: 'Classroomで最終人数を確認してサマリーボードを確定させ、パート練習室の併用可否を最終確認する。',
+        checklist: [],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_09_print_rehearsal',
+        item_key: 'ct_a_09_print_rehearsal',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: '印刷・応援カード仕上げ＆パート別指導リハーサル',
+        offset_days: -2,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['all_members'],
+        recommended_role_label: '全員',
+        visibility: 'all',
+        advisor_only: false,
+        note: 'リーフレット秋版・体験楽譜・受検応援カードを人数＋予備分セットし、パートリーダーが1年生を中学生に見立てて「15分で楽しくハモらせる」模擬クリニックを行う。',
+        checklist: [],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_10_event_day',
+        item_key: 'ct_a_10_event_day',
+        phase: 'workshop',
+        phase_label: '体験企画・指導',
+        title: 'T-1日〜当日｜秋仕様ウェルカム設営・実践クリニック・座談会本番',
+        offset_days: 0,
+        due_time: '09:00',
+        owner_role: 'member',
+        assignee_roles: ['all_members'],
+        recommended_role_label: '全員',
+        visibility: 'all',
+        advisor_only: false,
+        note: '黒板ウェルカムボード（秋デザイン＋リピーター歓迎メッセージ）と活動ギャラリーを設営。誘導・パート別音取り・合同録音聴き合い・少人数座談会を実施し、帰りに受検応援カードを手渡して見送る。',
+        checklist: [],
+        require_submission: false
+      },
+      {
+        key: 'ct_a_11_post_handover',
+        item_key: 'ct_a_11_post_handover',
+        phase: 'followup_pr',
+        phase_label: '座談会・フォロー広報',
+        title: '【事後広報】お礼HPレポート公開＆来年度新入生勧誘（春の新歓）への引き継ぎ',
+        offset_days: 2,
+        due_time: '09:00',
+        owner_role: 'leader',
+        assignee_roles: ['pr_design_team', 'president'],
+        recommended_role_label: '広報デザイン班・部長',
+        visibility: 'all',
+        advisor_only: false,
+        doc_status_mode: 'pr_workflow',
+        doc_status: 'not_started',
+        note: '10月回の開催レポートを学校HP用に出稿し、8月・10月を通じて効果が高かった広報物・質問トップ10・来春4月の新入生歓迎会（仮入部）にそのまま流用できる素材リンクをアプリにアーカイブする。',
+        checklist: [
+          { id: 'chk_1', label: 'HP用お礼レポート記事提出', done: false },
+          { id: 'chk_2', label: '4月の新歓・仮入部に流用する資料と改善点のまとめ記録', done: false }
+        ],
+        require_submission: true,
+        submission_prompt: 'お礼HPレポート記事と春の新歓への引き継ぎ素材リンクを報告してください'
       }
     ]
   },
@@ -1122,11 +1936,11 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
   {
     key: 'regional_kobenren',
     group: 'event',
-    label: '地域演奏・高文連（虹の家／もみの木／高文連）',
+    label: '地域・施設依頼演奏（虹の家／もみの木 等）',
     category: '演奏会・依頼演奏',
     dateMode: 'event',
     includeCommonDefault: true,
-    keywords: ['虹の家', 'もみの木', '高文連', '依頼演奏', '地域', '施設'],
+    keywords: ['虹の家', 'もみの木', '依頼演奏', '地域', '施設'],
     items: [
       {
         title: '他団体と曲が重ならないかの選曲調整',
@@ -1526,37 +2340,63 @@ function normalizeAdminTaskTemplateItem(raw, idx = 0, dateMode = 'event') {
   const ownerRole = VALID_ADMIN_TASK_OWNER_ROLES.has(String(raw?.owner_role || ''))
     ? String(raw.owner_role)
     : 'member';
-  const advisorOnly = Boolean(raw?.advisor_only);
-  const visibility = advisorOnly
-    ? 'advisor_only'
-    : (['advisor', 'leader', 'conductor', 'partLeader'].includes(ownerRole) ? 'leader' : 'member');
+  const advisorOnly = Boolean(raw?.advisor_only) || String(raw?.visibility || '') === 'advisor_only';
+  const visibility = advisorOnly ? 'advisor_only' : 'all';
   const reqSub = Boolean(raw?.require_submission);
   const actionType = raw?.action_type === 'day_schedule' ? 'day_schedule' : '';
   const isEventDay = offsetDays === 0;
   const dueTime = normalizeTemplateDueTime(raw?.due_time, { isEventDay, defaultWhenEmpty: '' });
   const submitMethod = VALID_SUBMIT_METHODS.has(String(raw?.submit_method || '')) ? String(raw.submit_method) : '';
+  const docStatusMode = raw?.doc_status_mode === 'pr_workflow' ? 'pr_workflow' : '';
   const docStatus = VALID_DOC_STATUSES.has(String(raw?.doc_status || ''))
     ? String(raw.doc_status)
-    : (submitMethod ? 'not_started' : '');
+    : ((submitMethod || docStatusMode) ? 'not_started' : '');
   const refUrl = sanitizeTemplateRefUrl(raw?.ref_url);
   const accountingMeta = normalizeTemplateAccountingMeta(raw?.accounting_meta);
+  const itemKey = String(raw?.item_key || raw?.key || `item_${idx + 1}`).trim() || `item_${idx + 1}`;
+  const assigneeRoles = Array.isArray(raw?.assignee_roles) && raw.assignee_roles.length
+    ? [...new Set(raw.assignee_roles.map(r => String(r || '').trim()).filter(Boolean))]
+    : [ownerRole];
+  const recommendedRoleLabel = String(raw?.recommended_role_label || '').trim();
+  const completionCriteria = String(raw?.completion_criteria || '').trim();
+  const attachmentLocation = String(raw?.attachment_location || '').trim();
+  const attachmentTarget = ['event_records', 'event_scores', 'event_timeline', 'event_ops', 'task_memo'].includes(String(raw?.attachment_target || ''))
+    ? String(raw.attachment_target)
+    : '';
+  const isConditional = Boolean(raw?.is_conditional);
+  const conditionType = ['dispatch', 'award'].includes(String(raw?.condition_type || '')) ? String(raw.condition_type) : '';
+  const checklist = normalizeTemplateChecklist(raw?.checklist);
+  const classroomKeywords = Array.isArray(raw?.classroom_keywords)
+    ? raw.classroom_keywords.map(k => String(k || '').trim()).filter(Boolean)
+    : [];
   return {
-    key: String(raw?.key || `item_${idx + 1}`).trim() || `item_${idx + 1}`,
+    key: itemKey,
+    item_key: itemKey,
     phase: String(raw?.phase || '').trim(),
     phase_label: String(raw?.phase_label || '').trim(),
     title,
     offset_days: offsetDays,
     due_time: dueTime,
     owner_role: ownerRole,
+    assignee_roles: assigneeRoles,
+    recommended_role_label: recommendedRoleLabel,
     advisor_only: advisorOnly,
     visibility,
     action_type: actionType,
     note: String(raw?.note || '').trim(),
+    completion_criteria: completionCriteria,
+    attachment_location: attachmentLocation,
+    attachment_target: attachmentTarget,
+    is_conditional: isConditional,
+    condition_type: conditionType,
     require_submission: reqSub,
     submission_prompt: reqSub ? String(raw?.submission_prompt || '').trim() : '',
     submit_method: submitMethod,
+    doc_status_mode: docStatusMode,
     doc_status: docStatus,
     ref_url: refUrl,
+    checklist,
+    classroom_keywords: classroomKeywords,
     accounting_meta: accountingMeta
   };
 }
@@ -1599,8 +2439,9 @@ function normalizeAdminTaskTemplateDef(raw, idx = 0) {
   return {
     key,
     group,
-    pack_type: ['ncon', 'coral_fest'].includes(String(raw?.pack_type || '')) ? String(raw.pack_type) : '',
+    pack_type: ['ncon', 'coral_fest', 'kobunren_chorus', 'club_trial'].includes(String(raw?.pack_type || '')) ? String(raw.pack_type) : '',
     stage: ['prelim', 'final', 'block'].includes(String(raw?.stage || '')) ? String(raw.stage) : '',
+    supportsObonShift: Boolean(raw?.supportsObonShift),
     monthHint: '',
     label: String(raw?.label || '').trim() || '無題テンプレート',
     category: String(raw?.category || '日常運営').trim() || '日常運営',
@@ -1659,14 +2500,19 @@ function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
     seenKeys.add(k);
     return { ...tpl, key: k };
   });
-  // カスタム保存済み環境でも組み込みの顧問専用テンプレートが欠落していれば自動補完する（意図的削除済みキーは復活させない）
+  // カスタム保存済み環境でも組み込みの顧問専用・主要新規テンプレートが欠落していれば自動補完する（意図的削除済みキーは復活させない）
   const deletedAdvisorKeys = new Set(Array.isArray(raw.deleted_advisor_keys) ? raw.deleted_advisor_keys.map(k => String(k || '').trim()).filter(Boolean) : []);
-  if (includeAdvisorOnly) {
-    for (const defTpl of fallback.templates) {
-      if (defTpl.advisor_only && !seenKeys.has(defTpl.key) && !deletedAdvisorKeys.has(defTpl.key)) {
+  const deletedTemplateKeys = new Set(Array.isArray(raw.deleted_template_keys) ? raw.deleted_template_keys.map(k => String(k || '').trim()).filter(Boolean) : []);
+  for (const defTpl of fallback.templates) {
+    if (seenKeys.has(defTpl.key)) continue;
+    if (defTpl.advisor_only) {
+      if (includeAdvisorOnly && !deletedAdvisorKeys.has(defTpl.key) && !deletedTemplateKeys.has(defTpl.key)) {
         seenKeys.add(defTpl.key);
         dedupedTemplates.push(defTpl);
       }
+    } else if (BUILTIN_AUTO_SUPPLEMENT_TEMPLATE_KEYS.has(defTpl.key) && !deletedTemplateKeys.has(defTpl.key)) {
+      seenKeys.add(defTpl.key);
+      dedupedTemplates.push(defTpl);
     }
   }
   return {
@@ -1674,6 +2520,7 @@ function normalizeAdminTaskTemplatesConfig(raw, opts = {}) {
     common_items: commonItems,
     templates: dedupedTemplates,
     ...(deletedAdvisorKeys.size ? { deleted_advisor_keys: [...deletedAdvisorKeys] } : {}),
+    ...(deletedTemplateKeys.size ? { deleted_template_keys: [...deletedTemplateKeys] } : {}),
     updated_at: raw.updated_at || null,
     updated_by: raw.updated_by || null
   };
@@ -1853,7 +2700,8 @@ async function resetAdminTaskTemplatesConfig() {
 
 function getAdminTaskTemplateByKey(key) {
   const list = getEffectiveAdminTaskTemplates();
-  return list.find(t => t.key === key) || list[0];
+  const normalizedKey = key === 'club_trial' ? 'club_trial_summer' : key;
+  return list.find(t => t.key === normalizedKey) || list.find(t => t.key === key) || list[0];
 }
 
 function inferAdminTaskTemplateKey(eventName, opts = {}) {
@@ -1903,22 +2751,58 @@ function formatTemplateOffsetLabel(offsetDays) {
   return `${abs}日前`;
 }
 
-function resolveTemplateRoleAssigneeIds(ownerRole, activeMembers) {
+function resolveTemplateAssigneeIdsFromRoles(roles, activeMembers, roleAssignments = {}) {
   const list = (Array.isArray(activeMembers) ? activeMembers : []).filter(m =>
     m && m.is_approved !== false && String(m.member_status || 'active') !== 'retired'
   );
-  if (!ownerRole || ownerRole === 'member') return [];
-  if (ownerRole === 'leader') {
-    return list
-      .filter(m => {
+  const roleArr = Array.isArray(roles) ? roles.filter(Boolean) : (roles ? [roles] : []);
+  const ids = new Set();
+  const isStaff = m => ['advisor', 'trainer'].includes(String(m.role || '')) || (String(m.role || '') === 'accompanist' && !m.cohort);
+  const singingMembers = list.filter(m => !isStaff(m));
+  const maxCohort = singingMembers.reduce((mx, m) => {
+    const c = Number(m.cohort);
+    return Number.isFinite(c) && c > mx ? c : mx;
+  }, 0);
+
+  for (const rawRole of roleArr) {
+    const r = String(rawRole || '').trim();
+    if (!r || r === 'member' || r === 'all_members') continue;
+    if (Array.isArray(roleAssignments?.[r]) && roleAssignments[r].length > 0) {
+      const validIds = new Set(list.map(m => String(m.id)));
+      roleAssignments[r].forEach(id => {
+        const sid = String(id || '');
+        if (sid && validIds.has(sid)) ids.add(sid);
+      });
+      continue;
+    }
+    if (r === 'advisor') {
+      list.filter(m => String(m.role || '') === 'advisor').forEach(m => ids.add(String(m.id)));
+    } else if (r === 'president') {
+      const pres = list.filter(m => Array.isArray(m.sub_roles) && m.sub_roles.includes('president'));
+      const pick = pres.length ? pres : list.filter(m => Array.isArray(m.sub_roles) && m.sub_roles.includes('vicePresident'));
+      pick.forEach(m => ids.add(String(m.id)));
+    } else if (r === 'vicePresident') {
+      list.filter(m => Array.isArray(m.sub_roles) && m.sub_roles.includes('vicePresident')).forEach(m => ids.add(String(m.id)));
+    } else if (r === 'leader' || r === 'plan_mc_team') {
+      list.filter(m => {
         const subs = Array.isArray(m.sub_roles) ? m.sub_roles : [];
         return subs.includes('president') || subs.includes('vicePresident');
-      })
-      .map(m => String(m.id));
+      }).forEach(m => ids.add(String(m.id)));
+    } else if (r === 'conductor') {
+      list.filter(m => String(m.role || '') === 'conductor').forEach(m => ids.add(String(m.id)));
+    } else if (r === 'partLeader' || r === 'workshop_team') {
+      list.filter(m => String(m.role || '') === 'partLeader').forEach(m => ids.add(String(m.id)));
+    } else if (r === 'hospitality_team') {
+      if (maxCohort > 0) {
+        singingMembers.filter(m => Number(m.cohort) === maxCohort).forEach(m => ids.add(String(m.id)));
+      }
+    }
   }
-  return list
-    .filter(m => String(m.role || '') === ownerRole)
-    .map(m => String(m.id));
+  return [...ids];
+}
+
+function resolveTemplateRoleAssigneeIds(ownerRole, activeMembers) {
+  return resolveTemplateAssigneeIdsFromRoles([ownerRole], activeMembers);
 }
 
 function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
@@ -1930,7 +2814,16 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
     ? Boolean(opts.includeAdvisorOnly)
     : (typeof isAdvisor === 'function' ? isAdvisor() : false);
   const activeMembers = Array.isArray(opts.activeMembers) ? opts.activeMembers : [];
+  const obonShift = Boolean(opts.obonShift && tpl.supportsObonShift);
+  const enabledConditions = (opts.enabledConditions && typeof opts.enabledConditions === 'object')
+    ? opts.enabledConditions
+    : null;
+  const fy = opts.fiscalYear ? Number(opts.fiscalYear) : getFiscalYearForTemplateDate(baseDateStr);
+  const cohortsLabel = formatMusicDeptCohortsLabel(fy, opts.musicCohortsText || '');
+  const roleAssignments = (opts.roleAssignments && typeof opts.roleAssignments === 'object') ? opts.roleAssignments : {};
   const commonItems = getEffectiveAdminTaskCommonItems();
+
+  const replacePlaceholders = str => String(str || '').replace(/\{\{MUSIC_COHORTS\}\}/g, cohortsLabel);
 
   const rawItems = [];
   if (includeCommon && tpl.dateMode === 'event') {
@@ -1945,7 +2838,7 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
   // 非顧問ユーザーにはアイテム単位の advisor_only 項目を返却しない（fail-closed）
   const filteredItems = includeAdvisorOnly
     ? rawItems
-    : rawItems.filter(it => !Boolean(it.advisor_only));
+    : rawItems.filter(it => !Boolean(it.advisor_only) && it.visibility !== 'advisor_only');
 
   // offset_days 昇順（期限なしは元の順序維持）
   const indexed = filteredItems.map((it, idx) => ({ it, idx }));
@@ -1957,35 +2850,63 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
   });
 
   return indexed.map(({ it }, i) => {
-    const dueDate = tpl.dateMode === 'none' ? '' : computeTemplateOffsetDate(baseDateStr, it.offset_days);
+    const rawDueDate = tpl.dateMode === 'none' ? '' : computeTemplateOffsetDate(baseDateStr, it.offset_days);
+    const shiftRes = applyObonClosureShiftISO(rawDueDate, obonShift);
+    const dueDate = shiftRes.dueDate;
     const isEventDay = Number(it.offset_days) === 0;
     const dueTime = normalizeTemplateDueTime(it.due_time, { isEventDay, defaultWhenEmpty: '' });
-    const assigneeIds = autoAssignByRole ? resolveTemplateRoleAssigneeIds(it.owner_role, activeMembers) : [];
-    const roleLabel = ADMIN_TASK_OWNER_ROLE_LABELS[it.owner_role] || '担当者';
-    const isItemAdvOnly = Boolean(tpl.advisor_only) || Boolean(it.advisor_only);
+    const roles = Array.isArray(it.assignee_roles) && it.assignee_roles.length
+      ? it.assignee_roles
+      : [it.owner_role || 'member'];
+    const assigneeIds = autoAssignByRole
+      ? resolveTemplateAssigneeIdsFromRoles(roles, activeMembers, roleAssignments)
+      : [];
+    const roleLabel = it.recommended_role_label
+      || roles.map(r => ADMIN_TASK_ASSIGNEE_ROLE_LABELS[r] || ADMIN_TASK_OWNER_ROLE_LABELS[r] || '担当者').join('・')
+      || ADMIN_TASK_OWNER_ROLE_LABELS[it.owner_role]
+      || '担当者';
+    const isItemAdvOnly = Boolean(tpl.advisor_only) || Boolean(it.advisor_only) || it.visibility === 'advisor_only';
+    const isCond = Boolean(it.is_conditional);
+    const condChecked = isCond
+      ? Boolean(enabledConditions && it.condition_type && enabledConditions[it.condition_type])
+      : true;
+    const itemKey = String(it.item_key || it.key || `item_${i + 1}`).trim();
     return {
       idx: i,
-      key: it.key || `item_${i + 1}`,
-      checked: true,
+      key: itemKey,
+      item_key: itemKey,
+      checked: condChecked,
       phase: it.phase || '',
       phase_label: it.phase_label || '',
-      title: it.title,
+      title: replacePlaceholders(it.title),
       offset_days: it.offset_days,
       due_date: dueDate,
+      original_due_date: shiftRes.originalDueDate,
+      obon_shifted: shiftRes.shifted,
       due_time: dueTime,
       owner_role: it.owner_role || 'member',
+      assignee_roles: roles,
       owner_role_label: roleLabel,
+      recommended_role_label: it.recommended_role_label || '',
       advisor_only: includeAdvisorOnly ? isItemAdvOnly : false,
-      visibility: isItemAdvOnly ? 'advisor_only' : (it.visibility || 'leader'),
+      visibility: isItemAdvOnly ? 'advisor_only' : 'all',
       action_type: it.action_type === 'day_schedule' ? 'day_schedule' : '',
       assignee_ids: assigneeIds,
-      note: it.note || '',
+      note: replacePlaceholders(it.note || ''),
+      completion_criteria: replacePlaceholders(it.completion_criteria || ''),
+      attachment_location: replacePlaceholders(it.attachment_location || ''),
+      attachment_target: it.attachment_target || '',
+      is_conditional: isCond,
+      condition_type: it.condition_type || '',
       is_common: Boolean(it.is_common),
       require_submission: presetSubmission ? Boolean(it.require_submission) : false,
-      submission_prompt: presetSubmission && it.require_submission ? (it.submission_prompt || '') : '',
+      submission_prompt: presetSubmission && it.require_submission ? replacePlaceholders(it.submission_prompt || '') : '',
       submit_method: it.submit_method || '',
-      doc_status: it.doc_status || (it.submit_method ? 'not_started' : ''),
+      doc_status_mode: it.doc_status_mode || '',
+      doc_status: it.doc_status || ((it.submit_method || it.doc_status_mode) ? 'not_started' : ''),
       ref_url: it.ref_url || '',
+      checklist: normalizeTemplateChecklist(it.checklist),
+      classroom_keywords: (includeAdvisorOnly && isItemAdvOnly && Array.isArray(it.classroom_keywords)) ? [...it.classroom_keywords] : [],
       accounting_meta: includeAdvisorOnly && it.accounting_meta ? { ...it.accounting_meta } : null
     };
   });
@@ -1994,9 +2915,18 @@ function buildAdminTaskTemplateItems(templateKey, baseDateStr, opts = {}) {
 window.ADMIN_TASK_EVENT_TEMPLATES = ADMIN_TASK_EVENT_TEMPLATES;
 window.ADMIN_TASK_COMMON_ITEMS = ADMIN_TASK_COMMON_ITEMS;
 window.ADMIN_TASK_OWNER_ROLE_LABELS = ADMIN_TASK_OWNER_ROLE_LABELS;
+window.ADMIN_TASK_ASSIGNEE_ROLE_LABELS = ADMIN_TASK_ASSIGNEE_ROLE_LABELS;
+window.ADMIN_TASK_PR_WORKFLOW_STATUS_LABELS = ADMIN_TASK_PR_WORKFLOW_STATUS_LABELS;
+window.DEFAULT_CLASSROOM_SEARCH_KEYWORDS = DEFAULT_CLASSROOM_SEARCH_KEYWORDS;
 window.ADMIN_TASK_SUBMIT_METHOD_LABELS = ADMIN_TASK_SUBMIT_METHOD_LABELS;
 window.ADMIN_TASK_DOC_STATUS_LABELS = ADMIN_TASK_DOC_STATUS_LABELS;
 window.ADMIN_TASK_PAYEE_TYPE_LABELS = ADMIN_TASK_PAYEE_TYPE_LABELS;
+window.computeMusicDeptCohortsForFiscalYear = computeMusicDeptCohortsForFiscalYear;
+window.formatMusicDeptCohortsLabel = formatMusicDeptCohortsLabel;
+window.suggestKobunrenDefaultDateISO = suggestKobunrenDefaultDateISO;
+window.shouldShowKobunrenSeasonalPrompt = shouldShowKobunrenSeasonalPrompt;
+window.applyObonClosureShiftISO = applyObonClosureShiftISO;
+window.normalizeTemplateChecklist = normalizeTemplateChecklist;
 window.normalizeTemplateDueTime = normalizeTemplateDueTime;
 window.normalizeTemplateAccountingMeta = normalizeTemplateAccountingMeta;
 window.RESERVED_ADVISOR_TEMPLATE_KEYS = RESERVED_ADVISOR_TEMPLATE_KEYS;
@@ -2014,6 +2944,25 @@ window.getAdminTaskTemplateByKey = getAdminTaskTemplateByKey;
 window.inferAdminTaskTemplateKey = inferAdminTaskTemplateKey;
 window.computeTemplateOffsetDate = computeTemplateOffsetDate;
 window.formatTemplateOffsetLabel = formatTemplateOffsetLabel;
+window.resolveTemplateAssigneeIdsFromRoles = resolveTemplateAssigneeIdsFromRoles;
 window.resolveTemplateRoleAssigneeIds = resolveTemplateRoleAssigneeIds;
 window.buildAdminTaskTemplateItems = buildAdminTaskTemplateItems;
 window.sortAdminTaskTemplateItemsByOffset = sortAdminTaskTemplateItemsByOffset;
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    ADMIN_TASK_ASSIGNEE_ROLE_LABELS,
+    ADMIN_TASK_PR_WORKFLOW_STATUS_LABELS,
+    DEFAULT_CLASSROOM_SEARCH_KEYWORDS,
+    computeMusicDeptCohortsForFiscalYear,
+    formatMusicDeptCohortsLabel,
+    suggestKobunrenDefaultDateISO,
+    shouldShowKobunrenSeasonalPrompt,
+    applyObonClosureShiftISO,
+    normalizeTemplateChecklist,
+    resolveTemplateAssigneeIdsFromRoles,
+    buildAdminTaskTemplateItems,
+    inferAdminTaskTemplateKey,
+    getAdminTaskTemplateByKey
+  });
+}

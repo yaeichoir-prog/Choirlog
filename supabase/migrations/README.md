@@ -31,6 +31,7 @@
 23. `20261231020000_v20_135_phase1_integrity_and_rpcs.sql`（v20.135：Phase 1 データ整合・発声/ライブラリRLS整合・会計年度締め保護/整合トリガー・会計作成/証憑振直RPC・Museテンプレ承認RPC・`calendar_sync_items` RLS・`venues` FK `ON DELETE SET NULL` 保証）
 24. `20261231030000_v20_141_parent_assembly_doc_type.sql`（v20.141：`advisor_documents.doc_type` に `'parent_assembly'` 追加）
 25. `20261231040000_v20_143_event_ops_templates.sql`（v20.143：`event_operation_packs`・顧問限定 `event_advisor_secrets` 新設、`admin_tasks` サブタスクの `accounting_meta` 非顧問遮断＆提出物ステータス/時刻更新対応）
+26. `20261231050000_v20_144_kobunren_and_club_trial.sql`（v20.144：高文連合唱スコア/順位/順位点・講評PDF/曲別振り返り拡張、部活動体験パック・人数顧問保護トリガー、`checklist` 更新＆未完了のみ期限再計算対応）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

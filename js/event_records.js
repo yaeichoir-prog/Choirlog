@@ -21,6 +21,27 @@ const EVENT_RECORD_TAGS = [
 
 const COMP_SONG_CATEGORIES = ['課題曲', '自由曲', '単曲', '1ステ', '2ステ', '3ステ', 'アンコール', 'その他'];
 
+const COMP_NOTE_TYPE_META = {
+  general: { label: '通常メモ', badge: '🗒️ メモ', cls: 'bg-indigo-600 text-white' },
+  critique_pdf: { label: '講評カードPDF', badge: '📄 講評カードPDF', cls: 'bg-violet-600 text-white' },
+  message_card_pdf: { label: '生徒メッセージPDF', badge: '💌 生徒メッセージPDF', cls: 'bg-pink-600 text-white' },
+  song_reflection: { label: '曲別振り返り', badge: '🎼 曲別振り返り', cls: 'bg-emerald-700 text-white' }
+};
+
+function isKobunrenEvent(ev) {
+  if (!ev) return false;
+  const pk = (typeof db !== 'undefined' && db?.eventOperationPacks && ev.id) ? db.eventOperationPacks[ev.id] : null;
+  if (pk && pk.pack_type === 'kobunren_chorus') return true;
+  return /(高文連|県高等学校合唱祭|高等学校合唱祭|高総文祭|派遣選考)/.test(`${ev.name || ''} ${ev.seriesKey || ''}`);
+}
+
+function fmtCompactNum(val) {
+  if (val === null || val === undefined || val === '') return '';
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '';
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+}
+
 // ----------------------------------------------------------------------------
 // 1. 権限・データ取得・集計ヘルパー
 // ----------------------------------------------------------------------------
@@ -471,14 +492,23 @@ function renderEventRecordsSectionHTML(ev) {
     if (tlFilter === 'memo') return it.source === 'memo';
     if (tlFilter === 'att') return it.hasAtt;
     if (tlFilter === 'advisor') return it.isAdvisorOnly;
+    if (tlFilter === 'pdf_cards') return it.source === 'note' && ['critique_pdf', 'message_card_pdf'].includes(String(it.data?.note_type || ''));
+    if (tlFilter === 'song_ref') return it.source === 'note' && String(it.data?.note_type || '') === 'song_reflection';
     return true;
   });
 
   ui.evNoteDrafts = ui.evNoteDrafts || {};
-  const noteDraft = ui.evNoteDrafts[ev.id] || { body: '', tag: '', scope: 'all', files: [] };
+  const noteDraft = ui.evNoteDrafts[ev.id] || { body: '', tag: '', scope: 'all', files: [], noteType: 'general', songId: '', songTitle: '', issues: '', nextActions: '' };
+  const draftNoteType = COMP_NOTE_TYPE_META[noteDraft.noteType] ? noteDraft.noteType : 'general';
   const safeDraftScope = (isAdvisor() && noteDraft.scope === 'advisor_only') ? 'advisor_only' : 'all';
   const draftFiles = Array.isArray(noteDraft.files) ? noteDraft.files : [];
   const songTitleMap = new Map((db.songs || []).map(s => [s.id, s.title || '']));
+  const isKobunren = isKobunrenEvent(ev);
+  const hasStructuredJudgeScores = judges.some(j =>
+    (j.tech_score !== null && j.tech_score !== undefined && j.tech_score !== '') ||
+    (j.expr_score !== null && j.expr_score !== undefined && j.expr_score !== '') ||
+    (j.judge_rank !== null && j.judge_rank !== undefined && j.judge_rank !== '')
+  ) || (isKobunren && judges.length > 0);
   const evType = typeof resolveEventType === 'function' ? resolveEventType(ev) : 'competition';
   const evMeta = typeof getEventTypeMeta === 'function'
     ? getEventTypeMeta(evType)
@@ -611,7 +641,8 @@ function renderEventRecordsSectionHTML(ev) {
             <div class="flex items-center gap-1.5 flex-wrap">
               ${(showRanking && (record.rank_label || record.rank_num)) ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-extrabold">🏆 ${esc(record.rank_label || `${record.rank_num}位`)}</span>` : ''}
               ${(showRanking && record.award_label) ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">🎖️ ${esc(record.award_label)}</span>` : ''}
-              ${(showRanking && formatScoreDisplay(record.total_score, record.max_score)) ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">得点: ${esc(formatScoreDisplay(record.total_score, record.max_score))}</span>` : ''}
+              ${(showRanking && formatScoreDisplay(record.total_score, record.max_score)) ? `<span class="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">合計点: ${esc(formatScoreDisplay(record.total_score, record.max_score))}</span>` : ''}
+              ${(showRanking && fmtCompactNum(record.rank_points) !== '') ? `<span class="px-2 py-0.5 rounded-full bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">順位点: ${esc(fmtCompactNum(record.rank_points))}点</span>` : ''}
               ${record.visibility === 'advisor_only' ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">🏫 全体公開</span>'}
             </div>
             ${(showRanking && record.other_schools_memo) ? `<p class="text-[11px] text-slate-700 whitespace-pre-wrap"><span class="font-extrabold text-slate-900">📊 他校結果メモ：</span>${esc(record.other_schools_memo)}</p>` : ''}
@@ -643,19 +674,61 @@ function renderEventRecordsSectionHTML(ev) {
           ` : ''}
         </div>
 
+        ${(showJudgeScores && hasStructuredJudgeScores && judges.length) ? `
+          <div class="overflow-x-auto rounded-xl border border-violet-200 bg-white">
+            <table class="w-full text-[11px] border-collapse">
+              <thead>
+                <tr class="bg-violet-100/80 text-violet-950 font-extrabold text-left">
+                  <th class="px-2 py-1.5 whitespace-nowrap">審査員</th>
+                  <th class="px-2 py-1.5 text-right whitespace-nowrap">技術</th>
+                  <th class="px-2 py-1.5 text-right whitespace-nowrap">表現</th>
+                  <th class="px-2 py-1.5 text-right whitespace-nowrap">総合</th>
+                  <th class="px-2 py-1.5 text-right whitespace-nowrap">順位</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${judges.map(j => `
+                  <tr class="border-t border-slate-100 font-bold text-slate-800">
+                    <td class="px-2 py-1.5 whitespace-nowrap">${esc(j.judge_name || '審査員')}${j.visibility === 'advisor_only' ? ' 🔒' : ''}</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums">${fmtCompactNum(j.tech_score) !== '' ? esc(fmtCompactNum(j.tech_score)) : '—'}</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums">${fmtCompactNum(j.expr_score) !== '' ? esc(fmtCompactNum(j.expr_score)) : '—'}</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums font-extrabold text-indigo-800">${fmtCompactNum(j.score) !== '' ? esc(fmtCompactNum(j.score)) : '—'}</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums">${j.judge_rank ? `${esc(j.judge_rank)}位` : '—'}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+              ${(record && (fmtCompactNum(record.total_score) !== '' || fmtCompactNum(record.rank_points) !== '')) ? `
+                <tfoot>
+                  <tr class="border-t-2 border-violet-200 bg-violet-50/70 font-extrabold text-violet-950">
+                    <td colspan="3" class="px-2 py-1.5">全体合計 ／ 順位点</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums">${fmtCompactNum(record.total_score) !== '' ? `${esc(fmtCompactNum(record.total_score))}点` : '—'}</td>
+                    <td class="px-2 py-1.5 text-right tabular-nums">${fmtCompactNum(record.rank_points) !== '' ? `${esc(fmtCompactNum(record.rank_points))}点` : '—'}</td>
+                  </tr>
+                </tfoot>
+              ` : ''}
+            </table>
+          </div>
+        ` : ''}
+
         ${judges.length ? `
           <div class="space-y-2">
             ${judges.map(j => {
               const isAdv = j.visibility === 'advisor_only';
               const jAtts = getCompAttachments('judge', j.id);
               const scoreTxt = showJudgeScores ? formatScoreDisplay(j.score, j.max_score) : '';
+              const techTxt = showJudgeScores ? fmtCompactNum(j.tech_score) : '';
+              const exprTxt = showJudgeScores ? fmtCompactNum(j.expr_score) : '';
+              const rankTxt = showJudgeScores && j.judge_rank ? `${j.judge_rank}位` : '';
               return `
                 <div class="p-3 rounded-xl ${isAdv ? 'bg-amber-50/80 border-amber-300' : 'bg-white border-slate-200'} border space-y-1.5">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="text-xs font-extrabold text-slate-900">👤 ${esc(j.judge_name || (showJudgeScores ? '審査員' : '講師'))}</span>
                       ${j.judge_role ? `<span class="text-[10px] text-slate-500 font-bold">(${esc(j.judge_role)})</span>` : ''}
-                      ${scoreTxt ? `<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">${esc(scoreTxt)}</span>` : ''}
+                      ${techTxt !== '' ? `<span class="px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">技術 ${esc(techTxt)}</span>` : ''}
+                      ${exprTxt !== '' ? `<span class="px-1.5 py-0.5 rounded bg-pink-50 border border-pink-200 text-pink-900 text-[10px] font-extrabold">表現 ${esc(exprTxt)}</span>` : ''}
+                      ${scoreTxt ? `<span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold">総合 ${esc(scoreTxt)}</span>` : ''}
+                      ${rankTxt ? `<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold">${esc(rankTxt)}</span>` : ''}
                       ${j.grade_label ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[10px] font-extrabold">${esc(j.grade_label)}</span>` : ''}
                       ${isAdv ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-extrabold">🏫 全体公開</span>'}
                     </div>
@@ -672,7 +745,7 @@ function renderEventRecordsSectionHTML(ev) {
               `;
             }).join('')}
           </div>
-        ` : `<p class="text-[11px] text-slate-500">${isAdvisor() ? '講評はまだ登録されていません（既定は「顧問のみ」で保護されます）' : '公開されている講評はありません'}</p>`}
+        ` : `<p class="text-[11px] text-slate-500">${isAdvisor() ? (isKobunren ? '講評はまだ登録されていません（高文連の既定は「全体公開」です）' : '講評はまだ登録されていません（既定は「顧問のみ」で保護されます）') : '公開されている講評はありません'}</p>`}
       </section>
       ` : (isAdvisor() && judges.length ? `
         <p class="text-[10px] text-slate-500 px-1">※この本番には講評データ ${judges.length}名分が保存されています（形式を「コンクール」または「合唱祭」に変更すると表示されます）</p>
@@ -688,6 +761,8 @@ function renderEventRecordsSectionHTML(ev) {
             ${[
               { id: 'all', label: 'すべて' },
               { id: 'note', label: evMeta.noteLabel },
+              { id: 'pdf_cards', label: '講評・メッセージPDF' },
+              { id: 'song_ref', label: '曲別振り返り' },
               { id: 'memo', label: 'つぶやき由来' },
               { id: 'att', label: '添付あり' },
               ...(isAdvisor() ? [{ id: 'advisor', label: '🔒顧問のみ' }] : [])
@@ -708,17 +783,28 @@ function renderEventRecordsSectionHTML(ev) {
                 const isAdv = n.visibility === 'advisor_only';
                 const nAtts = getCompAttachments('note', n.id);
                 const authorLbl = typeof resolveMemberDisplayName === 'function' ? resolveMemberDisplayName(n.author_id, n.author_name) : (n.author_name || '部員');
+                const nType = COMP_NOTE_TYPE_META[n.note_type] ? n.note_type : 'general';
+                const nMeta = COMP_NOTE_TYPE_META[nType];
+                const sd = (n.structured_data && typeof n.structured_data === 'object') ? n.structured_data : {};
+                const sdIssues = String(sd.issues || '').trim();
+                const sdNext = String(sd.next_actions || '').trim();
+                const isSongRef = nType === 'song_reflection';
                 return `
-                  <div class="p-3 rounded-2xl ${isAdv ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'} border space-y-1.5">
+                  <div class="p-3 rounded-2xl ${isAdv ? 'bg-amber-50/70 border-amber-200' : (isSongRef ? 'bg-emerald-50/30 border-emerald-200' : 'bg-slate-50 border-slate-200')} border space-y-1.5">
                     <div class="flex items-center justify-between gap-2 flex-wrap">
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9px] font-extrabold">🗒️ ${esc(evMeta.noteLabel)}</span>
+                        <span class="px-2 py-0.5 rounded-full ${nMeta.cls} text-[9px] font-extrabold">${esc(nType === 'general' ? `🗒️ ${evMeta.noteLabel}` : nMeta.badge)}${isSongRef && n.song_title ? `：${esc(n.song_title)}` : ''}</span>
                         ${isAdv ? '<span class="px-2 py-0.5 rounded-full bg-amber-700 text-white text-[9px] font-extrabold">🔒 顧問のみ</span>' : ''}
                         ${n.category_tag ? `<span class="px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 text-[9px] font-extrabold">🏷️ ${esc(n.category_tag)}</span>` : ''}
                       </div>
                       <span class="text-[10px] text-slate-500 font-bold">${esc(authorLbl)}・${esc(formatIsoShortDateTime(n.created_at))}</span>
                     </div>
-                    ${n.body ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(n.body)}</p>` : ''}
+                    ${(isSongRef && (sdIssues || sdNext)) ? `
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        ${sdIssues ? `<div class="p-2 rounded-xl bg-white border border-rose-200 text-xs"><p class="text-[10px] font-extrabold text-rose-800 mb-0.5">📌 指摘事項</p><p class="whitespace-pre-wrap break-words text-slate-800">${esc(sdIssues)}</p></div>` : ''}
+                        ${sdNext ? `<div class="p-2 rounded-xl bg-white border border-emerald-200 text-xs"><p class="text-[10px] font-extrabold text-emerald-800 mb-0.5">🎯 次への課題</p><p class="whitespace-pre-wrap break-words text-slate-800">${esc(sdNext)}</p></div>` : ''}
+                      </div>
+                    ` : (n.body ? `<p class="text-xs text-slate-800 leading-relaxed whitespace-pre-wrap break-words">${esc(n.body)}</p>` : '')}
                     ${renderCompAttachmentsChipsHTML(nAtts)}
                     ${canEditCompNote(n) ? `
                       <div class="flex items-center justify-between gap-3 pt-1.5 border-t border-slate-200/70">
@@ -763,7 +849,7 @@ function renderEventRecordsSectionHTML(ev) {
         ${profile?.is_approved ? `
           <form data-comp-note-form="${esc(ev.id)}" class="p-3 rounded-2xl bg-indigo-50/40 border border-indigo-200/80 space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-              <span class="text-[10px] font-extrabold text-indigo-950">✏️ ${esc(evMeta.noteLabel)}メモを直接追加</span>
+              <span class="text-[10px] font-extrabold text-indigo-950">✏️ ${esc(evMeta.noteLabel)}を直接投稿</span>
               <div class="inline-flex rounded-xl bg-white border border-slate-200 p-0.5">
                 <button type="button" data-comp-note-scope="${esc(ev.id)}:all"
                   class="min-h-[40px] px-3 py-1.5 rounded-lg text-[11px] font-extrabold transition ${safeDraftScope !== 'advisor_only' ? 'bg-indigo-600 text-white' : 'text-slate-600'}">🏫 全体公開</button>
@@ -774,19 +860,53 @@ function renderEventRecordsSectionHTML(ev) {
               </div>
             </div>
             <div class="flex flex-wrap gap-1.5">
-              ${EVENT_RECORD_TAGS.map(t => {
-                const on = noteDraft.tag === t;
-                return `<button type="button" data-comp-note-tag="${esc(ev.id)}:${esc(t)}" class="min-h-[40px] px-3 py-2 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-600 border-slate-200'}">${on ? '✓ ' : ''}${esc(t)}</button>`;
-              }).join('')}
+              ${[
+                { id: 'general', label: '🗒️ 通常メモ' },
+                { id: 'critique_pdf', label: '📄 講評カードPDF' },
+                { id: 'message_card_pdf', label: '💌 生徒メッセージPDF' },
+                { id: 'song_reflection', label: '🎼 曲別振り返り' }
+              ].map(nt => `
+                <button type="button" data-comp-note-type="${esc(ev.id)}:${nt.id}"
+                  class="min-h-[36px] px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition ${draftNoteType === nt.id ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-700 border-slate-200'}">
+                  ${esc(nt.label)}
+                </button>
+              `).join('')}
             </div>
-            <textarea data-comp-note-body="${esc(ev.id)}" rows="2" placeholder="会場の響き・運営メモ・本番後の振り返りなど（添付のみ投稿も可）"
-              class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs leading-relaxed">${esc(noteDraft.body || '')}</textarea>
+            ${draftNoteType === 'song_reflection' ? `
+              <div class="space-y-2">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select data-comp-note-song="${esc(ev.id)}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                    <option value="">（登録曲から選択）</option>
+                    ${combinedSongs.map(s => {
+                      const val = s.songId ? `id:${s.songId}::${s.title}` : `t:::${s.title}`;
+                      const selected = (noteDraft.songId && s.songId === noteDraft.songId) || (!noteDraft.songId && noteDraft.songTitle && noteDraft.songTitle === s.title);
+                      return `<option value="${esc(val)}" ${selected ? 'selected' : ''}>${esc(s.title)}</option>`;
+                    }).join('')}
+                  </select>
+                  <input type="text" data-comp-note-song-title="${esc(ev.id)}" value="${esc(noteDraft.songTitle || '')}" placeholder="曲名（手入力も可）"
+                    class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                </div>
+                <textarea data-comp-note-issues="${esc(ev.id)}" rows="2" placeholder="📌 指摘事項（講評・練習で指摘されたポイント）"
+                  class="w-full px-3 py-2 rounded-xl bg-white border border-rose-200 text-xs leading-relaxed">${esc(noteDraft.issues || '')}</textarea>
+                <textarea data-comp-note-next="${esc(ev.id)}" rows="2" placeholder="🎯 次への課題（次回の練習・本番へ向けた具体アクション）"
+                  class="w-full px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs leading-relaxed">${esc(noteDraft.nextActions || '')}</textarea>
+              </div>
+            ` : `
+              <div class="flex flex-wrap gap-1.5">
+                ${EVENT_RECORD_TAGS.map(t => {
+                  const on = noteDraft.tag === t;
+                  return `<button type="button" data-comp-note-tag="${esc(ev.id)}:${esc(t)}" class="min-h-[40px] px-3 py-2 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-white text-slate-600 border-slate-200'}">${on ? '✓ ' : ''}${esc(t)}</button>`;
+                }).join('')}
+              </div>
+              <textarea data-comp-note-body="${esc(ev.id)}" rows="2" placeholder="${draftNoteType === 'critique_pdf' ? '講評カードPDFを添付して全体公開共有（要点メモ・補足も可）' : (draftNoteType === 'message_card_pdf' ? '生徒メッセージカードPDFを添付して全体公開共有（補足メモも可）' : '会場の響き・運営メモ・本番後の振り返りなど（添付のみ投稿も可）')}"
+                class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs leading-relaxed">${esc(noteDraft.body || '')}</textarea>
+            `}
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white hover:bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold cursor-pointer">
                 <span>📎 PDF・画像を添付（${draftFiles.length}/5）</span>
                 <input type="file" data-comp-note-files="${esc(ev.id)}" accept="application/pdf,image/jpeg,image/png,image/webp" multiple class="hidden">
               </label>
-              <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm shrink-0">メモを保存</button>
+              <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm shrink-0">${draftNoteType === 'song_reflection' ? '曲別振り返りを投稿' : (draftNoteType === 'general' ? 'メモを保存' : 'PDFを全体公開投稿')}</button>
             </div>
             ${draftFiles.length ? `
               <div class="space-y-1">
@@ -863,10 +983,15 @@ function openCompRecordModal(eventId) {
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">合計点（任意）</label>
           <input id="cr-total" type="number" step="0.01" inputmode="decimal" value="${existing?.total_score ?? ''}" placeholder="例：88.5"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">順位点（任意）</label>
+          <input id="cr-rank-points" type="number" step="0.01" inputmode="decimal" value="${existing?.rank_points ?? ''}" placeholder="例：12"
             class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
         <div>
@@ -951,6 +1076,7 @@ function openCompRecordModal(eventId) {
       try {
         const rNumEl = root.querySelector('#cr-rank-num');
         const tValEl = root.querySelector('#cr-total');
+        const rpValEl = root.querySelector('#cr-rank-points');
         const mValEl = root.querySelector('#cr-max');
         const visVal = root.querySelector('#cr-vis')?.value === 'advisor_only' && isAdvisor() ? 'advisor_only' : 'all';
         const nowIso = new Date().toISOString();
@@ -960,6 +1086,7 @@ function openCompRecordModal(eventId) {
           rank_label: showRanking ? (root.querySelector('#cr-rank-lbl')?.value || '').trim() : (existing?.rank_label || ''),
           award_label: showRanking ? (root.querySelector('#cr-award')?.value || '').trim() : (existing?.award_label || ''),
           total_score: showRanking ? (tValEl && tValEl.value !== '' ? Number(tValEl.value) : null) : (existing?.total_score ?? null),
+          rank_points: showRanking ? (rpValEl && rpValEl.value !== '' ? Number(rpValEl.value) : null) : (existing?.rank_points ?? null),
           max_score: showRanking ? (mValEl && mValEl.value !== '' ? Number(mValEl.value) : null) : (existing?.max_score ?? null),
           other_schools_memo: showRanking ? (root.querySelector('#cr-other')?.value || '').trim() : (existing?.other_schools_memo || ''),
           summary: (root.querySelector('#cr-summary')?.value || '').trim(),
@@ -1017,6 +1144,7 @@ function openCompJudgeModal(eventId, existingId = '') {
   let pendingFiles = [];
   const evMeta = typeof getEventTypeMeta === 'function' ? getEventTypeMeta(ev) : { hasJudgeScores: true };
   const showScores = Boolean(evMeta.hasJudgeScores);
+  const defaultJudgeVis = existing ? (existing.visibility || 'advisor_only') : (isKobunrenEvent(ev) ? 'all' : 'advisor_only');
 
   openModal(`
     <form id="comp-judge-form" class="space-y-3">
@@ -1042,12 +1170,29 @@ function openCompJudgeModal(eventId, existingId = '') {
       </div>
 
       ${showScores ? `
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <div>
-          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">数値点（任意）</label>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">技術（任意）</label>
+          <input id="cj-tech-score" type="number" step="0.01" inputmode="decimal" value="${existing?.tech_score ?? ''}" placeholder="例：45"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">表現（任意）</label>
+          <input id="cj-expr-score" type="number" step="0.01" inputmode="decimal" value="${existing?.expr_score ?? ''}" placeholder="例：44"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">総合点（任意）</label>
           <input id="cj-score" type="number" step="0.01" inputmode="decimal" value="${existing?.score ?? ''}" placeholder="例：89"
             class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">審査員別順位</label>
+          <input id="cj-judge-rank" type="number" min="1" inputmode="numeric" value="${existing?.judge_rank ?? ''}" placeholder="例：2"
+            class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
         <div>
           <label class="block text-[10px] font-extrabold text-slate-600 mb-1">満点（任意）</label>
           <input id="cj-max" type="number" step="0.01" inputmode="decimal" value="${existing?.max_score ?? ''}" placeholder="例：100"
@@ -1088,10 +1233,10 @@ function openCompJudgeModal(eventId, existingId = '') {
       </div>
 
       <div>
-        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">公開範囲（既定：顧問のみ）</label>
+        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">公開範囲（${isKobunrenEvent(ev) ? '高文連既定：全体公開' : '既定：顧問のみ'}）</label>
         <select id="cj-vis" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-          <option value="advisor_only" ${(existing?.visibility || 'advisor_only') === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ（部員・生徒幹部には非表示）</option>
-          <option value="all" ${existing?.visibility === 'all' ? 'selected' : ''}>🏫 全体公開（部員も閲覧・スキャン表示可）</option>
+          <option value="all" ${defaultJudgeVis === 'all' ? 'selected' : ''}>🏫 全体公開（部員も閲覧・スキャン表示可）</option>
+          <option value="advisor_only" ${defaultJudgeVis === 'advisor_only' ? 'selected' : ''}>🔒 顧問のみ（部員・生徒幹部には非表示）</option>
         </select>
       </div>
 
@@ -1129,6 +1274,28 @@ function openCompJudgeModal(eventId, existingId = '') {
       drawFiles();
     });
 
+    let _lastAutoTotal = (
+      existing &&
+      existing.tech_score != null && existing.tech_score !== '' &&
+      existing.expr_score != null && existing.expr_score !== '' &&
+      existing.score != null && existing.score !== '' &&
+      Number(existing.score) === Math.round(((Number(existing.tech_score) || 0) + (Number(existing.expr_score) || 0)) * 100) / 100
+    ) ? Number(existing.score) : null;
+    const autoSumJudgeScore = () => {
+      const tEl = root.querySelector('#cj-tech-score');
+      const eEl = root.querySelector('#cj-expr-score');
+      const sEl = root.querySelector('#cj-score');
+      if (!tEl || !eEl || !sEl) return;
+      if (tEl.value === '' && eEl.value === '') return;
+      const sum = Math.round(((Number(tEl.value) || 0) + (Number(eEl.value) || 0)) * 100) / 100;
+      if (sEl.value === '' || (_lastAutoTotal !== null && Number(sEl.value) === _lastAutoTotal)) {
+        sEl.value = String(sum);
+        _lastAutoTotal = sum;
+      }
+    };
+    root.querySelector('#cj-tech-score')?.addEventListener('input', autoSumJudgeScore);
+    root.querySelector('#cj-expr-score')?.addEventListener('input', autoSumJudgeScore);
+
     let _compJudgeSubmitting = false;
     root.querySelector('#comp-judge-form')?.addEventListener('submit', async e => {
       e.preventDefault();
@@ -1140,13 +1307,19 @@ function openCompJudgeModal(eventId, existingId = '') {
       if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
       try {
         const sRawEl = root.querySelector('#cj-score');
+        const tRawEl = root.querySelector('#cj-tech-score');
+        const eRawEl = root.querySelector('#cj-expr-score');
+        const rRawEl = root.querySelector('#cj-judge-rank');
         const mRawEl = root.querySelector('#cj-max');
         const curJudges = getCompJudgesForEvent(ev.id);
         const payload = {
           event_id: ev.id,
           judge_name: name,
           judge_role: (root.querySelector('#cj-role')?.value || '').trim(),
+          tech_score: showScores ? (tRawEl && tRawEl.value !== '' ? Number(tRawEl.value) : null) : (existing?.tech_score ?? null),
+          expr_score: showScores ? (eRawEl && eRawEl.value !== '' ? Number(eRawEl.value) : null) : (existing?.expr_score ?? null),
           score: showScores ? (sRawEl && sRawEl.value !== '' ? Number(sRawEl.value) : null) : (existing?.score ?? null),
+          judge_rank: showScores ? (rRawEl && rRawEl.value !== '' ? parseInt(rRawEl.value, 10) : null) : (existing?.judge_rank ?? null),
           max_score: showScores ? (mRawEl && mRawEl.value !== '' ? Number(mRawEl.value) : null) : (existing?.max_score ?? null),
           grade_label: (root.querySelector('#cj-grade')?.value || '').trim(),
           critique_text: (root.querySelector('#cj-critique')?.value || '').trim(),
@@ -1188,11 +1361,13 @@ function openCompNoteEditModal(noteId) {
   if (!n || !canEditCompNote(n)) return;
   let curTag = n.category_tag || '';
   let curVis = n.visibility === 'advisor_only' ? 'advisor_only' : 'all';
+  const isSongRef = String(n.note_type || '') === 'song_reflection';
+  const sd = (n.structured_data && typeof n.structured_data === 'object') ? n.structured_data : {};
 
   openModal(`
     <form id="comp-note-edit-form" class="space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h3 class="text-sm font-extrabold text-slate-900">✏️ 大会記録メモを編集</h3>
+        <h3 class="text-sm font-extrabold text-slate-900">✏️ ${isSongRef ? '曲別振り返り' : '大会記録メモ'}を編集</h3>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       ${isAdvisor() ? `
@@ -1204,36 +1379,71 @@ function openCompNoteEditModal(noteId) {
           </select>
         </div>
       ` : ''}
-      <div>
-        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">カテゴリタグ（任意）</label>
-        <select id="cne-tag" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-          <option value="">（タグなし）</option>
-          ${EVENT_RECORD_TAGS.map(t => `<option value="${esc(t)}" ${curTag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
-        </select>
-      </div>
-      <div>
-        <label class="block text-[10px] font-extrabold text-slate-600 mb-1">本文</label>
-        <textarea id="cne-body" rows="4" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(n.body || '')}</textarea>
-      </div>
+      ${isSongRef ? `
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">曲名</label>
+          <input id="cne-song-title" type="text" value="${esc(n.song_title || '')}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-rose-800 mb-1">📌 指摘事項</label>
+          <textarea id="cne-issues" rows="3" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-rose-200 text-xs leading-relaxed">${esc(sd.issues || '')}</textarea>
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-emerald-800 mb-1">🎯 次への課題</label>
+          <textarea id="cne-next" rows="3" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-emerald-200 text-xs leading-relaxed">${esc(sd.next_actions || '')}</textarea>
+        </div>
+      ` : `
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">カテゴリタグ（任意）</label>
+          <select id="cne-tag" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <option value="">（タグなし）</option>
+            ${EVENT_RECORD_TAGS.map(t => `<option value="${esc(t)}" ${curTag === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="block text-[10px] font-extrabold text-slate-600 mb-1">本文</label>
+          <textarea id="cne-body" rows="4" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed">${esc(n.body || '')}</textarea>
+        </div>
+      `}
       <div class="flex gap-2">
         <button type="button" data-close-modal="1" class="flex-1 py-2.5 rounded-2xl bg-slate-100 text-slate-600 text-xs font-extrabold">キャンセル</button>
         <button type="submit" id="cne-save" class="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">保存する</button>
       </div>
     </form>
   `, root => {
+    let _noteEditSubmitting = false;
     root.querySelector('#comp-note-edit-form')?.addEventListener('submit', async e => {
       e.preventDefault();
-      const body = (root.querySelector('#cne-body')?.value || '').trim();
-      if (!body) { showToast('本文を入力してください', 'warn'); return; }
-      const btn = root.querySelector('#cne-save');
-      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
-      try {
-        const patch = {
+      if (_noteEditSubmitting) return;
+      let patch;
+      if (isSongRef) {
+        const songTitle = (root.querySelector('#cne-song-title')?.value || '').trim();
+        const issues = (root.querySelector('#cne-issues')?.value || '').trim();
+        const nextActions = (root.querySelector('#cne-next')?.value || '').trim();
+        if (!issues && !nextActions) { showToast('指摘事項または次への課題を入力してください', 'warn'); return; }
+        const body = [songTitle ? `【${songTitle}】` : '', issues ? `■ 指摘事項\n${issues}` : '', nextActions ? `■ 次への課題\n${nextActions}` : ''].filter(Boolean).join('\n');
+        patch = {
+          song_title: songTitle,
+          ...(songTitle !== String(n.song_title || '').trim() ? { song_id: null } : {}),
+          structured_data: { ...sd, issues, next_actions: nextActions },
+          body,
+          visibility: isAdvisor() && root.querySelector('#cne-vis')?.value === 'advisor_only' ? 'advisor_only' : 'all',
+          updated_at: new Date().toISOString()
+        };
+      } else {
+        const body = (root.querySelector('#cne-body')?.value || '').trim();
+        if (!body) { showToast('本文を入力してください', 'warn'); return; }
+        patch = {
           body,
           category_tag: root.querySelector('#cne-tag')?.value || '',
           visibility: isAdvisor() && root.querySelector('#cne-vis')?.value === 'advisor_only' ? 'advisor_only' : 'all',
           updated_at: new Date().toISOString()
         };
+      }
+      _noteEditSubmitting = true;
+      const btn = root.querySelector('#cne-save');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
+      try {
         if (typeof markLocalWrite === 'function') markLocalWrite();
         const { error } = await sb.from('competition_notes').update(patch).eq('id', n.id);
         if (error) throw new Error(error.message);
@@ -1242,6 +1452,7 @@ function openCompNoteEditModal(noteId) {
         renderView();
         showToast('✏️ 大会記録メモを更新しました', 'success');
       } catch (err) {
+        _noteEditSubmitting = false;
         if (btn) { btn.disabled = false; btn.textContent = '保存する'; }
         showToast(`更新エラー: ${err?.message || err}`, 'error');
       }
@@ -1524,11 +1735,33 @@ function bindEventRecordDelegatedEvents() {
   evRecordsDelegatedBound = true;
 
   document.addEventListener('input', e => {
-    const ta = e.target.closest?.('[data-comp-note-body]');
-    if (!ta) return;
-    const evId = ta.dataset.compNoteBody;
-    ui.evNoteDrafts = ui.evNoteDrafts || {};
-    ui.evNoteDrafts[evId] = { ...(ui.evNoteDrafts[evId] || { tag: '', scope: 'all', files: [] }), body: ta.value };
+    const bodyTa = e.target.closest?.('[data-comp-note-body]');
+    if (bodyTa) {
+      const evId = bodyTa.dataset.compNoteBody;
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      ui.evNoteDrafts[evId] = { ...(ui.evNoteDrafts[evId] || { tag: '', scope: 'all', files: [], noteType: 'general' }), body: bodyTa.value };
+      return;
+    }
+    const songTitleIn = e.target.closest?.('[data-comp-note-song-title]');
+    if (songTitleIn) {
+      const evId = songTitleIn.dataset.compNoteSongTitle;
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      ui.evNoteDrafts[evId] = { ...(ui.evNoteDrafts[evId] || { tag: '', scope: 'all', files: [], noteType: 'song_reflection' }), songId: '', songTitle: songTitleIn.value };
+      return;
+    }
+    const issuesTa = e.target.closest?.('[data-comp-note-issues]');
+    if (issuesTa) {
+      const evId = issuesTa.dataset.compNoteIssues;
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      ui.evNoteDrafts[evId] = { ...(ui.evNoteDrafts[evId] || { tag: '', scope: 'all', files: [], noteType: 'song_reflection' }), issues: issuesTa.value };
+      return;
+    }
+    const nextTa = e.target.closest?.('[data-comp-note-next]');
+    if (nextTa) {
+      const evId = nextTa.dataset.compNoteNext;
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      ui.evNoteDrafts[evId] = { ...(ui.evNoteDrafts[evId] || { tag: '', scope: 'all', files: [], noteType: 'song_reflection' }), nextActions: nextTa.value };
+    }
   });
 
   document.addEventListener('change', e => {
@@ -1650,6 +1883,21 @@ function bindEventRecordDelegatedEvents() {
       return;
     }
 
+    const typeBtn = e.target.closest?.('[data-comp-note-type]');
+    if (typeBtn) {
+      const [evId, nType] = String(typeBtn.dataset.compNoteType || '').split(':');
+      if (!evId || !COMP_NOTE_TYPE_META[nType]) return;
+      ui.evNoteDrafts = ui.evNoteDrafts || {};
+      const cur = ui.evNoteDrafts[evId] || { body: '', tag: '', scope: 'all', files: [], noteType: 'general', songId: '', songTitle: '', issues: '', nextActions: '' };
+      ui.evNoteDrafts[evId] = {
+        ...cur,
+        noteType: nType,
+        scope: (nType === 'critique_pdf' || nType === 'message_card_pdf') ? 'all' : cur.scope
+      };
+      renderView();
+      return;
+    }
+
     const scopeBtn = e.target.closest?.('[data-comp-note-scope]');
     if (scopeBtn) {
       const [evId, sc] = String(scopeBtn.dataset.compNoteScope || '').split(':');
@@ -1748,6 +1996,28 @@ function bindEventRecordDelegatedEvents() {
     }
   });
 
+  // 曲別振り返り：登録曲セレクト連携
+  document.addEventListener('change', e => {
+    const songSel = e.target.closest?.('[data-comp-note-song]');
+    if (!songSel) return;
+    const evId = songSel.dataset.compNoteSong;
+    if (!evId) return;
+    const val = String(songSel.value || '');
+    ui.evNoteDrafts = ui.evNoteDrafts || {};
+    const cur = ui.evNoteDrafts[evId] || { body: '', tag: '', scope: 'all', files: [], noteType: 'song_reflection', songId: '', songTitle: '', issues: '', nextActions: '' };
+    if (!val) {
+      ui.evNoteDrafts[evId] = { ...cur, songId: '', songTitle: '' };
+    } else if (val.startsWith('id:')) {
+      const sep = val.indexOf('::');
+      ui.evNoteDrafts[evId] = { ...cur, songId: val.slice(3, sep), songTitle: val.slice(sep + 2) };
+    } else {
+      const sep = val.indexOf('::');
+      ui.evNoteDrafts[evId] = { ...cur, songId: '', songTitle: sep >= 0 ? val.slice(sep + 2) : val };
+    }
+    const titleInp = document.querySelector(`[data-comp-note-song-title="${CSS.escape(evId)}"]`);
+    if (titleInp) titleInp.value = ui.evNoteDrafts[evId].songTitle || '';
+  });
+
   // 直接メモ投稿フォーム送信
   document.addEventListener('submit', async e => {
     const form = e.target.closest?.('[data-comp-note-form]');
@@ -1755,12 +2025,23 @@ function bindEventRecordDelegatedEvents() {
     e.preventDefault();
     const evId = form.dataset.compNoteForm;
     if (!evId || !sb || !profile?.is_approved) return;
-    const draft = (ui.evNoteDrafts && ui.evNoteDrafts[evId]) || { body: '', tag: '', scope: 'all', files: [] };
+    const draft = (ui.evNoteDrafts && ui.evNoteDrafts[evId]) || { body: '', tag: '', scope: 'all', files: [], noteType: 'general', songId: '', songTitle: '', issues: '', nextActions: '' };
+    const noteType = COMP_NOTE_TYPE_META[draft.noteType] ? draft.noteType : 'general';
+    const isSongRef = noteType === 'song_reflection';
     const ta = form.querySelector(`[data-comp-note-body="${CSS.escape(evId)}"]`);
-    const body = String(ta ? ta.value : draft.body || '').trim();
+    const issuesEl = form.querySelector(`[data-comp-note-issues="${CSS.escape(evId)}"]`);
+    const nextEl = form.querySelector(`[data-comp-note-next="${CSS.escape(evId)}"]`);
+    const sTitleEl = form.querySelector(`[data-comp-note-song-title="${CSS.escape(evId)}"]`);
+    const issues = isSongRef ? String(issuesEl ? issuesEl.value : draft.issues || '').trim() : '';
+    const nextActions = isSongRef ? String(nextEl ? nextEl.value : draft.nextActions || '').trim() : '';
+    const songTitle = isSongRef ? String(sTitleEl ? sTitleEl.value : draft.songTitle || '').trim() : '';
+    const songId = isSongRef ? (String(draft.songId || '').trim() || null) : null;
+    const rawBody = isSongRef
+      ? [songTitle ? `【${songTitle}】` : '', issues ? `■ 指摘事項\n${issues}` : '', nextActions ? `■ 次への課題\n${nextActions}` : ''].filter(Boolean).join('\n')
+      : String(ta ? ta.value : draft.body || '').trim();
     const files = Array.isArray(draft.files) ? [...draft.files] : [];
-    if (!body && !files.length) {
-      showToast('メモ本文または添付ファイルを入力してください', 'warn');
+    if ((isSongRef ? (!issues && !nextActions) : !rawBody) && !files.length) {
+      showToast(isSongRef ? '指摘事項または次への課題を入力してください' : 'メモ本文または添付ファイルを入力してください', 'warn');
       return;
     }
     const btn = form.querySelector('button[type="submit"]');
@@ -1773,7 +2054,11 @@ function bindEventRecordDelegatedEvents() {
         .insert({
           event_id: evId,
           category_tag: draft.tag || '',
-          body: body || `📎 ${files.map(f => f.name).join(' / ').slice(0, 120)}`,
+          note_type: noteType,
+          song_id: songId,
+          song_title: songTitle,
+          structured_data: isSongRef ? { issues, next_actions: nextActions } : {},
+          body: rawBody || `📎 ${files.map(f => f.name).join(' / ').slice(0, 120)}`,
           visibility,
           author_id: currentUser?.id || null,
           author_name: profile?.nickname || '部員'
@@ -1784,15 +2069,32 @@ function bindEventRecordDelegatedEvents() {
 
       const { warn } = await uploadCompAttachmentsBatch(evId, 'note', data.id, files);
       db.competitionNotes = [data, ...(db.competitionNotes || [])];
-      if (ui.evNoteDrafts) ui.evNoteDrafts[evId] = { body: '', tag: '', scope: 'all', files: [] };
+      if (ui.evNoteDrafts) ui.evNoteDrafts[evId] = { body: '', tag: '', scope: 'all', files: [], noteType: 'general', songId: '', songTitle: '', issues: '', nextActions: '' };
       try { localStorage.removeItem(`choirlog_draft_evnote_${evId}`); } catch (_) {}
       renderView();
-      showToast(warn ? `メモは保存しましたが添付エラー: ${warn}` : (visibility === 'advisor_only' ? '🔒 顧問のみでメモを保存しました' : '✅ 大会記録メモを保存しました'), warn ? 'warn' : 'success');
+      const doneMsg = isSongRef
+        ? '🎼 曲別振り返りを投稿しました'
+        : (noteType === 'critique_pdf'
+            ? '📄 講評カードPDFを投稿しました'
+            : (noteType === 'message_card_pdf'
+                ? '💌 生徒メッセージカードPDFを投稿しました'
+                : (visibility === 'advisor_only' ? '🔒 顧問のみでメモを保存しました' : '✅ 大会記録メモを保存しました')));
+      showToast(warn ? `記録は保存しましたが添付エラー: ${warn}` : doneMsg, warn ? 'warn' : 'success');
     } catch (err) {
-      if (btn) { btn.disabled = false; btn.textContent = 'メモを保存'; }
+      if (btn) { btn.disabled = false; btn.textContent = isSongRef ? '曲別振り返りを投稿' : (noteType === 'general' ? 'メモを保存' : 'PDFを全体公開投稿'); }
       showToast(`保存エラー: ${err?.message || err}`, 'error');
     }
   });
 }
 
 bindEventRecordDelegatedEvents();
+
+if (typeof window !== 'undefined') {
+  window.isKobunrenEvent = isKobunrenEvent;
+}
+if (typeof globalThis !== 'undefined') {
+  globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    isKobunrenEvent,
+    COMP_NOTE_TYPE_META
+  });
+}

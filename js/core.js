@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.143';
+const CHOIR_APP_VERSION = '20.144';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -199,6 +199,8 @@ function createInitialUi() {
     adminTaskAssigneeFilter: 'all',
     adminTaskFyFilter: 'all',
     adminTaskVisibilityFilter: 'all',
+    adminTaskPhaseFilter: 'all',
+    hideKobunrenSeasonalPrompt: false,
     adminTaskKw: '',
     adminTaskPastOnlyDone: true,
     adminTaskHideSeasonal: false,
@@ -550,7 +552,7 @@ const EVENT_TYPE_META = {
 
 function inferEventTypeFromName(name, seriesKey = '') {
   const src = `${String(name || '')} ${String(seriesKey || '')}`;
-  if (/(コンクール|コンテスト|高文連|Nコン|アンサンブル|大会|予選|本選)/i.test(src)) return 'competition';
+  if (/(コンクール|コンテスト|高文連|県高等学校合唱祭|高等学校合唱祭|高総文祭|派遣選考|Nコン|アンサンブル|大会|予選|本選)/i.test(src)) return 'competition';
   if (/(合唱祭|フェスティバル|フェス|講評|音楽祭|交流会)/i.test(src)) return 'festival';
   return 'concert';
 }

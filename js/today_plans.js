@@ -1180,8 +1180,9 @@ function renderTodayView() {
         </div>
       </div>
 
-      <!-- 下部折りたたみ周辺情報：自分の事務タスク ／ 次の本番カウントダウン ／ もうすぐ誕生日 -->
+      <!-- 下部折りたたみ周辺情報：高文連準備提案 ／ 自分の事務タスク ／ 次の本番カウントダウン ／ もうすぐ誕生日 -->
       <div class="space-y-2">
+        ${(isActualToday && typeof renderKobunrenSeasonalPromptCardHTML === 'function') ? renderKobunrenSeasonalPromptCardHTML() : ''}
         ${myUpcomingTasks.length ? `
           <details data-today-fold="myTasks" ${foldState.myTasks ? 'open' : ''} class="rounded-2xl bg-amber-50 border border-amber-200 shadow-sm overflow-hidden">
             <summary class="px-3.5 py-2.5 text-xs font-extrabold text-amber-950 cursor-pointer select-none flex items-center justify-between gap-2">
@@ -1359,6 +1360,21 @@ function bindTodayEvents() {
     ui.tab = 'adminTasks';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('[data-open-kobunren-prompt]').forEach(btn => btn.addEventListener('click', () => {
+    if (typeof openAdminTaskTemplateModal === 'function') {
+      openAdminTaskTemplateModal({
+        templateKey: 'kobunren_chorus',
+        baseDate: typeof suggestKobunrenDefaultDateISO === 'function' ? suggestKobunrenDefaultDateISO(getCurrentFiscalYear()) : '',
+        autoCreateEventIfEmpty: true,
+        redirectToAdminTasks: true
+      });
+    }
+  }));
+  document.querySelectorAll('[data-dismiss-kobunren-prompt]').forEach(btn => btn.addEventListener('click', () => {
+    ui.hideKobunrenSeasonalPrompt = true;
+    renderView();
   }));
 
   document.querySelectorAll('.today-jump-event-btn').forEach(b => b.addEventListener('click', () => {

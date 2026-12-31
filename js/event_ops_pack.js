@@ -13,8 +13,12 @@
 const EVENT_OPS_PACK_TYPE_LABELS = {
   ncon: '🏆 Nコン（神奈川県コンクール）',
   coral_fest: '🎶 コーラルフェスト（第2部ユース）',
+  kobunren_chorus: '🎶 高文連・県高等学校合唱祭',
+  club_trial: '📣 部活動体験（学校説明会連動）',
   generic: '📋 一般行事・大会'
 };
+
+const VALID_EVENT_OPS_PACK_TYPES = new Set(['ncon', 'coral_fest', 'kobunren_chorus', 'club_trial', 'generic']);
 
 const GUIDELINE_WATCH_STATUS_LABELS = {
   not_checked: '未確認',
@@ -50,7 +54,26 @@ function inferEventOpsPackType(eventName, eventType = '') {
   const s = String(eventName || '').toLowerCase();
   if (/nコン|nhk|全国学校音楽コンクール/.test(s)) return 'ncon';
   if (/コーラルフェスト|ジュニア合唱祭|ジュニア＆ユース|ジュニアコーラル/.test(s)) return 'coral_fest';
+  if (/高文連|高等学校合唱祭|高総文祭|派遣選考/.test(s)) return 'kobunren_chorus';
+  if (/部活動体験|体験入部|学校説明会/.test(s)) return 'club_trial';
   return 'generic';
+}
+
+function computeClubTrialPrintSummary(vars = {}) {
+  const toNonNegInt = (v, def = 0) => {
+    if (v === '' || v === null || v === undefined) return def;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : def;
+  };
+  const students = toNonNegInt(vars?.expected_students_count, 0);
+  const parents = toNonNegInt(vars?.expected_parents_count, 0);
+  const spare = toNonNegInt(vars?.spare_copies_count, 10);
+  return {
+    students,
+    parents,
+    spare,
+    requiredCopies: students + parents + spare
+  };
 }
 
 function eopParseHmToMin(hm) {
@@ -413,6 +436,24 @@ function createDefaultEventOperationPack(eventObj) {
       joint_score_payment_memo: '',
       cf_order_info: '',
       cf_rehearsal_timing: '',
+      // 高文連向け
+      kobunren_dispatch_entry: false,
+      kobunren_award_qualifying: false,
+      kobunren_music_cohorts: '',
+      kobunren_intro_text: '',
+      kobunren_piano_use: '有',
+      kobunren_photo_staff_count: 2,
+      kobunren_charter_bus: '無',
+      kobunren_flyer_count: '',
+      // 部活動体験向け
+      trial_datetime_text: '',
+      venue_note: '',
+      expected_students_count: 0,
+      expected_parents_count: 0,
+      spare_copies_count: 10,
+      public_breakdown_note: '',
+      archive_folder_url: '',
+      handover_event_id: '',
       venue_memo: packType === 'coral_fest' ? CORAL_FEST_DEFAULT_VENUE_MEMO : ''
     },
     compliance_data: {
@@ -487,7 +528,11 @@ function getEventAdvisorSecrets(eventObj) {
       teams_passcode: '',
       bank_memo: '',
       accompanist_fee_memo: '',
-      refund_memo: ''
+      refund_memo: '',
+      classroom_guideline_url: '',
+      classroom_roster_url: '',
+      hp_request_url: '',
+      classroom_memo: ''
     }
   };
   if (typeof isAdvisor === 'function' && !isAdvisor()) return empty;
@@ -605,12 +650,24 @@ async function saveEventOperationPack(eventObj, patch) {
     throw new Error('大会運用パックの編集権限がありません（顧問・部長・副部長のみ）');
   }
   const cur = getEventOperationPack(eventObj);
+  const nextPackType = VALID_EVENT_OPS_PACK_TYPES.has(patch.pack_type) ? patch.pack_type : cur.pack_type;
+  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+  const mergedVars = { ...cur.variable_fields, ...(patch.variable_fields || {}) };
+  if (!isAdv && nextPackType === 'club_trial') {
+    mergedVars.expected_students_count = Number(cur.variable_fields?.expected_students_count) || 0;
+    mergedVars.expected_parents_count = Number(cur.variable_fields?.expected_parents_count) || 0;
+    mergedVars.spare_copies_count = cur.variable_fields?.spare_copies_count !== undefined && cur.variable_fields?.spare_copies_count !== ''
+      ? Math.max(0, Math.trunc(Number(cur.variable_fields.spare_copies_count) || 0))
+      : 10;
+  } else if (!isAdv && nextPackType === 'kobunren_chorus') {
+    mergedVars.kobunren_award_qualifying = Boolean(cur.variable_fields?.kobunren_award_qualifying);
+  }
   const next = {
     event_id: String(eventObj.id),
     fiscal_year: Number(patch.fiscal_year || cur.fiscal_year) || cur.fiscal_year,
-    pack_type: ['ncon', 'coral_fest', 'generic'].includes(patch.pack_type) ? patch.pack_type : cur.pack_type,
+    pack_type: nextPackType,
     unlocked_stages: Array.isArray(patch.unlocked_stages) ? patch.unlocked_stages : cur.unlocked_stages,
-    variable_fields: { ...cur.variable_fields, ...(patch.variable_fields || {}) },
+    variable_fields: mergedVars,
     compliance_data: { ...cur.compliance_data, ...(patch.compliance_data || {}) },
     stage_roster_data: patch.stage_roster_data
       ? {
@@ -682,13 +739,15 @@ function renderEventOpsSummaryBarHTML(ev) {
   const vars = pack.variable_fields || {};
   const isNcon = pack.pack_type === 'ncon';
   const isCf = pack.pack_type === 'coral_fest';
-  if (!stored && !isNcon && !isCf) {
+  const isKb = pack.pack_type === 'kobunren_chorus';
+  const isCt = pack.pack_type === 'club_trial';
+  if (!stored && !isNcon && !isCf && !isKb && !isCt) {
     if (!(typeof canManageAdminTasks === 'function' && canManageAdminTasks())) return '';
   }
 
   const watchLabel = GUIDELINE_WATCH_STATUS_LABELS[vars.guideline_watch_status] || '未確認';
   const chips = [];
-  if (vars.first_guideline_published_at) chips.push(`要項公開 ${vars.first_guideline_published_at}`);
+  if (!isCt && vars.first_guideline_published_at) chips.push(`要項公開 ${vars.first_guideline_published_at}`);
   if (isNcon) {
     if (vars.ncon_order_num) chips.push(`出演順 ${vars.ncon_order_num}番`);
     const comp = evaluateNconCompliance(pack.compliance_data);
@@ -699,20 +758,35 @@ function renderEventOpsSummaryBarHTML(ev) {
     if (vars.lecturer_name) chips.push(`講師: ${vars.lecturer_name}`);
     const tSum = computeCoralFestTicketSummary(pack.ticket_counter_data);
     if (tSum.totalTickets > 0) chips.push(`聴講券 ${tSum.totalTickets}枚 / ¥${tSum.totalCollectionYen.toLocaleString()}`);
+  } else if (isKb) {
+    chips.push(vars.kobunren_dispatch_entry ? '派遣選考：有' : '派遣選考：無');
+    const introLen = String(vars.kobunren_intro_text || '').length;
+    chips.push(`紹介文 ${introLen}/250字`);
+    if (typeof formatMusicDeptCohortsLabel === 'function') {
+      chips.push(`対象: ${formatMusicDeptCohortsLabel(pack.fiscal_year, vars.kobunren_music_cohorts)}`);
+    }
+  } else if (isCt) {
+    const pSum = computeClubTrialPrintSummary(vars);
+    chips.push(`中学生 ${pSum.students}名 / 保護者 ${pSum.parents}名`);
+    chips.push(`🖨️ 必要印刷 ${pSum.requiredCopies}部`);
+    if (vars.venue_note) chips.push(`教室: ${String(vars.venue_note).slice(0, 18)}`);
   }
+
+  const openBtnLabel = isCt ? '📣 体験サマリー・人数ボード' : '📋 大会運用・年度変数';
+  const openTab = isCt ? 'trial' : (isKb ? 'kobunren' : 'vars');
 
   return `
     <div class="p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap">
       <div class="min-w-0 flex-1 space-y-1">
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">${esc(EVENT_OPS_PACK_TYPE_LABELS[pack.pack_type] || '大会運用')}</span>
-          <span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-900 text-[9px] font-extrabold">要項：${esc(watchLabel)}</span>
+          ${!isCt ? `<span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-900 text-[9px] font-extrabold">要項：${esc(watchLabel)}</span>` : ''}
           ${chips.map(c => `<span class="px-1.5 py-0.5 rounded bg-white/90 text-slate-800 text-[9px] font-bold">${esc(c)}</span>`).join('')}
         </div>
       </div>
-      <button type="button" data-ev-open-ops="${esc(ev.id)}"
+      <button type="button" data-ev-open-ops="${esc(ev.id)}" data-ev-open-ops-tab="${esc(openTab)}"
         class="ev-open-ops-btn min-h-[44px] sm:min-h-[32px] px-3 py-1.5 rounded-xl bg-navy-900 hover:bg-indigo-900 text-white text-[10px] font-extrabold shrink-0 transition">
-        📋 大会運用・年度変数
+        ${esc(openBtnLabel)}
       </button>
     </div>
   `;
@@ -724,7 +798,8 @@ function bindEventOpsActions(scopeEl = document) {
     btn.dataset.eopBound = '1';
     btn.addEventListener('click', () => {
       const eid = btn.dataset.evOpenOps || '';
-      if (eid) openEventOpsPackModal(eid);
+      const tab = btn.dataset.evOpenOpsTab || 'vars';
+      if (eid) openEventOpsPackModal(eid, tab);
     });
   });
 }
@@ -754,6 +829,10 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
       tabs.push({ id: 'ncon', label: '🏆 規定・別紙2・進行' });
     } else if (draftPack.pack_type === 'coral_fest') {
       tabs.push({ id: 'coral', label: '🎟️ 聴講券・会場' });
+    } else if (draftPack.pack_type === 'kobunren_chorus') {
+      tabs.push({ id: 'kobunren', label: '🎶 高文連・紹介文' });
+    } else if (draftPack.pack_type === 'club_trial') {
+      tabs.push({ id: 'trial', label: '📣 サマリー・印刷部数' });
     }
     if (isAdv) tabs.push({ id: 'secret', label: '🔒 顧問機密' });
     return tabs;
@@ -803,6 +882,8 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
               <select id="eop-pack-type" ${dis} class="w-full min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                 <option value="ncon" ${draftPack.pack_type === 'ncon' ? 'selected' : ''}>🏆 Nコン</option>
                 <option value="coral_fest" ${draftPack.pack_type === 'coral_fest' ? 'selected' : ''}>🎶 コーラルフェスト</option>
+                <option value="kobunren_chorus" ${draftPack.pack_type === 'kobunren_chorus' ? 'selected' : ''}>🎶 高文連・県高等学校合唱祭</option>
+                <option value="club_trial" ${draftPack.pack_type === 'club_trial' ? 'selected' : ''}>📣 部活動体験</option>
                 <option value="generic" ${draftPack.pack_type === 'generic' ? 'selected' : ''}>📋 一般行事</option>
               </select>
             </div>
@@ -1023,12 +1104,148 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
           </section>
         </div>
       `;
+    } else if (activeTab === 'kobunren') {
+      const cohortsPh = typeof formatMusicDeptCohortsLabel === 'function' ? formatMusicDeptCohortsLabel(draftPack.fiscal_year) : '7・8・9期生';
+      const introLen = String(vars.kobunren_intro_text || '').length;
+      panelHtml = `
+        <div class="space-y-3">
+          <section class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <p class="text-xs font-extrabold text-slate-900">🎶 高文連・県高等学校合唱祭 設定</p>
+            <div class="flex flex-col gap-1.5 text-xs font-bold text-slate-800">
+              <label class="inline-flex items-center gap-2 cursor-pointer">
+                <input id="eop-kb-dispatch" type="checkbox" ${dis} ${vars.kobunren_dispatch_entry ? 'checked' : ''} class="rounded text-indigo-600">
+                <span>全国高総文祭 派遣選考エントリーあり（当日12:00 楽譜原本3部提出）</span>
+              </label>
+              ${isAdv ? `
+                <label class="inline-flex items-center gap-2 cursor-pointer">
+                  <input id="eop-kb-award" type="checkbox" ${vars.kobunren_award_qualifying ? 'checked' : ''} class="rounded text-amber-600">
+                  <span>🔒 上位・全国相当結果の表彰対応あり（管理職報告・Classroom原本回収）</span>
+                </label>
+              ` : ''}
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">対象 音楽科3学年期生（表彰回収案内用）</label>
+                <input id="eop-kb-cohorts" type="text" ${dis} placeholder="${esc(cohortsPh)}" value="${esc(vars.kobunren_music_cohorts || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">定演チラシ持参部数メモ</label>
+                <input id="eop-kb-flyer" type="text" ${dis} placeholder="例：150部（梱包済）" value="${esc(vars.kobunren_flyer_count || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">ピアノ使用</label>
+                <select id="eop-kb-piano" ${dis} class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                  <option value="有" ${(vars.kobunren_piano_use || '有') === '有' ? 'selected' : ''}>有</option>
+                  <option value="無" ${vars.kobunren_piano_use === '無' ? 'selected' : ''}>無</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">撮影人数（最大2名・後方指定席のみ）</label>
+                <input id="eop-kb-photo" type="number" min="0" max="2" ${dis} value="${vars.kobunren_photo_staff_count !== undefined && vars.kobunren_photo_staff_count !== '' ? Number(vars.kobunren_photo_staff_count) : 2}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">貸切バス利用</label>
+                <select id="eop-kb-bus" ${dis} class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                  <option value="無" ${(vars.kobunren_charter_bus || '無') === '無' ? 'selected' : ''}>無</option>
+                  <option value="有" ${vars.kobunren_charter_bus === '有' ? 'selected' : ''}>有</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <div class="flex items-center justify-between gap-2 mb-0.5">
+                <label class="text-[9px] font-bold text-slate-600">入場アナウンス用 自校紹介文（250字程度）</label>
+                <span id="eop-kb-intro-cnt" class="text-[10px] font-extrabold ${introLen > 270 ? 'text-rose-600' : 'text-indigo-700'}">${introLen} / 250字</span>
+              </div>
+              <textarea id="eop-kb-intro" rows="4" ${dis} placeholder="舞台確認Googleフォームに提出する自校紹介文を保存できます" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs leading-relaxed">${esc(vars.kobunren_intro_text || '')}</textarea>
+            </div>
+            ${canEdit && (vars.kobunren_dispatch_entry || (isAdv && vars.kobunren_award_qualifying)) ? `
+              <button type="button" id="eop-kb-merge-cond-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-navy-950 text-[11px] font-extrabold">
+                🧩 条件付きタスク（派遣選考・表彰）を事務タスクへ重複なし追加
+              </button>
+            ` : ''}
+          </section>
+        </div>
+      `;
+    } else if (activeTab === 'trial') {
+      const pSum = computeClubTrialPrintSummary(vars);
+      const countDis = isAdv ? '' : 'disabled';
+      panelHtml = `
+        <div class="space-y-3">
+          <div class="p-3 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-sm flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <p class="text-[10px] font-bold opacity-90">🖨️ 必要印刷部数（自動計算）</p>
+              <p id="eop-ct-req-total" class="text-lg font-extrabold leading-tight">計 ${pSum.requiredCopies} 部</p>
+              <p id="eop-ct-req-detail" class="text-[10px] font-bold opacity-90">中学生 ${pSum.students} ＋ 保護者 ${pSum.parents} ＋ 予備 ${pSum.spare}</p>
+            </div>
+            <button type="button" id="eop-ct-handover-btn" class="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-white/95 hover:bg-white text-indigo-900 text-[11px] font-extrabold shrink-0">
+              📚 前回の広報資産・振り返り
+            </button>
+          </div>
+
+          <section class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <p class="text-xs font-extrabold text-slate-900">📣 生徒公開サマリーボード</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">開催日時メモ</label>
+                <input id="eop-ct-datetime" type="text" ${dis} placeholder="例：8/29(土) 13:30〜15:00" value="${esc(vars.trial_datetime_text || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[9px] font-bold text-slate-600 mb-0.5">使用教室・控室</label>
+                <input id="eop-ct-venue" type="text" ${dis} placeholder="例：音楽室・第1パート練習室" value="${esc(vars.venue_note || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-1.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <p class="text-[10px] font-extrabold text-slate-700">想定人数（${isAdv ? '顧問編集可' : '🔒 顧問がClassroom名簿から更新'}）</p>
+              </div>
+              <div class="grid grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[9px] font-bold text-slate-500">中学生（名）</label>
+                  <input id="eop-ct-students" type="number" min="0" ${countDis} value="${pSum.students}" class="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold disabled:opacity-70">
+                </div>
+                <div>
+                  <label class="block text-[9px] font-bold text-slate-500">保護者（名）</label>
+                  <input id="eop-ct-parents" type="number" min="0" ${countDis} value="${pSum.parents}" class="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold disabled:opacity-70">
+                </div>
+                <div>
+                  <label class="block text-[9px] font-bold text-slate-500">予備（部）</label>
+                  <input id="eop-ct-spare" type="number" min="0" ${countDis} value="${pSum.spare}" class="w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold disabled:opacity-70">
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[9px] font-bold text-slate-600 mb-0.5">経験者／初心者・リピーター内訳メモ（⚠️ 氏名・中学校名など個人情報厳禁）</label>
+              <textarea id="eop-ct-breakdown" rows="2" ${dis} placeholder="例：経験者多め、8月リピーター数名予定" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium">${esc(vars.public_breakdown_note || '')}</textarea>
+            </div>
+            <div>
+              <label class="block text-[9px] font-bold text-slate-600 mb-0.5">広報資料アーカイブ DriveフォルダURL</label>
+              <input id="eop-ct-drive" type="url" ${dis} placeholder="https://drive.google.com/drive/folders/..." value="${esc(vars.archive_folder_url || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              ${safeHttpUrl(vars.archive_folder_url) ? `<a href="${esc(safeHttpUrl(vars.archive_folder_url))}" target="_blank" rel="noopener noreferrer" class="inline-block mt-1 text-[11px] font-extrabold text-indigo-700 underline">↗ 広報Driveフォルダを開く</a>` : ''}
+            </div>
+          </section>
+        </div>
+      `;
     } else if (activeTab === 'secret' && isAdv) {
+      const crKeywords = Array.isArray(window.DEFAULT_CLASSROOM_SEARCH_KEYWORDS) && window.DEFAULT_CLASSROOM_SEARCH_KEYWORDS.length
+        ? window.DEFAULT_CLASSROOM_SEARCH_KEYWORDS
+        : ['部活動体験', '学校説明会', '希望者名簿', '会場割当', 'HP掲載依頼', '実施要項'];
       panelHtml = `
         <div class="space-y-3">
           <div class="p-2.5 rounded-2xl bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-900">
             🔒 このタブの内容は RLS（<code>event_advisor_secrets</code>）で顧問アカウントのみ閲覧・編集できます。
           </div>
+          ${draftPack.pack_type === 'club_trial' ? `
+            <section class="p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-2">
+              <p class="text-xs font-extrabold text-indigo-950">🔎 Classroom探索・個人情報分離ブリッジ（顧問専用）</p>
+              <div class="flex flex-wrap gap-1.5">
+                ${crKeywords.map(kw => `<button type="button" data-eop-copy-kw="${esc(kw)}" class="eop-copy-kw-btn min-h-[36px] px-2.5 py-1 rounded-full bg-white hover:bg-indigo-100 border border-indigo-200 text-indigo-900 text-[11px] font-extrabold">📋 ${esc(kw)}</button>`).join('')}
+              </div>
+              <input id="eop-s-cr-guide" type="url" placeholder="Classroom実施要項URL" value="${esc(sec.classroom_guideline_url || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              <input id="eop-s-cr-roster" type="url" placeholder="Classroom希望者名簿URL（非公開）" value="${esc(sec.classroom_roster_url || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              <input id="eop-s-hp-req" type="url" placeholder="学校HP掲載申請URL" value="${esc(sec.hp_request_url || '')}" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              <textarea id="eop-s-cr-memo" rows="2" placeholder="Classroom確認メモ・名簿配慮事項（生徒画面には出ません）" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-medium">${esc(sec.classroom_memo || '')}</textarea>
+            </section>
+          ` : ''}
           <section class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
             <p class="text-xs font-extrabold text-slate-900">📞 事務局窓口＆誤返信防止</p>
             <p class="p-2 rounded-xl bg-amber-100 border border-amber-300 text-[10px] font-extrabold text-amber-950">⚠️ ${esc(sec.secretariat_warning)}</p>
@@ -1133,6 +1350,75 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
     bindVal('#eop-cf-rehearsal', vars, 'cf_rehearsal_timing');
     bindVal('#eop-cf-pay-memo', vars, 'joint_score_payment_memo');
     bindVal('#eop-venue-memo', vars, 'venue_memo');
+
+    // 高文連バインド
+    root.querySelector('#eop-kb-dispatch')?.addEventListener('change', e => { vars.kobunren_dispatch_entry = e.target.checked; renderBody(root); });
+    root.querySelector('#eop-kb-award')?.addEventListener('change', e => { vars.kobunren_award_qualifying = e.target.checked; renderBody(root); });
+    bindVal('#eop-kb-cohorts', vars, 'kobunren_music_cohorts');
+    bindVal('#eop-kb-flyer', vars, 'kobunren_flyer_count');
+    bindVal('#eop-kb-piano', vars, 'kobunren_piano_use');
+    const clampPhotoCount = rawVal => Math.min(2, Math.max(0, Math.trunc(Number(rawVal) || 0)));
+    root.querySelector('#eop-kb-photo')?.addEventListener('input', e => { vars.kobunren_photo_staff_count = clampPhotoCount(e.target.value); });
+    root.querySelector('#eop-kb-photo')?.addEventListener('change', e => { vars.kobunren_photo_staff_count = clampPhotoCount(e.target.value); });
+    bindVal('#eop-kb-bus', vars, 'kobunren_charter_bus');
+    root.querySelector('#eop-kb-intro')?.addEventListener('input', e => {
+      vars.kobunren_intro_text = e.target.value;
+      const cntEl = root.querySelector('#eop-kb-intro-cnt');
+      if (cntEl) {
+        const len = e.target.value.length;
+        cntEl.textContent = `${len} / 250字`;
+        cntEl.className = `text-[10px] font-extrabold ${len > 270 ? 'text-rose-600' : 'text-indigo-700'}`;
+      }
+    });
+    root.querySelector('#eop-kb-merge-cond-btn')?.addEventListener('click', async e => {
+      if (typeof window.mergeConditionalTemplateSubtasksForEvent !== 'function') {
+        showToast('事務タスク連携機能が未読込です', 'error');
+        return;
+      }
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await window.mergeConditionalTemplateSubtasksForEvent(ev.id, {
+          dispatch: Boolean(vars.kobunren_dispatch_entry),
+          award: Boolean(isAdv && vars.kobunren_award_qualifying),
+          musicCohortsText: vars.kobunren_music_cohorts || ''
+        });
+      } catch (err) {
+        showToast(`追加エラー：${err?.message || err}`, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // 部活動体験バインド
+    bindVal('#eop-ct-datetime', vars, 'trial_datetime_text');
+    bindVal('#eop-ct-venue', vars, 'venue_note');
+    bindVal('#eop-ct-breakdown', vars, 'public_breakdown_note');
+    bindVal('#eop-ct-drive', vars, 'archive_folder_url');
+    if (isAdv) {
+      const updateTrialPrintSummaryDOM = () => {
+        const pSum = computeClubTrialPrintSummary(vars);
+        const totalEl = root.querySelector('#eop-ct-req-total');
+        const detailEl = root.querySelector('#eop-ct-req-detail');
+        if (totalEl) totalEl.textContent = `計 ${pSum.requiredCopies} 部`;
+        if (detailEl) detailEl.textContent = `中学生 ${pSum.students} ＋ 保護者 ${pSum.parents} ＋ 予備 ${pSum.spare}`;
+      };
+      const bindNonNegCount = (sel, key) => {
+        const handler = e => {
+          vars[key] = Math.max(0, Math.trunc(Number(e.target.value) || 0));
+          updateTrialPrintSummaryDOM();
+        };
+        const el = root.querySelector(sel);
+        el?.addEventListener('input', handler);
+        el?.addEventListener('change', handler);
+      };
+      bindNonNegCount('#eop-ct-students', 'expected_students_count');
+      bindNonNegCount('#eop-ct-parents', 'expected_parents_count');
+      bindNonNegCount('#eop-ct-spare', 'spare_copies_count');
+    }
+    root.querySelector('#eop-ct-handover-btn')?.addEventListener('click', () => {
+      openClubTrialHandoverModal(ev.id);
+    });
 
     // 段階アンロック
     root.querySelector('#eop-unlock-final-btn')?.addEventListener('click', () => {
@@ -1309,6 +1595,10 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
       bindVal('#eop-s-bank', sec, 'bank_memo');
       bindVal('#eop-s-accfee', sec, 'accompanist_fee_memo');
       bindVal('#eop-s-refund', sec, 'refund_memo');
+      bindVal('#eop-s-cr-guide', sec, 'classroom_guideline_url');
+      bindVal('#eop-s-cr-roster', sec, 'classroom_roster_url');
+      bindVal('#eop-s-hp-req', sec, 'hp_request_url');
+      bindVal('#eop-s-cr-memo', sec, 'classroom_memo');
 
       const copyText = async (txt, label) => {
         if (!txt) { showToast(`${label}が未入力です`, 'warn'); return; }
@@ -1319,6 +1609,9 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
           showToast('コピーに失敗しました', 'error');
         }
       };
+      root.querySelectorAll('.eop-copy-kw-btn').forEach(btn => btn.addEventListener('click', () => {
+        copyText(btn.dataset.eopCopyKw || '', '検索キーワード');
+      }));
       root.querySelector('#eop-copy-tel')?.addEventListener('click', () => copyText(sec.secretariat_phone, '電話番号'));
       root.querySelector('#eop-copy-mail')?.addEventListener('click', () => copyText(sec.secretariat_email, 'メールアドレス'));
     }
@@ -1349,10 +1642,141 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
   }, { wide: true, dirtyGuard: false });
 }
 
+// ----------------------------------------------------------------------------
+// 部活動体験：前回（8月回・前年度）広報資産・振り返り引き継ぎ参照モーダル
+// ----------------------------------------------------------------------------
+async function openClubTrialHandoverModal(currentEventId = '') {
+  if (typeof loadLazyGroupOnce === 'function') {
+    await Promise.all([loadLazyGroupOnce('eventOps'), loadLazyGroupOnce('competition')]);
+  }
+  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  const trialEvents = allEvents
+    .filter(e => {
+      if (!e || String(e.id) === String(currentEventId)) return false;
+      const pk = db?.eventOperationPacks?.[e.id]?.pack_type;
+      return pk === 'club_trial' || inferEventOpsPackType(e.name, e.eventType) === 'club_trial';
+    })
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  const allTasks = (db.adminTasks || []).filter(t => {
+    if (!t) return false;
+    if (!isAdvUser && Boolean(t.advisor_only)) return false;
+    const tk = String(t.template_key || '');
+    return tk.startsWith('club_trial') || /部活動体験/.test(String(t.title || ''));
+  });
+
+  if (!trialEvents.length && !allTasks.length) {
+    showToast('参照できる過去の部活動体験データはまだありません', 'info');
+    return;
+  }
+
+  let selectedEvId = trialEvents[0]?.id || '';
+
+  const renderHandover = root => {
+    const selEv = trialEvents.find(e => String(e.id) === String(selectedEvId)) || null;
+    const pack = selEv ? getEventOperationPack(selEv) : null;
+    const vars = pack?.variable_fields || {};
+    const pSum = computeClubTrialPrintSummary(vars);
+
+    const relTasks = selEv
+      ? allTasks.filter(t => (typeof isAdminTaskLinkedToEvent === 'function' && isAdminTaskLinkedToEvent(t, selEv.id)) || (String(t.due_date || '').slice(0, 7) === String(selEv.date || '').slice(0, 7)))
+      : allTasks.slice(0, 5);
+
+    const relDiaries = selEv
+      ? Object.values(db.dailyPlans || {})
+          .filter(dp => dp && (String(dp.date || '').slice(0, 10) === String(selEv.date || '').slice(0, 10) || String(dp.event_id || '') === String(selEv.id)))
+          .filter(dp => String(dp.actual_log || '').trim())
+      : [];
+
+    const relNotes = selEv
+      ? (db.competitionNotes || []).filter(n => n && String(n.event_id) === String(selEv.id) && (isAdvUser || n.visibility !== 'advisor_only'))
+      : [];
+
+    const relMemos = selEv
+      ? (db.memos || []).filter(m => {
+          if (!m) return false;
+          if (!isAdvUser && m.scope === 'advisor_only') return false;
+          if (m.scope === 'personal' && !(isAdvUser || (m.author_id && currentUser?.id && m.author_id === currentUser.id))) return false;
+          return String(m.event_id || '') === String(selEv.id);
+        })
+      : [];
+
+    root.innerHTML = `
+      <div class="space-y-3">
+        <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+          <div class="min-w-0">
+            <h3 class="text-sm font-extrabold text-slate-900">📚 前回の部活動体験・広報資産引き継ぎ</h3>
+            <p class="text-[11px] text-slate-500">8月回や前年度のサマリー・制作物リンク・振り返りを参照</p>
+          </div>
+          <button type="button" data-close-modal="1" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-100 text-slate-600 font-bold shrink-0">×</button>
+        </div>
+
+        ${trialEvents.length ? `
+          <select id="ct-ho-ev-sel" class="w-full min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-50 border border-indigo-200 text-xs font-extrabold">
+            ${trialEvents.map(e => `<option value="${esc(e.id)}" ${String(e.id) === String(selectedEvId) ? 'selected' : ''}>${esc(e.date || '')} ${esc(e.name || '')}</option>`).join('')}
+          </select>
+        ` : ''}
+
+        ${selEv ? `
+          <section class="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-1.5 text-xs">
+            <p class="font-extrabold text-indigo-950">① サマリー＆広報資料フォルダ</p>
+            <p class="font-bold text-slate-800">参加想定：中学生 ${pSum.students}名 ／ 保護者 ${pSum.parents}名 ／ 必要印刷 ${pSum.requiredCopies}部</p>
+            ${vars.venue_note ? `<p class="text-slate-700">教室：${esc(vars.venue_note)}</p>` : ''}
+            ${vars.public_breakdown_note ? `<p class="text-slate-700 whitespace-pre-wrap">傾向・内訳：${esc(vars.public_breakdown_note)}</p>` : ''}
+            ${safeHttpUrl(vars.archive_folder_url) ? `<a href="${esc(safeHttpUrl(vars.archive_folder_url))}" target="_blank" rel="noopener noreferrer" class="inline-block font-extrabold text-indigo-700 underline">↗ 広報Driveフォルダを開く</a>` : '<p class="text-[11px] text-slate-500">広報DriveフォルダURL未登録</p>'}
+          </section>
+        ` : ''}
+
+        <section class="p-3 rounded-2xl bg-white border border-slate-200 space-y-2 text-xs">
+          <p class="font-extrabold text-slate-900">② 関連タスク・広報制作物リンク</p>
+          ${relTasks.length ? relTasks.map(t => {
+            const subs = (Array.isArray(t.subtasks) ? t.subtasks : []).filter(s => s && (isAdvUser || !s.advisor_only));
+            return `
+              <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <p class="font-extrabold text-slate-900">${esc(t.title)}（${esc(t.fiscal_year)}年度）</p>
+                ${subs.map(s => {
+                  const link = safeHttpUrl(s.submission_url) || safeHttpUrl(s.ref_url);
+                  return `
+                    <div class="pl-2 border-l-2 ${s.done ? 'border-emerald-400' : 'border-slate-300'} text-[11px] space-y-0.5">
+                      <p class="font-bold text-slate-800">${s.done ? '✅' : '▫️'} ${esc(s.title)}</p>
+                      ${s.submission_note ? `<p class="text-slate-600 whitespace-pre-wrap">${esc(s.submission_note)}</p>` : ''}
+                      ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer" class="text-indigo-700 font-bold underline break-all">↗ ${esc(link)}</a>` : ''}
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `;
+          }).join('') : '<p class="text-[11px] text-slate-500">関連タスクはまだありません</p>'}
+        </section>
+
+        <section class="p-3 rounded-2xl bg-amber-50/50 border border-amber-200 space-y-2 text-xs">
+          <p class="font-extrabold text-amber-950">③ 振り返り日誌・記録メモ</p>
+          ${(relDiaries.length || relNotes.length || relMemos.length) ? `
+            ${relDiaries.map(d => `<div class="p-2 rounded-xl bg-white border border-amber-200 text-[11px] whitespace-pre-wrap"><span class="font-extrabold text-amber-900">📖 ${esc(d.date)} 日誌：</span>${esc(d.actual_log)}</div>`).join('')}
+            ${relNotes.map(n => `<div class="p-2 rounded-xl bg-white border border-amber-200 text-[11px] whitespace-pre-wrap"><span class="font-extrabold text-indigo-900">🗒️ 記録：</span>${esc(n.body || '')}</div>`).join('')}
+            ${relMemos.map(m => `<div class="p-2 rounded-xl bg-white border border-amber-200 text-[11px] whitespace-pre-wrap"><span class="font-extrabold text-emerald-900">💭 つぶやき：</span>${esc(m.raw_text || m.summary || '')}</div>`).join('')}
+          ` : '<p class="text-[11px] text-slate-500">振り返り日誌・メモはまだありません</p>'}
+        </section>
+      </div>
+    `;
+
+    root.querySelector('#ct-ho-ev-sel')?.addEventListener('change', e => {
+      selectedEvId = e.target.value;
+      renderHandover(root);
+    });
+  };
+
+  openModal('<div id="ct-ho-root"></div>', root => {
+    renderHandover(root.querySelector('#ct-ho-root') || root);
+  }, { wide: true, dirtyGuard: false });
+}
+
 if (typeof window !== 'undefined') {
   window.EVENT_OPS_PACK_TYPE_LABELS = EVENT_OPS_PACK_TYPE_LABELS;
   window.CORAL_FEST_DEFAULT_VENUE_MEMO = CORAL_FEST_DEFAULT_VENUE_MEMO;
   window.inferEventOpsPackType = inferEventOpsPackType;
+  window.computeClubTrialPrintSummary = computeClubTrialPrintSummary;
   window.clampAdvisorDueTime = clampAdvisorDueTime;
   window.computeNconScheduleFromOrder = computeNconScheduleFromOrder;
   window.computeNconScheduleFromReception = computeNconScheduleFromReception;
@@ -1370,12 +1794,14 @@ if (typeof window !== 'undefined') {
   window.renderEventOpsSummaryBarHTML = renderEventOpsSummaryBarHTML;
   window.bindEventOpsActions = bindEventOpsActions;
   window.openEventOpsPackModal = openEventOpsPackModal;
+  window.openClubTrialHandoverModal = openClubTrialHandoverModal;
 }
 
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     CORAL_FEST_DEFAULT_VENUE_MEMO,
     inferEventOpsPackType,
+    computeClubTrialPrintSummary,
     clampAdvisorDueTime,
     parseDurationMmSs,
     formatDurationMmSs,

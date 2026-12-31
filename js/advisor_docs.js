@@ -2990,7 +2990,7 @@ function bindAdvisorDocsView() {
       ADV_STATE.parentDraft = null;
       renderView();
     });
-    document.getElementById('adv-pdoc-del')?.addEventListener('click', async () => {
+    document.getElementById('adv-pdoc-del')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       if (!ADV_STATE.parentDocId) return;
       const ok = await openConfirmDialog({
         title: '保護者文書を削除',
@@ -3012,7 +3012,7 @@ function bindAdvisorDocsView() {
       await loadAdvisorDocsData(true);
       renderView();
       showToast('文書を削除しました', 'success');
-    });
+    }));
     document.getElementById('adv-pdoc-save')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       if (btn) btn.disabled = true;
@@ -3262,7 +3262,7 @@ function bindAdvisorDocsView() {
       ADV_STATE.lecturerDraft = null;
       renderView();
     });
-    document.getElementById('adv-lec-del')?.addEventListener('click', async () => {
+    document.getElementById('adv-lec-del')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       if (!ADV_STATE.lecturerDocId) return;
       const ok = await openConfirmDialog({
         title: '領収書を削除',
@@ -3284,7 +3284,7 @@ function bindAdvisorDocsView() {
       await loadAdvisorDocsData(true);
       renderView();
       showToast('領収書を削除しました', 'success');
-    });
+    }));
     document.getElementById('adv-lec-save')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       if (btn) btn.disabled = true;
@@ -3499,7 +3499,7 @@ function bindAdvisorDocsView() {
       }
       renderView();
     });
-    document.getElementById('adv-kc-del')?.addEventListener('click', async () => {
+    document.getElementById('adv-kc-del')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const isKian = ADV_STATE.kianMode === 'kian';
       const targetId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
       if (!targetId) return;
@@ -3528,7 +3528,7 @@ function bindAdvisorDocsView() {
       await loadAdvisorDocsData(true);
       renderView();
       showToast('文書を削除しました', 'success');
-    });
+    }));
     document.getElementById('adv-kc-save')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       if (btn) btn.disabled = true;

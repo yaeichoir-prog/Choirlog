@@ -121,7 +121,10 @@ const ACC_STATE = {
   signedUrlCache: new Map() // path -> { url, expiresAt }
 };
 
+let _accLoadSeq = 0;
+
 function resetAccountingState() {
+  _accLoadSeq += 1;
   ACC_STATE.loaded = false;
   ACC_STATE.loading = false;
   ACC_STATE.error = '';
@@ -613,10 +616,11 @@ function removeLocalAccountingTx(id) {
 async function loadAccountingData(force = false, opts = {}) {
   if (!ensureAdvisorAccessForAccounting() || !sb) return;
   const reqYear = Number(opts?.fiscalYear) || 0;
-  const shouldReloadBooks = !ACC_STATE.loaded || (force && opts?.reloadBooks !== false) || Boolean(opts?.reloadBooks);
-  if (ACC_STATE.loading) return;
-  if (ACC_STATE.loaded && !force && (!reqYear || reqYear === Number(ACC_STATE.loadedYear))) return;
+  const shouldReloadBooks = !ACC_STATE.loaded || !ACC_STATE.books.length || (force && opts?.reloadBooks !== false) || Boolean(opts?.reloadBooks);
+  if (!ACC_STATE.loading && ACC_STATE.loaded && !force && (!reqYear || reqYear === Number(ACC_STATE.loadedYear))) return;
 
+  if (reqYear) ACC_STATE.selectedYear = reqYear;
+  const seq = ++_accLoadSeq;
   ACC_STATE.loading = true;
   ACC_STATE.error = '';
   try {
@@ -627,6 +631,7 @@ async function loadAccountingData(force = false, opts = {}) {
         .order('fiscal_year', { ascending: false })
         .order('sort_order', { ascending: true })
         .order('created_at', { ascending: true });
+      if (seq !== _accLoadSeq) return;
       if (booksRes.error) throw booksRes.error;
       if (!ensureAdvisorAccessForAccounting()) { resetAccountingState(); return; }
       ACC_STATE.books = Array.isArray(booksRes.data) ? booksRes.data : [];
@@ -656,6 +661,7 @@ async function loadAccountingData(force = false, opts = {}) {
           .order('voucher_no', { ascending: true })
           .order('created_at', { ascending: true })
       ]);
+      if (seq !== _accLoadSeq) return;
       if (catsRes.error) throw catsRes.error;
       if (txRes.error) throw txRes.error;
       if (!ensureAdvisorAccessForAccounting()) { resetAccountingState(); return; }
@@ -672,9 +678,10 @@ async function loadAccountingData(force = false, opts = {}) {
       ACC_STATE.selectedBookId = booksInYear[0]?.id || '';
     }
   } catch (err) {
+    if (seq !== _accLoadSeq) return;
     ACC_STATE.error = typeof formatErrorJP === 'function' ? formatErrorJP(err) : String(err?.message || err);
   } finally {
-    ACC_STATE.loading = false;
+    if (seq === _accLoadSeq) ACC_STATE.loading = false;
   }
 }
 
@@ -1425,36 +1432,36 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         showToast('年度締めロック中のため削除できません。先にロックを解除してください', 'warn');
         return;
       }
-      const ok = await openConfirmDialog({
-        title: '会計ブックの削除（復元不可）',
-        message: `「${existingBook.name}（${existingBook.fiscal_year}年度）」を削除しますか？\n含まれる科目・明細・証憑もすべて削除されます。`,
-        confirmLabel: '削除する',
-        tone: 'danger',
-        stackButtons: true
-      });
-      if (!ok) return;
-      delBtn.disabled = true;
-      try {
-        const receiptPaths = getTransactionsForBook(existingBook.id).map(t => t?.receipt_path).filter(Boolean);
-        const delRes = await sb.from('accounting_books').delete().eq('id', existingBook.id).select('id');
-        assertAffectedRows(delRes, 1, '会計ブックが見つからないか、削除権限がありません');
-        if (receiptPaths.length && sb?.storage) {
-          for (let i = 0; i < receiptPaths.length; i += 100) {
-            try { await sb.storage.from('accounting_receipts').remove(receiptPaths.slice(i, i + 100)); } catch (_) {}
+      await withButtonLock(delBtn, async () => {
+        const ok = await openConfirmDialog({
+          title: '会計ブックの削除（復元不可）',
+          message: `「${existingBook.name}（${existingBook.fiscal_year}年度）」を削除しますか？\n含まれる科目・明細・証憑もすべて削除されます。`,
+          confirmLabel: '削除する',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!ok) return;
+        try {
+          const receiptPaths = getTransactionsForBook(existingBook.id).map(t => t?.receipt_path).filter(Boolean);
+          const delRes = await sb.from('accounting_books').delete().eq('id', existingBook.id).select('id');
+          assertAffectedRows(delRes, 1, '会計ブックが見つからないか、削除権限がありません');
+          if (receiptPaths.length && sb?.storage) {
+            for (let i = 0; i < receiptPaths.length; i += 100) {
+              try { await sb.storage.from('accounting_receipts').remove(receiptPaths.slice(i, i + 100)); } catch (_) {}
+            }
           }
+          showToast('会計ブックを削除しました', 'success');
+          ACC_STATE.filterMonth = 'all';
+          ACC_STATE.filterCategoryId = 'all';
+          ACC_STATE.filterPayment = 'all';
+          ACC_STATE.filterKeyword = '';
+          closeModal(true);
+          await loadAccountingData(true);
+          if (ui.tab === 'accounting') renderView();
+        } catch (err) {
+          showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
         }
-        showToast('会計ブックを削除しました', 'success');
-        ACC_STATE.filterMonth = 'all';
-        ACC_STATE.filterCategoryId = 'all';
-        ACC_STATE.filterPayment = 'all';
-        ACC_STATE.filterKeyword = '';
-        closeModal(true);
-        await loadAccountingData(true);
-        if (ui.tab === 'accounting') renderView();
-      } catch (err) {
-        if (delBtn.isConnected) delBtn.disabled = false;
-        showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
-      }
+      });
     });
 
     root.querySelector('#acc-book-form')?.addEventListener('submit', async e => {
@@ -1544,8 +1551,9 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         await loadAccountingData(true);
         if (ui.tab === 'accounting') renderView();
       } catch (err) {
-        if (saveBtn) saveBtn.disabled = false;
         showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (saveBtn?.isConnected) saveBtn.disabled = false;
       }
     });
   });
@@ -1877,9 +1885,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
     syncTypeByKind(false);
     pmSel?.addEventListener('change', syncReimbVisibility);
 
-    root.querySelector('#acc-tx-del-btn')?.addEventListener('click', async e => {
-      const delBtn = e.currentTarget;
-      if (delBtn.disabled) return;
+    root.querySelector('#acc-tx-del-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const ok = await openConfirmDialog({
         title: '明細を削除しますか？',
         message: 'この会計明細を削除します。証憑も合わせて削除されます。',
@@ -1888,7 +1894,6 @@ function openAccountingTransactionModal(book, existingTx = null) {
         stackButtons: true
       });
       if (!ok) return;
-      delBtn.disabled = true;
       try {
         const delRes = await sb.from('accounting_transactions').delete().eq('id', existingTx.id).select('id');
         assertAffectedRows(delRes, 1, '明細が見つからないか、削除権限がありません');
@@ -1898,10 +1903,9 @@ function openAccountingTransactionModal(book, existingTx = null) {
         closeModal(true);
         if (ui.tab === 'accounting') renderView();
       } catch (err) {
-        if (delBtn.isConnected) delBtn.disabled = false;
         showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
-    });
+    }));
 
     root.querySelector('#acc-tx-form')?.addEventListener('submit', async e => {
       e.preventDefault();
@@ -1982,8 +1986,9 @@ function openAccountingTransactionModal(book, existingTx = null) {
         if (uploadedNewPath) {
           try { await deleteAccountingReceiptFile(uploadedNewPath); } catch (_) {}
         }
-        if (saveBtn) saveBtn.disabled = false;
         showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (saveBtn?.isConnected) saveBtn.disabled = false;
       }
     });
   });

@@ -260,12 +260,14 @@ function renderPracticeDateSelectorHTML(targetDate, opts = {}) {
   `;
 }
 
+let _planDateSwitchSeq = 0;
 function bindPracticeDateSelectorEvents() {
   const applyDate = async nextDate => {
     const clean = String(nextDate || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return;
     const prevDate = getSelectedPlanDate();
     if (prevDate === clean) return;
+    const seq = ++_planDateSwitchSeq;
     ui.planDraftsByDate = ui.planDraftsByDate || {};
     ui.exDraftsByDate = ui.exDraftsByDate || {};
     if (ui.tab === 'createPlan' && typeof syncPlanDraftFromDOM === 'function') {
@@ -288,6 +290,7 @@ function bindPracticeDateSelectorEvents() {
       const hadPlanRowBefore = Boolean(db.dailyPlans?.[clean]);
       const hadExRowBefore = Boolean(db.exercises?.[clean]);
       const loaded = await ensurePracticeDateLoaded(clean);
+      if (seq !== _planDateSwitchSeq || ui.selectedPlanDate !== clean) return;
       if (loaded && ui.selectedPlanDate === clean) {
         if (!hadPlanRowBefore && db.dailyPlans?.[clean] && !ui.planDraftsByDate?.[clean]?._dirty) {
           delete ui.planDraftsByDate[clean];
@@ -1399,7 +1402,7 @@ function bindTodayEvents() {
   });
 
   const planApproveBtns = document.querySelectorAll('.approve-plan-btn');
-  planApproveBtns.forEach(b => b.addEventListener('click', async () => {
+  planApproveBtns.forEach(b => b.addEventListener('click', () => withButtonLock(planApproveBtns, async () => {
     if (!sb) return;
     const today = getSelectedPlanDate();
     const nextStatus = b.dataset.approvePlan;
@@ -1418,7 +1421,6 @@ function bindTodayEvents() {
     });
     if (!okPlan) return;
 
-    planApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
       const nextComment = commentIn ? commentIn.value.trim() : (cur.advisor_comment || '');
       const nowIso = new Date().toISOString();
@@ -1472,13 +1474,11 @@ function bindTodayEvents() {
       showToast(nextStatus === 'approved' ? '✅ 今日の全体予定を承認・公開しました！' : '↩️ 全体予定を修正依頼に戻しました', 'success');
     } catch (err) {
       showToast(`通信エラー：${err?.message || err}`, 'error');
-    } finally {
-      planApproveBtns.forEach(btn => { btn.disabled = false; });
     }
-  }));
+  })));
 
   const exApproveBtns = document.querySelectorAll('.approve-ex-btn');
-  exApproveBtns.forEach(b => b.addEventListener('click', async () => {
+  exApproveBtns.forEach(b => b.addEventListener('click', () => withButtonLock(exApproveBtns, async () => {
     if (!sb) return;
     const today = getSelectedPlanDate();
     const nextStatus = b.dataset.approveEx;
@@ -1497,7 +1497,6 @@ function bindTodayEvents() {
     });
     if (!okEx) return;
 
-    exApproveBtns.forEach(btn => { btn.disabled = true; });
     try {
       const nextComment = commentIn ? commentIn.value.trim() : (cur.advisor_comment || '');
       const nowIso = new Date().toISOString();
@@ -1551,10 +1550,8 @@ function bindTodayEvents() {
       showToast(nextStatus === 'approved' ? '✅ 発声・体操メニューを承認・公開しました！' : '↩️ 発声メニューを修正依頼に戻しました', 'success');
     } catch (err) {
       showToast(`通信エラー：${err?.message || err}`, 'error');
-    } finally {
-      exApproveBtns.forEach(btn => { btn.disabled = false; });
     }
-  }));
+  })));
 }
 
 // ----------------------------------------------------------------------------
@@ -2413,7 +2410,7 @@ function bindCreatePlanEvents() {
     });
   });
 
-  document.getElementById('cp-reset-btn')?.addEventListener('click', async () => {
+  document.getElementById('cp-reset-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
     const draft = ensurePlanDraft();
     const hasData = (Array.isArray(draft.timetable) && draft.timetable.length > 0) || String(draft.goal || '').trim().length > 0;
     if (hasData) {
@@ -2437,7 +2434,7 @@ function bindCreatePlanEvents() {
     ui.planDraft = null;
     renderView();
     showToast('保存済みの予定データを読み込みました', 'info');
-  });
+  }));
 
   document.getElementById('cp-copy-prev-btn')?.addEventListener('click', async e => {
     const btn = e.currentTarget;
@@ -3137,10 +3134,19 @@ function bindCreatePlanEvents() {
             const { data: latestRow } = await sb.from('daily_plans').select('*').eq('date', today).maybeSingle();
             if (latestRow?.date) {
               db.dailyPlans[today] = latestRow;
-              draft.baseUpdatedAt = String(latestRow.updated_at || '');
             }
           } catch (_) {}
-          showToast('他の担当者が先にこの日の予定を更新しました。内容を確認し、問題なければもう一度「保存」を押してください。', 'warn');
+          showActionToast('他の担当者が先にこの日の予定を更新しました。最新の内容を確認してください。', {
+            actionLabel: '🔄 最新を読み込む',
+            type: 'warn',
+            durationMs: 9000,
+            onAction: () => {
+              if (ui.planDraftsByDate) delete ui.planDraftsByDate[today];
+              ui.planDraft = null;
+              try { localStorage.removeItem(`choirlog_draft_plan_${today}`); } catch (_) {}
+              renderView();
+            }
+          });
           return;
         }
         showToast(error.message, 'error');

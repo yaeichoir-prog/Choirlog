@@ -1493,7 +1493,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
       vars.ncon_reception_time = e.target.value;
       renderBody(root);
     });
-    root.querySelector('#eop-apply-day-sched-btn')?.addEventListener('click', async () => {
+    root.querySelector('#eop-apply-day-sched-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const calc = vars.ncon_reception_time
         ? computeNconScheduleFromReception(vars.ncon_reception_time, { orderNum: Number(vars.ncon_order_num) || null })
         : computeNconScheduleFromOrder(Number(vars.ncon_order_num));
@@ -1523,7 +1523,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
       } catch (err) {
         showToast(`当日予定の反映エラー：${err?.message || err}`, 'error');
       }
-    });
+    }));
 
     // 別紙2
     root.querySelectorAll('.eop-a2-stage-btn').forEach(btn => btn.addEventListener('click', () => {
@@ -1592,14 +1592,14 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
     root.querySelector('#eop-cf-refund-done')?.addEventListener('change', e => {
       draftPack.ticket_counter_data.refund_done = e.target.checked;
     });
-    root.querySelector('#eop-cf-sync-task-btn')?.addEventListener('click', async () => {
+    root.querySelector('#eop-cf-sync-task-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const sum = computeCoralFestTicketSummary(draftPack.ticket_counter_data);
       if (typeof window.updateEventAccountingSubtaskAmount !== 'function') {
         showToast('事務タスク連携機能が未読込です', 'error');
         return;
       }
       await window.updateEventAccountingSubtaskAmount(ev.id, sum.organizerTransferYen, `聴講券合計 ${sum.totalTickets}枚`);
-    });
+    }));
     root.querySelector('#eop-cf-add-acc-btn')?.addEventListener('click', () => {
       const sum = computeCoralFestTicketSummary(draftPack.ticket_counter_data);
       showToast(`聴講料合計 ¥${sum.organizerTransferYen.toLocaleString()} を確認しました。会計管理で支払予定行を登録してください`, 'info');
@@ -1646,10 +1646,7 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
     }
 
     // 保存
-    root.querySelector('#eop-save-btn')?.addEventListener('click', async e => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '保存中...';
+    root.querySelector('#eop-save-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       try {
         await saveEventOperationPack(ev, draftPack);
         if (isAdv && !db._eventOpsMigrationMissing) {
@@ -1659,11 +1656,9 @@ async function openEventOpsPackModal(eventId, initialTab = 'vars') {
         closeModal(true);
         if (typeof renderView === 'function') renderView();
       } catch (err) {
-        btn.disabled = false;
-        btn.textContent = '💾 保存する';
         showToast(`保存エラー：${err?.message || err}`, 'error');
       }
-    });
+    }, { busyText: '保存中...' }));
   };
 
   openModal('<div id="eop-modal-root"></div>', root => {

@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.149';
+const CHOIR_APP_VERSION = '20.150';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1679,6 +1679,9 @@ async function loadAllData(options = {}) {
       if (typeof _loadedExtraPlanWindows !== 'undefined' && _loadedExtraPlanWindows?.clear) {
         _loadedExtraPlanWindows.clear();
       }
+      if (typeof _inFlightExtraPlanWindows !== 'undefined' && _inFlightExtraPlanWindows?.clear) {
+        _inFlightExtraPlanWindows.clear();
+      }
       db.fetchedEventMemoIds = {};
       db.annualPlans = {};
       if (!calSyncRes?.error) db.calendarSyncItems = [];
@@ -1691,9 +1694,11 @@ async function loadAllData(options = {}) {
       db.competitionAttachments = [];
       db.postEventLinks = [];
       db.postAttachments = [];
+      db.eventOperationPacks = {};
+      db.eventAdvisorSecrets = {};
       db.adminTaskTemplatesCustom = null;
       db.adminTaskTemplatesAdvisorCustom = null;
-      db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false };
+      db._lazyLoaded = { competition: false, postExtras: false, voiceCatalog: false, adminTaskTemplates: false, eventOps: false };
       db._lazyRetryAfter = {};
     }
     if (!calSyncRes?.error && Array.isArray(calSyncRes?.data)) {
@@ -4109,6 +4114,7 @@ function isEffectiveOffDay(dateIso = getTodayISO()) {
 }
 
 const _loadedExtraPlanWindows = new Set();
+const _inFlightExtraPlanWindows = new Map();
 async function ensurePracticeDateLoaded(dateIso) {
   if (!sb) return false;
   const clean = String(dateIso || '').slice(0, 10);
@@ -4116,45 +4122,53 @@ async function ensurePracticeDateLoaded(dateIso) {
   if (clean >= offsetDateISO(-28) && clean <= offsetDateISO(70)) return false;
   const monthKey = clean.slice(0, 7);
   if (_loadedExtraPlanWindows.has(monthKey)) return false;
-  _loadedExtraPlanWindows.add(monthKey);
+  if (_inFlightExtraPlanWindows.has(monthKey)) return _inFlightExtraPlanWindows.get(monthKey);
   const startIso = `${monthKey}-01`;
   const [y, m] = monthKey.split('-').map(Number);
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const endIso = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
-  try {
-    const [dpRes, exRes, calRes] = await Promise.all([
-      sb.from('daily_plans').select('*').gte('date', startIso).lte('date', endIso),
-      sb.from('exercises').select('*').gte('date', startIso).lte('date', endIso),
-      sb.from('calendar_sync_items').select('*').gte('target_date', startIso).lte('target_date', endIso)
-    ]);
-    let changed = false;
-    if (!dpRes?.error && Array.isArray(dpRes?.data)) {
-      dpRes.data.forEach(p => {
-        if (p?.date) {
-          db.dailyPlans[String(p.date).slice(0, 10)] = p;
-          changed = true;
-        }
-      });
+  const reqPromise = (async () => {
+    try {
+      const [dpRes, exRes, calRes] = await Promise.all([
+        sb.from('daily_plans').select('*').gte('date', startIso).lte('date', endIso),
+        sb.from('exercises').select('*').gte('date', startIso).lte('date', endIso),
+        sb.from('calendar_sync_items').select('*').gte('target_date', startIso).lte('target_date', endIso)
+      ]);
+      let changed = false;
+      if (!dpRes?.error && Array.isArray(dpRes?.data)) {
+        dpRes.data.forEach(p => {
+          if (p?.date) {
+            db.dailyPlans[String(p.date).slice(0, 10)] = p;
+            changed = true;
+          }
+        });
+      }
+      if (!exRes?.error && Array.isArray(exRes?.data)) {
+        exRes.data.forEach(e => {
+          if (e?.date) {
+            db.exercises[String(e.date).slice(0, 10)] = e;
+            changed = true;
+          }
+        });
+      }
+      if (!calRes?.error && Array.isArray(calRes?.data) && calRes.data.length) {
+        const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
+        calRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
+        db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
+        changed = true;
+      }
+      if (!dpRes?.error && !exRes?.error && !calRes?.error) {
+        _loadedExtraPlanWindows.add(monthKey);
+      }
+      return changed;
+    } catch (_) {
+      return false;
+    } finally {
+      _inFlightExtraPlanWindows.delete(monthKey);
     }
-    if (!exRes?.error && Array.isArray(exRes?.data)) {
-      exRes.data.forEach(e => {
-        if (e?.date) {
-          db.exercises[String(e.date).slice(0, 10)] = e;
-          changed = true;
-        }
-      });
-    }
-    if (!calRes?.error && Array.isArray(calRes?.data) && calRes.data.length) {
-      const mergedCal = new Map((db.calendarSyncItems || []).map(it => [it.id, it]));
-      calRes.data.forEach(it => { if (it?.id) mergedCal.set(it.id, it); });
-      db.calendarSyncItems = [...mergedCal.values()].sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
-      changed = true;
-    }
-    return changed;
-  } catch (_) {
-    _loadedExtraPlanWindows.delete(monthKey);
-    return false;
-  }
+  })();
+  _inFlightExtraPlanWindows.set(monthKey, reqPromise);
+  return reqPromise;
 }
 window.ensurePracticeDateLoaded = ensurePracticeDateLoaded;
 
@@ -4911,6 +4925,51 @@ function showUndoToast(msg, onUndo, durationMs = 5500) {
     durationMs
   });
 }
+
+const _activeLockedButtons = typeof WeakSet === 'function' ? new WeakSet() : null;
+const _activeLockKeys = new Set();
+
+async function withButtonLock(btnOrBtns, asyncFn, opts = {}) {
+  const lockKey = opts && opts.lockKey ? String(opts.lockKey) : '';
+  if (lockKey && _activeLockKeys.has(lockKey)) return undefined;
+
+  let btns = [];
+  if (btnOrBtns && typeof btnOrBtns === 'object') {
+    if ('disabled' in btnOrBtns) {
+      btns = [btnOrBtns];
+    } else if (typeof btnOrBtns.length === 'number') {
+      btns = Array.from(btnOrBtns).filter(el => el && typeof el === 'object' && 'disabled' in el);
+    }
+  }
+  if (btns.some(el => el.disabled || (_activeLockedButtons && _activeLockedButtons.has(el)))) {
+    return undefined;
+  }
+
+  const busyText = (opts && typeof opts.busyText === 'string') ? opts.busyText : null;
+  const saved = btns.map(el => ({ el, prevText: el.textContent }));
+  if (lockKey) _activeLockKeys.add(lockKey);
+  btns.forEach(el => {
+    el.disabled = true;
+    if (_activeLockedButtons) _activeLockedButtons.add(el);
+    if (busyText !== null && btns.length === 1) el.textContent = busyText;
+  });
+
+  try {
+    return await asyncFn();
+  } finally {
+    if (lockKey) _activeLockKeys.delete(lockKey);
+    saved.forEach(({ el, prevText }) => {
+      if (_activeLockedButtons) _activeLockedButtons.delete(el);
+      if (el.isConnected !== false) {
+        el.disabled = false;
+        if (busyText !== null && btns.length === 1 && el.textContent === busyText) {
+          el.textContent = prevText;
+        }
+      }
+    });
+  }
+}
+if (typeof window !== 'undefined') window.withButtonLock = withButtonLock;
 
 function bindAutoGrowTextareas(root) {
   const scope = root && typeof root.querySelectorAll === 'function' ? root : (typeof document !== 'undefined' ? document : null);
@@ -5881,6 +5940,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     CHOIR_APP_VERSION,
     assertAffectedRows,
+    withButtonLock,
     computeDefaultCohortsForFiscalYear,
     createInitialDb,
     createInitialUi,

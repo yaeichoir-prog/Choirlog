@@ -2539,7 +2539,7 @@ test('v20.126: 再点検5件修正（領収書記帳後キャッシュ同期・�
 
   // 4. ログアウト時プリフィル破棄＆ブック削除時フィルタ初期化
   assert.ok(docsCode.includes("delete window.__ADV_DOC_PREFILL__;"), 'resetAdvisorDocsState で __ADV_DOC_PREFILL__ を破棄する');
-  assert.ok(accCode.includes("showToast('会計ブックを削除しました', 'success');\n        ACC_STATE.filterMonth = 'all';") || accCode.includes("showToast('会計ブックを削除しました', 'success');\r\n        ACC_STATE.filterMonth = 'all';"), 'ブック削除時にフィルタ状態を初期化する');
+  assert.match(accCode, /showToast\('会計ブックを削除しました',\s*'success'\);\s*ACC_STATE\.filterMonth\s*=\s*'all';/, 'ブック削除時にフィルタ状態を初期化する');
 });
 
 test('v20.127: 会計管理・顧問事務モバイル横はみ出し修正（w-full min-w-0）＆保護者予算表空文字ガード', () => {
@@ -5014,4 +5014,187 @@ test('v20.149: Step B-1 assertAffectedRows・openConfirmDialog統一・契約/�
   assert.equal('classroom_keywords' in san.template.items[0], false);
   assert.equal(san.common_items.length, 1);
   assert.equal('classroom_keywords' in san.common_items[0], false);
+});
+
+test('v20.150 Step B-2: withButtonLock・非同期seq競合防止・CONFLICT保護・事務タスク集計一元化', async () => {
+  const P = loadChoirPureContext();
+  // 1. withButtonLock: 多重クリック抑止・例外時finally復元・lockKey排他
+  const btn = { disabled: false, textContent: '保存する', isConnected: true };
+  let callCount = 0;
+  let releaseFirst;
+  const gate = new Promise(r => { releaseFirst = r; });
+
+  const p1 = P.withButtonLock(btn, async () => {
+    callCount += 1;
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.textContent, '保存中...');
+    await gate;
+    return 'ok';
+  }, { busyText: '保存中...' });
+  const p2 = P.withButtonLock(btn, async () => {
+    callCount += 1;
+    return 'dup';
+  }, { busyText: '保存中...' });
+  assert.equal(await p2, undefined);
+  releaseFirst();
+  assert.equal(await p1, 'ok');
+  assert.equal(callCount, 1);
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, '保存する');
+
+  const errBtn = { disabled: false, textContent: '実行', isConnected: true };
+  await assert.rejects(
+    () => P.withButtonLock(errBtn, async () => { throw new Error('boom'); }, { busyText: '処理中...' }),
+    /boom/
+  );
+  assert.equal(errBtn.disabled, false);
+  assert.equal(errBtn.textContent, '実行');
+
+  let keyRuns = 0;
+  let releaseKey;
+  const keyGate = new Promise(r => { releaseKey = r; });
+  const k1 = P.withButtonLock(null, async () => { keyRuns += 1; await keyGate; return 1; }, { lockKey: 'sync_test' });
+  const k2 = P.withButtonLock(null, async () => { keyRuns += 1; return 2; }, { lockKey: 'sync_test' });
+  assert.equal(await k2, undefined);
+  releaseKey();
+  assert.equal(await k1, 1);
+  assert.equal(keyRuns, 1);
+
+  // 2. 事務タスク集計・担当判定一元化・WeakMap権限別キャッシュ分離（A4-06）
+  const adminTasksJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const makeAdminTaskCtx = (advisorFlag) => {
+    const ctx = {
+      isAdvisor: () => advisorFlag,
+      currentUser: { id: 'u_leader' },
+      getCurrentFiscalYear: () => 2026,
+      getTodayISO: () => '2026-06-01',
+      addMonthsClampedISO: (iso, m) => '2026-07-01',
+      daysUntil: () => 5,
+      console, Date, Math, Array, Object, Set, Map, WeakMap, String, Number, Boolean, RegExp
+    };
+    const helpers = [
+      adminTasksJs.match(/function getSubtaskAssigneeIds\(s\) \{[\s\S]*?\n\}/),
+      adminTasksJs.match(/function sortSubtasksByDueDate\(subtasks\) \{[\s\S]*?\n\}/),
+      adminTasksJs.match(/function getAdminTaskEventIds\(raw\) \{[\s\S]*?\n\}/),
+      adminTasksJs.match(/function preserveExtendedSubtaskFields\([\s\S]*?\n\}/),
+      adminTasksJs.match(/function normalizeAdminTask\(raw\) \{[\s\S]*?\n\}/),
+      adminTasksJs.match(/function getPendingVerifyItems\(allTasks\) \{[\s\S]*?\n\}/),
+      adminTasksJs.match(/function isUserAssignedToAdminTask\([\s\S]*?\n\}/),
+      adminTasksJs.match(/function isUserAssignedToSubtask\([\s\S]*?\n\}/),
+      adminTasksJs.match(/function getAdminTaskCutoffISO\([\s\S]*?\n\}/),
+      adminTasksJs.match(/function isAdminTaskDueWithinCutoff\([\s\S]*?\n\}/),
+      adminTasksJs.match(/function countAdminTaskUnits\([\s\S]*?\n\}/),
+      adminTasksJs.match(/function summarizeAdminTasks\([\s\S]*?\n\}/)
+    ];
+    assert.ok(helpers.every(Boolean), 'admin_tasks.js helper extraction failed');
+    const code = [
+      'const _normAdminTaskWeakCacheAdv = new WeakMap();',
+      'const _normAdminTaskWeakCachePub = new WeakMap();',
+      'function getSubtaskDocStatusLabel() { return ""; }',
+      'function resolveExtendedSubtask() { return {}; }',
+      ...helpers.map(m => m[0])
+    ].join('\n');
+    vm.runInNewContext(code, ctx);
+    return ctx;
+  };
+
+  // 未割当サブタスクは親assignee_idsにフォールバックしない
+  const pubCtx = makeAdminTaskCtx(false);
+  assert.equal(pubCtx.isUserAssignedToSubtask({ assignee_ids: ['u_leader'] }, { assignee_ids: [] }, 'u_leader'), false);
+  assert.equal(pubCtx.isUserAssignedToSubtask({ assignee_ids: ['u_leader'] }, { assignee_ids: ['u_leader'] }, 'u_leader'), true);
+
+  // 同一rawオブジェクトを非顧問→顧問で呼んでもadvisor_onlyサブタスクが欠落しない（WeakMap分離）
+  const sharedRaw = {
+    id: 't_mixed',
+    title: '混在タスク',
+    status: 'open',
+    assignee_ids: ['u_leader'],
+    subtasks: [
+      { id: 's_pub', title: '公開工程', done: true, assignee_ids: ['u_leader'], advisor_only: false },
+      { id: 's_adv', title: '顧問工程', done: false, assignee_ids: ['u_adv'], advisor_only: true }
+    ]
+  };
+  assert.equal(pubCtx.normalizeAdminTask(sharedRaw).subtasks.length, 1);
+  // 同一コンテキスト内で権限を顧問へ切り替えてもキャッシュ汚染されない
+  pubCtx.isAdvisor = () => true;
+  assert.equal(pubCtx.normalizeAdminTask(sharedRaw).subtasks.length, 2);
+
+  // summarizeAdminTasks vs countAdminTaskUnits vs getPendingVerifyItems 一致検証
+  const tasksSet = [
+    {
+      id: 't_all_done_open',
+      title: '全サブ完了・親open',
+      status: 'open',
+      due_date: '2026-06-10',
+      assignee_ids: ['u_leader'],
+      subtasks: [
+        { id: 's1', title: '済1', done: true, assignee_ids: ['u_leader'], require_submission: true, verified_at: null }
+      ]
+    },
+    {
+      id: 't_hidden_adv',
+      title: '非顧問から見えない未完了顧問サブあり',
+      status: 'open',
+      due_date: '2026-06-10',
+      assignee_ids: ['u_leader'],
+      has_undone_advisor_subtasks: true,
+      subtasks: [
+        { id: 's2', title: '公開済', done: true, assignee_ids: ['u_leader'], require_submission: false, verified_at: null }
+      ]
+    },
+    {
+      id: 't_archived',
+      title: 'アーカイブ済（確認待ち除外）',
+      status: 'archived',
+      require_submission: true,
+      verified_at: null,
+      subtasks: [
+        { id: 's3', title: '子', done: true, require_submission: true, verified_at: null }
+      ]
+    },
+    {
+      id: 't_done_req',
+      title: '完了済提出必須',
+      status: 'done',
+      require_submission: true,
+      verified_at: null,
+      subtasks: []
+    },
+    {
+      id: 't_done_noreq',
+      title: '完了済提出不要',
+      status: 'done',
+      require_submission: false,
+      submitted_at: '2026-06-01T00:00:00Z',
+      verified_at: null,
+      subtasks: []
+    }
+  ];
+  pubCtx.isAdvisor = () => false;
+  const sum = pubCtx.summarizeAdminTasks(tasksSet, 'u_leader', true);
+  assert.equal(sum.openUnitCount, 1);
+  assert.equal(sum.openUnitCount, pubCtx.countAdminTaskUnits(tasksSet, { mode: 'open' }));
+  assert.equal(sum.myOpenUnitCount, 1);
+  assert.equal(sum.myOpenUnitCount, pubCtx.countAdminTaskUnits(tasksSet, { mode: 'mine', uid: 'u_leader' }));
+  assert.equal(sum.pastUnitCount, 3);
+  assert.equal(sum.pastUnitCount, pubCtx.countAdminTaskUnits(tasksSet, { mode: 'past' }));
+  assert.equal(sum.pendingVerifyItems.length, 2); // s1 + t_done_req のみ
+  assert.equal(sum.pendingVerifyItems.length, pubCtx.getPendingVerifyItems(tasksSet).length);
+
+  // 3. 非同期 seq / forceFull eventOps / CONFLICT 暗黙差し替え防止の静的契約
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const notifyJs = fs.readFileSync(path.join(ROOT, 'js/notify.js'), 'utf8');
+  const tasksJs = fs.readFileSync(path.join(ROOT, 'js/tasks.js'), 'utf8');
+  const todayJs = fs.readFileSync(path.join(ROOT, 'js/today_plans.js'), 'utf8');
+  const annualJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+
+  assert.ok(coreJs.includes('eventOps: false') && coreJs.includes('db.eventOperationPacks = {};'));
+  assert.ok(coreJs.includes('_inFlightExtraPlanWindows'));
+  assert.ok(accJs.includes('_accLoadSeq') && !accJs.includes('if (ACC_STATE.loading) return;'));
+  assert.ok(notifyJs.includes('_notifLoadSeq') && notifyJs.includes('refreshNotifPanelPreservingScroll'));
+  assert.ok(tasksJs.includes('_tkUnprocessedSeq'));
+  assert.ok(!todayJs.includes('draft.baseUpdatedAt = String(latestRow.updated_at'));
+  assert.ok(!annualJs.includes('ui.annualPlanDrafts[String(fy)].updated_at = rpcRes.data.current.updated_at'));
+  assert.ok(!adminTasksJs.includes('base.updated_at = fresh.updated_at'));
 });

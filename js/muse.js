@@ -1503,7 +1503,7 @@ window.ChoirViews.muse = {
     });
 
     document.querySelectorAll('[data-muse-retry]').forEach(btn => {
-      btn.addEventListener('click', () => museRetryRequest(btn.dataset.museRetry));
+      btn.addEventListener('click', () => withButtonLock(btn, () => museRetryRequest(btn.dataset.museRetry)));
     });
 
     document.getElementById('muse-issue-token-btn')?.addEventListener('click', () => museIssueToken());
@@ -1535,7 +1535,7 @@ window.ChoirViews.muse = {
     });
 
     document.querySelectorAll('[data-muse-revoke]').forEach(btn => {
-      btn.addEventListener('click', () => museRevokeToken(btn.dataset.museRevoke, btn.dataset.museTname));
+      btn.addEventListener('click', () => withButtonLock(btn, () => museRevokeToken(btn.dataset.museRevoke, btn.dataset.museTname)));
     });
   }
 };

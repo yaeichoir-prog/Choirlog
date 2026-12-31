@@ -3,6 +3,7 @@ let notifItems = [];
 let notifReadIds = new Set();
 let notifLoadedOnce = false;
 let notifLoading = false;
+let _notifLoadSeq = 0;
 let notifLastFocusedEl = null;
 let pushGuideLastFocusedEl = null;
 let notifChannel = null;
@@ -299,9 +300,7 @@ function openNotifPanel() {
   renderPushRow();
   const readAllBtn = document.getElementById('notif-readall');
   if (readAllBtn) {
-    readAllBtn.addEventListener('click', async () => {
-      if (readAllBtn.disabled) return;
-      readAllBtn.disabled = true;
+    readAllBtn.addEventListener('click', () => withButtonLock(readAllBtn, async () => {
       try {
         const unreadList = notifItems.filter(x => notifVisible(x) && !notifIsRead(x));
         await markNotificationsReadBatch(unreadList);
@@ -314,18 +313,16 @@ function openNotifPanel() {
         }
       } catch (err) {
         if (typeof showToast === 'function') showToast(`既読処理に失敗しました：${err?.message || err}`, 'error');
-      } finally {
-        if (readAllBtn.isConnected) readAllBtn.disabled = false;
       }
-    });
+    }));
   }
-  wrap.querySelectorAll('[data-nid]').forEach(b => b.addEventListener('click', async () => {
+  wrap.querySelectorAll('[data-nid]').forEach(b => b.addEventListener('click', () => withButtonLock(b, async () => {
     const n = notifItems.find(x => x.id === b.dataset.nid);
     if (!n) return;
     await markNotificationsReadBatch([n]);
     closeNotifPanel();
     navigateFromNotification(n);
-  }));
+  })));
 }
 
 async function markNotificationsReadBatch(targets) {
@@ -358,15 +355,35 @@ async function markNotifRead(n) {
   await markNotificationsReadBatch([n]);
 }
 
+function refreshNotifPanelPreservingScroll() {
+  const existingPanel = document.getElementById('notif-panel');
+  if (!existingPanel) return;
+  const oldDlg = existingPanel.querySelector('[role="dialog"]');
+  const oldScrollList = existingPanel.querySelector('.overflow-y-auto');
+  const outerTop = existingPanel.scrollTop || 0;
+  const dlgTop = oldDlg ? (oldDlg.scrollTop || 0) : 0;
+  const listTop = oldScrollList ? (oldScrollList.scrollTop || 0) : 0;
+  openNotifPanel();
+  const nextPanel = document.getElementById('notif-panel');
+  if (!nextPanel) return;
+  nextPanel.scrollTop = outerTop;
+  const nextDlg = nextPanel.querySelector('[role="dialog"]');
+  if (nextDlg) nextDlg.scrollTop = dlgTop;
+  const nextScrollList = nextPanel.querySelector('.overflow-y-auto');
+  if (nextScrollList) nextScrollList.scrollTop = listTop;
+}
+
 async function loadNotifications() {
   if (!sb || !currentUser) return;
   const uid = currentUser.id;
+  const seq = ++_notifLoadSeq;
   const role = String(profile?.role || 'member').replace(/[^a-zA-Z_]/g, '') || 'member';
   notifLoading = true;
 
   try {
     // [#39] 宛先条件付き＆notification_reads統合RPCを優先（他人宛て通知による押し出しを解消）
     const rpcRes = await sb.rpc('list_my_notifications', { p_limit: 60 });
+    if (seq !== _notifLoadSeq || !currentUser || currentUser.id !== uid) return;
     if (!rpcRes.error && Array.isArray(rpcRes.data)) {
       notifItems = rpcRes.data;
       notifItems.forEach(n => {
@@ -374,7 +391,7 @@ async function loadNotifications() {
       });
       notifLoadedOnce = true;
       renderNotifBadge();
-      if (document.getElementById('notif-panel')) openNotifPanel();
+      refreshNotifPanelPreservingScroll();
       return;
     }
 
@@ -386,13 +403,14 @@ async function loadNotifications() {
       .or(orClause)
       .order('created_at', { ascending: false })
       .limit(60);
+    if (seq !== _notifLoadSeq || !currentUser || currentUser.id !== uid) return;
     if (error) { console.warn('[notifications]', error.message); return; }
     notifItems = data || [];
     notifLoadedOnce = true;
     renderNotifBadge();
-    if (document.getElementById('notif-panel')) openNotifPanel();
+    refreshNotifPanelPreservingScroll();
   } finally {
-    notifLoading = false;
+    if (seq === _notifLoadSeq) notifLoading = false;
   }
 }
 
@@ -854,6 +872,8 @@ async function detachPushSubscriptionOnLogout() {
  * セッションリセット時に通知メモリ・Realtimeチャンネル・バッジ・バナーを完全初期化する
  */
 function teardownNotificationsState() {
+  _notifLoadSeq += 1;
+  notifLoading = false;
   if (notifChannel && sb && typeof sb.removeChannel === 'function') {
     try { sb.removeChannel(notifChannel); } catch (_) {}
   }

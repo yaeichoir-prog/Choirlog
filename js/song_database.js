@@ -1601,28 +1601,28 @@ function openRepertoireFormModal(existingItem) {
 
     const delBtn = root.querySelector('#rf-del-btn');
     if (delBtn && isEdit) {
-      delBtn.addEventListener('click', async () => {
+      delBtn.addEventListener('click', () => {
         if (!confirmDeleteStep) {
           confirmDeleteStep = true;
           delBtn.textContent = '本当に削除？';
           delBtn.className = 'px-3 py-2.5 rounded-2xl bg-rose-600 text-white text-xs font-extrabold shrink-0';
           return;
         }
-        delBtn.disabled = true;
-        try {
-          if (typeof deleteSingleRepertoireItemInSupabase === 'function') {
-            await deleteSingleRepertoireItemInSupabase(existingItem.id);
-          } else {
-            await mutateSongDatabaseInSupabase(list => list.filter(x => x.id !== existingItem.id));
+        return withButtonLock(delBtn, async () => {
+          try {
+            if (typeof deleteSingleRepertoireItemInSupabase === 'function') {
+              await deleteSingleRepertoireItemInSupabase(existingItem.id);
+            } else {
+              await mutateSongDatabaseInSupabase(list => list.filter(x => x.id !== existingItem.id));
+            }
+            if (ui.playingRepId === existingItem.id || String(ui.playingRepId || '').startsWith(`${existingItem.id}__`)) ui.playingRepId = '';
+            closeModal(true);
+            renderView();
+            showToast(`🗑️『${existingItem.title}』を書庫から削除しました`, 'info');
+          } catch (err) {
+            showToast(`削除エラー：${err?.message || err}`, 'error');
           }
-          if (ui.playingRepId === existingItem.id || String(ui.playingRepId || '').startsWith(`${existingItem.id}__`)) ui.playingRepId = '';
-          closeModal(true);
-          renderView();
-          showToast(`🗑️『${existingItem.title}』を書庫から削除しました`, 'info');
-        } catch (err) {
-          delBtn.disabled = false;
-          showToast(`削除エラー：${err?.message || err}`, 'error');
-        }
+        });
       });
     }
 

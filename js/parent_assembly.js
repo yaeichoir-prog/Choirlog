@@ -1903,7 +1903,7 @@ function bindParentAssemblySubTab(s = {}) {
     ADV_STATE.assemblyDirty = false;
     renderView();
   });
-  document.getElementById('pa-del-btn')?.addEventListener('click', async () => {
+  document.getElementById('pa-del-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
     if (!ADV_STATE.assemblyDocId) return;
     const ok = await openConfirmDialog({
       title: '総会資料を削除',
@@ -1930,7 +1930,7 @@ function bindParentAssemblySubTab(s = {}) {
     if (!ensureAdvisorAccessForDocs()) return;
     renderView();
     showToast('総会資料を削除しました', 'success');
-  });
+  }));
   document.getElementById('pa-save-btn')?.addEventListener('click', async e => {
     const btn = e.currentTarget;
     if (btn) btn.disabled = true;

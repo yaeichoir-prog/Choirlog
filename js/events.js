@@ -668,7 +668,7 @@ function bindEventsEvents() {
       const path = img.dataset.signedImgPath || '';
       if (!path) return;
       const signed = await resolveScheduleFileSignedUrl({ storage: 'supabase', bucket, path }, 120);
-      if (signed) img.src = signed;
+      if (signed && img.isConnected) img.src = signed;
     });
   }
 

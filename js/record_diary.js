@@ -1932,14 +1932,17 @@ function bindRecordEvents() {
   ['rec-raw', 'rec-section', 'rec-drive-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('input', syncRecordDraftFromDOM);
   });
+  let _recDateSwitchSeq = 0;
   document.getElementById('rec-practice-date')?.addEventListener('change', async e => {
     syncRecordDraftFromDOM();
     const nextDate = String(e.target?.value || '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
+    const seq = ++_recDateSwitchSeq;
     ui.recPracticeDate = nextDate;
     ui.recAutoSlotTarget = '';
     if (typeof ensurePracticeDateLoaded === 'function') {
       await ensurePracticeDateLoaded(nextDate);
+      if (seq !== _recDateSwitchSeq) return;
     }
     if (ui.tab === 'record') renderView();
   });

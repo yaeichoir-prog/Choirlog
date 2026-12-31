@@ -1405,7 +1405,7 @@ function bindSongsEvents(opts = {}) {
   }));
 
   // 目標マイルストーンの削除（誤タップ防止の2段階確認付き）
-  subRoot.querySelectorAll('.del-ms-btn').forEach(b => b.addEventListener('click', async () => {
+  subRoot.querySelectorAll('.del-ms-btn').forEach(b => b.addEventListener('click', () => {
     if (!sb || !song || !canEditPartPlan()) return;
     if (b.dataset.confirmStep !== '1') {
       b.dataset.confirmStep = '1';
@@ -1414,25 +1414,24 @@ function bindSongsEvents(opts = {}) {
       return;
     }
     const msId = b.dataset.delMs;
-    b.disabled = true;
-    try {
-      const delRes = await sb.from('milestones').delete().eq('id', msId).select('id');
-      if (delRes.error) {
-        showToast(delRes.error.message, 'error');
-        b.disabled = false;
-        return;
+    return withButtonLock(b, async () => {
+      try {
+        const delRes = await sb.from('milestones').delete().eq('id', msId).select('id');
+        if (delRes.error) {
+          showToast(delRes.error.message, 'error');
+          return;
+        }
+        assertAffectedRows(delRes, 1, '目標が見つからないか、削除の権限がありません');
+        db.milestones = (db.milestones || []).filter(m => m.id !== msId);
+        db.milestones.forEach(m => { if (m.parent_id === msId) m.parent_id = null; });
+        (db.tasks || []).forEach(t => { if (t.milestone_id === msId) t.milestone_id = null; });
+        rebuildSongMilestones();
+        rerenderSongSubtabOrFull();
+        showToast('目標を削除しました', 'info');
+      } catch (err) {
+        showToast(`削除エラー：${err?.message || err}`, 'error');
       }
-      assertAffectedRows(delRes, 1, '目標が見つからないか、削除の権限がありません');
-      db.milestones = (db.milestones || []).filter(m => m.id !== msId);
-      db.milestones.forEach(m => { if (m.parent_id === msId) m.parent_id = null; });
-      (db.tasks || []).forEach(t => { if (t.milestone_id === msId) t.milestone_id = null; });
-      rebuildSongMilestones();
-      rerenderSongSubtabOrFull();
-      showToast('目標を削除しました', 'info');
-    } catch (err) {
-      b.disabled = false;
-      showToast(`削除エラー：${err?.message || err}`, 'error');
-    }
+    });
   }));
 
   subRoot.querySelector('#retry-song-memos-btn')?.addEventListener('click', async e => {

@@ -320,7 +320,7 @@ function openGcalEventsCleanupModal() {
       renderCleanupBody(root);
     });
 
-    root.querySelector('#gcal-cln-exec-btn')?.addEventListener('click', async e => {
+    root.querySelector('#gcal-cln-exec-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const ids = [...selectedIds];
       if (!ids.length) return;
       const hasProtectedSelected = curEvents.some(ev => ids.includes(String(ev.id)) && isProtectedUserEditedEvent(ev));
@@ -336,9 +336,6 @@ function openGcalEventsCleanupModal() {
       });
       if (!ok) return;
 
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '削除・ブロック処理中...';
       try {
         const res = await purgeGcalImportedEvents(ids);
         selectedIds.clear();
@@ -347,10 +344,9 @@ function openGcalEventsCleanupModal() {
         showToast(`🧹 ${res.deletedCount}件 の不要な予定を削除し、再取込対象外にロックしました`, 'success');
       } catch (err) {
         showToast(`削除エラー：${err?.message || err}`, 'error');
-        btn.disabled = false;
         renderCleanupBody(root);
       }
-    });
+    }));
   };
 
   openModal('<div id="gcal-cleanup-wrap"></div>', root => {
@@ -3356,9 +3352,16 @@ async function saveAnnualPlanToSupabase(fy, btnEl = null) {
         if (rpcRes.data.code === 'CONFLICT' && rpcRes.data.current) {
           if (!db.annualPlans) db.annualPlans = {};
           db.annualPlans[String(fy)] = rpcRes.data.current;
-          if (ui.annualPlanDrafts?.[String(fy)]) {
-            ui.annualPlanDrafts[String(fy)].updated_at = rpcRes.data.current.updated_at || '';
-          }
+          showActionToast(rpcRes.data.error || '他の端末で先に年間指導計画が更新されました。最新の内容を読み込んで確認してください。', {
+            actionLabel: '🔄 最新を読み込む',
+            type: 'warn',
+            durationMs: 9000,
+            onAction: () => {
+              if (ui.annualPlanDrafts) delete ui.annualPlanDrafts[String(fy)];
+              renderView();
+            }
+          });
+          return false;
         }
         showToast(rpcRes.data.error || '年間指導計画の保存に失敗しました', 'error');
         return false;

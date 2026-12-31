@@ -184,8 +184,10 @@ function tkCurrentSong() {
 }
 
 // ---- データ取得 ----
+let _tkUnprocessedSeq = 0;
 async function tkFetchUnprocessed() {
   if (!sb) return;
+  const seq = ++_tkUnprocessedSeq;
   try {
     let q = sb.from('memos').select('id', { count: 'exact', head: true })
       .eq('is_processed_to_task', false).eq('kind', 'song').neq('scope', 'personal').neq('scope', 'advisor_only').neq('song_id', '').neq('status', 'cleared');
@@ -194,6 +196,7 @@ async function tkFetchUnprocessed() {
       q = q.in('song_id', activeSongIds);
     }
     const { count, error } = await q;
+    if (seq !== _tkUnprocessedSeq) return;
     if (error) {
       TK.unprocessed = -1;
     } else {
@@ -201,6 +204,7 @@ async function tkFetchUnprocessed() {
       TK.unprocessedFetchedAt = Date.now();
     }
   } catch (_) {
+    if (seq !== _tkUnprocessedSeq) return;
     TK.unprocessed = -1;
   }
   tkUpdateBadge();
@@ -2912,19 +2916,19 @@ function bindTasksView() {
       if (song && draft) tkOpenProposalModal(song, draft.proposals, { draft });
     }
     else if (act === 'draftdismiss') {
-      if (!tkCanEdit() || !sb || el.disabled) return;
-      el.disabled = true;
-      try {
-        if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('提案を見送りました（上部バーから取り消せます）', 'info'); }
-      } catch (err) {
-        showToast(formatErrorJP(err), 'error');
-      } finally {
-        if (el.isConnected) el.disabled = false;
-      }
+      if (!tkCanEdit() || !sb) return;
+      await withButtonLock(el, async () => {
+        try {
+          if (await tkMarkDraftStatus(id, 'dismissed')) { tkRerender(); showToast('提案を見送りました（上部バーから取り消せます）', 'info'); }
+        } catch (err) {
+          showToast(formatErrorJP(err), 'error');
+        }
+      });
     }
     else if (act === 'undo') {
-      el.disabled = true;
-      if (await tkPerformLastUndo()) tkRerender(); else el.disabled = false;
+      await withButtonLock(el, async () => {
+        if (await tkPerformLastUndo()) tkRerender();
+      });
     }
     else if (act === 'dismissundo') {
       TK.lastUndo = null;
@@ -2938,59 +2942,67 @@ function bindTasksView() {
       if (t && TK.openSrc.has(id)) { await tkEnsureMemos(t.source_post_ids || []); if (ui.tab === 'tasks') tkRerender(); }
     }
     else if (act === 'done') {
-      el.disabled = true;
-      const t = (db.tasks || []).find(x => x.id === id);
-      if (t && (await tkToggleTaskDone(id, t.status !== 'done'))) tkRerender(); else el.disabled = false;
+      await withButtonLock(el, async () => {
+        const t = (db.tasks || []).find(x => x.id === id);
+        if (t && (await tkToggleTaskDone(id, t.status !== 'done'))) tkRerender();
+      });
     }
     else if (act === 'approve') {
       if (!isAdvisor()) return;
-      el.disabled = true;
-      const nowIso = new Date().toISOString();
-      if (await tkUpdateTask(id, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso })) {
-        showToast('✅ AI仕分け課題を承認して公開しました', 'success');
-        tkRerender();
-      } else { el.disabled = false; }
+      await withButtonLock(el, async () => {
+        const nowIso = new Date().toISOString();
+        if (await tkUpdateTask(id, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso })) {
+          showToast('✅ AI仕分け課題を承認して公開しました', 'success');
+          tkRerender();
+        }
+      });
     }
     else if (act === 'approveall') {
       if (!isAdvisor() || !sb) return;
-      const pendIds = tkPendingReviewTasks().map(t => t.id);
-      if (!pendIds.length) return;
-      const okAll = await openConfirmDialog({
-        title: 'AI課題候補をすべて承認',
-        message: `承認待ちのAI課題候補 ${pendIds.length}件 をまとめて承認・公開しますか？`,
-        confirmLabel: `✅ ${pendIds.length}件をすべて承認`,
-        cancelLabel: 'キャンセル',
-        tone: 'primary',
-        stackButtons: true
+      await withButtonLock(el, async () => {
+        const pendIds = tkPendingReviewTasks().map(t => t.id);
+        if (!pendIds.length) return;
+        const okAll = await openConfirmDialog({
+          title: 'AI課題候補をすべて承認',
+          message: `承認待ちのAI課題候補 ${pendIds.length}件 をまとめて承認・公開しますか？`,
+          confirmLabel: `✅ ${pendIds.length}件をすべて承認`,
+          cancelLabel: 'キャンセル',
+          tone: 'primary',
+          stackButtons: true
+        });
+        if (!okAll) return;
+        try {
+          const nowIso = new Date().toISOString();
+          const updRes = await sb.from('tasks').update({
+            review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso
+          }).in('id', pendIds).select('id');
+          if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); return; }
+          assertAffectedRows(updRes, 1, '承認対象の課題が見つからないか、権限がありません');
+          (db.tasks || []).forEach(t => {
+            if (pendIds.includes(t.id)) Object.assign(t, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso });
+          });
+          showToast(`✅ ${pendIds.length}件のAI課題をまとめて承認しました`, 'success');
+          tkRerender();
+        } catch (err) {
+          showToast(formatErrorJP(err), 'error');
+        }
       });
-      if (!okAll) return;
-      el.disabled = true;
-      const nowIso = new Date().toISOString();
-      const updRes = await sb.from('tasks').update({
-        review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso
-      }).in('id', pendIds).select('id');
-      if (updRes.error) { showToast(formatErrorJP(updRes.error), 'error'); el.disabled = false; return; }
-      assertAffectedRows(updRes, 1, '承認対象の課題が見つからないか、権限がありません');
-      (db.tasks || []).forEach(t => {
-        if (pendIds.includes(t.id)) Object.assign(t, { review_status: 'approved', reviewed_by: currentUser?.id || null, reviewed_at: nowIso, updated_at: nowIso });
-      });
-      showToast(`✅ ${pendIds.length}件のAI課題をまとめて承認しました`, 'success');
-      tkRerender();
     }
     else if (act === 'reject') {
       if (!isAdvisor() || !sb) return;
-      const tRej = (db.tasks || []).find(x => x.id === id);
-      const okRej = await openConfirmDialog({
-        title: 'AI課題候補の却下',
-        message: `課題候補「${tRej?.title || ''}」を却下しますか？`,
-        confirmLabel: '✕ 却下する',
-        cancelLabel: 'キャンセル',
-        tone: 'danger',
-        stackButtons: true
+      await withButtonLock(el, async () => {
+        const tRej = (db.tasks || []).find(x => x.id === id);
+        const okRej = await openConfirmDialog({
+          title: 'AI課題候補の却下',
+          message: `課題候補「${tRej?.title || ''}」を却下しますか？`,
+          confirmLabel: '✕ 却下する',
+          cancelLabel: 'キャンセル',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!okRej) return;
+        if (await tkRejectPendingTask(id)) tkRerender();
       });
-      if (!okRej) return;
-      el.disabled = true;
-      if (await tkRejectPendingTask(id)) tkRerender(); else el.disabled = false;
     }
     else if (act === 'unlink') {
       if (!tkCanEdit() || !sb || el.disabled) return;

@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.149';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.150';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -528,10 +528,10 @@ function getNavMenuGroups() {
             if (!s || s.done) return false;
             if (!isDueSoon(s.due_date || t.due_date)) return false;
             const sIds = Array.isArray(s.assignee_ids) ? s.assignee_ids : (s.assignee_id ? [s.assignee_id] : []);
-            return sIds.includes(myUid) || (sIds.length === 0 && assignees.includes(myUid));
+            return sIds.includes(myUid);
           }).length;
           if (myUndone > 0) return acc + myUndone;
-          if (assignees.includes(myUid) && subs.every(s => s && s.done) && isDueSoon(t.due_date)) return acc + 1;
+          if (!Boolean(t.has_undone_advisor_subtasks && !isAdvisor()) && assignees.includes(myUid) && subs.every(s => s && s.done) && isDueSoon(t.due_date)) return acc + 1;
           return acc;
         }
         return (assignees.includes(myUid) && isDueSoon(t.due_date)) ? acc + 1 : acc;
@@ -1365,8 +1365,10 @@ function openDriveSettingModal() {
 
     const loadDriveCfg = () => {
       if (!sb) return;
+      const modalTok = ui.modalToken;
       if (statusEl) statusEl.textContent = '現在の設定を確認中...';
       sb.rpc('manage_drive_upload_config', { p_mode: 'get' }).then(({ data, error }) => {
+        if (ui.modalToken !== modalTok || !root.isConnected) return;
         if (error || !data?.ok) {
           if (statusEl) statusEl.textContent = '※ マイグレーション（migration_phase3_1_security_privacy_v20_64.sql）適用後に秘匿設定を利用できます';
           return;
@@ -1382,16 +1384,15 @@ function openDriveSettingModal() {
             : '⚠️ GASウェブアプリURLが未登録です';
         }
       }).catch(err => {
-        if (!statusEl) return;
+        if (ui.modalToken !== modalTok || !root.isConnected || !statusEl) return;
         statusEl.innerHTML = `<div class="flex items-center justify-between gap-2 flex-wrap"><span class="text-rose-700">⚠️ 設定の取得に失敗しました（${esc(err?.message || '通信エラー')}）</span><button type="button" id="drv-retry-cfg-btn" class="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 text-[10px] font-extrabold">🔄 再試行</button></div>`;
         statusEl.querySelector('#drv-retry-cfg-btn')?.addEventListener('click', loadDriveCfg);
       });
     };
     loadDriveCfg();
 
-    root.querySelector('#drv-save-btn')?.addEventListener('click', async e => {
+    root.querySelector('#drv-save-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       if (!sb) { showToast('データベース未接続です', 'error'); return; }
-      const btn = e.currentTarget;
       const val = urlIn?.value.trim() || '';
       const tok = tokIn?.value.trim() || '';
       const clearTok = Boolean(clearChk?.checked);
@@ -1414,8 +1415,6 @@ function openDriveSettingModal() {
         });
         if (!okClear) return;
       }
-      btn.disabled = true;
-      btn.textContent = '保存中...';
       try {
         const { data, error } = await sb.rpc('manage_drive_upload_config', {
           p_mode: 'set',
@@ -1433,11 +1432,8 @@ function openDriveSettingModal() {
         showToast('🔒 Drive保存先の設定を秘匿保存しました', 'success');
       } catch (err) {
         showToast(`保存エラー：${err?.message || err}`, 'error');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '秘匿保存する';
       }
-    });
+    }, { busyText: '保存中...' }));
   });
 }
 
@@ -1514,7 +1510,7 @@ function openInstagramSettingModal() {
       const val = root.querySelector('#ig-url-in')?.value || '';
       saveUrl(val, e.currentTarget);
     });
-    root.querySelector('#ig-clear-btn')?.addEventListener('click', async e => {
+    root.querySelector('#ig-clear-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const btn = e.currentTarget;
       const ok = await openConfirmDialog({
         title: 'Instagramリンクのクリア',
@@ -1525,8 +1521,8 @@ function openInstagramSettingModal() {
         stackButtons: true
       });
       if (!ok) return;
-      saveUrl('', btn);
-    });
+      await saveUrl('', btn);
+    }));
   });
 }
 
@@ -1649,7 +1645,9 @@ function openPasscodeSettingModal() {
     }));
 
     if (sb) {
+      const modalTok = ui.modalToken;
       sb.rpc('manage_passcodes_for_advisor', { p_mode: 'get' }).then(({ data, error }) => {
+        if (ui.modalToken !== modalTok || !root.isConnected) return;
         if (error || !data?.ok) {
           showMsg(error?.message || data?.error || '合言葉設定状態を取得できませんでした', false);
           return;
@@ -1667,6 +1665,7 @@ function openPasscodeSettingModal() {
           applyBadge(advBadge, Boolean(data.advisor_passcode), '');
         }
       }).catch(err => {
+        if (ui.modalToken !== modalTok || !root.isConnected) return;
         showMsg(`通信エラー：${err?.message || err}`, false);
       });
     }
@@ -1939,9 +1938,8 @@ function openMemberRosterModal() {
               </div>
             </div>
           `;
-          bulkBoxEl.querySelector('#ros-bulk-retire-btn')?.addEventListener('click', async e => {
+          bulkBoxEl.querySelector('#ros-bulk-retire-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
             if (!sb) return;
-            const btn = e.currentTarget;
             const ok = await openConfirmDialog({
               title: `${pickedCohortNum}期生を一括引退・OBにしますか？`,
               message: `対象：現役メンバー ${cohortActive.length}名\n・在籍ステータスが「引退・OB」に変更されます。\n・役職・兼任役職（部長・副部長等）はすべて「一般部員」へリセットされます。\n※あとから「現役に戻す」ことも可能です。`,
@@ -1951,7 +1949,6 @@ function openMemberRosterModal() {
               stackButtons: true
             });
             if (!ok) return;
-            btn.disabled = true;
             try {
               const ids = cohortActive.map(m => m.id);
               const nowIso = new Date().toISOString();
@@ -1971,7 +1968,6 @@ function openMemberRosterModal() {
                 }
               }
               if (updatedIdSet.size === 0) {
-                btn.disabled = false;
                 showToast('権限不足のため更新できませんでした（DBに反映されませんでした）', 'error');
                 return;
               }
@@ -2005,13 +2001,11 @@ function openMemberRosterModal() {
               drawRoster();
               renderView();
             } catch (err) {
-              btn.disabled = false;
               showToast(`一括更新エラー：${err?.message || err}`, 'error');
             }
-          });
-          bulkBoxEl.querySelector('#ros-bulk-reactivate-btn')?.addEventListener('click', async e => {
+          }));
+          bulkBoxEl.querySelector('#ros-bulk-reactivate-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
             if (!sb) return;
-            const btn = e.currentTarget;
             const ok = await openConfirmDialog({
               title: `${pickedCohortNum}期生を現役に戻しますか？`,
               message: `対象：引退・OBメンバー ${cohortRetired.length}名\n在籍ステータスを「現役」へ戻します（リセットされた役職は必要に応じて個別設定してください）。`,
@@ -2021,7 +2015,6 @@ function openMemberRosterModal() {
               stackButtons: true
             });
             if (!ok) return;
-            btn.disabled = true;
             try {
               const ids = cohortRetired.map(m => m.id);
               const nowIso = new Date().toISOString();
@@ -2041,7 +2034,6 @@ function openMemberRosterModal() {
                 }
               }
               if (updatedIdSet.size === 0) {
-                btn.disabled = false;
                 showToast('権限不足のため更新できませんでした（DBに反映されませんでした）', 'error');
                 return;
               }
@@ -2060,10 +2052,9 @@ function openMemberRosterModal() {
                 showToast(`🔥 ${pickedCohortNum}期生（${updatedIdSet.size}名）を現役に戻しました`, 'success');
               }
             } catch (err) {
-              btn.disabled = false;
               showToast(`一括更新エラー：${err?.message || err}`, 'error');
             }
-          });
+          }));
         } else {
           bulkBoxEl.innerHTML = '';
         }
@@ -2423,11 +2414,8 @@ function openMemberRosterModal() {
             };
             dRoot.querySelector('#ros-del-cancel-top')?.addEventListener('click', backToRoster);
             dRoot.querySelector('#ros-del-back-btn')?.addEventListener('click', backToRoster);
-            dRoot.querySelector('#ros-del-exec-btn')?.addEventListener('click', async e => {
-              const execBtn = e.currentTarget;
+            dRoot.querySelector('#ros-del-exec-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
               const mergeUid = (dRoot.querySelector('#ros-del-merge-sel')?.value || '').trim() || null;
-              execBtn.disabled = true;
-              execBtn.textContent = '削除中...';
               try {
                 if (typeof markLocalWrite === 'function') markLocalWrite();
                 const { data, error } = await sb.rpc('advisor_delete_member_profile', {
@@ -2441,14 +2429,10 @@ function openMemberRosterModal() {
                   } else {
                     showToast(`削除エラー：${msg}`, 'error');
                   }
-                  execBtn.disabled = false;
-                  execBtn.textContent = '🗑️ アカウントを削除する';
                   return;
                 }
                 if (!data?.ok) {
                   showToast(data?.error || '削除に失敗しました', 'error');
-                  execBtn.disabled = false;
-                  execBtn.textContent = '🗑️ アカウントを削除する';
                   return;
                 }
                 db.members = (db.members || []).filter(x => x.id !== targetMem.id);
@@ -2484,11 +2468,9 @@ function openMemberRosterModal() {
                 openMemberRosterModal();
                 showToast(`🗑️ 「${targetMem.nickname || 'メンバー'}」の重複・不要アカウントを削除しました`, 'success');
               } catch (err) {
-                execBtn.disabled = false;
-                execBtn.textContent = '🗑️ アカウントを削除する';
                 showToast(`通信エラー：${err?.message || err}`, 'error');
               }
-            });
+            }, { busyText: '削除中...' }));
           });
         }));
       }

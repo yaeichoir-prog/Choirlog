@@ -209,57 +209,83 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
 
   const preparedRows = filtered.map((v, rowIdx) => {
     const meta = venueTypeMeta(v.venue_type);
+    const shortLabel = v.venue_type === 'event' ? '本番' : (v.venue_type === 'practice' ? '練習' : '両方');
     const stats = getVenueLinkedStats(v.id, statsMap);
     const active = Boolean(selected && selected.id === v.id);
     const accessText = v.access_info || v.address || '';
+    const accessTitle = [v.address, v.access_info].filter(Boolean).join(' / ');
+    const facilityIsPiano = Boolean(v.piano_info);
+    const facilityText = v.piano_info || v.equipment_note || v.acoustics_note || '';
+    const facilityTitle = [
+      v.piano_info ? `ピアノ: ${v.piano_info}` : '',
+      v.acoustics_note ? `音響: ${v.acoustics_note}` : '',
+      v.equipment_note ? `設備: ${v.equipment_note}` : ''
+    ].filter(Boolean).join('\n');
     const countItems = [
       stats.events.length ? `🎤 本番 ${stats.events.length}` : '',
       stats.venueRecords.length ? `🏛️ 音響 ${stats.venueRecords.length}` : '',
       stats.plans.length ? `📅 練習 ${stats.plans.length}` : '',
       stats.memos.length ? `💭 ${stats.memos.length}` : ''
     ].filter(Boolean);
+    const compactCounts = [
+      stats.events.length ? `🎤${stats.events.length}` : '',
+      stats.venueRecords.length ? `🏛️${stats.venueRecords.length}` : '',
+      stats.plans.length ? `📅${stats.plans.length}` : '',
+      stats.memos.length ? `💭${stats.memos.length}` : ''
+    ].filter(Boolean);
+    const countTitle = countItems.join(' / ');
     const mapHref = safeHttpUrl(v.map_url);
     const bookHref = safeHttpUrl(v.booking_url);
-    return { v, rowIdx, meta, active, accessText, countItems, mapHref, bookHref };
+    return { v, rowIdx, meta, shortLabel, active, accessText, accessTitle, facilityIsPiano, facilityText, facilityTitle, countItems, compactCounts, countTitle, mapHref, bookHref };
   });
 
   return `
     <!-- PC / タブレット向けテーブル -->
     <div class="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
-      <table class="w-full text-left border-collapse">
+      <table class="w-full table-fixed text-left border-collapse">
+        <colgroup>
+          <col class="w-[36%]">
+          <col class="w-[26%]">
+          <col class="w-[22%]">
+          <col class="w-[13%]">
+          <col class="w-[3%]">
+        </colgroup>
         <thead>
           <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold text-slate-600">
-            <th class="px-3 py-2.5">会場名</th>
-            <th class="px-2.5 py-2.5 whitespace-nowrap">区分</th>
-            <th class="px-2.5 py-2.5 whitespace-nowrap text-right">定員</th>
-            <th class="px-2.5 py-2.5">ピアノ</th>
-            <th class="px-2.5 py-2.5">アクセス・所在地</th>
-            <th class="px-2.5 py-2.5 whitespace-nowrap">記録</th>
-            <th class="px-2.5 py-2.5 whitespace-nowrap text-right">リンク</th>
-            <th class="w-6 py-2.5 pr-3"></th>
+            <th class="px-3.5 py-2.5">会場名 / 区分</th>
+            <th class="px-3 py-2.5">アクセス・所在地</th>
+            <th class="px-3 py-2.5">ピアノ・設備</th>
+            <th class="px-2 py-2.5 text-right">リンク</th>
+            <th class="py-2.5 pr-2.5"></th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-100 text-xs">
-          ${preparedRows.map(({ v, rowIdx, meta, active, accessText, countItems, mapHref, bookHref }) => `
+        <tbody class="divide-y divide-slate-200/80 text-xs">
+          ${preparedRows.map(({ v, rowIdx, meta, shortLabel, active, accessText, accessTitle, facilityIsPiano, facilityText, facilityTitle, compactCounts, countTitle, mapHref, bookHref }) => `
             <tr data-ven-select="${esc(v.id)}" role="button" tabindex="0"
-              class="ven-card cursor-pointer transition hover:bg-indigo-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50/70' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')}">
-              <td class="px-3 py-2.5 align-middle font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</td>
-              <td class="px-2.5 py-2.5 align-middle whitespace-nowrap">
-                <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
+              class="ven-card cursor-pointer transition hover:bg-indigo-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50/80' : (rowIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white')}">
+              <td class="px-3.5 py-3 align-middle ${active ? 'shadow-[inset_4px_0_0_0_#4f46e5]' : ''}">
+                <div class="font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</div>
+                <div class="mt-1 flex items-center gap-1.5 flex-wrap">
+                  <span class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${meta.cls}">${meta.icon} ${esc(shortLabel)}</span>
+                  ${v.capacity ? `<span class="text-[10px] font-bold text-slate-600 whitespace-nowrap tabular-nums">👥 ${esc(String(v.capacity))}名</span>` : ''}
+                  ${compactCounts.length ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 whitespace-nowrap" title="${esc(countTitle)}">${compactCounts.map(c => `<span>${esc(c)}</span>`).join('')}</span>` : ''}
+                </div>
               </td>
-              <td class="px-2.5 py-2.5 align-middle text-[11px] font-bold text-slate-600 whitespace-nowrap text-right tabular-nums">${v.capacity ? `${esc(String(v.capacity))}名` : '<span class="text-slate-300">—</span>'}</td>
-              <td class="px-2.5 py-2.5 align-middle text-[11px] text-slate-700 max-w-[180px] truncate" title="${esc(v.piano_info || '')}">${v.piano_info ? esc(v.piano_info) : '<span class="text-slate-300">—</span>'}</td>
-              <td class="px-2.5 py-2.5 align-middle text-[11px] text-slate-600 max-w-[220px] truncate" title="${esc(accessText)}">${accessText ? esc(accessText) : '<span class="text-slate-300">—</span>'}</td>
-              <td class="px-2.5 py-2.5 align-middle whitespace-nowrap text-[10px] font-bold text-slate-500">${countItems.length ? countItems.map(c => `<span class="inline-block mr-1.5">${esc(c)}</span>`).join('') : '<span class="text-slate-300">—</span>'}</td>
-              <td class="px-2.5 py-2.5 align-middle whitespace-nowrap text-right text-[10px] font-extrabold">
+              <td class="px-3 py-3 align-middle">
+                ${accessText ? `<p class="text-[11px] text-slate-700 leading-relaxed line-clamp-2 break-words" title="${esc(accessTitle)}">${esc(accessText)}</p>` : '<span class="text-[11px] text-slate-300">—</span>'}
+              </td>
+              <td class="px-3 py-3 align-middle">
+                ${facilityText ? `<p class="text-[11px] leading-relaxed line-clamp-2 break-words ${facilityIsPiano ? 'text-slate-800 font-medium' : 'text-slate-600'}" title="${esc(facilityTitle)}">${facilityIsPiano ? '🎹 ' : ''}${esc(facilityText)}</p>` : '<span class="text-[11px] text-slate-300">—</span>'}
+              </td>
+              <td class="px-2 py-3 align-middle text-right">
                 ${(bookHref || mapHref) ? `
-                  <div class="inline-flex items-center gap-1.5">
-                    ${bookHref ? `<a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 whitespace-nowrap">📅 予約 ↗</a>` : ''}
-                    ${mapHref ? `<a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 whitespace-nowrap">📍 地図 ↗</a>` : ''}
+                  <div class="flex flex-col items-end gap-1">
+                    ${bookHref ? `<a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link inline-flex items-center justify-center px-1.5 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[10px] font-extrabold whitespace-nowrap">📅 予約 ↗</a>` : ''}
+                    ${mapHref ? `<a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link inline-flex items-center justify-center px-1.5 py-0.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-[10px] font-extrabold whitespace-nowrap">📍 地図 ↗</a>` : ''}
                   </div>
-                ` : '<span class="text-slate-300">—</span>'}
+                ` : '<span class="text-[11px] text-slate-300">—</span>'}
               </td>
-              <td class="w-6 py-2.5 pr-3 align-middle text-right text-xs font-extrabold whitespace-nowrap ${active ? 'text-indigo-700' : 'text-slate-400'}">${active ? '表示中' : '›'}</td>
+              <td class="py-3 pr-2.5 align-middle text-right text-xs font-extrabold ${active ? 'text-indigo-700' : 'text-slate-400'}">›</td>
             </tr>
           `).join('')}
         </tbody>
@@ -272,24 +298,24 @@ function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
         <span>会場名 / 区分・アクセス</span>
         <span>定員</span>
       </div>
-      <div class="divide-y divide-slate-100">
-        ${preparedRows.map(({ v, rowIdx, meta, active, accessText, countItems, mapHref, bookHref }) => `
+      <div class="divide-y divide-slate-200/80">
+        ${preparedRows.map(({ v, rowIdx, meta, shortLabel, active, accessText, facilityIsPiano, facilityText, countItems, mapHref, bookHref }) => `
           <div data-ven-select="${esc(v.id)}" role="button" tabindex="0"
             class="ven-card cursor-pointer px-3 py-2.5 transition hover:bg-indigo-50/50 active:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50/70 border-l-4 border-l-indigo-500' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')} space-y-1">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
                 <span class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</span>
-                <span class="px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
+                <span class="px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${meta.cls}">${meta.icon} ${esc(shortLabel)}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
                 ${v.capacity ? `<span class="text-[11px] font-bold text-slate-500 whitespace-nowrap tabular-nums">${esc(String(v.capacity))}名</span>` : ''}
                 <span class="text-xs font-extrabold ${active ? 'text-indigo-700' : 'text-slate-400'}">${active ? '表示中' : '›'}</span>
               </div>
             </div>
-            ${(v.piano_info || accessText) ? `
+            ${(facilityText || accessText) ? `
               <div class="text-[11px] text-slate-600 space-y-0.5">
-                ${v.piano_info ? `<p class="truncate">🎹 ${esc(v.piano_info)}</p>` : ''}
-                ${accessText ? `<p class="truncate">${esc(accessText)}</p>` : ''}
+                ${facilityText ? `<p class="line-clamp-2 break-words">${facilityIsPiano ? '🎹 ' : ''}${esc(facilityText)}</p>` : ''}
+                ${accessText ? `<p class="line-clamp-2 break-words">${esc(accessText)}</p>` : ''}
               </div>
             ` : ''}
             ${(countItems.length || bookHref || mapHref) ? `
@@ -723,7 +749,7 @@ window.ChoirViews.venues = {
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2">
               <h2 class="text-sm font-extrabold text-slate-900">📍 会場データベース</h2>
-              <span class="text-xs font-bold text-slate-500">${all.length}件</span>
+              <span id="ven-count-label" class="text-xs font-bold text-slate-500">${(q || tf) ? `${filtered.length} / ${all.length}件` : `${all.length}件`}</span>
             </div>
             <div class="flex items-center gap-1.5 flex-wrap">
               <a href="${esc(YOKOHAMA_FACILITY_BOOKING_URL)}" target="_blank" rel="noopener noreferrer"
@@ -795,6 +821,8 @@ window.ChoirViews.venues = {
         return hay.includes(q);
       });
       const selected = ui.selectedVenueId ? getVenueById(ui.selectedVenueId) : null;
+      const countEl = document.getElementById('ven-count-label');
+      if (countEl) countEl.textContent = (q || tf) ? `${filtered.length} / ${all.length}件` : `${all.length}件`;
       wrap.innerHTML = renderVenueCardsGridHTML(filtered, selected, all, canManageVenues(), buildAllVenueLinkedStatsMap());
       bindVenueCardsInScope(wrap);
     };

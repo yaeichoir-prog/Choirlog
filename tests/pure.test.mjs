@@ -6010,7 +6010,29 @@ test('v20.160: AUDIT_REPORT退避＆A10-02デッドコード23関数・未到達
   // 4. バージョン同期チェック
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
-  assert.equal(pkg.version, '20.160.0');
-  assert.ok(coreSrc.includes("const CHOIR_APP_VERSION = '20.160';"));
-  assert.ok(swSrc.includes("const ASSET_VERSION = '20.160';"));
+  const curVer = pkg.version.replace(/\.0$/, '');
+  assert.ok(coreSrc.includes(`const CHOIR_APP_VERSION = '${curVer}';`));
+  assert.ok(swSrc.includes(`const ASSET_VERSION = '${curVer}';`));
+});
+
+test('v20.161: 会場DBのPC/タブレット表レイアウト簡素化（table-fixed・4列+矢印・line-clamp-2）', () => {
+  const venuesJs = fs.readFileSync(path.join(ROOT, 'js/venues.js'), 'utf8');
+  const tailwindCss = fs.readFileSync(path.join(ROOT, 'css/tailwind.css'), 'utf8');
+
+  // 1. 新レイアウト構造
+  assert.ok(venuesJs.includes('PC / タブレット向けテーブル'));
+  assert.ok(venuesJs.includes('data-ven-select="${esc(v.id)}" role="button" tabindex="0"'));
+  assert.ok(venuesJs.includes('table-fixed'));
+  assert.ok(venuesJs.includes('<colgroup>'));
+  assert.ok(venuesJs.includes('line-clamp-2'));
+  assert.ok(venuesJs.includes('id="ven-count-label"'));
+
+  // 2. 旧8列ヘッダー削除
+  assert.equal(venuesJs.includes('<th class="px-2.5 py-2.5 whitespace-nowrap text-right">定員</th>'), false);
+  assert.equal(venuesJs.includes('<th class="px-2.5 py-2.5 whitespace-nowrap">記録</th>'), false);
+  assert.equal(venuesJs.includes('<th class="px-2.5 py-2.5 whitespace-nowrap">区分</th>'), false);
+
+  // 3. Tailwindビルド出力確認
+  assert.ok(tailwindCss.includes('table-fixed'));
+  assert.ok(tailwindCss.includes('line-clamp-2'));
 });

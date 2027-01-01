@@ -38,6 +38,7 @@
 30. `20261231090000_v20_151_step_c_indexes_purge_and_guards.sql`（v20.151：Step C パフォーマンスインデックス14本追加・`cleanup_old_operational_logs()` 自動パージ拡張［`notifications` 180日超/`security_audit_logs` 365日超］・全通知トリガーの `EXCEPTION WHEN OTHERS` ベストエフォート保護・全 `public` ユーザー定義関数 `search_path = public, pg_temp` 統一）
 31. `20261231100000_v20_152_repertoire_suite_and_history.sql`（v20.152：楽曲DB `repertoire_items` に `suite_name` / `suite_order` / `performance_history` カラムを追加し、既存全レコードから組曲・曲順・演奏/コンクール実績を自動分離バックフィル）
 32. `20270101010000_v20_155_accounting_books_and_wallets.sql`（v20.155：`accounting_books.book_type` CHECK制約に `student_council` / `student_council_lecturer` / `student_council_concert` / `cultural_festival` を追加）
+33. `20270101020000_v20_158_accounting_vouchers.sql`（v20.158：`advisor_documents.doc_type` CHECK制約へ `voucher_7` / `voucher_8` / `voucher_8_2` / `voucher_5` を追加）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

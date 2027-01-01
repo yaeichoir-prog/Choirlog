@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.158';
+const CHOIR_APP_VERSION = '20.159';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -954,13 +954,27 @@ function loadChoirPdfLibsOnce() {
 }
 
 async function renderHtmlToPdfBlob(htmlOrPages, options = {}) {
-  const pages = Array.isArray(htmlOrPages) ? htmlOrPages.filter(Boolean) : [String(htmlOrPages || '')].filter(Boolean);
+  const rawList = Array.isArray(htmlOrPages) ? htmlOrPages : [htmlOrPages];
+  const defaultFitSingle = options.fitSinglePage !== false;
+  const pages = rawList
+    .map(item => {
+      if (item && typeof item === 'object') {
+        const html = String(item.html || '');
+        const fitSinglePage = typeof item.fitSinglePage === 'boolean' ? item.fitSinglePage : defaultFitSingle;
+        return html ? { html, fitSinglePage } : null;
+      }
+      const html = String(item || '');
+      return html ? { html, fitSinglePage: defaultFitSingle } : null;
+    })
+    .filter(Boolean);
   if (!pages.length) throw new Error('PDF出力対象のHTMLが空です');
-  const fitSinglePage = options.fitSinglePage !== false;
   const pageWidthPx = Number(options.pageWidthPx) || 794;
   const A4_W_MM = 210;
   const A4_H_MM = 297;
   const A4_H_PX = 1123;
+  const marginMm = Math.max(0, Math.min(25, Number(options.marginMm) || 0));
+  const usableW = A4_W_MM - marginMm * 2;
+  const usableH = A4_H_MM - marginMm * 2;
   const scale = Number(options.scale) || 2;
   const quality = Number(options.quality) || 0.94;
 
@@ -980,13 +994,15 @@ async function renderHtmlToPdfBlob(htmlOrPages, options = {}) {
     document.body.appendChild(stageOuter);
 
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    let hasAddedAnyPage = false;
 
     for (let i = 0; i < pages.length; i++) {
-      stageWrap.innerHTML = pages[i];
+      const pageEntry = pages[i];
+      stageWrap.innerHTML = pageEntry.html;
       const pageEl = stageWrap.firstElementChild || stageWrap;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const measuredH = Math.max(A4_H_PX, Math.ceil(pageEl.scrollHeight || pageEl.getBoundingClientRect().height || A4_H_PX));
-      const captureH = fitSinglePage ? Math.max(measuredH, Math.ceil(stageWrap.scrollHeight || 0)) : Math.max(A4_H_PX, measuredH);
+      const captureH = pageEntry.fitSinglePage ? Math.max(measuredH, Math.ceil(stageWrap.scrollHeight || 0)) : Math.max(A4_H_PX, measuredH, Math.ceil(stageWrap.scrollHeight || 0));
 
       const canvas = await html2canvas(stageWrap, {
         scale,
@@ -1014,18 +1030,41 @@ async function renderHtmlToPdfBlob(htmlOrPages, options = {}) {
         }
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', quality);
-      if (i > 0) pdf.addPage('a4', 'portrait');
-      let drawW = A4_W_MM;
-      let drawH = (canvas.height * drawW) / canvas.width;
-      let offsetX = 0;
-      if (drawH > A4_H_MM) {
-        const ratio = A4_H_MM / drawH;
-        drawH = A4_H_MM;
-        drawW *= ratio;
-        offsetX = (A4_W_MM - drawW) / 2;
+      const fullDrawH = (canvas.height * usableW) / canvas.width;
+      if (pageEntry.fitSinglePage || fullDrawH <= usableH) {
+        if (hasAddedAnyPage) pdf.addPage('a4', 'portrait');
+        hasAddedAnyPage = true;
+        let drawW = usableW;
+        let drawH = fullDrawH;
+        let offsetX = marginMm;
+        if (drawH > usableH) {
+          const ratio = usableH / drawH;
+          drawH = usableH;
+          drawW *= ratio;
+          offsetX = marginMm + (usableW - drawW) / 2;
+        }
+        const imgData = canvas.toDataURL('image/jpeg', quality);
+        pdf.addImage(imgData, 'JPEG', offsetX, marginMm, drawW, drawH, undefined, 'FAST');
+      } else {
+        const sliceHeightPx = Math.max(1, Math.floor((canvas.width * usableH) / usableW));
+        const sliceCanvas = document.createElement('canvas');
+        sliceCanvas.width = canvas.width;
+        const ctx = sliceCanvas.getContext('2d');
+        for (let sy = 0; sy < canvas.height; sy += sliceHeightPx) {
+          const sh = Math.min(sliceHeightPx, canvas.height - sy);
+          sliceCanvas.height = sh;
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, sh);
+            ctx.drawImage(canvas, 0, sy, canvas.width, sh, 0, 0, canvas.width, sh);
+          }
+          if (hasAddedAnyPage) pdf.addPage('a4', 'portrait');
+          hasAddedAnyPage = true;
+          const sliceDrawH = (sh * usableW) / canvas.width;
+          const imgData = sliceCanvas.toDataURL('image/jpeg', quality);
+          pdf.addImage(imgData, 'JPEG', marginMm, marginMm, usableW, sliceDrawH, undefined, 'FAST');
+        }
       }
-      pdf.addImage(imgData, 'JPEG', offsetX, 0, drawW, drawH, undefined, 'FAST');
     }
     return pdf.output('blob');
   } finally {
@@ -1039,13 +1078,14 @@ async function savePrintableHtmlPdfToDrive({
   fileName = `document_${Date.now()}.pdf`,
   category = 'accounting_pdf',
   subFolder = '',
-  fitSinglePage = true
+  fitSinglePage = true,
+  marginMm = 0
 } = {}) {
   if (!isDriveUploadConfigured()) {
     throw new Error('Googleドライブ連携（GAS URL）が未設定です。顧問アカウントの「📁 Drive保存先設定」から設定してください。');
   }
   const safeName = String(fileName || 'document.pdf').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.pdf$/i, '') + '.pdf';
-  const blob = await renderHtmlToPdfBlob(pages || html, { fitSinglePage });
+  const blob = await renderHtmlToPdfBlob(pages || html, { fitSinglePage, marginMm });
   return uploadMediaViaDriveEdge({
     blob,
     fileName: safeName,
@@ -1080,9 +1120,11 @@ async function uploadMediaViaDriveEdge({
     ? blob
     : new Blob([blob], { type: mimeType || blob.type || 'application/octet-stream' });
 
-  const resolvedCategory = DRIVE_ALLOWED_UPLOAD_CATEGORIES.has(String(category || '').trim())
-    ? String(category).trim()
-    : 'recording';
+  const rawCat = String(category ?? '').trim();
+  if (rawCat && !DRIVE_ALLOWED_UPLOAD_CATEGORIES.has(rawCat)) {
+    throw new Error('不正なアップロードカテゴリです');
+  }
+  const resolvedCategory = rawCat || 'recording';
 
   const form = new FormData();
   form.append('file', fileObj, safeName);

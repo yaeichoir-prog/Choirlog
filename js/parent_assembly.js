@@ -1730,6 +1730,17 @@ function renderParentAssemblySubTab(s = {}) {
         </div>
       </div>
 
+      ${(() => {
+        const safeDriveUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(d.drivePdfUrl || '') : '';
+        if (!safeDriveUrl) return '';
+        return `
+          <div class="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-emerald-900 truncate">☁️ Drive保存済（非公開）：${paEsc(d.driveFileName || 'PDF')}</span>
+            <a href="${paEsc(safeDriveUrl)}" target="_blank" rel="noopener noreferrer" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold">開く ↗</a>
+          </div>
+        `;
+      })()}
+
       ${saved.length ? `
         <div class="flex items-center gap-2 text-xs">
           <span class="font-bold text-slate-500 whitespace-nowrap">保存済：</span>
@@ -1989,8 +2000,11 @@ function bindParentAssemblySubTab(s = {}) {
       const styleHtml = Array.from(doc.querySelectorAll('style')).map(el => el.outerHTML).join('\n');
       const pageNodes = Array.from(doc.querySelectorAll('.pa-page'));
       const pages = pageNodes.length > 0
-        ? pageNodes.map(node => `${styleHtml}<div class="pa-root">${node.outerHTML}</div>`)
-        : [fullHtml];
+        ? pageNodes.map(node => ({
+          html: `${styleHtml}<div class="pa-doc">${node.outerHTML}</div>`,
+          fitSinglePage: !node.classList.contains('pa-page-flow')
+        }))
+        : [{ html: fullHtml, fitSinglePage: false }];
       const fyReiwa = Number(d.fiscalYear) - 2018;
       const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${d.fiscalYear}年度`;
       const fileName = `${fyLabel}_${String(d.clubName || '合唱部').replace(/[\\/:*?"<>|\s]+/g, '_')}_保護者会_定期総会資料.pdf`;
@@ -2000,10 +2014,29 @@ function bindParentAssemblySubTab(s = {}) {
         fileName,
         category: 'advisor_doc_pdf',
         subFolder: `${fyLabel}/顧問文書PDF`,
-        fitSinglePage: true
+        marginMm: 10
       });
       d.drivePdfUrl = res.fileUrl;
-      showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+      d.driveFileName = res.fileName || fileName;
+      let dbWarn = false;
+      if (ADV_STATE.assemblyDocId) {
+        try {
+          const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.assemblyDocId).select('id');
+          assertAffectedRows(updRes, 1, '保存済み総会資料のDrive URL更新に失敗しました');
+          const hit = (ADV_STATE.documents || []).find(docItem => docItem.id === ADV_STATE.assemblyDocId);
+          if (hit) hit.payload = JSON.parse(JSON.stringify(d));
+        } catch (dbErr) {
+          dbWarn = true;
+          console.warn('[ParentAssembly] PDF saved to Drive but DB URL update failed:', dbErr);
+        }
+      }
+      showToast(
+        dbWarn
+          ? '☁️ Drive保存は完了しましたが、履歴URLのDB反映に失敗しました（上書き保存で反映してください）'
+          : `☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`,
+        dbWarn ? 'warn' : 'success'
+      );
+      renderView();
     } catch (err) {
       showToast(`Drive保存失敗：${err?.message || err}`, 'error');
     }

@@ -2327,6 +2327,17 @@ function renderCollectionsSubTab() {
   `;
 }
 
+function renderAdvisorDriveSavedBanner(url, fileName = '') {
+  const safeUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(url || '') : '';
+  if (!safeUrl) return '';
+  return `
+    <div class="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
+      <span class="font-bold text-emerald-900 truncate">☁️ Drive保存済（非公開）：${esc(fileName || 'PDF')}</span>
+      <a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer" class="shrink-0 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-extrabold">開く ↗</a>
+    </div>
+  `;
+}
+
 function renderParentDocsSubTab(s) {
   const d = ADV_STATE.parentDraft;
   const savedDocs = (ADV_STATE.documents || []).filter(x => ['parent_fee', 'parent_notice', 'parent_budget'].includes(x.doc_type));
@@ -2350,6 +2361,7 @@ function renderParentDocsSubTab(s) {
           <button type="button" id="adv-pdoc-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
         </div>
       </div>
+      ${renderAdvisorDriveSavedBanner(d.drivePdfUrl, d.driveFileName)}
 
       ${savedDocs.length ? `
         <div class="flex items-center gap-2 text-xs">
@@ -2527,6 +2539,7 @@ function renderLecturerSubTab(s) {
           <button type="button" id="adv-lec-voucher82" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">🧾 8号-2伝票を作成</button>
         </div>
       </div>
+      ${renderAdvisorDriveSavedBanner(d.drivePdfUrl, d.driveFileName)}
 
       ${walletBooks.length ? `
         <div class="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-amber-50/70 border border-amber-200 text-xs">
@@ -2640,6 +2653,7 @@ function renderKianSubTab(s) {
           <button type="button" id="adv-kc-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
         </div>
       </div>
+      ${renderAdvisorDriveSavedBanner(mode === 'kian' ? k.drivePdfUrl : c.drivePdfUrl, mode === 'kian' ? k.driveFileName : c.driveFileName)}
 
       ${savedKc.length ? `
         <div class="flex items-center gap-2 text-xs">
@@ -3166,13 +3180,28 @@ function bindAdvisorDocsView() {
         const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${ADV_STATE.selectedYear}年度`;
         const fileName = `${fyLabel}_${String(d.title || '保護者文書').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}.pdf`;
         showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
-        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true });
+        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true, marginMm: 10 });
         d.drivePdfUrl = res.fileUrl;
+        d.driveFileName = res.fileName || fileName;
+        let dbWarn = false;
         if (ADV_STATE.parentDocId) {
-          const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.parentDocId).select('id');
-          assertAffectedRows(updRes, 1, '保存済み文書のDrive URL更新に失敗しました');
+          try {
+            const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.parentDocId).select('id');
+            assertAffectedRows(updRes, 1, '保存済み文書のDrive URL更新に失敗しました');
+            const hit = (ADV_STATE.documents || []).find(doc => doc.id === ADV_STATE.parentDocId);
+            if (hit) hit.payload = JSON.parse(JSON.stringify(d));
+          } catch (dbErr) {
+            dbWarn = true;
+            console.warn('[AdvisorDocs] PDF saved to Drive but DB URL update failed:', dbErr);
+          }
         }
-        showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+        showToast(
+          dbWarn
+            ? `☁️ Drive保存は完了しましたが、履歴URLのDB反映に失敗しました（上書き保存で反映してください）`
+            : `☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`,
+          dbWarn ? 'warn' : 'success'
+        );
+        renderView();
       } catch (err) {
         showToast(`Drive保存失敗：${err?.message || err}`, 'error');
       }
@@ -3573,13 +3602,28 @@ function bindAdvisorDocsView() {
         const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${ADV_STATE.selectedYear}年度`;
         const fileName = `${fyLabel}_講師領収書_${String(d.lecturerName || '講師').replace(/[\\/:*?"<>|\s]+/g, '_')}.pdf`;
         showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
-        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true });
+        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true, marginMm: 10 });
         d.drivePdfUrl = res.fileUrl;
+        d.driveFileName = res.fileName || fileName;
+        let dbWarn = false;
         if (ADV_STATE.lecturerDocId) {
-          const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.lecturerDocId).select('id');
-          assertAffectedRows(updRes, 1, '保存済み講師領収書のDrive URL更新に失敗しました');
+          try {
+            const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.lecturerDocId).select('id');
+            assertAffectedRows(updRes, 1, '保存済み講師領収書のDrive URL更新に失敗しました');
+            const hit = (ADV_STATE.documents || []).find(doc => doc.id === ADV_STATE.lecturerDocId);
+            if (hit) hit.payload = JSON.parse(JSON.stringify(d));
+          } catch (dbErr) {
+            dbWarn = true;
+            console.warn('[AdvisorDocs] Lecturer PDF saved to Drive but DB URL update failed:', dbErr);
+          }
         }
-        showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+        showToast(
+          dbWarn
+            ? `☁️ Drive保存は完了しましたが、履歴URLのDB反映に失敗しました（上書き保存で反映してください）`
+            : `☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`,
+          dbWarn ? 'warn' : 'success'
+        );
+        renderView();
       } catch (err) {
         showToast(`Drive保存失敗：${err?.message || err}`, 'error');
       }
@@ -3751,14 +3795,29 @@ function bindAdvisorDocsView() {
         const baseName = isKian ? (draftObj.subject || '校内起案用紙') : (draftObj.title || '顧問回覧表');
         const fileName = `${fyLabel}_${String(baseName).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}.pdf`;
         showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
-        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true });
+        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true, marginMm: 10 });
         draftObj.drivePdfUrl = res.fileUrl;
+        draftObj.driveFileName = res.fileName || fileName;
         const activeId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
+        let dbWarn = false;
         if (activeId) {
-          const updRes = await sb.from('advisor_documents').update({ payload: draftObj }).eq('id', activeId).select('id');
-          assertAffectedRows(updRes, 1, '保存済み文書のDrive URL更新に失敗しました');
+          try {
+            const updRes = await sb.from('advisor_documents').update({ payload: draftObj }).eq('id', activeId).select('id');
+            assertAffectedRows(updRes, 1, '保存済み文書のDrive URL更新に失敗しました');
+            const hit = (ADV_STATE.documents || []).find(doc => doc.id === activeId);
+            if (hit) hit.payload = JSON.parse(JSON.stringify(draftObj));
+          } catch (dbErr) {
+            dbWarn = true;
+            console.warn('[AdvisorDocs] Kian/Circ PDF saved to Drive but DB URL update failed:', dbErr);
+          }
         }
-        showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+        showToast(
+          dbWarn
+            ? `☁️ Drive保存は完了しましたが、履歴URLのDB反映に失敗しました（上書き保存で反映してください）`
+            : `☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`,
+          dbWarn ? 'warn' : 'success'
+        );
+        renderView();
       } catch (err) {
         showToast(`Drive保存失敗：${err?.message || err}`, 'error');
       }

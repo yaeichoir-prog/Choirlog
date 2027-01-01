@@ -67,9 +67,12 @@ const ADVISOR_PRIVATE_CATEGORIES = new Set<DriveUploadCategory>([
   "advisor_doc_pdf",
 ]);
 
-function normalizeDriveCategory(raw: unknown): DriveUploadCategory {
-  const s = String(raw || "").trim() as DriveUploadCategory;
-  return ALLOWED_DRIVE_CATEGORIES.has(s) ? s : "recording";
+function normalizeDriveCategory(raw: unknown): DriveUploadCategory | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return "recording";
+  return ALLOWED_DRIVE_CATEGORIES.has(s as DriveUploadCategory)
+    ? (s as DriveUploadCategory)
+    : null;
 }
 
 function sanitizeSubFolder(raw: unknown): string {
@@ -108,7 +111,13 @@ function normalizeAllowedMime(rawMime: string, fileName: string, category: Drive
   const lowerName = String(fileName || "").toLowerCase();
   if (BLOCKED_EXT_REGEX.test(lowerName)) return "";
 
-  if (category === "schedule" || ADVISOR_PRIVATE_CATEGORIES.has(category)) {
+  if (category === "accounting_pdf" || category === "advisor_doc_pdf") {
+    if (cleanMime === "application/pdf") return "application/pdf";
+    if (/\.pdf$/.test(lowerName)) return "application/pdf";
+    return "";
+  }
+
+  if (category === "schedule" || category === "accounting_receipt") {
     if (ALLOWED_SCHEDULE_MIMES.has(cleanMime)) return cleanMime;
     if (/\.pdf$/.test(lowerName)) return "application/pdf";
     if (/\.jpe?g$/.test(lowerName)) return "image/jpeg";
@@ -234,7 +243,7 @@ Deno.serve(async (req: Request) => {
     }, 503);
   }
 
-  let category: DriveUploadCategory = "recording";
+  let category: DriveUploadCategory | null = "recording";
   let subFolder = "";
   let fileName = "";
   let rawMime = "";
@@ -252,6 +261,9 @@ Deno.serve(async (req: Request) => {
         return jsonResp({ ok: false, error: "アップロード対象のファイルが見つかりません" }, 400);
       }
       category = normalizeDriveCategory(form.get("category"));
+      if (!category) {
+        return jsonResp({ ok: false, code: "INVALID_CATEGORY", error: "不正なアップロードカテゴリです" }, 400);
+      }
       subFolder = sanitizeSubFolder(form.get("subFolder"));
       fileName = String(form.get("fileName") || fileEntry.name || `choir_${Date.now()}`).trim();
       rawMime = String(form.get("mimeType") || fileEntry.type || "").trim();
@@ -269,6 +281,9 @@ Deno.serve(async (req: Request) => {
     } else {
       const body = await req.json();
       category = normalizeDriveCategory(body?.category);
+      if (!category) {
+        return jsonResp({ ok: false, code: "INVALID_CATEGORY", error: "不正なアップロードカテゴリです" }, 400);
+      }
       subFolder = sanitizeSubFolder(body?.subFolder);
       fileName = String(body?.fileName || `choir_${Date.now()}`).trim();
       rawMime = String(body?.mimeType || "").trim();

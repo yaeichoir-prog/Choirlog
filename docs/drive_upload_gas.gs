@@ -84,7 +84,13 @@ function normalizeAllowedMime_(rawMime, fileName, category) {
   const lowerName = String(fileName || '').toLowerCase();
   if (BLOCKED_EXT_REGEX.test(lowerName)) return '';
 
-  if (category === 'schedule' || ADVISOR_PRIVATE_CATEGORIES.indexOf(category) !== -1) {
+  if (category === 'accounting_pdf' || category === 'advisor_doc_pdf') {
+    if (cleanMime === 'application/pdf') return 'application/pdf';
+    if (/\.pdf$/.test(lowerName)) return 'application/pdf';
+    return '';
+  }
+
+  if (category === 'schedule' || category === 'accounting_receipt') {
     if (ALLOWED_SCHEDULE_MIMES.indexOf(cleanMime) !== -1) return cleanMime;
     if (/\.pdf$/.test(lowerName)) return 'application/pdf';
     if (/\.jpe?g$/.test(lowerName)) return 'image/jpeg';
@@ -135,11 +141,16 @@ function resolveTargetFolder_(category, subFolder) {
     const base = ADVISOR_PRIVATE_FOLDER_ID
       ? DriveApp.getFolderById(ADVISOR_PRIVATE_FOLDER_ID)
       : getOrCreateChildFolder_(DriveApp.getRootFolder(), ADVISOR_PRIVATE_FOLDER_NAME);
+    base.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+    if (base.getViewers().length > 0 || base.getEditors().length > 0) {
+      throw new Error('顧問専用フォルダに他のユーザーとの共有設定が残っています。非公開フォルダを指定してください。');
+    }
     const parts = sanitizeSubFolderParts_(subFolder);
     const targetParts = parts.length > 0 ? parts : [defaultAdvisorSubFolder_(category)];
     let cur = base;
     for (let i = 0; i < targetParts.length; i++) {
       cur = getOrCreateChildFolder_(cur, targetParts[i]);
+      cur.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
     }
     return cur;
   }
@@ -160,9 +171,17 @@ function applyFileSharingPolicy_(file, category) {
 
   // 顧問専用（会計領収書・会計帳票PDF・顧問文書PDF）は必ずリンク共有OFF（完全非公開）
   if (ADVISOR_PRIVATE_CATEGORIES.indexOf(category) !== -1) {
+    let privateOk = false;
     try {
       file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
-    } catch (_) {}
+      privateOk = (file.getViewers().length === 0 && file.getEditors().length === 0);
+    } catch (_) {
+      privateOk = false;
+    }
+    if (!privateOk) {
+      try { file.setTrashed(true); } catch (_) {}
+      throw new Error('非公開権限の適用に失敗したため保存を中止しました');
+    }
     return 'PRIVATE';
   }
 
@@ -222,7 +241,11 @@ function doPost(e) {
     }
 
     const rawCategory = String(data.category || '').trim();
-    const category = ALLOWED_CATEGORIES.indexOf(rawCategory) !== -1 ? rawCategory : 'recording';
+    if (rawCategory && ALLOWED_CATEGORIES.indexOf(rawCategory) === -1) {
+      return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'Unsupported category' }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    const category = rawCategory ? rawCategory : 'recording';
     const subFolder = String(data.subFolder || '').trim();
     const fileName = String(data.fileName || ('choir_' + Date.now())).replace(/[\\/:*?"<>|]/g, '_');
     const mimeType = normalizeAllowedMime_(data.mimeType, fileName, category);

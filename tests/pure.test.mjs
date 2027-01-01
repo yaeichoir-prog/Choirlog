@@ -5860,3 +5860,97 @@ test('v20.158 会計伝票（7号・8号・8号-2・5号）純粋関数＆HTML�
   assert.ok(html5.includes('窓口徴収'));
   assert.ok(html5.includes('預金口座'));
 });
+
+test('v20.159: 点検修正（伝票計算/桁拡張/収-ファイル名/残額0円/GAS・Edgeフェイルクローズ/総会pa-doc・PDF分割/プリフィル年度連動）', () => {
+  const pure = Pure;
+
+  // 収入5号は useIb:true でも IB 手数料を加算しない
+  const incCalc = pure.computeVoucherAmounts({
+    voucherType: 'voucher_5',
+    items: [{ label: '徴収金', amount: '5000' }],
+    useIb: true,
+    ibFee: '385'
+  });
+  assert.equal(incCalc.useIb, false);
+  assert.equal(incCalc.ibFee, 0);
+  assert.equal(incCalc.totalAmount, 5000);
+
+  // 内訳行をすべて空/0にしても旧 baseAmount が復活しない
+  const zeroCalc = pure.computeVoucherAmounts({
+    voucherType: 'voucher_7',
+    items: [{ label: '削除済', amount: '' }],
+    baseAmount: '12000',
+    useIb: false
+  });
+  assert.equal(zeroCalc.baseAmount, 0);
+  assert.equal(zeroCalc.totalAmount, 0);
+
+  // 7マス/8マス超の桁落ち防止（サイレント切り捨てしない）
+  assert.deepEqual(Array.from(pure.formatVoucherDigits(10000000, 7)), ['¥1', '0', '0', '0', '0', '0', '0', '0']);
+  assert.deepEqual(Array.from(pure.formatVoucherDigits(123456789, 8)), ['¥1', '2', '3', '4', '5', '6', '7', '8', '9']);
+  assert.equal(pure.formatVoucherDigits(1234567, 7)[0], '¥1');
+
+  // ファイル名接頭辞：収入5号は 収-、支出系は 支-
+  assert.ok(pure.buildAccountingVoucherFileName({
+    voucherType: 'voucher_5',
+    docDate: '2026-11-06',
+    fiscalYear: 2026,
+    voucherNo: '03',
+    subject: '会費収入'
+  }).includes('収-03'));
+  assert.ok(pure.buildAccountingVoucherFileName({
+    voucherType: 'voucher_7',
+    docDate: '2026-11-06',
+    fiscalYear: 2026,
+    voucherNo: '03',
+    subject: '消耗品'
+  }).includes('支-03'));
+
+  // 8号-2：前渡金は空欄で totalAmount に自動追従し、残額0円時は返金確認欄を空欄にする
+  const d82 = pure.buildDefaultVoucherDraft({
+    voucherType: 'voucher_8_2',
+    book: { id: 'b1', book_type: 'student_council_lecturer', fiscal_year: 2026, name: '生徒会費（講師用）' },
+    fiscalYear: 2026,
+    lecturerDraft: { lecturerName: 'テスト講師', docDate: '2026-11-06', subject: 'レッスン', total: 10000 }
+  });
+  assert.equal(d82.advanceAmount, '');
+  d82.useIb = true;
+  d82.ibFee = '385';
+  assert.equal(pure.computeVoucherAmounts(d82).advanceAmount, 10385);
+  d82.actualExpense = '10385';
+  const html82Zero = pure.buildAccountingVoucherHTML(d82);
+  assert.ok(!html82Zero.includes('残金　<span style="display:inline-block;min-width:68px;text-align:right;border-bottom:1px solid #111827;font-weight:700;">0</span>'));
+
+  // 静的契約検証：GAS / Edge / core / parent_assembly / accounting / advisor_docs / accounting_vouchers
+  const gasSrc = fs.readFileSync(path.join(ROOT, 'docs/drive_upload_gas.gs'), 'utf8');
+  assert.ok(gasSrc.includes("error: 'Unsupported category'"), 'GAS未知カテゴリは拒否');
+  assert.ok(gasSrc.includes('file.setTrashed(true)'), 'GAS非公開設定失敗時はゴミ箱へ戻してフェイルクローズ');
+  assert.ok(gasSrc.includes('base.getViewers().length > 0 || base.getEditors().length > 0'), 'GAS親フォルダの共有残存検知');
+
+  const edgeSrc = fs.readFileSync(path.join(ROOT, 'supabase/functions/drive-upload/index.ts'), 'utf8');
+  assert.ok(edgeSrc.includes('INVALID_CATEGORY'), 'Edge未知カテゴリは400拒否');
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  assert.ok(coreSrc.includes('sliceHeightPx'), 'PDF複数ページ縦スライス対応');
+  assert.ok(coreSrc.includes('marginMm'), 'PDF外周余白対応');
+
+  const paSrc = fs.readFileSync(path.join(ROOT, 'js/parent_assembly.js'), 'utf8');
+  assert.ok(!paSrc.includes('class="pa-root"'), 'pa-rootタイポ残存なし');
+  assert.ok(paSrc.includes('class="pa-doc"'), 'pa-docスタイル適用');
+  assert.ok(paSrc.includes("pa-page-flow"), '会則ページはfitSinglePage:false判定');
+  assert.ok(paSrc.includes('ADV_STATE.assemblyDocId') && paSrc.includes('d.drivePdfUrl'), '総会資料Drive URLをDB保存');
+
+  const accSrc = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  assert.ok(accSrc.includes('if (!json?.fileId)'), '領収書Drive fileId空チェック');
+  assert.ok(accSrc.includes('25 * 1024 * 1024'), '領収書サイズ上限チェック');
+  assert.ok(accSrc.includes('fitSinglePage = false;'), '出納帳・領収書シートは複数ページ出力');
+  assert.ok(accSrc.includes('hasYearBook && pfYear !== Number(ACC_STATE.loadedYear)'), 'プリフィル時の年度ロード待機');
+
+  const avSrc = fs.readFileSync(path.join(ROOT, 'js/accounting_vouchers.js'), 'utf8');
+  assert.ok(avSrc.includes('_avLoadSeq'), '伝票読込seqガード');
+  assert.ok(avSrc.includes('assertAffectedRows(updRes'), '伝票更新assertAffectedRows検証');
+  assert.ok(avSrc.includes('av-copy-items-btn'), '内訳→内容反映ボタン');
+
+  const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+  assert.ok(migReadme.includes('20270101020000_v20_158_accounting_vouchers.sql'), 'マイグレーションREADME追記');
+});

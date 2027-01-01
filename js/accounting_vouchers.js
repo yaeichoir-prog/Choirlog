@@ -32,7 +32,10 @@ const ACC_VOUCHER_STATE = {
   previewScaler: null
 };
 
+let _avLoadSeq = 0;
+
 function resetAccountingVouchersState() {
+  _avLoadSeq += 1;
   ACC_VOUCHER_STATE.previewScaler?.destroy();
   ACC_VOUCHER_STATE.previewScaler = null;
   ACC_VOUCHER_STATE.docs = [];
@@ -76,8 +79,13 @@ function formatVoucherDigits(amount, boxCount = 7) {
   const n = Math.trunc(Number(amount) || 0);
   if (!(n > 0)) return out;
   const s = String(n);
-  if (s.length >= count) {
-    const clipped = s.slice(-count).split('');
+  if (s.length > count) {
+    const expanded = s.split('');
+    expanded[0] = `¥${expanded[0]}`;
+    return expanded;
+  }
+  if (s.length === count) {
+    const clipped = s.split('');
     clipped[0] = `¥${clipped[0]}`;
     return clipped;
   }
@@ -117,19 +125,19 @@ function toVoucherWarekiParts(isoDate, fiscalYearOverride = null) {
 }
 
 function computeVoucherAmounts(draft = {}) {
+  const isIncome = String(draft.voucherType || '') === 'voucher_5';
   const items = Array.isArray(draft.items) ? draft.items : [];
+  const hasItemsArray = items.length > 0;
   let itemSum = 0;
-  let hasItem = false;
   for (const row of items) {
     const val = typeof row === 'object' && row !== null ? row.amount : row;
     const n = avParseAmount(val);
-    if (n !== null && n !== 0) {
+    if (n !== null && n > 0) {
       itemSum += n;
-      hasItem = true;
     }
   }
-  const baseAmount = hasItem ? itemSum : (avParseAmount(draft.baseAmount) || 0);
-  const useIb = Boolean(draft.useIb);
+  const baseAmount = hasItemsArray ? itemSum : Math.max(0, avParseAmount(draft.baseAmount) || 0);
+  const useIb = !isIncome && Boolean(draft.useIb);
   const ibFee = useIb ? Math.max(0, avParseAmount(draft.ibFee) ?? 385) : 0;
   const totalAmount = Math.max(0, baseAmount + ibFee);
   const rawAdv = avParseAmount(draft.advanceAmount);
@@ -221,7 +229,7 @@ function buildDefaultVoucherDraft({
       ibFee: '385',
       items,
       baseAmount: String(total || ''),
-      advanceAmount: String(total || ''),
+      advanceAmount: '',
       actualExpense: '',
       settlementContent: '',
       settlementDate: '',
@@ -253,7 +261,7 @@ function buildDefaultVoucherDraft({
     ibFee: '385',
     items: amt > 0 ? [{ label: '', amount: String(amt) }] : [{ label: '', amount: '' }],
     baseAmount: amt > 0 ? String(amt) : '',
-    advanceAmount: amt > 0 ? String(amt) : '',
+    advanceAmount: '',
     actualExpense: '',
     settlementContent: '',
     settlementDate: '',
@@ -267,13 +275,14 @@ function buildDefaultVoucherDraft({
 
 function buildDigitBoxesHtml(amount, boxCount, borderColor = '#111827', heightPx = 36) {
   const digits = formatVoucherDigits(amount, boxCount);
+  const colCount = digits.length;
   const cells = digits.map((ch, idx) => {
-    const posFromRight = boxCount - 1 - idx;
+    const posFromRight = colCount - 1 - idx;
     const isGroupBreak = posFromRight > 0 && posFromRight % 3 === 0;
-    const rightBorder = idx === boxCount - 1
+    const rightBorder = idx === colCount - 1
       ? 'none'
       : (isGroupBreak ? `1.5px solid ${borderColor}` : `1px dashed ${borderColor}`);
-    return `<td style="width:${(100 / boxCount).toFixed(4)}%;height:${heightPx}px;text-align:center;vertical-align:middle;font-size:${ch.length > 1 ? 15 : 18}px;font-weight:700;border-right:${rightBorder};padding:0;">${avEsc(ch)}</td>`;
+    return `<td style="width:${(100 / colCount).toFixed(4)}%;height:${heightPx}px;text-align:center;vertical-align:middle;font-size:${ch.length > 1 ? (colCount > boxCount ? 13 : 15) : (colCount > boxCount ? 15 : 18)}px;font-weight:700;border-right:${rightBorder};padding:0;">${avEsc(ch)}</td>`;
   }).join('');
   return `<table style="width:100%;border-collapse:collapse;border:2px solid ${borderColor};table-layout:fixed;"><tbody><tr>${cells}</tr></tbody></table>`;
 }
@@ -459,7 +468,7 @@ function buildVoucher82HTML(draft) {
             <td colspan="3" style="border-right:1px solid ${c};padding:6px 10px;vertical-align:top;font-size:10.5px;">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
                 <div style="flex:1;line-height:1.8;">
-                  <div>残金　<span style="display:inline-block;min-width:68px;text-align:right;border-bottom:1px solid ${c};font-weight:700;">${calc.settlementBalance !== null && calc.settlementBalance >= 0 ? avEsc(avFmtNum(calc.settlementBalance)) : ''}</span>　円について、</div>
+                  <div>残金　<span style="display:inline-block;min-width:68px;text-align:right;border-bottom:1px solid ${c};font-weight:700;">${calc.settlementBalance !== null && calc.settlementBalance > 0 ? avEsc(avFmtNum(calc.settlementBalance)) : ''}</span>　円について、</div>
                   <div>返金を確認しました。</div>
                   <div style="margin-top:8px;">令和　　年　　月　　日</div>
                 </div>
@@ -842,11 +851,12 @@ function buildAccountingVoucherFileName(draft = {}) {
   const meta = ACC_VOUCHER_TYPES.find(t => t.id === draft.voucherType) || ACC_VOUCHER_TYPES[0];
   const wp = toVoucherWarekiParts(draft.docDate, draft.fiscalYear);
   const vno = stripVoucherPrefix(draft.voucherNo);
+  const prefix = draft.voucherType === 'voucher_5' ? '収' : '支';
   const subj = String(draft.subject || '').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24);
   return [
     wp.fiscalYearFullWidth,
     meta.fileTag,
-    vno ? `支-${vno}` : '',
+    vno ? `${prefix}-${vno}` : '',
     subj
   ].filter(Boolean).join('_') + '.pdf';
 }
@@ -855,6 +865,7 @@ async function loadAccountingVoucherDocs(fiscalYear, force = false) {
   if (!sb || typeof ensureAdvisorAccessForAccounting !== 'function' || !ensureAdvisorAccessForAccounting()) return [];
   const fy = Number(fiscalYear) || new Date().getFullYear();
   if (!force && ACC_VOUCHER_STATE.loadedYear === fy) return ACC_VOUCHER_STATE.docs;
+  const seq = ++_avLoadSeq;
   ACC_VOUCHER_STATE.loading = true;
   try {
     const { data, error } = await sb
@@ -865,15 +876,17 @@ async function loadAccountingVoucherDocs(fiscalYear, force = false) {
       .order('doc_date', { ascending: false })
       .order('updated_at', { ascending: false })
       .limit(200);
+    if (seq !== _avLoadSeq) return ACC_VOUCHER_STATE.docs;
     if (error) throw error;
     ACC_VOUCHER_STATE.docs = Array.isArray(data) ? data : [];
     ACC_VOUCHER_STATE.loadedYear = fy;
     return ACC_VOUCHER_STATE.docs;
   } catch (err) {
+    if (seq !== _avLoadSeq) return ACC_VOUCHER_STATE.docs;
     console.warn('[AccountingVouchers] load error:', err);
     return ACC_VOUCHER_STATE.docs;
   } finally {
-    ACC_VOUCHER_STATE.loading = false;
+    if (seq === _avLoadSeq) ACC_VOUCHER_STATE.loading = false;
   }
 }
 
@@ -895,9 +908,17 @@ function applyAccountingVoucherPrefillIfAny(book, cats, txs) {
 }
 
 function renderAccountingVouchersTab(book, cats, txs) {
-  if (!ACC_VOUCHER_STATE.draft || Number(ACC_VOUCHER_STATE.draft.fiscalYear) !== Number(book.fiscal_year)) {
+  const switchedBook = Boolean(
+    ACC_VOUCHER_STATE.draft &&
+    !ACC_VOUCHER_STATE.docId &&
+    ACC_VOUCHER_STATE.draft.bookId &&
+    String(ACC_VOUCHER_STATE.draft.bookId) !== String(book.id)
+  );
+  if (!ACC_VOUCHER_STATE.draft || Number(ACC_VOUCHER_STATE.draft.fiscalYear) !== Number(book.fiscal_year) || switchedBook) {
+    const prevType = ACC_VOUCHER_STATE.draft?.voucherType || '';
     ACC_VOUCHER_STATE.docId = '';
     ACC_VOUCHER_STATE.draft = buildDefaultVoucherDraft({
+      voucherType: prevType,
       book,
       categories: cats,
       fiscalYear: book.fiscal_year
@@ -910,6 +931,9 @@ function renderAccountingVouchersTab(book, cats, txs) {
   const safeDriveUrl = d.drivePdfUrl && typeof safeHttpUrl === 'function' ? safeHttpUrl(d.drivePdfUrl) : '';
   const isIncome = d.voucherType === 'voucher_5';
   const is82 = d.voucherType === 'voucher_8_2';
+  const is8 = d.voucherType === 'voucher_8';
+  const maxBoxDigits = is82 ? 8 : 7;
+  const isDigitOverflow = calc.totalAmount >= Math.pow(10, maxBoxDigits);
   const fmtYenFn = typeof fmtYen === 'function' ? fmtYen : avFmtNum;
 
   return `
@@ -989,7 +1013,7 @@ function renderAccountingVouchersTab(book, cats, txs) {
             <label class="block text-[10px] font-bold text-slate-600 mb-0.5">${isIncome ? '納入者' : '支払先'}</label>
             <input id="av-payee" type="text" value="${avEsc(d.payee || '')}" placeholder="${isIncome ? '例：生徒一同' : '例：氏名・業者名'}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold">
           </div>
-          <div class="grid grid-cols-2 gap-1.5">
+          <div class="${isIncome ? '' : 'grid grid-cols-2 gap-1.5'}">
             <div>
               <label class="block text-[10px] font-bold text-slate-600 mb-0.5">${isIncome ? '収入区分' : '支払方法'}</label>
               <select id="av-pm" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold">
@@ -998,12 +1022,34 @@ function renderAccountingVouchersTab(book, cats, txs) {
                   : `<option value="direct" ${d.paymentMethod !== 'bank' ? 'selected' : ''}>直払</option><option value="bank" ${d.paymentMethod === 'bank' ? 'selected' : ''}>口座振込</option>`}
               </select>
             </div>
-            <div>
-              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">予算残額</label>
-              <input id="av-budget-rem" type="number" value="${avEsc(d.budgetRemaining || '')}" placeholder="任意" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-right tabular-nums">
-            </div>
+            ${!isIncome ? `
+              <div>
+                <label class="block text-[10px] font-bold text-slate-600 mb-0.5">予算残額</label>
+                <input id="av-budget-rem" type="number" value="${avEsc(d.budgetRemaining || '')}" placeholder="任意" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-right tabular-nums">
+              </div>
+            ` : ''}
           </div>
         </div>
+
+        ${isIncome ? `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">収納年月日</label>
+              <input id="av-receipt-date" type="date" value="${avEsc(d.receiptDate || '')}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold">
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">預金口座入金年月日</label>
+              <input id="av-deposit-date" type="date" value="${avEsc(d.depositDate || '')}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+        ` : ((is8 || is82) ? `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div>
+              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">受領日（任意）</label>
+              <input id="av-receipt-date" type="date" value="${avEsc(d.receiptDate || '')}" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+        ` : '')}
 
         <div>
           <label class="block text-[10px] font-bold text-slate-600 mb-0.5">${isIncome ? '収入金の内訳' : '内容（複数行可）'}</label>
@@ -1021,9 +1067,11 @@ function renderAccountingVouchersTab(book, cats, txs) {
                 </label>
                 <input id="av-ib-fee" type="number" min="0" value="${avEsc(d.ibFee ?? '385')}" class="w-20 px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-right tabular-nums ${d.useIb ? '' : 'opacity-50'}" title="IB手数料（円）">
               ` : ''}
+              <button type="button" id="av-copy-items-btn" class="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-extrabold">📋 内訳を内容へ反映</button>
               <button type="button" id="av-add-item-btn" class="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-extrabold">＋ 内訳行</button>
             </div>
           </div>
+          <div id="av-overflow-warn" class="${isDigitOverflow ? '' : 'hidden'} px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[11px] font-bold text-amber-900">⚠️ 金額が標準マス数（${maxBoxDigits}マス）を超えているため、切り捨てずマスを自動拡張して表示しています。</div>
           <div id="av-items-wrap" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
             ${items.map((it, idx) => `
               <div class="flex items-center gap-1">
@@ -1111,6 +1159,11 @@ function bindAccountingVouchersTab(book, cats, txs) {
     const calc = computeVoucherAmounts(d);
     const totalEl = document.getElementById('av-total-disp');
     if (totalEl) totalEl.textContent = avFmtNum(calc.totalAmount);
+    const warnEl = document.getElementById('av-overflow-warn');
+    if (warnEl) {
+      const maxBox = d.voucherType === 'voucher_8_2' ? 8 : 7;
+      warnEl.classList.toggle('hidden', calc.totalAmount < Math.pow(10, maxBox));
+    }
     const balEl = document.getElementById('av-bal-disp');
     if (balEl) balEl.textContent = calc.settlementBalance !== null ? `${avFmtNum(calc.settlementBalance)} 円` : '—';
     const paper = document.getElementById('av-preview-paper');
@@ -1123,6 +1176,7 @@ function bindAccountingVouchersTab(book, cats, txs) {
   document.querySelectorAll('.av-type-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       d.voucherType = btn.dataset.avType;
+      if (d.voucherType === 'voucher_5') d.useIb = false;
       renderView();
     });
   });
@@ -1197,6 +1251,32 @@ function bindAccountingVouchersTab(book, cats, txs) {
   bindField('av-st-date', 'settlementDate');
   bindField('av-st-content', 'settlementContent');
   bindField('av-short-vno', 'shortageVoucherNo');
+  bindField('av-receipt-date', 'receiptDate');
+  bindField('av-deposit-date', 'depositDate');
+
+  document.getElementById('av-copy-items-btn')?.addEventListener('click', () => {
+    const lines = [];
+    (Array.isArray(d.items) ? d.items : []).forEach(it => {
+      const label = String(it?.label || '').trim();
+      const amt = avParseAmount(it?.amount);
+      if (label && amt !== null && amt > 0) lines.push(`${label}　${avFmtNum(amt)}円`);
+      else if (label) lines.push(label);
+      else if (amt !== null && amt > 0) lines.push(`${avFmtNum(amt)}円`);
+    });
+    const calc = computeVoucherAmounts(d);
+    if (calc.useIb && calc.ibFee > 0) {
+      lines.push(`IB振込手数料　${avFmtNum(calc.ibFee)}円`);
+    }
+    if (!lines.length) {
+      showToast('転記する内訳が入力されていません', 'warn');
+      return;
+    }
+    d.content = lines.join('\n');
+    const contentEl = document.getElementById('av-content');
+    if (contentEl) contentEl.value = d.content;
+    refreshPreview();
+    showToast('内訳を内容欄へ反映しました', 'success');
+  });
 
   document.getElementById('av-add-item-btn')?.addEventListener('click', () => {
     if (!Array.isArray(d.items)) d.items = [];
@@ -1245,9 +1325,9 @@ function bindAccountingVouchersTab(book, cats, txs) {
     };
     let savedRow = null;
     if (ACC_VOUCHER_STATE.docId) {
-      const { data, error } = await sb.from('advisor_documents').update(rowPayload).eq('id', ACC_VOUCHER_STATE.docId).select().single();
-      if (error) throw error;
-      savedRow = data;
+      const updRes = await sb.from('advisor_documents').update(rowPayload).eq('id', ACC_VOUCHER_STATE.docId).select('id');
+      assertAffectedRows(updRes, 1, '伝票が見つからないか、更新権限がありません');
+      savedRow = { id: ACC_VOUCHER_STATE.docId, ...rowPayload };
     } else {
       const { data, error } = await sb.from('advisor_documents').insert(rowPayload).select().single();
       if (error) throw error;
@@ -1311,7 +1391,8 @@ function bindAccountingVouchersTab(book, cats, txs) {
         fileName,
         category: 'accounting_pdf',
         subFolder: `${wp.fiscalYearFullWidth}/会計帳票PDF`,
-        fitSinglePage: true
+        fitSinglePage: true,
+        marginMm: 6
       });
       d.drivePdfUrl = res.fileUrl;
       d.driveFileName = res.fileName || fileName;

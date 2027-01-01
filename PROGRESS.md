@@ -453,3 +453,6 @@
 - 完了(2027-01-01 v20.157): Realtime破棄済み旧チャンネルの`CLOSED`誤検知による2秒周期`⚠️`点滅ループを修正（`_rtChannelSeq`世代ガード・`_rtStableTimer`安定接続リセット・トピック名分離・`hdr-sync`同期・復帰時再接続：`js/core.js`, `tests/pure.test.mjs`, 版数`20.157`同期、`npm test` 79/79 PASS・DB変更なし・未push）。
 - 完了・反映済(2027-01-01 v20.158): 生徒会費会計伝票4様式（支出7号・8号・8号-2・収入5号青印字）A4 PDF生成・履歴保存＆領収書/出力PDFのGoogleドライブ顧問専用非公開保管切替を実装（`npm test` 80/80 PASS・`drive-upload` Edge Function本番デプロイ済・`docs/drive_upload_gas.gs` 非共有マイドライブ直下対応）。
 - 次: ①SQL Editorで `20270101020000_v20_158_accounting_vouchers.sql` 適用（CLI管理外24本衝突回避のため手動） ②GAS貼り替え＆`UPLOAD_SECRET_TOKEN`設定・新バージョン再デプロイ ③公開URLで伝票4様式・Drive非公開保存を実機確認。
+
+- 完了(2027-01-01 v20.159): v20.158点検修正一式（GAS/Edgeカテゴリ拒否＆非公開フェイルクローズ、伝票計算/桁拡張/収-/フォーム/seq・assertAffectedRows、pa-doc修正・複数ページPDF分割・余白、プリフィル年度連動、Drive URL DB保存＆バナー、README追記）。
+- 次: ①SQL Editorで `20270101020000_v20_158_accounting_vouchers.sql` 適用 ②`drive-upload`再デプロイ＆GAS貼り替え・再デプロイ ③承認後に`git push`＆公開URLで伝票4様式・Drive非公開保存・PDF分割を実機確認。

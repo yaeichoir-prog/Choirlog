@@ -1037,6 +1037,123 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
     ]
   },
   {
+    key: 'next_year_handover',
+    group: 'event',
+    label: '次年度引継ぎ（1年生研修・代交代・新年度準備）',
+    category: '次年度引継ぎ',
+    dateMode: 'event',
+    includeCommonDefault: false,
+    keywords: ['次年度引継ぎ', '引継ぎ', '引き継ぎ', '1年生研修', '１年生研修', '代交代', '新年度準備'],
+    items: [
+      {
+        key: 'nh_p1_survey',
+        phase: 'p1',
+        phase_label: '① 1年生研修・次期役職決定',
+        title: '【1年生研修】役職アンケート作成・集約（上級生意見＋顧問提出）',
+        offset_days: -90,
+        owner_role: 'leader',
+        note: 'どんな役職が必要か考え、アンケートを作成・回答集約後、上級生の意見を添えて顧問へ提出。',
+        require_submission: true,
+        submission_prompt: 'アンケート集計結果と上級生の意見を報告してください'
+      },
+      {
+        key: 'nh_p1_trial',
+        phase: 'p1',
+        phase_label: '① 1年生研修・次期役職決定',
+        title: '【1年生研修】役職体験スケジュール実施（約1週間・柔軟設定）',
+        offset_days: -75,
+        owner_role: 'leader',
+        note: '意見を踏まえて体験スケジュールを実施。期間は1週間を目安に柔軟に設定。',
+        require_submission: true,
+        submission_prompt: '体験実施の状況・気づきを報告してください'
+      },
+      {
+        key: 'nh_p1_review',
+        phase: 'p1',
+        phase_label: '① 1年生研修・次期役職決定',
+        title: '【1年生研修】振り返り（上級生＋顧問・部員聞き取り）',
+        offset_days: -68,
+        owner_role: 'advisor',
+        note: '上級生＋顧問で振り返り、部員にも丁寧に聞き取りを行う。',
+        require_submission: true,
+        submission_prompt: '振り返りの要点を記録してください'
+      },
+      {
+        key: 'nh_p1_announce',
+        phase: 'p1',
+        phase_label: '① 1年生研修・次期役職決定',
+        title: '次年度役職発表 ⇒ 引継ぎ開始',
+        offset_days: -63,
+        owner_role: 'advisor',
+        note: '決まったらできるだけ早く発表し、業務引継ぎを開始する。',
+        require_submission: true,
+        submission_prompt: '決定した新体制・役職を記録してください'
+      },
+      {
+        key: 'nh_p2_spring_plan',
+        phase: 'p2',
+        phase_label: '② 次年度方針・春休み計画・業務引継ぎ',
+        title: '春休みの日程・移行計画を決定（定演〜新入生オリエンテーション）',
+        offset_days: -63,
+        owner_role: 'leader',
+        note: '定演終了後から新入生オリエンテーション・仮入部開始までの春休みの長さ、①次年度移行引継ぎ・②新入生準備の段取りを確定。',
+        require_submission: true,
+        submission_prompt: '春休みの日程・活動計画を報告してください'
+      },
+      {
+        key: 'nh_p2_song_candidates',
+        phase: 'p2',
+        phase_label: '② 次年度方針・春休み計画・業務引継ぎ',
+        title: '年間で取り組む曲の候補出し・方針検討',
+        offset_days: -42,
+        owner_role: 'conductor',
+        note: '新体制で年間を通じて取り組む曲の素案・候補を整理する。',
+        require_submission: false
+      },
+      {
+        key: 'nh_p2_role_handover',
+        phase: 'p2',
+        phase_label: '② 次年度方針・春休み計画・業務引継ぎ',
+        title: '役職別の業務引継ぎ・マニュアル＆ChoirLog運用共有',
+        offset_days: -21,
+        owner_role: 'leader',
+        note: 'パートリーダー・指揮・部長/副部長・各係の手順、提出物、楽譜・備品管理方法を引継ぎ。',
+        require_submission: true,
+        submission_prompt: '引継ぎ完了状況と残課題を報告してください'
+      },
+      {
+        key: 'nh_p3_shinkan_prep',
+        phase: 'p3',
+        phase_label: '③ 新入生準備・選曲・新体制始動',
+        title: '新入生オリエンテーション・仮入部準備（1年生研修終了後から始動）',
+        offset_days: -14,
+        owner_role: 'leader',
+        note: '案内資料・演奏曲・体験メニュー・勧誘導線を準備する。',
+        require_submission: false
+      },
+      {
+        key: 'nh_p3_contest_songs',
+        phase: 'p3',
+        phase_label: '③ 新入生準備・選曲・新体制始動',
+        title: 'コンクール自由曲 候補選抜・次年度演奏曲の方向性確認',
+        offset_days: -7,
+        owner_role: 'conductor',
+        note: '顧問・外部指導者・幹部で候補を絞り、新年度コンクール曲の方向性を固める。',
+        require_submission: false
+      },
+      {
+        key: 'nh_p3_kickoff',
+        phase: 'p3',
+        phase_label: '③ 新入生準備・選曲・新体制始動',
+        title: '代交代・ChoirLog役職/名簿切替＆新年度体制スタート',
+        offset_days: 0,
+        owner_role: 'advisor',
+        note: '名簿管理で役職・部長/副部長を更新し、新年度体制を正式始動。',
+        require_submission: false
+      }
+    ]
+  },
+  {
     key: 'concours',
     group: 'event',
     label: '神奈川県合唱連盟コンクール（全日本合唱コンクール県大会）',

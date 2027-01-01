@@ -187,7 +187,8 @@ function buildDefaultVoucherDraft({
   tx = null,
   categories = [],
   fiscalYear = null,
-  lecturerDraft = null
+  lecturerDraft = null,
+  budgetRemaining = ''
 } = {}) {
   const catMap = new Map((Array.isArray(categories) ? categories : []).map(c => [String(c.id), c.name]));
   const catName = tx ? (catMap.get(String(tx.category_id)) || '') : '';
@@ -258,10 +259,10 @@ function buildDefaultVoucherDraft({
     content: tx ? [tx.summary, tx.memo].filter(Boolean).join('\n') : '',
     payee: tx ? String(tx.counterparty || '') : '',
     paymentMethod: isBank ? 'bank' : 'direct',
-    budgetRemaining: '',
+    budgetRemaining: String(budgetRemaining ?? ''),
     useIb: false,
     ibFee: '385',
-    items: amt > 0 ? [{ label: '', amount: String(amt) }] : [{ label: '', amount: '' }],
+    items: amt > 0 ? [{ label: tx ? String(tx.summary || '') : '', amount: String(amt) }] : [{ label: '', amount: '' }],
     baseAmount: amt > 0 ? String(amt) : '',
     advanceAmount: '',
     actualExpense: '',
@@ -904,7 +905,8 @@ function applyAccountingVoucherPrefillIfAny(book, cats, txs) {
     tx,
     categories: cats,
     fiscalYear: pf.fiscalYear || book?.fiscal_year,
-    lecturerDraft: pf.lecturerDraft || null
+    lecturerDraft: pf.lecturerDraft || null,
+    budgetRemaining: pf.budgetRemaining ?? ''
   });
   return true;
 }
@@ -1348,7 +1350,33 @@ function bindAccountingVouchersTab(book, cats, txs) {
 
   document.getElementById('av-save-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
     try {
-      await persistVoucherDoc();
+      const savedRow = await persistVoucherDoc();
+      if (savedRow && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+        const fyV = Number(book.fiscal_year);
+        if (d.linkedTxId) {
+          await window.syncAdvisorAutoWorkflowTask({
+            kind: 'accounting',
+            fiscalYear: fyV,
+            itemKey: `acc_voucher:${d.bookId || book.id}:${d.linkedTxId}`,
+            title: `[生徒会伝票] ${book.name}：${savedRow.title}`,
+            dueDate: d.docDate || '',
+            phase: 'voucher',
+            phaseLabel: '🧾 生徒会伝票 作成・提出',
+            noteAppend: '✓ 伝票履歴保存済（提出・決裁後に完了チェック）'
+          }).catch(() => {});
+        } else if (savedRow.id) {
+          await window.syncAdvisorAutoWorkflowTask({
+            kind: 'accounting',
+            fiscalYear: fyV,
+            itemKey: `acc_voucher_doc:${savedRow.id}`,
+            title: `[生徒会伝票] ${savedRow.title}（提出・決裁）`,
+            description: `会計ブック：${book.name}`,
+            dueDate: d.docDate || '',
+            phase: 'voucher',
+            phaseLabel: '🧾 生徒会伝票 作成・提出'
+          }).catch(() => {});
+        }
+      }
       showToast('伝票を保存しました', 'success');
       renderView();
     } catch (err) {
@@ -1405,7 +1433,34 @@ function bindAccountingVouchersTab(book, cats, txs) {
       d.drivePdfUrl = res.fileUrl;
       d.driveFileName = res.fileName || fileName;
       try {
-        await persistVoucherDoc();
+        const savedRow = await persistVoucherDoc();
+        if (savedRow && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+          const fyV = Number(book.fiscal_year);
+          if (d.linkedTxId) {
+            await window.syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyV,
+              itemKey: `acc_voucher:${d.bookId || book.id}:${d.linkedTxId}`,
+              title: `[生徒会伝票] ${book.name}：${savedRow.title}`,
+              dueDate: d.docDate || '',
+              phase: 'voucher',
+              phaseLabel: '🧾 生徒会伝票 作成・提出',
+              noteAppend: '✓ Drive PDF保存済（提出・決裁後に完了チェック）'
+            }).catch(() => {});
+          } else if (savedRow.id) {
+            await window.syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyV,
+              itemKey: `acc_voucher_doc:${savedRow.id}`,
+              title: `[生徒会伝票] ${savedRow.title}（提出・決裁）`,
+              description: `会計ブック：${book.name}`,
+              dueDate: d.docDate || '',
+              phase: 'voucher',
+              phaseLabel: '🧾 生徒会伝票 作成・提出',
+              noteAppend: '✓ Drive PDF保存済（提出・決裁後に完了チェック）'
+            }).catch(() => {});
+          }
+        }
       } catch (saveErr) {
         console.warn('[AccountingVouchers] PDF saved to Drive but DB history update failed:', saveErr);
       }

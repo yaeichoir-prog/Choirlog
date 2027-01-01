@@ -2165,6 +2165,14 @@ function openAccountingTransactionModal(book, existingTx = null) {
         assertAffectedRows(delRes, 1, '明細が見つからないか、削除権限がありません');
         if (existingTx.receipt_path) await deleteAccountingReceiptFile(existingTx.receipt_path);
         removeLocalAccountingTx(existingTx.id);
+        if (typeof syncAdvisorAutoWorkflowTask === 'function') {
+          const fyDel = Number(book.fiscal_year) || getDefaultAccountingFiscalYear();
+          await Promise.all([
+            syncAdvisorAutoWorkflowTask({ kind: 'accounting', fiscalYear: fyDel, itemKey: `acc_voucher:${book.id}:${existingTx.id}`, removeIfOpen: true }),
+            syncAdvisorAutoWorkflowTask({ kind: 'accounting', fiscalYear: fyDel, itemKey: `acc_planned:${book.id}:${existingTx.id}`, removeIfOpen: true }),
+            syncAdvisorAutoWorkflowTask({ kind: 'accounting', fiscalYear: fyDel, itemKey: `acc_reimb:${book.id}:${existingTx.id}`, removeIfOpen: true })
+          ]).catch(() => {});
+        }
         showToast('明細を削除しました', 'success');
         closeModal(true);
         if (ui.tab === 'accounting') renderView();
@@ -2246,6 +2254,54 @@ function openAccountingTransactionModal(book, existingTx = null) {
           try { await deleteAccountingReceiptFile(oldReceiptPath); } catch (_) {}
         }
         if (savedTx) upsertLocalAccountingTx(savedTx);
+        if (savedTx && typeof syncAdvisorAutoWorkflowTask === 'function') {
+          const fyTx = Number(book.fiscal_year) || getDefaultAccountingFiscalYear();
+          const txAmtLabel = fmtYen(savedTx.amount || 0);
+          const jobs = [];
+          if (!isEdit && savedTx.status === 'planned') {
+            jobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTx,
+              itemKey: `acc_planned:${book.id}:${savedTx.id}`,
+              title: `[支払予定] ${book.name}：${savedTx.summary}（${txAmtLabel}円）確定`,
+              description: `会計ブック：${book.name}\n日付：${savedTx.transaction_date}${savedTx.counterparty ? `\n相手先：${savedTx.counterparty}` : ''}`,
+              dueDate: savedTx.transaction_date || '',
+              phase: 'planned',
+              phaseLabel: '⏳ 支払・入金予定の確定'
+            }));
+          }
+          if (!isEdit && savedTx.status !== 'planned' && savedTx.entry_kind === 'normal' && savedTx.type === 'expense' && savedTx.payment_method === 'advisor_advance' && savedTx.reimbursement_status === 'pending') {
+            jobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTx,
+              itemKey: `acc_reimb:${book.id}:${savedTx.id}`,
+              title: `[立替精算] ${book.name}：${savedTx.summary}（${txAmtLabel}円）精算`,
+              description: `会計ブック：${book.name}\n日付：${savedTx.transaction_date}${savedTx.counterparty ? `\n相手先：${savedTx.counterparty}` : ''}`,
+              dueDate: savedTx.transaction_date || '',
+              phase: 'reimb',
+              phaseLabel: '💳 顧問立替の精算'
+            }));
+          }
+          if (isEdit && existingTx?.status === 'planned' && savedTx.status === 'confirmed') {
+            jobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTx,
+              itemKey: `acc_planned:${book.id}:${savedTx.id}`,
+              complete: true,
+              noteAppend: `✓ ${todayIso} 確定済へ変更`
+            }));
+          }
+          if (isEdit && existingTx?.reimbursement_status === 'pending' && savedTx.reimbursement_status === 'settled') {
+            jobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTx,
+              itemKey: `acc_reimb:${book.id}:${savedTx.id}`,
+              complete: true,
+              noteAppend: `✓ ${todayIso} 精算済へ変更`
+            }));
+          }
+          if (jobs.length) await Promise.all(jobs).catch(() => {});
+        }
         closeModal(true);
         if (ui.tab === 'accounting') renderView();
       } catch (err) {
@@ -2275,7 +2331,7 @@ function openAccountingProposalModal(fiscalYear) {
     ? ACC_STATE.selectedBookId
     : walletOptions[0].book.id;
 
-  const renderStyleOptions = (txType, cur = 'normal') => {
+  const renderStyleOptions = (txType, cur = 'normal', needsVoucher = true) => {
     const opts = txType === 'income'
       ? [
           { value: 'normal', label: '現金入金' },
@@ -2283,14 +2339,15 @@ function openAccountingProposalModal(fiscalYear) {
         ]
       : [
           { value: 'normal', label: '通常支出（領収書・請求書）' },
-          { value: 'advance_request', label: '前渡・支払予定（8号-2想定）' },
-          { value: 'advisor_advance', label: '顧問立替（8号想定）' },
+          { value: 'advance_request', label: needsVoucher ? '前渡・支払予定（8号-2想定）' : '支払予定（後日確定）' },
+          { value: 'advisor_advance', label: needsVoucher ? '顧問立替（8号想定）' : '顧問立替（後日精算）' },
           { value: 'bank', label: '口座振込' }
         ];
     const hasCur = opts.some(o => o.value === cur);
     const chosen = hasCur ? cur : 'normal';
     return opts.map(o => `<option value="${o.value}" ${o.value === chosen ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
   };
+  const initialWallet = walletOptions.find(o => o.book.id === initialBookId) || walletOptions[0];
 
   openModal(`
     <form id="acc-prop-form" class="flex flex-col min-h-0 flex-1 overflow-hidden">
@@ -2339,7 +2396,7 @@ function openAccountingProposalModal(fiscalYear) {
           <div>
             <label class="block text-[11px] font-bold text-slate-600 mb-0.5">処理方法</label>
             <select id="acc-prop-style" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              ${renderStyleOptions('expense', 'normal')}
+              ${renderStyleOptions('expense', 'normal', Boolean(initialWallet?.needsVoucher))}
             </select>
           </div>
           <div>
@@ -2385,6 +2442,10 @@ function openAccountingProposalModal(fiscalYear) {
         <section class="space-y-1.5">
           <div class="text-xs font-extrabold text-indigo-800">③ 作成される処理・書式プレビュー</div>
           <div id="acc-prop-plan" class="p-3 rounded-2xl border text-xs space-y-2"></div>
+          <label class="flex items-center gap-2 px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer">
+            <input id="acc-prop-auto-task" type="checkbox" checked class="accent-indigo-600 shrink-0">
+            <span>🔒 要処理（伝票・支払予定・立替精算）があれば顧問のみ事務タスクへ自動登録</span>
+          </label>
         </section>
       </div>
 
@@ -2486,7 +2547,8 @@ function openAccountingProposalModal(fiscalYear) {
     };
 
     typeSel?.addEventListener('change', () => {
-      if (styleSel) styleSel.innerHTML = renderStyleOptions(typeSel.value, 'normal');
+      const wallet = getSelectedWallet();
+      if (styleSel) styleSel.innerHTML = renderStyleOptions(typeSel.value, 'normal', Boolean(wallet?.needsVoucher));
       selectedVoucherTypeOverride = '';
       refreshCategories();
       refreshPlan();
@@ -2501,6 +2563,8 @@ function openAccountingProposalModal(fiscalYear) {
     });
     root.querySelectorAll('input[name="acc-prop-book"]').forEach(r => {
       r.addEventListener('change', () => {
+        const wallet = getSelectedWallet();
+        if (styleSel) styleSel.innerHTML = renderStyleOptions(typeSel?.value || 'expense', styleSel.value || 'normal', Boolean(wallet?.needsVoucher));
         selectedVoucherTypeOverride = '';
         syncWalletHighlight();
         refreshCategories();
@@ -2513,11 +2577,17 @@ function openAccountingProposalModal(fiscalYear) {
 
     root.querySelector('#acc-prop-form')?.addEventListener('submit', async e => {
       e.preventDefault();
+      if (saveBtn?.disabled) return;
       const wallet = getSelectedWallet();
       if (!wallet) return;
       const catId = catSel?.value || '';
       if (!catId) {
         showToast('科目を選択してください（該当区分の科目が無い場合は先にブックへ科目を追加してください）', 'warn');
+        return;
+      }
+      const amount = Math.max(0, parseInt(root.querySelector('#acc-prop-amt')?.value || '0', 10) || 0);
+      if (amount <= 0) {
+        showToast('金額は1円以上で入力してください', 'warn');
         return;
       }
       const txType = typeSel?.value || 'expense';
@@ -2533,12 +2603,15 @@ function openAccountingProposalModal(fiscalYear) {
         ? (root.querySelector('#acc-prop-vtype')?.value || selectedVoucherTypeOverride || action.voucherType)
         : '';
       const openLecturerAfter = !action.needsVoucher && Boolean(root.querySelector('#acc-prop-open-lecturer')?.checked);
+      const autoTaskEnabled = Boolean(root.querySelector('#acc-prop-auto-task')?.checked);
       const selectedBook = wallet.book;
-      const amount = Math.max(0, parseInt(root.querySelector('#acc-prop-amt')?.value || '0', 10) || 0);
       const summary = String(root.querySelector('#acc-prop-sum')?.value || '').trim();
       const counterparty = String(root.querySelector('#acc-prop-cp')?.value || '').trim() || null;
       const txDate = root.querySelector('#acc-prop-date')?.value || todayIso;
       const memo = String(root.querySelector('#acc-prop-memo')?.value || '').trim() || null;
+      const budgetRemainingAfter = wallet.expenseBudgetTotal !== null
+        ? String(Math.round(wallet.expenseRemaining - (txType === 'expense' ? amount : 0)))
+        : '';
       const voucherNo = action.status === 'confirmed'
         ? suggestNextAccountingVoucherNo(selectedBook, getTransactionsForBook(selectedBook.id))
         : null;
@@ -2566,6 +2639,48 @@ function openAccountingProposalModal(fiscalYear) {
         const { data: savedTx, error } = await sb.from('accounting_transactions').insert(payload).select().single();
         if (error) throw error;
         if (savedTx) upsertLocalAccountingTx(savedTx);
+        if (autoTaskEnabled && savedTx && typeof syncAdvisorAutoWorkflowTask === 'function') {
+          const fyTask = Number(selectedBook.fiscal_year) || fy;
+          const vLabel = ACCOUNTING_VOUCHER_LABELS[chosenVoucherType || action.voucherType] || action.voucherLabel || '伝票';
+          const taskJobs = [];
+          if (action.needsVoucher) {
+            taskJobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTask,
+              itemKey: `acc_voucher:${selectedBook.id}:${savedTx.id}`,
+              title: `[生徒会伝票] ${selectedBook.name}：${summary}（${fmtYen(amount)}円・${vLabel}）`,
+              description: `会計ブック：${selectedBook.name}\n日付：${txDate}${counterparty ? `\n相手先：${counterparty}` : ''}${memo ? `\nメモ：${memo}` : ''}`,
+              dueDate: txDate,
+              phase: 'voucher',
+              phaseLabel: '🧾 生徒会伝票 作成・提出'
+            }));
+          }
+          if (action.status === 'planned') {
+            taskJobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTask,
+              itemKey: `acc_planned:${selectedBook.id}:${savedTx.id}`,
+              title: `[支払予定] ${selectedBook.name}：${summary}（${fmtYen(amount)}円）確定`,
+              description: `会計ブック：${selectedBook.name}\n日付：${txDate}${counterparty ? `\n相手先：${counterparty}` : ''}`,
+              dueDate: txDate,
+              phase: 'planned',
+              phaseLabel: '⏳ 支払・入金予定の確定'
+            }));
+          }
+          if (action.payment_method === 'advisor_advance' && action.reimbursement_status === 'pending') {
+            taskJobs.push(syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyTask,
+              itemKey: `acc_reimb:${selectedBook.id}:${savedTx.id}`,
+              title: `[立替精算] ${selectedBook.name}：${summary}（${fmtYen(amount)}円）精算`,
+              description: `会計ブック：${selectedBook.name}\n日付：${txDate}${counterparty ? `\n相手先：${counterparty}` : ''}`,
+              dueDate: txDate,
+              phase: 'reimb',
+              phaseLabel: '💳 顧問立替の精算'
+            }));
+          }
+          if (taskJobs.length) await Promise.all(taskJobs).catch(() => {});
+        }
         ACC_STATE.selectedBookId = selectedBook.id;
         ACC_STATE.filterMonth = 'all';
         ACC_STATE.filterCategoryId = 'all';
@@ -2578,7 +2693,8 @@ function openAccountingProposalModal(fiscalYear) {
               txId: savedTx.id,
               bookId: selectedBook.id,
               fiscalYear: Number(selectedBook.fiscal_year) || fy,
-              voucherType: chosenVoucherType || action.voucherType
+              voucherType: chosenVoucherType || action.voucherType,
+              budgetRemaining: budgetRemainingAfter
             };
           }
           ACC_STATE.subTab = 'vouchers';
@@ -2723,6 +2839,10 @@ function renderAccountingView() {
             </select>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="acc-sync-tasks-btn"
+              class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 text-xs font-extrabold whitespace-nowrap">
+              📌 未処理をタスク化
+            </button>
             <button type="button" id="acc-proposal-btn"
               class="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
               🧾 会計起案・処理
@@ -2982,7 +3102,7 @@ function renderAccountingView() {
                           <td class="px-2 py-2 align-middle whitespace-nowrap text-right">
                             <div class="inline-flex items-center gap-1">
                               ${isPlanned && !book.is_closed ? `<button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">確定</button>` : ''}
-                              ${!isAdvanceTransfer ? `<button type="button" data-acc-voucher="${esc(tx.id)}" class="acc-voucher-btn px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold" title="支出・収入伝票を作成">伝票</button>` : ''}
+                              ${!isAdvanceTransfer && requiresAccountingVoucherDocument(book) ? `<button type="button" data-acc-voucher="${esc(tx.id)}" class="acc-voucher-btn px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold" title="支出・収入伝票を作成">伝票</button>` : ''}
                               ${isLecturerHonorarium ? `<button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[10px] font-bold" title="出勤簿兼領収書を作成">領収書</button>` : ''}
                               ${tx.receipt_path ? `<button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 text-slate-700 text-[10px] font-bold" title="証憑を表示">📎</button>` : ''}
                               ${isPendingAdv && !book.is_closed ? `<button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn px-2 py-1 rounded bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">精算済</button>` : ''}
@@ -3049,7 +3169,7 @@ function renderAccountingView() {
                           <span class="text-[10px] font-bold text-slate-500 truncate">${tx.voucher_no ? `${esc(tx.voucher_no)} ・ ` : ''}${esc(ACCOUNTING_PAYMENT_LABELS[tx.payment_method] || tx.payment_method)}</span>
                           <div class="flex items-center gap-1 flex-wrap justify-end shrink-0">
                             ${isPlanned && !book.is_closed ? `<button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn min-h-[34px] px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-extrabold">確定</button>` : ''}
-                            ${!isAdvanceTransfer ? `<button type="button" data-acc-voucher="${esc(tx.id)}" class="acc-voucher-btn min-h-[34px] px-2 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">伝票</button>` : ''}
+                            ${!isAdvanceTransfer && requiresAccountingVoucherDocument(book) ? `<button type="button" data-acc-voucher="${esc(tx.id)}" class="acc-voucher-btn min-h-[34px] px-2 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">伝票</button>` : ''}
                             ${isLecturerHonorarium ? `<button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn min-h-[34px] px-2 py-1 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">領収書</button>` : ''}
                             ${tx.receipt_path ? `<button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt min-h-[34px] px-2 py-1 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">📎</button>` : ''}
                             ${isPendingAdv && !book.is_closed ? `<button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn min-h-[34px] px-2 py-1 rounded bg-amber-500 text-white text-[10px] font-extrabold">精算済</button>` : ''}
@@ -3378,6 +3498,16 @@ function bindAccountingView() {
     });
   });
 
+  document.getElementById('acc-sync-tasks-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+    const fy = Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
+    const res = await syncAllPendingAccountingTasks(fy);
+    showToast(
+      res.count > 0
+        ? `🔒 顧問のみ事務タスクへ未処理 ${res.count}件 を同期しました`
+        : '同期対象の未処理（支払予定・立替未精算）はありません',
+      res.count > 0 ? 'success' : 'info'
+    );
+  }));
   document.getElementById('acc-proposal-btn')?.addEventListener('click', () => openAccountingProposalModal(Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear()));
   document.getElementById('acc-new-book-btn')?.addEventListener('click', () => openAccountingBookModal(null));
 
@@ -3517,6 +3647,15 @@ function bindAccountingView() {
         const { data: updatedTx, error } = await sb.from('accounting_transactions').update(patch).eq('id', id).select().single();
         if (error) throw error;
         if (updatedTx) upsertLocalAccountingTx(updatedTx);
+        if (typeof syncAdvisorAutoWorkflowTask === 'function') {
+          await syncAdvisorAutoWorkflowTask({
+            kind: 'accounting',
+            fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),
+            itemKey: `acc_planned:${book.id}:${id}`,
+            complete: true,
+            noteAppend: '✓ 会計画面で確定済'
+          }).catch(() => {});
+        }
         renderView();
         showToast(patch.voucher_no ? `確定済に変更しました（証憑No. ${patch.voucher_no}）` : '確定済に変更しました', 'success');
       } catch (err) {
@@ -3587,6 +3726,15 @@ function bindAccountingView() {
         }).eq('id', id).select().single();
         if (error) throw error;
         if (updatedTx) upsertLocalAccountingTx(updatedTx);
+        if (typeof syncAdvisorAutoWorkflowTask === 'function') {
+          await syncAdvisorAutoWorkflowTask({
+            kind: 'accounting',
+            fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),
+            itemKey: `acc_reimb:${book.id}:${id}`,
+            complete: true,
+            noteAppend: `✓ ${todayIso} 立替精算済`
+          }).catch(() => {});
+        }
         renderView();
         showToast('顧問立替を精算済にしました', 'success');
       } catch (err) {
@@ -4060,10 +4208,372 @@ if (typeof window !== 'undefined') {
   };
 }
 
+const ADVISOR_AUTO_TASK_KEYS = {
+  accounting: 'advisor_auto_accounting_ops',
+  docs: 'advisor_auto_docs_ops'
+};
+
+function buildAdvisorAutoTaskContainerMeta(kind, fiscalYear) {
+  const fy = Number(fiscalYear) || getDefaultAccountingFiscalYear();
+  if (kind === 'docs') {
+    return {
+      template_key: ADVISOR_AUTO_TASK_KEYS.docs,
+      title: `🔒 【顧問文書】${fy}年度 文書作成・起案・配布・徴収`,
+      description: '保護者文書・起案/回覧・講師謝礼領収書・徴収シート・総会資料の要処理項目を自動集約しています。',
+      category: '会計・備品',
+      fiscal_year: fy,
+      advisor_only: true
+    };
+  }
+  return {
+    template_key: ADVISOR_AUTO_TASK_KEYS.accounting,
+    title: `🔒 【会計要処理】${fy}年度 伝票・支払・立替精算`,
+    description: '会計起案・支払予定・顧問立替・生徒会伝票など、顧問の要処理項目を自動集約しています。',
+    category: '会計・備品',
+    fiscal_year: fy,
+    advisor_only: true
+  };
+}
+
+function mergeAdvisorAutoSubtaskIntoTask(existingTask, subSpec = {}, opts = {}) {
+  const fy = Number(opts.fiscalYear || existingTask?.fiscal_year) || getDefaultAccountingFiscalYear();
+  const kind = opts.kind === 'docs' ? 'docs' : 'accounting';
+  const advisorUid = String(opts.advisorUid || '').trim();
+  const nowIso = String(opts.nowIso || new Date().toISOString());
+  const itemKey = String(subSpec.item_key || opts.itemKey || '').trim();
+  if (!itemKey) return { task: existingTask || null, changed: false, isNew: false };
+
+  const isNew = !existingTask;
+  const meta = buildAdvisorAutoTaskContainerMeta(kind, fy);
+  const baseTask = existingTask
+    ? {
+        ...existingTask,
+        advisor_only: true,
+        subtasks: Array.isArray(existingTask.subtasks)
+          ? existingTask.subtasks.map(s => (s && typeof s === 'object' ? { ...s, advisor_only: true } : s)).filter(Boolean)
+          : []
+      }
+    : {
+        id: String(opts.newTaskId || `atask_auto_${kind}_${fy}_${Math.random().toString(36).slice(2, 8)}`),
+        ...meta,
+        event_id: null,
+        event_ids: [],
+        due_date: null,
+        priority: 'normal',
+        assignee_ids: advisorUid ? [advisorUid] : [],
+        subtasks: [],
+        status: 'open',
+        completed_by: null,
+        completed_at: null,
+        require_submission: false,
+        submission_prompt: '',
+        submission_note: '',
+        submission_url: '',
+        verified_by: null,
+        verified_at: null,
+        advisor_comment: '',
+        advisor_only: true
+      };
+
+  const subs = [...baseTask.subtasks];
+  const idx = subs.findIndex(s => String(s?.item_key || '').trim() === itemKey);
+  let changed = false;
+
+  const appendNoteUnique = (cur, add) => {
+    const cleanAdd = String(add || '').trim();
+    if (!cleanAdd) return String(cur || '');
+    const curStr = String(cur || '').trim();
+    if (curStr.includes(cleanAdd)) return curStr;
+    return curStr ? `${curStr}\n${cleanAdd}` : cleanAdd;
+  };
+
+  if (opts.removeIfOpen) {
+    if (idx >= 0 && !subs[idx].done) {
+      subs.splice(idx, 1);
+      changed = true;
+    } else {
+      return { task: existingTask || null, changed: false, isNew: false };
+    }
+  } else if (opts.complete) {
+    if (idx < 0) return { task: existingTask || null, changed: false, isNew: false };
+    const cur = { ...subs[idx], advisor_only: true };
+    const nextDesc = appendNoteUnique(cur.description, opts.noteAppend);
+    if (!cur.done || nextDesc !== String(cur.description || '')) {
+      cur.done = true;
+      if (!cur.done_by) cur.done_by = advisorUid;
+      if (!cur.done_at) cur.done_at = nowIso;
+      cur.description = nextDesc;
+      subs[idx] = cur;
+      changed = true;
+    } else {
+      return { task: existingTask || null, changed: false, isNew: false };
+    }
+  } else {
+    const cleanTitle = String(subSpec.title || opts.title || '').trim();
+    if (!cleanTitle) return { task: existingTask || null, changed: false, isNew: false };
+    const cleanDue = subSpec.due_date ? String(subSpec.due_date).slice(0, 10) : (opts.dueDate ? String(opts.dueDate).slice(0, 10) : '');
+    const cleanDesc = String(subSpec.description ?? opts.description ?? '').trim();
+    const cleanPhase = String(subSpec.phase || opts.phase || '').trim();
+    const cleanPhaseLabel = String(subSpec.phase_label || opts.phaseLabel || '').trim();
+    if (idx >= 0) {
+      const cur = { ...subs[idx], advisor_only: true };
+      let nextDesc = cur.description || '';
+      if (opts.noteAppend) nextDesc = appendNoteUnique(nextDesc, opts.noteAppend);
+      else if (cleanDesc && !cur.done && cleanDesc !== String(cur.description || '')) nextDesc = cleanDesc;
+      const nextDone = cur.done && !opts.reopen ? true : false;
+      const nextTitle = cur.done && !opts.reopen ? cur.title : cleanTitle;
+      const nextDue = cur.done && !opts.reopen ? (cur.due_date || cleanDue) : (cleanDue || cur.due_date || '');
+      if (
+        nextTitle !== cur.title ||
+        nextDue !== String(cur.due_date || '') ||
+        nextDesc !== String(cur.description || '') ||
+        nextDone !== Boolean(cur.done) ||
+        (cleanPhase && cleanPhase !== String(cur.phase || '')) ||
+        (cleanPhaseLabel && cleanPhaseLabel !== String(cur.phase_label || ''))
+      ) {
+        cur.title = nextTitle;
+        cur.due_date = nextDue || null;
+        cur.description = nextDesc;
+        cur.done = nextDone;
+        if (!nextDone) {
+          cur.done_by = '';
+          cur.done_at = null;
+        }
+        if (cleanPhase) cur.phase = cleanPhase;
+        if (cleanPhaseLabel) cur.phase_label = cleanPhaseLabel;
+        subs[idx] = cur;
+        changed = true;
+      } else {
+        return { task: existingTask || null, changed: false, isNew: false };
+      }
+    } else {
+      const newSubId = String(subSpec.id || `sub_auto_${Math.random().toString(36).slice(2, 9)}`);
+      subs.push({
+        id: newSubId,
+        item_key: itemKey,
+        title: cleanTitle,
+        description: appendNoteUnique(cleanDesc, opts.noteAppend),
+        due_date: cleanDue || null,
+        phase: cleanPhase,
+        phase_label: cleanPhaseLabel,
+        done: false,
+        assignee_ids: advisorUid ? [advisorUid] : [],
+        assignee_id: advisorUid || '',
+        done_by: '',
+        done_at: null,
+        require_submission: false,
+        submission_prompt: '',
+        submission_note: '',
+        submission_url: '',
+        verified_by: '',
+        verified_at: null,
+        advisor_comment: '',
+        advisor_only: true
+      });
+      changed = true;
+    }
+  }
+
+  baseTask.subtasks = subs.map(s => ({ ...s, advisor_only: true }));
+  const undoneSubs = baseTask.subtasks.filter(s => !s.done);
+  if (undoneSubs.length > 0) {
+    baseTask.status = 'open';
+    baseTask.completed_by = null;
+    baseTask.completed_at = null;
+    const minDue = undoneSubs
+      .map(s => String(s.due_date || '').slice(0, 10))
+      .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()[0];
+    baseTask.due_date = minDue || baseTask.due_date || null;
+  } else if (baseTask.subtasks.length > 0) {
+    baseTask.status = 'done';
+    baseTask.completed_by = baseTask.completed_by || advisorUid || null;
+    baseTask.completed_at = baseTask.completed_at || nowIso;
+  }
+
+  return { task: baseTask, changed, isNew };
+}
+
+function resolveAdvisorAutoTaskLink(subtask, parentTask = null, { isAdvisorUser = (typeof isAdvisor === 'function' ? isAdvisor() : false) } = {}) {
+  if (!isAdvisorUser) return null;
+  const ik = String(subtask?.item_key || '').trim();
+  if (!ik) return null;
+  const fy = Number(parentTask?.fiscal_year) || null;
+  const parts = ik.split(':');
+  const prefix = parts[0];
+  if (prefix === 'acc_voucher') {
+    const bookId = parts.length >= 3 ? parts[1] : '';
+    const txId = parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || '');
+    return { tab: 'accounting', subTab: 'vouchers', label: '🧾 伝票タブを開く', bookId, txId, fiscalYear: fy };
+  }
+  if (prefix === 'acc_voucher_doc') {
+    return { tab: 'accounting', subTab: 'vouchers', label: '🧾 伝票タブを開く', docId: parts.slice(1).join(':'), fiscalYear: fy };
+  }
+  if (prefix === 'acc_planned') {
+    const bookId = parts.length >= 3 ? parts[1] : '';
+    const txId = parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || '');
+    return { tab: 'accounting', subTab: 'ledger', filterPayment: 'planned', label: '💰 会計（予定）を開く', bookId, txId, fiscalYear: fy };
+  }
+  if (prefix === 'acc_reimb') {
+    const bookId = parts.length >= 3 ? parts[1] : '';
+    const txId = parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || '');
+    return { tab: 'accounting', subTab: 'ledger', filterPayment: 'pending_advance', label: '💰 会計（立替）を開く', bookId, txId, fiscalYear: fy };
+  }
+  if (prefix === 'adv_doc') {
+    const docType = parts[1] || '';
+    const docId = parts.slice(2).join(':');
+    const subTab = (docType === 'kian' || docType === 'circulation')
+      ? 'kian'
+      : (docType === 'lecturer_receipt' ? 'lecturer' : 'parent');
+    return { tab: 'advisorDocs', subTab, label: '📄 顧問文書を開く', docType, docId, fiscalYear: fy };
+  }
+  if (prefix === 'adv_lec_unpaid') {
+    return { tab: 'advisorDocs', subTab: 'lecturer', label: '🎓 講師出勤簿を開く', fiscalYear: fy };
+  }
+  if (prefix === 'adv_col') {
+    return { tab: 'advisorDocs', subTab: 'collections', label: '📋 徴収シートを開く', colId: parts.slice(1).join(':'), fiscalYear: fy };
+  }
+  if (prefix === 'adv_assembly') {
+    return { tab: 'advisorDocs', subTab: 'assembly', label: '📑 総会資料を開く', fiscalYear: Number(parts[1]) || fy };
+  }
+  return null;
+}
+
+async function syncAdvisorAutoWorkflowTask({
+  kind = 'accounting',
+  fiscalYear = null,
+  itemKey = '',
+  title = '',
+  description = '',
+  dueDate = '',
+  phase = '',
+  phaseLabel = '',
+  complete = false,
+  noteAppend = '',
+  removeIfOpen = false,
+  reopen = false
+} = {}) {
+  try {
+    if (typeof isAdvisor !== 'function' || !isAdvisor() || !sb || !itemKey) return null;
+    const fy = Number(fiscalYear) || getDefaultAccountingFiscalYear();
+    const tplKey = kind === 'docs' ? ADVISOR_AUTO_TASK_KEYS.docs : ADVISOR_AUTO_TASK_KEYS.accounting;
+    const advisorUid = typeof currentUser !== 'undefined' ? (currentUser?.id || '') : '';
+
+    let existing = Array.isArray(db?.adminTasks)
+      ? db.adminTasks.find(t => t && t.template_key === tplKey && Number(t.fiscal_year) === fy && Boolean(t.advisor_only)) || null
+      : null;
+
+    if (!existing) {
+      const { data: rows } = await sb
+        .from('admin_tasks')
+        .select('*')
+        .eq('template_key', tplKey)
+        .eq('fiscal_year', fy)
+        .eq('advisor_only', true)
+        .order('updated_at', { ascending: false })
+        .limit(1);
+      if (Array.isArray(rows) && rows[0]) existing = rows[0];
+    }
+
+    const attemptSave = async curTask => {
+      const merged = mergeAdvisorAutoSubtaskIntoTask(
+        curTask,
+        { item_key: itemKey, title, description, due_date: dueDate, phase, phase_label: phaseLabel },
+        { kind, fiscalYear: fy, advisorUid, complete, noteAppend, removeIfOpen, reopen }
+      );
+      if (!merged.changed || !merged.task) return { skipped: true };
+      const rpcPayload = {
+        ...merged.task,
+        advisor_only: true,
+        updated_at: new Date().toISOString()
+      };
+      const rpcRes = await sb.rpc('save_admin_task_atomic', {
+        p_task: rpcPayload,
+        p_is_new: Boolean(merged.isNew),
+        p_expected_updated_at: merged.isNew ? null : (curTask?.updated_at || null)
+      });
+      if (rpcRes.error) throw rpcRes.error;
+      if (rpcRes.data && rpcRes.data.ok === false) {
+        return { conflict: rpcRes.data.code === 'CONFLICT', current: rpcRes.data.current || null, error: rpcRes.data.error };
+      }
+      const saved = rpcRes.data?.task || rpcPayload;
+      if (typeof db !== 'undefined' && typeof upsertByIdInArray === 'function') {
+        db.adminTasks = upsertByIdInArray(db.adminTasks || [], saved, 'id', true);
+      }
+      if (typeof renderDesktopSidebar === 'function') renderDesktopSidebar();
+      if (typeof renderMobileNav === 'function') renderMobileNav();
+      return { saved, isNew: merged.isNew };
+    };
+
+    let res = await attemptSave(existing);
+    if (res.conflict && res.current) {
+      res = await attemptSave(res.current);
+    }
+    if (res.error) throw new Error(res.error);
+    return res.saved || null;
+  } catch (err) {
+    console.warn('[AdvisorAutoTask] sync skipped:', err?.message || err);
+    return null;
+  }
+}
+
+async function syncAllPendingAccountingTasks(fiscalYear) {
+  if (!ensureAdvisorAccessForAccounting() || !sb) return { count: 0 };
+  const fy = Number(fiscalYear) || Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
+  const books = (ACC_STATE.books || []).filter(b => b && Number(b.fiscal_year) === fy && !b.is_closed);
+  const bookMap = new Map(books.map(b => [String(b.id), b]));
+  let count = 0;
+  for (const tx of (ACC_STATE.transactions || [])) {
+    if (!tx) continue;
+    const bk = bookMap.get(String(tx.book_id));
+    if (!bk) continue;
+    const isPlanned = String(tx.status || 'confirmed') === 'planned';
+    const isPendingAdv = !isPlanned && String(tx.entry_kind || 'normal') === 'normal' && tx.type === 'expense' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
+    if (isPlanned) {
+      const saved = await syncAdvisorAutoWorkflowTask({
+        kind: 'accounting',
+        fiscalYear: fy,
+        itemKey: `acc_planned:${bk.id}:${tx.id}`,
+        title: `[支払予定] ${bk.name}：${tx.summary}（${fmtYen(tx.amount)}円）確定`,
+        description: `会計ブック：${bk.name}\n日付：${tx.transaction_date}${tx.counterparty ? `\n相手先：${tx.counterparty}` : ''}`,
+        dueDate: tx.transaction_date || '',
+        phase: 'planned',
+        phaseLabel: '⏳ 支払・入金予定の確定'
+      });
+      if (saved) count += 1;
+    }
+    if (isPendingAdv) {
+      const saved = await syncAdvisorAutoWorkflowTask({
+        kind: 'accounting',
+        fiscalYear: fy,
+        itemKey: `acc_reimb:${bk.id}:${tx.id}`,
+        title: `[立替精算] ${bk.name}：${tx.summary}（${fmtYen(tx.amount)}円）精算`,
+        description: `会計ブック：${bk.name}\n日付：${tx.transaction_date}${tx.counterparty ? `\n相手先：${tx.counterparty}` : ''}`,
+        dueDate: tx.transaction_date || '',
+        phase: 'reimb',
+        phaseLabel: '💳 顧問立替の精算'
+      });
+      if (saved) count += 1;
+    }
+  }
+  return { count };
+}
+
+if (typeof window !== 'undefined') {
+  window.ADVISOR_AUTO_TASK_KEYS = ADVISOR_AUTO_TASK_KEYS;
+  window.resolveAdvisorAutoTaskLink = resolveAdvisorAutoTaskLink;
+  window.syncAdvisorAutoWorkflowTask = syncAdvisorAutoWorkflowTask;
+  window.syncAllPendingAccountingTasks = syncAllPendingAccountingTasks;
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     ACCOUNTING_BOOK_TYPES,
     ACCOUNTING_BOOK_TEMPLATES,
+    ADVISOR_AUTO_TASK_KEYS,
+    buildAdvisorAutoTaskContainerMeta,
+    mergeAdvisorAutoSubtaskIntoTask,
+    resolveAdvisorAutoTaskLink,
     normalizeAccountingTemplateCategory,
     requiresAccountingVoucherDocument,
     resolveAccountingProposalAction,

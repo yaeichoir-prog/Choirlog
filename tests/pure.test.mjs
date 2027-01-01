@@ -6378,3 +6378,113 @@ test('v20.165: 合唱部6テンプレ整理・大会登録補助費・案件起�
   vm.runInContext(docsJs, docsBox);
   assert.equal(docsBox.ChoirPure.getLecturerBookTypeShortLabel('student_council_competition'), '大会登録補助');
 });
+
+test('v20.166: 点検修正(CSS/二重送信/伝票ゲート/品名・予算残)・顧問専用自動タスク連動・1年生研修統合テンプレ', () => {
+  // 1. CSS再ビルド検証（bg-emerald-400 / hover:bg-emerald-300 が含まれること）
+  const css = fs.readFileSync(path.join(ROOT, 'css/tailwind.css'), 'utf8');
+  assert.ok(css.includes('.bg-emerald-400'), 'css/tailwind.css に .bg-emerald-400 が含まれること');
+  assert.ok(css.includes('hover\\:bg-emerald-300'), 'css/tailwind.css に hover:bg-emerald-300 が含まれること');
+
+  // 2. accounting.js 点検修正 & 顧問専用自動タスク純粋ロジック
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  assert.ok(accJs.includes('if (saveBtn?.disabled) return;'), '会計起案モーダルに二重送信ガードがあること');
+  assert.ok(accJs.includes('requiresAccountingVoucherDocument(book)'), '出納帳の伝票ボタンが生徒会系ブック限定であること');
+  assert.ok(accJs.includes('id="acc-prop-auto-task"'), '会計起案モーダルに自動タスク登録チェックがあること');
+  assert.ok(accJs.includes('id="acc-sync-tasks-btn"'), '会計管理に未処理一括タスク化ボタンがあること');
+
+  const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-02', getFiscalYearFromISO: () => 2026 };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const P = accBox.ChoirPure;
+
+  // 新規作成・常に advisor_only: true
+  const created = P.mergeAdvisorAutoSubtaskIntoTask(null, {
+    item_key: 'acc_voucher:b1:t1',
+    title: '[生徒会伝票] テスト',
+    due_date: '2027-01-10',
+    phase: 'voucher',
+    phase_label: '🧾 生徒会伝票 作成・提出'
+  }, { kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1', nowIso: '2027-01-02T00:00:00Z', newTaskId: 'at1' });
+  assert.equal(created.isNew, true);
+  assert.equal(created.changed, true);
+  assert.equal(created.task.advisor_only, true);
+  assert.equal(created.task.status, 'open');
+  assert.equal(created.task.due_date, '2027-01-10');
+  assert.equal(created.task.subtasks[0].advisor_only, true);
+
+  // 重複 item_key は増殖せずメモ追記のみ
+  const dedup = P.mergeAdvisorAutoSubtaskIntoTask(created.task, {
+    item_key: 'acc_voucher:b1:t1',
+    title: '[生徒会伝票] テスト',
+    due_date: '2027-01-10'
+  }, { kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1', noteAppend: '✓ Drive PDF保存済' });
+  assert.equal(dedup.changed, true);
+  assert.equal(dedup.task.subtasks.length, 1);
+  assert.ok(dedup.task.subtasks[0].description.includes('Drive PDF保存済'));
+
+  // 完了化すると未完了0件になり親も done
+  const completed = P.mergeAdvisorAutoSubtaskIntoTask(dedup.task, {
+    item_key: 'acc_voucher:b1:t1'
+  }, { kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1', complete: true, nowIso: '2027-01-03T00:00:00Z' });
+  assert.equal(completed.changed, true);
+  assert.equal(completed.task.subtasks[0].done, true);
+  assert.equal(completed.task.status, 'done');
+
+  // 未完了サブタスクの removeIfOpen 掃除
+  const added2 = P.mergeAdvisorAutoSubtaskIntoTask(completed.task, {
+    item_key: 'acc_planned:b1:t2',
+    title: '[支払予定] テスト2',
+    due_date: '2027-01-05'
+  }, { kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1' });
+  assert.equal(added2.task.status, 'open');
+  assert.equal(added2.task.due_date, '2027-01-05');
+  const removed2 = P.mergeAdvisorAutoSubtaskIntoTask(added2.task, {
+    item_key: 'acc_planned:b1:t2'
+  }, { kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1', removeIfOpen: true });
+  assert.equal(removed2.changed, true);
+  assert.equal(removed2.task.subtasks.length, 1);
+  assert.equal(removed2.task.status, 'done');
+
+  // 遷移先解決（非顧問は null）
+  assert.equal(P.resolveAdvisorAutoTaskLink({ item_key: 'acc_voucher:b1:t1' }, { fiscal_year: 2026 }, { isAdvisorUser: false }), null);
+  const vLink = P.resolveAdvisorAutoTaskLink({ item_key: 'acc_voucher:b1:t1' }, { fiscal_year: 2026 }, { isAdvisorUser: true });
+  assert.equal(vLink.tab, 'accounting');
+  assert.equal(vLink.subTab, 'vouchers');
+  assert.equal(vLink.bookId, 'b1');
+  assert.equal(vLink.txId, 't1');
+  const aLink = P.resolveAdvisorAutoTaskLink({ item_key: 'adv_assembly:2026' }, { fiscal_year: 2026 }, { isAdvisorUser: true });
+  assert.equal(aLink.tab, 'advisorDocs');
+  assert.equal(aLink.subTab, 'assembly');
+
+  // 3. accounting_vouchers.js 品名自動転記 & budgetRemaining
+  const avJs = fs.readFileSync(path.join(ROOT, 'js/accounting_vouchers.js'), 'utf8');
+  const avBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-02' };
+  avBox.globalThis = avBox;
+  vm.createContext(avBox);
+  vm.runInContext(avJs, avBox);
+  const draft = avBox.ChoirPure.buildDefaultVoucherDraft({
+    voucherType: 'voucher_7',
+    book: { id: 'b1', book_type: 'student_council_competition', fiscal_year: 2026, name: '大会登録補助費' },
+    tx: { id: 't1', type: 'expense', amount: 15000, summary: 'Nコン参加登録料', counterparty: 'NHK', transaction_date: '2027-01-02', payment_method: 'cash' },
+    categories: [],
+    fiscalYear: 2026,
+    budgetRemaining: '85000'
+  });
+  assert.equal(draft.items[0].label, 'Nコン参加登録料');
+  assert.equal(draft.items[0].amount, '15000');
+  assert.equal(draft.budgetRemaining, '85000');
+
+  // 4. admin_task_templates.js 1年生研修＝次年度引継ぎテンプレート
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const tplBox = { window: {}, globalThis: {} };
+  vm.runInNewContext(tplJs, tplBox);
+  const handover = tplBox.window.getDefaultAdminTaskTemplatesConfig().templates.find(t => t.key === 'next_year_handover');
+  assert.ok(handover, 'next_year_handover テンプレートが存在すること');
+  assert.equal(handover.category, '次年度引継ぎ');
+  assert.equal(handover.items.length, 10, '3フェーズ10項目で構成されていること');
+  const phases = new Set(handover.items.map(i => i.phase));
+  assert.deepEqual([...phases].sort(), ['p1', 'p2', 'p3']);
+  assert.equal(tplBox.window.inferAdminTaskTemplateKey('１年生研修'), 'next_year_handover');
+  assert.equal(tplBox.window.inferAdminTaskTemplateKey('次年度引継ぎ'), 'next_year_handover');
+});

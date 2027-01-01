@@ -12,6 +12,7 @@ const ADMIN_TASK_CATEGORY_PRESETS = [
   'コンクール',
   '演奏会・依頼演奏',
   '合宿・行事',
+  '次年度引継ぎ',
   '広報・SNS',
   '会計・備品',
   '楽譜・資料',
@@ -165,6 +166,66 @@ function resolveDayScheduleTargetForTaskItem(task, sub = null) {
   }
 
   return { linked: false };
+}
+
+function resolveAdvisorAutoTaskJumpLink(st, t) {
+  const isAdv = typeof isAdvisor === 'function' && isAdvisor();
+  if (!isAdv || !st) return null;
+  if (typeof window.resolveAdvisorAutoTaskLink === 'function') {
+    return window.resolveAdvisorAutoTaskLink(st, t, { isAdvisorUser: true });
+  }
+  const ik = String(st.item_key || '').trim();
+  if (!ik) return null;
+  const fy = Number(t?.fiscal_year) || null;
+  const parts = ik.split(':');
+  const prefix = parts[0];
+  if (prefix === 'acc_voucher') {
+    const bookId = parts.length >= 3 ? parts[1] : '';
+    const txId = parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || '');
+    return { tab: 'accounting', subTab: 'vouchers', label: '🧾 伝票タブを開く', bookId, txId, fiscalYear: fy };
+  }
+  if (prefix === 'acc_voucher_doc') return { tab: 'accounting', subTab: 'vouchers', label: '🧾 伝票タブを開く', docId: parts.slice(1).join(':'), fiscalYear: fy };
+  if (prefix === 'acc_planned') return { tab: 'accounting', subTab: 'ledger', filterPayment: 'planned', label: '💰 会計（予定）を開く', bookId: parts.length >= 3 ? parts[1] : '', txId: parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || ''), fiscalYear: fy };
+  if (prefix === 'acc_reimb') return { tab: 'accounting', subTab: 'ledger', filterPayment: 'pending_advance', label: '💰 会計（立替）を開く', bookId: parts.length >= 3 ? parts[1] : '', txId: parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || ''), fiscalYear: fy };
+  if (prefix === 'adv_doc') {
+    const dt = parts[1] || '';
+    return { tab: 'advisorDocs', subTab: (dt === 'kian' || dt === 'circulation') ? 'kian' : (dt === 'lecturer_receipt' ? 'lecturer' : 'parent'), label: '📄 顧問文書を開く', docType: dt, docId: parts.slice(2).join(':'), fiscalYear: fy };
+  }
+  if (prefix === 'adv_lec_unpaid') return { tab: 'advisorDocs', subTab: 'lecturer', label: '🎓 講師出勤簿を開く', fiscalYear: fy };
+  if (prefix === 'adv_col') return { tab: 'advisorDocs', subTab: 'collections', label: '📋 徴収シートを開く', colId: parts.slice(1).join(':'), fiscalYear: fy };
+  if (prefix === 'adv_assembly') return { tab: 'advisorDocs', subTab: 'assembly', label: '📑 総会資料を開く', fiscalYear: Number(parts[1]) || fy };
+  return null;
+}
+
+async function openAdvisorAutoTaskLink(link) {
+  if (!link || typeof isAdvisor !== 'function' || !isAdvisor()) return;
+  if (link.tab === 'accounting') {
+    if (typeof ensureScriptsLoaded === 'function' && typeof TAB_SCRIPT_DEPS !== 'undefined' && TAB_SCRIPT_DEPS.accounting) {
+      await ensureScriptsLoaded(TAB_SCRIPT_DEPS.accounting).catch(() => {});
+    }
+    if (typeof ACC_STATE !== 'undefined') {
+      if (link.fiscalYear) ACC_STATE.selectedYear = Number(link.fiscalYear);
+      if (link.bookId) ACC_STATE.selectedBookId = link.bookId;
+      ACC_STATE.subTab = link.subTab || 'ledger';
+      if (link.filterPayment) ACC_STATE.filterPayment = link.filterPayment;
+    }
+    if (link.subTab === 'vouchers' && link.txId) {
+      window.__ACC_VOUCHER_PREFILL__ = { txId: link.txId, bookId: link.bookId || '', fiscalYear: link.fiscalYear || null };
+    }
+    if (typeof navigate === 'function') navigate('accounting');
+    return;
+  }
+  if (link.tab === 'advisorDocs') {
+    if (typeof ensureScriptsLoaded === 'function' && typeof TAB_SCRIPT_DEPS !== 'undefined' && TAB_SCRIPT_DEPS.advisorDocs) {
+      await ensureScriptsLoaded(TAB_SCRIPT_DEPS.advisorDocs).catch(() => {});
+    }
+    if (typeof ADV_STATE !== 'undefined') {
+      if (link.fiscalYear) ADV_STATE.selectedYear = Number(link.fiscalYear);
+      ADV_STATE.subTab = link.subTab || 'collections';
+      if (link.colId) ADV_STATE.selectedCollectionId = link.colId;
+    }
+    if (typeof navigate === 'function') navigate('advisorDocs');
+  }
 }
 
 function getDayScheduleButtonMetaForTaskItem(task, sub = null) {
@@ -2631,6 +2692,15 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
       ` : ''}
 
       <div class="space-y-2 pt-1">
+        ${(() => {
+          const advLink = isSub ? resolveAdvisorAutoTaskJumpLink(st, t) : null;
+          return advLink ? `
+            <button type="button" id="atd-adv-link-btn"
+              class="w-full py-2.5 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">
+              ${esc(advLink.label)} ›
+            </button>
+          ` : '';
+        })()}
         ${dsMeta.show ? `
           <button type="button" id="atd-daybuilder-btn"
             class="w-full py-2.5 px-3 rounded-2xl ${dsMeta.isCreated ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-300' : 'bg-amber-400 hover:bg-amber-300 text-navy-950'} text-xs font-extrabold shadow-sm">
@@ -2727,6 +2797,13 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
     </div>
   `, root => {
     const reopenDetail = () => openAdminTaskDetailModal(taskId, subId, { isPastMode });
+
+    root.querySelector('#atd-adv-link-btn')?.addEventListener('click', () => {
+      const advLink = isSub ? resolveAdvisorAutoTaskJumpLink(st, t) : null;
+      if (!advLink) return;
+      closeModal();
+      openAdvisorAutoTaskLink(advLink);
+    });
 
     root.querySelector('#atd-daybuilder-btn')?.addEventListener('click', () => {
       closeModal();
@@ -3145,6 +3222,10 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
           </div>
           <span class="text-slate-400 text-base font-bold shrink-0">›</span>
         </button>
+        ${(() => {
+          const advLink = isSub ? resolveAdvisorAutoTaskJumpLink(st, t) : null;
+          return advLink ? `<button type="button" data-at-adv-link="${esc(t.id)}" data-at-adv-sub="${esc(st.id)}" class="at-adv-link-btn px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap">${esc(advLink.label)}</button>` : '';
+        })()}
       </div>
 
       ${isCommentOpen ? renderAdminTaskCommentsHTML(t, { isPastMode }) : ''}
@@ -3275,6 +3356,10 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
           </div>
           <span class="text-slate-400 text-sm font-bold shrink-0">›</span>
         </button>
+        ${(() => {
+          const advLink = resolveAdvisorAutoTaskJumpLink(st, t);
+          return advLink ? `<button type="button" data-at-adv-link="${esc(t.id)}" data-at-adv-sub="${esc(st.id)}" class="at-adv-link-btn px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap">${esc(advLink.label)}</button>` : '';
+        })()}
       </div>
     `;
   };
@@ -6764,6 +6849,18 @@ function bindAdminTasksListActions(scopeEl) {
         if (subToggleBtn.isConnected) subToggleBtn.disabled = false;
         showToast(`サブタスク更新エラー：${err?.message || err}`, 'error');
       }
+      return;
+    }
+
+    const advLinkBtn = target.closest('.at-adv-link-btn');
+    if (advLinkBtn) {
+      const taskId = advLinkBtn.dataset.atAdvLink;
+      const subId = advLinkBtn.dataset.atAdvSub || '';
+      const raw = (db.adminTasks || []).find(x => x.id === taskId);
+      const t = normalizeAdminTask(raw);
+      const sub = t && subId ? t.subtasks.find(s => s.id === subId) : null;
+      const advLink = sub ? resolveAdvisorAutoTaskJumpLink(sub, t) : null;
+      if (advLink) openAdvisorAutoTaskLink(advLink);
       return;
     }
 

@@ -1964,6 +1964,17 @@ function bindParentAssemblySubTab(s = {}) {
         ADV_STATE.assemblyDocId = data.id;
       }
       if (!ensureAdvisorAccessForDocs()) return;
+      if (typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+        await window.syncAdvisorAutoWorkflowTask({
+          kind: 'docs',
+          fiscalYear: Number(ADV_STATE.selectedYear),
+          itemKey: `adv_assembly:${ADV_STATE.selectedYear}`,
+          title: `[保護者総会資料] ${ADV_STATE.selectedYear}年度 定期総会資料（確認・印刷・配布）`,
+          dueDate: d.meetingDate || '',
+          phase: 'assembly',
+          phaseLabel: '📑 保護者総会資料'
+        }).catch(() => {});
+      }
       ADV_STATE.assemblyDirty = false;
       await loadAdvisorDocsData(true);
       if (!ensureAdvisorAccessForDocs()) return;

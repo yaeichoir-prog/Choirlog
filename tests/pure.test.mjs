@@ -5660,3 +5660,105 @@ test('v20.156: サイドメニューのアコーディオン開閉＆スクロ�
   assert.ok(!appJs.includes('deskCollapsedGroups') && !appJs.includes('drawerCollapsedGroups'));
   assert.ok(!appJs.includes('function isNavGroupCollapsed'));
 });
+
+test('v20.157: Realtime破棄済み旧チャンネルのCLOSED無視による⚠️2秒点滅ループ防止＆hdr-sync同期', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+
+  // 1. ソース契約検証
+  assert.ok(coreJs.includes('let _rtChannelSeq = 0;'));
+  assert.ok(coreJs.includes('let _rtStableTimer = null;'));
+  assert.ok(coreJs.includes('if (mySeq !== _rtChannelSeq || ch !== ui.realtimeChannel) return;'));
+  assert.ok(coreJs.includes('`choirlog-live-sync-${mySeq}`'));
+  assert.ok(coreJs.includes('const oldCh = ui.realtimeChannel;\n  ui.realtimeChannel = null;') || coreJs.includes('const oldCh = ui.realtimeChannel;\r\n  ui.realtimeChannel = null;'));
+  assert.ok(coreJs.includes("const hdrSync = document.getElementById('hdr-sync');"));
+  assert.ok(coreJs.includes("if (isOnline && (ui.syncStatusIcon === '⚠️' || !ui.realtimeChannel))"));
+
+  // 2. 実動作検証（removeChannel 内で旧チャンネル CLOSED が即発火するモック）
+  const startIdx = coreJs.indexOf('let _rtReconnectTimer = null;');
+  const endIdx = coreJs.indexOf("  if (!visibilitySyncBound && typeof document !== 'undefined'", startIdx);
+  assert.ok(startIdx >= 0 && endIdx > startIdx, 'Realtime関数ブロックを抽出できる');
+  const snippet = coreJs.slice(startIdx, endIdx) + '\n}';
+
+  const channels = [];
+  const scheduled = [];
+  const hdrEl = { textContent: '⚡' };
+  const deskEl = { textContent: '⚡' };
+  const sbMock = {
+    channel(name) {
+      const ch = {
+        name,
+        _statusCb: null,
+        _pgCb: null,
+        on(_type, _filter, cb) { ch._pgCb = cb; return ch; },
+        subscribe(cb) { ch._statusCb = cb; return ch; }
+      };
+      channels.push(ch);
+      return ch;
+    },
+    removeChannel(ch) {
+      if (ch && typeof ch._statusCb === 'function') {
+        ch._statusCb('CLOSED');
+      }
+    }
+  };
+  const sandbox = {
+    sb: sbMock,
+    ui: { syncStatusIcon: '⚡', realtimeChannel: null, realtimeDebounceTimer: null, lastSyncAt: 0 },
+    currentUser: { id: 'u1' },
+    profile: { is_approved: true },
+    navigator: { onLine: true },
+    document: {
+      getElementById(id) {
+        if (id === 'hdr-sync') return hdrEl;
+        if (id === 'desk-sync') return deskEl;
+        return null;
+      },
+      querySelectorAll() { return []; }
+    },
+    window: {},
+    setTimeout(fn, ms) {
+      const t = { fn, ms, cleared: false };
+      scheduled.push(t);
+      return t;
+    },
+    clearTimeout(t) { if (t) t.cleared = true; },
+    applyRealtimePayloadToLocalDb() { return true; },
+    scheduleSafeRenderFromRealtime() {},
+    runBackgroundSyncSafely() {},
+    console
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(snippet, sandbox);
+
+  // 初回接続 → SUBSCRIBED → teardownRealtimeSync（removeChannel で即 CLOSED 発火）
+  sandbox.setupRealtimeAndVisibilitySync();
+  assert.equal(channels.length, 1);
+  channels[0]._statusCb('SUBSCRIBED');
+  assert.equal(sandbox.ui.syncStatusIcon, '⚡');
+  assert.equal(hdrEl.textContent, '⚡');
+
+  const reconnectBeforeTeardown = scheduled.filter(t => t.ms >= 2000 && t.ms !== 5000).length;
+  sandbox.teardownRealtimeSync();
+  assert.equal(sandbox.ui.syncStatusIcon, '⚡', '破棄済み旧チャンネルの CLOSED で ⚠️ にならない');
+  assert.equal(hdrEl.textContent, '⚡');
+  assert.equal(deskEl.textContent, '⚡');
+  assert.equal(scheduled.filter(t => t.ms >= 2000 && t.ms !== 5000).length, reconnectBeforeTeardown, '再接続タイマーを新規予約しない');
+
+  // 再接続後も別トピック名になり、旧チャンネル CLOSED 後発でも無視される
+  sandbox.setupRealtimeAndVisibilitySync();
+  assert.equal(channels.length, 2);
+  assert.notEqual(channels[0].name, channels[1].name);
+  channels[1]._statusCb('SUBSCRIBED');
+  channels[0]._statusCb('CLOSED');
+  assert.equal(sandbox.ui.syncStatusIcon, '⚡');
+  assert.equal(hdrEl.textContent, '⚡');
+  assert.equal(deskEl.textContent, '⚡');
+
+  // 現行チャンネルの実際の切断は ⚠️ になり hdr-sync / desk-sync 両方へ反映され指数バックオフで再接続予約される
+  channels[1]._statusCb('CHANNEL_ERROR');
+  assert.equal(sandbox.ui.syncStatusIcon, '⚠️');
+  assert.equal(hdrEl.textContent, '⚠️');
+  assert.equal(deskEl.textContent, '⚠️');
+  const activeReconnects = scheduled.filter(t => !t.cleared && t.ms === 2000);
+  assert.equal(activeReconnects.length, 1, '初回バックオフ 2000ms で再接続予約される');
+});

@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.156';
+const CHOIR_APP_VERSION = '20.157';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -3031,9 +3031,13 @@ function scheduleSafeRenderFromRealtime(changedTable = '') {
 }
 
 let _rtReconnectTimer = null;
+let _rtStableTimer = null;
+let _rtChannelSeq = 0;
 function updateSyncStatusBadgeDom() {
   if (typeof document === 'undefined') return;
   const icon = (typeof ui === 'object' && ui && ui.syncStatusIcon) ? ui.syncStatusIcon : '⚡';
+  const hdrSync = document.getElementById('hdr-sync');
+  if (hdrSync) hdrSync.textContent = icon;
   const deskSync = document.getElementById('desk-sync');
   if (deskSync) deskSync.textContent = icon;
   document.querySelectorAll('[data-sync-status-icon]').forEach(el => {
@@ -3045,18 +3049,24 @@ if (typeof window !== 'undefined') window.updateSyncStatusBadgeDom = updateSyncS
 let _rtReconnectAttempts = 0;
 
 function teardownRealtimeSync() {
+  _rtChannelSeq += 1;
   if (_rtReconnectTimer) {
     clearTimeout(_rtReconnectTimer);
     _rtReconnectTimer = null;
+  }
+  if (_rtStableTimer) {
+    clearTimeout(_rtStableTimer);
+    _rtStableTimer = null;
   }
   if (ui.realtimeDebounceTimer) {
     clearTimeout(ui.realtimeDebounceTimer);
     ui.realtimeDebounceTimer = null;
   }
-  if (ui.realtimeChannel && sb && typeof sb.removeChannel === 'function') {
-    try { sb.removeChannel(ui.realtimeChannel); } catch (_) {}
-  }
+  const oldCh = ui.realtimeChannel;
   ui.realtimeChannel = null;
+  if (oldCh && sb && typeof sb.removeChannel === 'function') {
+    try { sb.removeChannel(oldCh); } catch (_) {}
+  }
 }
 
 let _resumeInFlight = null;
@@ -3073,6 +3083,11 @@ async function handleAppResume({ forceSync = false } = {}) {
           if (typeof performAppLogout === 'function') await performAppLogout();
           return;
         }
+      }
+      const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+      if (isOnline && (ui.syncStatusIcon === '⚠️' || !ui.realtimeChannel)) {
+        _rtReconnectAttempts = 0;
+        setupRealtimeAndVisibilitySync();
       }
       if (forceSync || (Date.now() - (ui.lastSyncAt || 0) > 30000)) {
         runBackgroundSyncSafely();
@@ -3093,46 +3108,64 @@ async function handleAppResume({ forceSync = false } = {}) {
 let visibilitySyncBound = false;
 function setupRealtimeAndVisibilitySync() {
   teardownRealtimeSync();
+  const mySeq = _rtChannelSeq;
   if (sb && typeof sb.channel === 'function') {
     try {
       let hasSubscribedOnce = false;
       let wasDisconnected = false;
-      ui.realtimeChannel = sb
-        .channel('choirlog-live-sync')
+      const ch = sb
+        .channel(`choirlog-live-sync-${mySeq}`)
         .on('postgres_changes', { event: '*', schema: 'public' }, payload => {
+          if (mySeq !== _rtChannelSeq || ch !== ui.realtimeChannel) return;
           const changed = applyRealtimePayloadToLocalDb(payload);
           if (changed) {
             ui.lastSyncAt = Date.now();
             scheduleSafeRenderFromRealtime(payload?.table || '');
           }
-        })
-        .subscribe(status => {
-          if (status === 'SUBSCRIBED') {
-            _rtReconnectAttempts = 0;
-            ui.syncStatusIcon = '⚡';
-            if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
-            if (hasSubscribedOnce && wasDisconnected) {
-              wasDisconnected = false;
-              runBackgroundSyncSafely();
+        });
+      ui.realtimeChannel = ch;
+      ch.subscribe(status => {
+        if (mySeq !== _rtChannelSeq || ch !== ui.realtimeChannel) return;
+        if (status === 'SUBSCRIBED') {
+          if (_rtStableTimer) {
+            clearTimeout(_rtStableTimer);
+            _rtStableTimer = null;
+          }
+          _rtStableTimer = setTimeout(() => {
+            _rtStableTimer = null;
+            if (mySeq === _rtChannelSeq && ch === ui.realtimeChannel) {
+              _rtReconnectAttempts = 0;
             }
-            hasSubscribedOnce = true;
-          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
-            if (hasSubscribedOnce) {
-              wasDisconnected = true;
-              ui.syncStatusIcon = '⚠️';
-              if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
-              const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
-              if (isOnline && currentUser && profile?.is_approved && _rtReconnectAttempts < 3 && !_rtReconnectTimer) {
-                const delay = Math.min(15000, 2000 * Math.pow(2, _rtReconnectAttempts));
-                _rtReconnectAttempts += 1;
-                _rtReconnectTimer = setTimeout(() => {
-                  _rtReconnectTimer = null;
-                  if (currentUser && profile?.is_approved) setupRealtimeAndVisibilitySync();
-                }, delay);
-              }
+          }, 5000);
+          ui.syncStatusIcon = '⚡';
+          if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
+          if (hasSubscribedOnce && wasDisconnected) {
+            wasDisconnected = false;
+            runBackgroundSyncSafely();
+          }
+          hasSubscribedOnce = true;
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          if (_rtStableTimer) {
+            clearTimeout(_rtStableTimer);
+            _rtStableTimer = null;
+          }
+          if (hasSubscribedOnce) {
+            wasDisconnected = true;
+            ui.syncStatusIcon = '⚠️';
+            if (typeof updateSyncStatusBadgeDom === 'function') updateSyncStatusBadgeDom();
+            const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
+            if (isOnline && currentUser && profile?.is_approved && _rtReconnectAttempts < 3 && !_rtReconnectTimer) {
+              const delay = Math.min(15000, 2000 * Math.pow(2, _rtReconnectAttempts));
+              _rtReconnectAttempts += 1;
+              _rtReconnectTimer = setTimeout(() => {
+                _rtReconnectTimer = null;
+                if (mySeq !== _rtChannelSeq) return;
+                if (currentUser && profile?.is_approved) setupRealtimeAndVisibilitySync();
+              }, delay);
             }
           }
-        });
+        }
+      });
     } catch (_) {}
   }
 

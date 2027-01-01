@@ -183,7 +183,11 @@ function resetAccountingState() {
   ACC_STATE.filterPayment = 'all';
   ACC_STATE.filterKeyword = '';
   ACC_STATE.signedUrlCache.clear();
-  if (typeof window !== 'undefined') delete window.__ADV_DOC_PREFILL__;
+  if (typeof resetAccountingVouchersState === 'function') resetAccountingVouchersState();
+  if (typeof window !== 'undefined') {
+    delete window.__ADV_DOC_PREFILL__;
+    delete window.__ACC_VOUCHER_PREFILL__;
+  }
 }
 
 // ----------------------------------------------------------------------------
@@ -786,23 +790,42 @@ async function resizeReceiptImage(file, maxSide = 1600, quality = 0.82) {
   }
 }
 
-async function uploadAccountingReceipt(bookId, file) {
+function accFiscalYearFolderLabel(fiscalYear) {
+  const fy = Number(fiscalYear) || getDefaultAccountingFiscalYear();
+  const reiwa = fy - 2018;
+  const fw = n => String(n).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0));
+  return reiwa >= 1 ? `令和${fw(reiwa)}` : `${fy}年度`;
+}
+
+async function uploadAccountingReceipt(bookId, file, fiscalYear = null) {
   if (!ensureAdvisorAccessForAccounting() || !sb || !file) throw new Error('アップロード権限またはファイルが不足しています');
-  const prepared = await resizeReceiptImage(file, 1600, 0.82);
+  if (typeof isDriveUploadConfigured !== 'function' || !isDriveUploadConfigured()) {
+    throw new Error('領収書はGoogleドライブ保存に切り替え済みです。顧問アカウントの「📁 Drive保存先設定」からGAS URLを設定してください。');
+  }
+  const isPdf = String(file.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(String(file.name || ''));
+  const prepared = isPdf ? file : await resizeReceiptImage(file, 1600, 0.82);
   const extMatch = /\.([a-zA-Z0-9]+)$/.exec(String(prepared.name || ''));
-  const ext = (extMatch ? extMatch[1].toLowerCase() : (prepared.type === 'application/pdf' ? 'pdf' : 'jpg')).replace(/[^a-z0-9]/g, '') || 'jpg';
-  const rand = Math.random().toString(36).slice(2, 8);
-  const path = `${bookId}/${Date.now()}_${rand}.${ext}`;
-  const { error } = await sb.storage.from(ACCOUNTING_BUCKET).upload(path, prepared, {
-    contentType: prepared.type || 'image/jpeg',
-    upsert: false
+  const ext = (extMatch ? extMatch[1].toLowerCase() : (isPdf ? 'pdf' : 'jpg')).replace(/[^a-z0-9]/g, '') || (isPdf ? 'pdf' : 'jpg');
+  const safeBase = String(file.name || 'receipt').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) || 'receipt';
+  const stamp = (typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)).replace(/-/g, '');
+  const uploadName = `${stamp}_${safeBase}_${Math.random().toString(36).slice(2, 6)}.${ext}`;
+  const fyLabel = accFiscalYearFolderLabel(fiscalYear || ACC_STATE.selectedYear);
+  const json = await uploadMediaViaDriveEdge({
+    blob: prepared,
+    fileName: uploadName,
+    mimeType: isPdf ? 'application/pdf' : (prepared.type || 'image/jpeg'),
+    category: 'accounting_receipt',
+    subFolder: `${fyLabel}/領収書・証憑`
   });
-  if (error) throw error;
-  return path;
+  const shortDisplay = `${safeBase}.${ext}`.replace(/\|/g, '_').slice(0, 48);
+  return `drive:${json.fileId}|${isPdf ? 'pdf' : 'img'}|${shortDisplay}`;
 }
 
 async function deleteAccountingReceiptFile(path) {
   if (!ensureAdvisorAccessForAccounting() || !sb || !path) return;
+  const ref = typeof parseAccountingReceiptRef === 'function' ? parseAccountingReceiptRef(path) : { isDrive: false };
+  // Googleドライブ保管証憑は監査証跡として自動削除せず保護する
+  if (ref.isDrive) return;
   try {
     await sb.storage.from(ACCOUNTING_BUCKET).remove([path]);
     ACC_STATE.signedUrlCache.delete(path);
@@ -811,6 +834,10 @@ async function deleteAccountingReceiptFile(path) {
 
 async function getAccountingReceiptSignedUrl(path) {
   if (!ensureAdvisorAccessForAccounting() || !sb || !path) return '';
+  const ref = typeof parseAccountingReceiptRef === 'function' ? parseAccountingReceiptRef(path) : { isDrive: false };
+  if (ref.isDrive) {
+    return ref.isPdf ? ref.viewUrl : (ref.thumbnailUrl || ref.viewUrl);
+  }
   const cached = ACC_STATE.signedUrlCache.get(path);
   if (cached && cached.expiresAt > Date.now() + 60 * 1000) return cached.url;
   const { data, error } = await sb.storage.from(ACCOUNTING_BUCKET).createSignedUrl(path, 3600);
@@ -1297,8 +1324,11 @@ function buildReceiptsSheetHTML(book, categories, transactions, urlMap = new Map
       ` : `
         <div class="acc-receipt-grid">
           ${withReceipts.map(tx => {
+            const ref = typeof parseAccountingReceiptRef === 'function'
+              ? parseAccountingReceiptRef(tx.receipt_path)
+              : { isDrive: false, isPdf: /\.pdf($|\?)/i.test(String(tx.receipt_path || '')), name: '' };
             const url = urlMap.get(tx.receipt_path) || '';
-            const isPdf = /\.pdf($|\?)/i.test(String(tx.receipt_path || ''));
+            const isPdf = ref.isPdf;
             const catName = catMap.get(String(tx.category_id || '')) || '';
             return `
               <div class="acc-receipt-card">
@@ -1312,8 +1342,10 @@ function buildReceiptsSheetHTML(book, categories, transactions, urlMap = new Map
                 </div>
                 <div class="acc-receipt-img-wrap">
                   ${isPdf
-                    ? '<div style="font-size:8.5pt;color:#475569;text-align:center;">PDF証憑（原本ファイル別途保管）</div>'
-                    : (url ? `<img src="${esc(url)}" alt="領収書 ${esc(tx.voucher_no || '')}" />` : '<div style="font-size:8.5pt;color:#64748b;">画像読込中…</div>')}
+                    ? `<div style="font-size:8.5pt;color:#475569;text-align:center;">PDF証憑（${ref.isDrive ? 'Googleドライブ非公開保管' : '原本ファイル別途保管'}）${ref.name ? `<br>${esc(ref.name)}` : ''}</div>`
+                    : (url
+                      ? `<img src="${esc(url)}" alt="領収書 ${esc(tx.voucher_no || '')}" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><div style="display:none;font-size:8pt;color:#475569;text-align:center;">Googleドライブ非公開保管中<br>${esc(ref.name || tx.voucher_no || '領収書')}</div>`
+                      : '<div style="font-size:8.5pt;color:#64748b;">画像読込中…</div>')}
                 </div>
               </div>
             `;
@@ -1487,7 +1519,9 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         });
         if (!ok) return;
         try {
-          const receiptPaths = getTransactionsForBook(existingBook.id).map(t => t?.receipt_path).filter(Boolean);
+          const receiptPaths = getTransactionsForBook(existingBook.id)
+            .map(t => t?.receipt_path)
+            .filter(p => Boolean(p) && !(typeof parseAccountingReceiptRef === 'function' && parseAccountingReceiptRef(p).isDrive));
           const delRes = await sb.from('accounting_books').delete().eq('id', existingBook.id).select('id');
           assertAffectedRows(delRes, 1, '会計ブックが見つからないか、削除権限がありません');
           if (receiptPaths.length && sb?.storage) {
@@ -2031,7 +2065,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
         let shouldDeleteOldAfterDb = false;
 
         if (pickedFile) {
-          uploadedNewPath = await uploadAccountingReceipt(book.id, pickedFile);
+          uploadedNewPath = await uploadAccountingReceipt(book.id, pickedFile, book.fiscal_year);
           receipt_path = uploadedNewPath;
           if (oldReceiptPath) shouldDeleteOldAfterDb = true;
         } else if (delFile && oldReceiptPath) {
@@ -2138,6 +2172,16 @@ function renderAccountingView() {
   const summary = book ? computeAccountingSummary(book, txs) : null;
   const catMap = new Map(cats.map(c => [String(c.id), c.name]));
 
+  if (typeof window !== 'undefined' && window.__ACC_VOUCHER_PREFILL__) {
+    ACC_STATE.subTab = 'vouchers';
+    if (window.__ACC_VOUCHER_PREFILL__.bookId && ACC_STATE.books.some(b => b.id === window.__ACC_VOUCHER_PREFILL__.bookId)) {
+      ACC_STATE.selectedBookId = window.__ACC_VOUCHER_PREFILL__.bookId;
+    }
+    if (typeof applyAccountingVoucherPrefillIfAny === 'function') {
+      applyAccountingVoucherPrefillIfAny(getCurrentAccountingBook() || book, cats, txs);
+    }
+  }
+
   // 絞り込み
   const months = [...new Set(txs.map(t => String(t.transaction_date || '').slice(0, 7)).filter(Boolean))].sort();
   const kw = String(ACC_STATE.filterKeyword || '').trim().toLowerCase();
@@ -2221,6 +2265,10 @@ function renderAccountingView() {
             <button type="button" data-acc-sub="reports"
               class="acc-sub-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${ACC_STATE.subTab === 'reports' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">
               🖨️ 帳票・CSV
+            </button>
+            <button type="button" data-acc-sub="vouchers"
+              class="acc-sub-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${ACC_STATE.subTab === 'vouchers' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">
+              🧾 支出・収入伝票
             </button>
             ${book.is_closed ? '<span class="px-2.5 py-1 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🔒 年度締め済</span>' : ''}
           </div>
@@ -2432,6 +2480,7 @@ function renderAccountingView() {
                           <td class="px-2 py-2 align-middle whitespace-nowrap text-right">
                             <div class="inline-flex items-center gap-1">
                               ${isPlanned && !book.is_closed ? `<button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">確定</button>` : ''}
+                              ${!isAdvanceTransfer ? `<button type="button" data-acc-voucher="${esc(tx.id)}" class="acc-voucher-btn px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold" title="支出・収入伝票を作成">伝票</button>` : ''}
                               ${isLecturerHonorarium ? `<button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[10px] font-bold" title="出勤簿兼領収書を作成">領収書</button>` : ''}
                               ${tx.receipt_path ? `<button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 text-slate-700 text-[10px] font-bold" title="証憑を表示">📎</button>` : ''}
                               ${isPendingAdv && !book.is_closed ? `<button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn px-2 py-1 rounded bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">精算済</button>` : ''}
@@ -2498,6 +2547,7 @@ function renderAccountingView() {
                           <span class="text-[10px] font-bold text-slate-500 truncate">${tx.voucher_no ? `${esc(tx.voucher_no)} ・ ` : ''}${esc(ACCOUNTING_PAYMENT_LABELS[tx.payment_method] || tx.payment_method)}</span>
                           <div class="flex items-center gap-1 flex-wrap justify-end shrink-0">
                             ${isPlanned && !book.is_closed ? `<button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn min-h-[34px] px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-extrabold">確定</button>` : ''}
+                            ${!isAdvanceTransfer ? `<button type="button" data-acc-voucher="${esc(tx.id)}" class="acc-voucher-btn min-h-[34px] px-2 py-1 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">伝票</button>` : ''}
                             ${isLecturerHonorarium ? `<button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn min-h-[34px] px-2 py-1 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">領収書</button>` : ''}
                             ${tx.receipt_path ? `<button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt min-h-[34px] px-2 py-1 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">📎</button>` : ''}
                             ${isPendingAdv && !book.is_closed ? `<button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn min-h-[34px] px-2 py-1 rounded bg-amber-500 text-white text-[10px] font-extrabold">精算済</button>` : ''}
@@ -2656,7 +2706,11 @@ function renderAccountingView() {
             <p class="text-[11px] text-slate-500">※ 明細が0件の科目は「削除」できます。すでに明細が紐づく科目は「非表示」チェックで選択肢から外せます。</p>
           </section>
         `;
-        })() : `
+        })() : (ACC_STATE.subTab === 'vouchers' ? (
+          typeof renderAccountingVouchersTab === 'function'
+            ? renderAccountingVouchersTab(book, cats, txs)
+            : '<div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600">伝票モジュールを読み込んでいます…</div>'
+        ) : `
           <!-- 帳票出力・印刷・CSVタブ -->
           <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2667,6 +2721,7 @@ function renderAccountingView() {
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <button type="button" id="acc-print-btn" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">🖨️ A4印刷 / PDF保存</button>
+                <button type="button" id="acc-drive-pdf-btn" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">☁️ DriveにPDF保存</button>
                 <button type="button" id="acc-csv-sum-btn" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold">📥 科目別CSV</button>
                 <button type="button" id="acc-csv-led-btn" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold">📥 出納帳CSV</button>
               </div>
@@ -2748,7 +2803,7 @@ function renderAccountingView() {
               </div>
             </div>
           </section>
-        `)}
+        `))}
       `}
     </div>
   `;
@@ -2956,6 +3011,22 @@ function bindAccountingView() {
     });
   });
 
+  document.querySelectorAll('.acc-voucher-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tx = txs.find(x => x.id === btn.dataset.accVoucher);
+      if (!tx) return;
+      if (typeof window !== 'undefined') {
+        window.__ACC_VOUCHER_PREFILL__ = {
+          txId: tx.id,
+          bookId: book.id,
+          fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear()
+        };
+      }
+      ACC_STATE.subTab = 'vouchers';
+      renderView();
+    });
+  });
+
   document.querySelectorAll('.acc-lecturer-doc-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const tx = txs.find(x => x.id === btn.dataset.accLecturer);
@@ -3017,18 +3088,22 @@ function bindAccountingView() {
       if (!path) return;
       btn.disabled = true;
       try {
+        const ref = typeof parseAccountingReceiptRef === 'function'
+          ? parseAccountingReceiptRef(path)
+          : { isDrive: false, isPdf: /\.pdf($|\?)/i.test(path), viewUrl: '', thumbnailUrl: '', name: '' };
         const url = await getAccountingReceiptSignedUrl(path);
-        if (!url) { showToast('領収書URLの取得に失敗しました', 'error'); return; }
-        const isPdf = /\.pdf($|\?)/i.test(path);
+        const openUrl = ref.isDrive ? (ref.viewUrl || url) : url;
+        if (!openUrl) { showToast('領収書URLの取得に失敗しました', 'error'); return; }
+        const isPdf = ref.isPdf;
         openModal(`
           <div class="space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-sm font-extrabold text-slate-900">📎 領収書・証憑プレビュー</h3>
-              <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-extrabold text-slate-900 truncate">📎 領収書・証憑プレビュー${ref.isDrive ? '（Drive非公開）' : ''}</h3>
+              <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold shrink-0">×</button>
             </div>
             ${isPdf
-              ? `<div class="p-4 text-center"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">PDFを新しいタブで開く</a></div>`
-              : `<img src="${esc(url)}" alt="領収書" class="w-full max-h-96 object-contain rounded-xl border border-slate-200 bg-slate-50">`}
+              ? `<div class="p-4 text-center space-y-2"><a href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer" class="inline-block px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">${ref.isDrive ? 'GoogleドライブでPDFを開く ↗' : 'PDFを新しいタブで開く ↗'}</a>${ref.isDrive ? '<p class="text-[10px] text-slate-500">※ 非公開ファイルのため、保存先のGoogleアカウントでログインした状態で開いてください。</p>' : ''}</div>`
+              : `<div class="space-y-2"><img src="${esc(url)}" alt="領収書" class="w-full max-h-96 object-contain rounded-xl border border-slate-200 bg-slate-50" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');"><div class="hidden p-4 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-600">非公開ファイルのためサムネイルを表示できません。下のボタンからGoogleドライブで開いてください。</div>${ref.isDrive ? `<div class="text-center"><a href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer" class="inline-block px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">Googleドライブで原本を開く ↗</a></div>` : ''}</div>`}
           </div>
         `);
       } catch (err) {
@@ -3184,6 +3259,9 @@ function bindAccountingView() {
   bindOpt('acc-opt-actual', 'optShowActualBreakdown');
 
   // 帳票タブは決算書・出納帳・領収書すべてにレスポンシブA4フィットを適用
+  if (ACC_STATE.subTab === 'vouchers' && typeof bindAccountingVouchersTab === 'function') {
+    bindAccountingVouchersTab(book, cats, txs);
+  }
   if (ACC_STATE.subTab === 'reports') {
     const stage = document.getElementById('acc-preview-stage');
     if (stage && typeof bindResponsiveA4Preview === 'function') {
@@ -3194,7 +3272,11 @@ function bindAccountingView() {
   // 領収書シートプレビュー時は署名付きURLを非同期解決して差し替え（staleブック切替防止）
   if (ACC_STATE.subTab === 'reports' && ACC_STATE.reportType === 'receipts') {
     const targetBookId = book.id;
-    const withRec = txs.filter(t => t.receipt_path && !/\.pdf($|\?)/i.test(t.receipt_path));
+    const withRec = txs.filter(t => {
+      if (!t.receipt_path) return false;
+      const ref = typeof parseAccountingReceiptRef === 'function' ? parseAccountingReceiptRef(t.receipt_path) : { isPdf: /\.pdf($|\?)/i.test(t.receipt_path) };
+      return !ref.isPdf;
+    });
     if (withRec.length > 0) {
       Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)]))
         .then(pairs => {
@@ -3258,7 +3340,11 @@ function bindAccountingView() {
         html = buildLedgerReportHTML(book, cats, txs);
         docTitle += '_会計出納帳';
       } else {
-        const withRec = txs.filter(t => t.receipt_path && !/\.pdf($|\?)/i.test(t.receipt_path));
+        const withRec = txs.filter(t => {
+      if (!t.receipt_path) return false;
+      const ref = typeof parseAccountingReceiptRef === 'function' ? parseAccountingReceiptRef(t.receipt_path) : { isPdf: /\.pdf($|\?)/i.test(t.receipt_path) };
+      return !ref.isPdf;
+    });
         const pairs = await Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)]));
         html = buildReceiptsSheetHTML(book, cats, txs, new Map(pairs.filter(([, u]) => Boolean(u))));
         docTitle += '_領収書シート';
@@ -3274,6 +3360,47 @@ function bindAccountingView() {
       if (btn.isConnected) btn.disabled = false;
     }
   });
+
+  document.getElementById('acc-drive-pdf-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+    try {
+      let html = '';
+      let docTitle = `${book.fiscal_year}年度_${book.name}`;
+      if (ACC_STATE.reportType === 'settlement') {
+        html = buildSettlementReportHTML(book, cats, txs, {
+          showBudget: ACC_STATE.optShowBudget,
+          showAudit: ACC_STATE.optShowAudit,
+          showAutoNotes: ACC_STATE.optShowAutoNotes,
+          showZeroCats: ACC_STATE.optShowZeroCats,
+          showActualBreakdown: ACC_STATE.optShowActualBreakdown
+        });
+        docTitle += '_収支決算報告書';
+      } else if (ACC_STATE.reportType === 'ledger') {
+        html = buildLedgerReportHTML(book, cats, txs);
+        docTitle += '_会計出納帳';
+      } else {
+        const withRec = txs.filter(t => {
+          if (!t.receipt_path) return false;
+          const ref = typeof parseAccountingReceiptRef === 'function' ? parseAccountingReceiptRef(t.receipt_path) : { isPdf: /\.pdf($|\?)/i.test(t.receipt_path) };
+          return !ref.isPdf;
+        });
+        const pairs = await Promise.all(withRec.map(async t => [t.receipt_path, await getAccountingReceiptSignedUrl(t.receipt_path)]));
+        html = buildReceiptsSheetHTML(book, cats, txs, new Map(pairs.filter(([, u]) => Boolean(u))));
+        docTitle += '_領収書シート';
+      }
+      const fyLabel = accFiscalYearFolderLabel(book.fiscal_year);
+      showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
+      const res = await savePrintableHtmlPdfToDrive({
+        html,
+        fileName: `${docTitle}.pdf`,
+        category: 'accounting_pdf',
+        subFolder: `${fyLabel}/会計帳票PDF`,
+        fitSinglePage: true
+      });
+      showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || docTitle}`, 'success');
+    } catch (err) {
+      showToast(`Drive保存失敗：${err?.message || err}`, 'error');
+    }
+  }, { label: '⏳ PDF保存中...' }));
 
   document.getElementById('acc-csv-sum-btn')?.addEventListener('click', () => {
     const csv = buildAccountingSummaryCsv(book, cats, txs);

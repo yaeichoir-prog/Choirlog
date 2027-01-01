@@ -46,6 +46,43 @@ const ALLOWED_SCHEDULE_MIMES = new Set([
   "image/webp",
 ]);
 
+type DriveUploadCategory =
+  | "recording"
+  | "schedule"
+  | "accounting_receipt"
+  | "accounting_pdf"
+  | "advisor_doc_pdf";
+
+const ALLOWED_DRIVE_CATEGORIES = new Set<DriveUploadCategory>([
+  "recording",
+  "schedule",
+  "accounting_receipt",
+  "accounting_pdf",
+  "advisor_doc_pdf",
+]);
+
+const ADVISOR_PRIVATE_CATEGORIES = new Set<DriveUploadCategory>([
+  "accounting_receipt",
+  "accounting_pdf",
+  "advisor_doc_pdf",
+]);
+
+function normalizeDriveCategory(raw: unknown): DriveUploadCategory {
+  const s = String(raw || "").trim() as DriveUploadCategory;
+  return ALLOWED_DRIVE_CATEGORIES.has(s) ? s : "recording";
+}
+
+function sanitizeSubFolder(raw: unknown): string {
+  const text = String(raw || "").replace(/\\/g, "/").trim();
+  if (!text) return "";
+  const parts = text
+    .split("/")
+    .map((p) => p.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim())
+    .filter((p) => p && p !== "." && p !== "..")
+    .slice(0, 2);
+  return parts.join("/").slice(0, 80);
+}
+
 const BLOCKED_EXT_REGEX = /\.(html?|xhtml|svg|js|mjs|cjs|ts|exe|dll|bat|cmd|ps1|sh|php|py|rb|jar|apk|msi)$/i;
 
 function makeJsonResp(req: Request) {
@@ -66,12 +103,12 @@ function isAllowedGasBridgeUrl(rawUrl: string): boolean {
   }
 }
 
-function normalizeAllowedMime(rawMime: string, fileName: string, category: "recording" | "schedule"): string {
+function normalizeAllowedMime(rawMime: string, fileName: string, category: DriveUploadCategory): string {
   const cleanMime = String(rawMime || "").split(";")[0].trim().toLowerCase();
   const lowerName = String(fileName || "").toLowerCase();
   if (BLOCKED_EXT_REGEX.test(lowerName)) return "";
 
-  if (category === "schedule") {
+  if (category === "schedule" || ADVISOR_PRIVATE_CATEGORIES.has(category)) {
     if (ALLOWED_SCHEDULE_MIMES.has(cleanMime)) return cleanMime;
     if (/\.pdf$/.test(lowerName)) return "application/pdf";
     if (/\.jpe?g$/.test(lowerName)) return "image/jpeg";
@@ -197,7 +234,8 @@ Deno.serve(async (req: Request) => {
     }, 503);
   }
 
-  let category: "recording" | "schedule" = "recording";
+  let category: DriveUploadCategory = "recording";
+  let subFolder = "";
   let fileName = "";
   let rawMime = "";
   let eventId = "";
@@ -213,7 +251,8 @@ Deno.serve(async (req: Request) => {
       if (!(fileEntry instanceof File)) {
         return jsonResp({ ok: false, error: "アップロード対象のファイルが見つかりません" }, 400);
       }
-      category = String(form.get("category") || "") === "schedule" ? "schedule" : "recording";
+      category = normalizeDriveCategory(form.get("category"));
+      subFolder = sanitizeSubFolder(form.get("subFolder"));
       fileName = String(form.get("fileName") || fileEntry.name || `choir_${Date.now()}`).trim();
       rawMime = String(form.get("mimeType") || fileEntry.type || "").trim();
       eventId = String(form.get("eventId") || "").trim().slice(0, 120);
@@ -229,7 +268,8 @@ Deno.serve(async (req: Request) => {
       base64Data = encodeBytesToBase64(bytes);
     } else {
       const body = await req.json();
-      category = body?.category === "schedule" ? "schedule" : "recording";
+      category = normalizeDriveCategory(body?.category);
+      subFolder = sanitizeSubFolder(body?.subFolder);
       fileName = String(body?.fileName || `choir_${Date.now()}`).trim();
       rawMime = String(body?.mimeType || "").trim();
       eventId = String(body?.eventId || "").trim().slice(0, 120);
@@ -250,6 +290,13 @@ Deno.serve(async (req: Request) => {
     return jsonResp({ ok: false, error: "アップロードリクエストの解析に失敗しました" }, 400);
   }
 
+  if (ADVISOR_PRIVATE_CATEGORIES.has(category) && prof.role !== "advisor") {
+    return jsonResp({
+      ok: false,
+      code: "FORBIDDEN_CATEGORY",
+      error: "会計・顧問文書のGoogleドライブ保存は顧問のみ実行できます",
+    }, 403);
+  }
   if (category === "schedule" && !canManageEvents) {
     return jsonResp({
       ok: false,
@@ -283,7 +330,7 @@ Deno.serve(async (req: Request) => {
     await admin.from("security_audit_logs").insert({
       actor_id: uid,
       action: "drive_upload",
-      meta: { category, fileName: safeFileName, mimeType, byteLength, eventId },
+      meta: { category, subFolder, fileName: safeFileName, mimeType, byteLength, eventId },
     });
   } catch (_) {
     // 監査テーブル未整備時でも本処理を止めない
@@ -298,6 +345,7 @@ Deno.serve(async (req: Request) => {
       body: JSON.stringify({
         action: "uploadMedia",
         category,
+        subFolder,
         token: gasToken,
         eventId,
         eventName,

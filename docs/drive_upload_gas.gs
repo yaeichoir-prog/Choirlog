@@ -29,11 +29,17 @@ const ROOT_FOLDER_ID = '';
 // 並列フォルダ名（親フォルダ直下に存在しなければ自動作成されます）
 const RECORDING_FOLDER_NAME = '練習録音';
 const SCHEDULE_FOLDER_NAME = '本番予定表';
+const ADVISOR_PRIVATE_FOLDER_NAME = '顧問専用_会計・文書';
 
 // 既存の録音保存先フォルダIDをそのまま流用したい場合のみ指定（空なら ROOT_FOLDER_ID 配下の RECORDING_FOLDER_NAME を使用）
 const RECORDING_FOLDER_ID = '';
 // 予定表専用の既存フォルダIDを直接指定したい場合のみ指定（空なら ROOT_FOLDER_ID 配下の SCHEDULE_FOLDER_NAME を使用）
 const SCHEDULE_FOLDER_ID = '';
+// 顧問専用・非公開フォルダIDを直接指定したい場合のみ指定（空ならマイドライブ直下［親フォルダ共有を継承しない非公開領域］に ADVISOR_PRIVATE_FOLDER_NAME を作成）
+const ADVISOR_PRIVATE_FOLDER_ID = '';
+
+const ADVISOR_PRIVATE_CATEGORIES = ['accounting_receipt', 'accounting_pdf', 'advisor_doc_pdf'];
+const ALLOWED_CATEGORIES = ['recording', 'schedule', 'accounting_receipt', 'accounting_pdf', 'advisor_doc_pdf'];
 
 // Edge Function `drive-upload` と照合する共有シークレットトークン（16文字以上のランダム文字列を設定推奨）
 const UPLOAD_SECRET_TOKEN = '';
@@ -78,7 +84,7 @@ function normalizeAllowedMime_(rawMime, fileName, category) {
   const lowerName = String(fileName || '').toLowerCase();
   if (BLOCKED_EXT_REGEX.test(lowerName)) return '';
 
-  if (category === 'schedule') {
+  if (category === 'schedule' || ADVISOR_PRIVATE_CATEGORIES.indexOf(category) !== -1) {
     if (ALLOWED_SCHEDULE_MIMES.indexOf(cleanMime) !== -1) return cleanMime;
     if (/\.pdf$/.test(lowerName)) return 'application/pdf';
     if (/\.jpe?g$/.test(lowerName)) return 'image/jpeg';
@@ -104,7 +110,39 @@ function getOrCreateChildFolder_(parent, folderName) {
   return parent.createFolder(folderName);
 }
 
-function resolveTargetFolder_(category) {
+function sanitizeSubFolderParts_(rawSubFolder) {
+  const txt = String(rawSubFolder || '').replace(/\\/g, '/').trim();
+  if (!txt) return [];
+  const rawParts = txt.split('/');
+  const out = [];
+  for (let i = 0; i < rawParts.length && out.length < 2; i++) {
+    const seg = rawParts[i].replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim();
+    if (seg && seg !== '.' && seg !== '..') out.push(seg.slice(0, 40));
+  }
+  return out;
+}
+
+function defaultAdvisorSubFolder_(category) {
+  if (category === 'accounting_receipt') return '領収書・証憑';
+  if (category === 'accounting_pdf') return '会計帳票PDF';
+  if (category === 'advisor_doc_pdf') return '顧問文書PDF';
+  return 'その他';
+}
+
+function resolveTargetFolder_(category, subFolder) {
+  if (ADVISOR_PRIVATE_CATEGORIES.indexOf(category) !== -1) {
+    // 共有親フォルダ(ROOT_FOLDER_ID)の共有権限を継承しないよう、未指定時はマイドライブ直下を使用
+    const base = ADVISOR_PRIVATE_FOLDER_ID
+      ? DriveApp.getFolderById(ADVISOR_PRIVATE_FOLDER_ID)
+      : getOrCreateChildFolder_(DriveApp.getRootFolder(), ADVISOR_PRIVATE_FOLDER_NAME);
+    const parts = sanitizeSubFolderParts_(subFolder);
+    const targetParts = parts.length > 0 ? parts : [defaultAdvisorSubFolder_(category)];
+    let cur = base;
+    for (let i = 0; i < targetParts.length; i++) {
+      cur = getOrCreateChildFolder_(cur, targetParts[i]);
+    }
+    return cur;
+  }
   if (category === 'schedule') {
     if (SCHEDULE_FOLDER_ID) return DriveApp.getFolderById(SCHEDULE_FOLDER_ID);
     const root = ROOT_FOLDER_ID ? DriveApp.getFolderById(ROOT_FOLDER_ID) : DriveApp.getRootFolder();
@@ -115,10 +153,18 @@ function resolveTargetFolder_(category) {
   return getOrCreateChildFolder_(root, RECORDING_FOLDER_NAME);
 }
 
-function applyFileSharingPolicy_(file) {
+function applyFileSharingPolicy_(file, category) {
   try {
     file.setShareableByEditors(false);
   } catch (_) {}
+
+  // 顧問専用（会計領収書・会計帳票PDF・顧問文書PDF）は必ずリンク共有OFF（完全非公開）
+  if (ADVISOR_PRIVATE_CATEGORIES.indexOf(category) !== -1) {
+    try {
+      file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+    } catch (_) {}
+    return 'PRIVATE';
+  }
 
   if (SHARING_SCOPE === 'FOLDER_INHERIT') {
     return 'FOLDER_INHERIT';
@@ -175,7 +221,9 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    const category = data.category === 'schedule' ? 'schedule' : 'recording';
+    const rawCategory = String(data.category || '').trim();
+    const category = ALLOWED_CATEGORIES.indexOf(rawCategory) !== -1 ? rawCategory : 'recording';
+    const subFolder = String(data.subFolder || '').trim();
     const fileName = String(data.fileName || ('choir_' + Date.now())).replace(/[\\/:*?"<>|]/g, '_');
     const mimeType = normalizeAllowedMime_(data.mimeType, fileName, category);
     if (!mimeType) {
@@ -188,10 +236,10 @@ function doPost(e) {
       return ContentService.createTextOutput(JSON.stringify({ ok: false, error: 'ファイルサイズが上限（26MB）を超えています' }))
         .setMimeType(ContentService.MimeType.JSON);
     }
-    const folder = resolveTargetFolder_(category);
+    const folder = resolveTargetFolder_(category, subFolder);
     const blob = Utilities.newBlob(bytes, mimeType, fileName);
     const file = folder.createFile(blob);
-    const sharingApplied = applyFileSharingPolicy_(file);
+    const sharingApplied = applyFileSharingPolicy_(file, category);
 
     const fileId = file.getId();
     const fileUrl = 'https://drive.google.com/file/d/' + fileId + '/view?usp=drivesdk';

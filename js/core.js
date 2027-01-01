@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.157';
+const CHOIR_APP_VERSION = '20.158';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -844,11 +844,223 @@ function isDriveUploadConfigured() {
   return Boolean(legacyUrl && !legacyUrl.includes('placeholder'));
 }
 
+const DRIVE_ALLOWED_UPLOAD_CATEGORIES = new Set([
+  'recording',
+  'schedule',
+  'accounting_receipt',
+  'accounting_pdf',
+  'advisor_doc_pdf'
+]);
+
+const CHOIR_HTML2CANVAS_URL = 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js';
+const CHOIR_HTML2CANVAS_SRI = 'sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H';
+const CHOIR_JSPDF_URL = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js';
+const CHOIR_JSPDF_SRI = 'sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk';
+let _choirPdfLibsPromise = null;
+
+function parseAccountingReceiptRef(rawPath) {
+  const s = String(rawPath || '').trim();
+  if (!s) return { isDrive: false, storagePath: '', isPdf: false, fileId: '', kind: '', name: '', viewUrl: '', thumbnailUrl: '' };
+  if (s.startsWith('drive:')) {
+    const rest = s.slice(6);
+    const parts = rest.split('|');
+    const fileId = String(parts[0] || '').replace(/[^A-Za-z0-9_-]/g, '');
+    const kind = String(parts[1] || 'img').toLowerCase() === 'pdf' ? 'pdf' : 'img';
+    const name = parts.slice(2).join('|').trim();
+    const viewUrl = fileId ? `https://drive.google.com/file/d/${fileId}/view?usp=drivesdk` : '';
+    const thumbnailUrl = fileId && kind === 'img' ? `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600` : '';
+    return { isDrive: true, storagePath: s, isPdf: kind === 'pdf', fileId, kind, name, viewUrl, thumbnailUrl };
+  }
+  if (/^https:\/\/drive\.google\.com\//i.test(s)) {
+    const m = s.match(/\/d\/([A-Za-z0-9_-]+)/) || s.match(/[?&]id=([A-Za-z0-9_-]+)/);
+    const fileId = m ? m[1] : '';
+    const isPdf = /\.pdf(\?|$)/i.test(s);
+    return {
+      isDrive: true,
+      storagePath: s,
+      isPdf,
+      fileId,
+      kind: isPdf ? 'pdf' : 'img',
+      name: '',
+      viewUrl: s,
+      thumbnailUrl: fileId && !isPdf ? `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600` : ''
+    };
+  }
+  return {
+    isDrive: false,
+    storagePath: s,
+    isPdf: /\.pdf($|\?)/i.test(s),
+    fileId: '',
+    kind: /\.pdf($|\?)/i.test(s) ? 'pdf' : 'img',
+    name: '',
+    viewUrl: '',
+    thumbnailUrl: ''
+  };
+}
+
+function loadChoirExternalScriptOnce(src, checkReady, integrity = '') {
+  return new Promise((resolve, reject) => {
+    if (checkReady()) { resolve(); return; }
+    const existing = document.querySelector(`script[src="${src}"]`);
+    if (existing) {
+      if (existing.dataset.loaded === '1' && checkReady()) { resolve(); return; }
+      existing.addEventListener('load', () => checkReady() ? resolve() : reject(new Error('PDF生成ライブラリの初期化に失敗しました')), { once: true });
+      existing.addEventListener('error', () => reject(new Error('PDF生成ライブラリを読み込めませんでした')), { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    if (integrity) {
+      script.integrity = integrity;
+      script.crossOrigin = 'anonymous';
+    }
+    script.async = true;
+    script.onload = () => {
+      script.dataset.loaded = '1';
+      if (checkReady()) resolve();
+      else reject(new Error('PDF生成ライブラリの初期化に失敗しました'));
+    };
+    script.onerror = () => reject(new Error('PDF生成ライブラリを読み込めませんでした（通信環境を確認してください）'));
+    document.head.appendChild(script);
+  });
+}
+
+function loadChoirPdfLibsOnce() {
+  const getLibs = () => {
+    const h2c = typeof window.html2canvas === 'function' ? window.html2canvas : null;
+    const JsPDFCtor = (window.jspdf && typeof window.jspdf.jsPDF === 'function')
+      ? window.jspdf.jsPDF
+      : (typeof window.jsPDF === 'function' ? window.jsPDF : null);
+    return (h2c && JsPDFCtor) ? { html2canvas: h2c, jsPDF: JsPDFCtor } : null;
+  };
+  const ready = getLibs();
+  if (ready) return Promise.resolve(ready);
+  if (_choirPdfLibsPromise) return _choirPdfLibsPromise;
+  _choirPdfLibsPromise = Promise.all([
+    loadChoirExternalScriptOnce(CHOIR_HTML2CANVAS_URL, () => typeof window.html2canvas === 'function', CHOIR_HTML2CANVAS_SRI),
+    loadChoirExternalScriptOnce(CHOIR_JSPDF_URL, () => Boolean((window.jspdf && typeof window.jspdf.jsPDF === 'function') || typeof window.jsPDF === 'function'), CHOIR_JSPDF_SRI)
+  ]).then(() => {
+    const libs = getLibs();
+    if (!libs) {
+      _choirPdfLibsPromise = null;
+      throw new Error('PDF生成ライブラリの初期化に失敗しました');
+    }
+    return libs;
+  }).catch(err => {
+    _choirPdfLibsPromise = null;
+    throw err;
+  });
+  return _choirPdfLibsPromise;
+}
+
+async function renderHtmlToPdfBlob(htmlOrPages, options = {}) {
+  const pages = Array.isArray(htmlOrPages) ? htmlOrPages.filter(Boolean) : [String(htmlOrPages || '')].filter(Boolean);
+  if (!pages.length) throw new Error('PDF出力対象のHTMLが空です');
+  const fitSinglePage = options.fitSinglePage !== false;
+  const pageWidthPx = Number(options.pageWidthPx) || 794;
+  const A4_W_MM = 210;
+  const A4_H_MM = 297;
+  const A4_H_PX = 1123;
+  const scale = Number(options.scale) || 2;
+  const quality = Number(options.quality) || 0.94;
+
+  const { html2canvas, jsPDF } = await loadChoirPdfLibsOnce();
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    await Promise.race([document.fonts.ready.catch(() => {}), new Promise(r => setTimeout(r, 1200))]);
+  }
+
+  let stageOuter = null;
+  try {
+    stageOuter = document.createElement('div');
+    stageOuter.setAttribute('data-choir-pdf-stage', '1');
+    stageOuter.style.cssText = 'position:fixed;left:-10000px;top:0;width:0;height:0;overflow:hidden;pointer-events:none;';
+    const stageWrap = document.createElement('div');
+    stageWrap.style.cssText = `width:${pageWidthPx}px;margin:0;padding:0;background:#ffffff;color:#111827;font-family:"MS PGothic","Yu Gothic","Hiragino Kaku Gothic ProN",sans-serif;`;
+    stageOuter.appendChild(stageWrap);
+    document.body.appendChild(stageOuter);
+
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+
+    for (let i = 0; i < pages.length; i++) {
+      stageWrap.innerHTML = pages[i];
+      const pageEl = stageWrap.firstElementChild || stageWrap;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const measuredH = Math.max(A4_H_PX, Math.ceil(pageEl.scrollHeight || pageEl.getBoundingClientRect().height || A4_H_PX));
+      const captureH = fitSinglePage ? Math.max(measuredH, Math.ceil(stageWrap.scrollHeight || 0)) : Math.max(A4_H_PX, measuredH);
+
+      const canvas = await html2canvas(stageWrap, {
+        scale,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        width: pageWidthPx,
+        height: captureH,
+        windowWidth: pageWidthPx,
+        windowHeight: captureH,
+        scrollX: 0,
+        scrollY: 0,
+        x: 0,
+        y: 0,
+        onclone: clonedDoc => {
+          clonedDoc.documentElement.style.cssText = `margin:0!important;padding:0!important;width:${pageWidthPx}px!important;min-width:${pageWidthPx}px!important;overflow:visible!important;background:#ffffff!important;`;
+          clonedDoc.body.style.cssText = `margin:0!important;padding:0!important;width:${pageWidthPx}px!important;min-width:${pageWidthPx}px!important;overflow:visible!important;background:#ffffff!important;position:relative!important;`;
+          Array.from(clonedDoc.body.children).forEach(ch => {
+            if (!ch.hasAttribute('data-choir-pdf-stage')) ch.style.display = 'none';
+          });
+          const clonedStage = clonedDoc.body.querySelector('[data-choir-pdf-stage]');
+          if (clonedStage) {
+            clonedStage.style.cssText = `position:static!important;left:0!important;top:0!important;margin:0!important;padding:0!important;width:${pageWidthPx}px!important;opacity:1!important;visibility:visible!important;background:#ffffff!important;transform:none!important;`;
+          }
+        }
+      });
+
+      const imgData = canvas.toDataURL('image/jpeg', quality);
+      if (i > 0) pdf.addPage('a4', 'portrait');
+      let drawW = A4_W_MM;
+      let drawH = (canvas.height * drawW) / canvas.width;
+      let offsetX = 0;
+      if (drawH > A4_H_MM) {
+        const ratio = A4_H_MM / drawH;
+        drawH = A4_H_MM;
+        drawW *= ratio;
+        offsetX = (A4_W_MM - drawW) / 2;
+      }
+      pdf.addImage(imgData, 'JPEG', offsetX, 0, drawW, drawH, undefined, 'FAST');
+    }
+    return pdf.output('blob');
+  } finally {
+    if (stageOuter) stageOuter.remove();
+  }
+}
+
+async function savePrintableHtmlPdfToDrive({
+  html = '',
+  pages = null,
+  fileName = `document_${Date.now()}.pdf`,
+  category = 'accounting_pdf',
+  subFolder = '',
+  fitSinglePage = true
+} = {}) {
+  if (!isDriveUploadConfigured()) {
+    throw new Error('Googleドライブ連携（GAS URL）が未設定です。顧問アカウントの「📁 Drive保存先設定」から設定してください。');
+  }
+  const safeName = String(fileName || 'document.pdf').replace(/[\\/:*?"<>|]+/g, '_').replace(/\.pdf$/i, '') + '.pdf';
+  const blob = await renderHtmlToPdfBlob(pages || html, { fitSinglePage });
+  return uploadMediaViaDriveEdge({
+    blob,
+    fileName: safeName,
+    mimeType: 'application/pdf',
+    category,
+    subFolder
+  });
+}
+
 async function uploadMediaViaDriveEdge({
   blob,
   fileName,
   mimeType = 'application/octet-stream',
   category = 'recording',
+  subFolder = '',
   eventId = '',
   eventName = ''
 }) {
@@ -868,11 +1080,16 @@ async function uploadMediaViaDriveEdge({
     ? blob
     : new Blob([blob], { type: mimeType || blob.type || 'application/octet-stream' });
 
+  const resolvedCategory = DRIVE_ALLOWED_UPLOAD_CATEGORIES.has(String(category || '').trim())
+    ? String(category).trim()
+    : 'recording';
+
   const form = new FormData();
   form.append('file', fileObj, safeName);
-  form.append('category', category === 'schedule' ? 'schedule' : 'recording');
+  form.append('category', resolvedCategory);
   form.append('fileName', safeName);
   form.append('mimeType', mimeType || blob.type || 'application/octet-stream');
+  if (subFolder) form.append('subFolder', String(subFolder).trim());
   if (eventId) form.append('eventId', String(eventId));
   if (eventName) form.append('eventName', String(eventName));
 
@@ -6112,6 +6329,7 @@ if (typeof globalThis !== 'undefined') {
     parseChoirMediaUrl,
     escapeCsvCell,
     safeHttpUrl,
+    parseAccountingReceiptRef,
     formatErrorJP,
     detectSection,
     parseMeasureInfo,

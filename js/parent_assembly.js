@@ -1726,6 +1726,7 @@ function renderParentAssemblySubTab(s = {}) {
           ${ADV_STATE.assemblyDocId ? '<button type="button" id="pa-new-btn" class="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
           <button type="button" id="pa-save-btn" class="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.assemblyDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="pa-print-btn" class="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4一括印刷 / PDF</button>
+          <button type="button" id="pa-drive-pdf-btn" class="min-h-[40px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
         </div>
       </div>
 
@@ -1981,6 +1982,32 @@ function bindParentAssemblySubTab(s = {}) {
       window.print();
     }
   });
+  document.getElementById('pa-drive-pdf-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+    try {
+      const fullHtml = buildParentAssemblyHTML(d, s);
+      const doc = new DOMParser().parseFromString(fullHtml, 'text/html');
+      const styleHtml = Array.from(doc.querySelectorAll('style')).map(el => el.outerHTML).join('\n');
+      const pageNodes = Array.from(doc.querySelectorAll('.pa-page'));
+      const pages = pageNodes.length > 0
+        ? pageNodes.map(node => `${styleHtml}<div class="pa-root">${node.outerHTML}</div>`)
+        : [fullHtml];
+      const fyReiwa = Number(d.fiscalYear) - 2018;
+      const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${d.fiscalYear}年度`;
+      const fileName = `${fyLabel}_${String(d.clubName || '合唱部').replace(/[\\/:*?"<>|\s]+/g, '_')}_保護者会_定期総会資料.pdf`;
+      showToast('総会資料PDFを生成してGoogleドライブへ保存中...', 'info');
+      const res = await savePrintableHtmlPdfToDrive({
+        pages,
+        fileName,
+        category: 'advisor_doc_pdf',
+        subFolder: `${fyLabel}/顧問文書PDF`,
+        fitSinglePage: true
+      });
+      d.drivePdfUrl = res.fileUrl;
+      showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+    } catch (err) {
+      showToast(`Drive保存失敗：${err?.message || err}`, 'error');
+    }
+  }, { label: '⏳ PDF保存中...' }));
 
   // 前年度から年度送り作成
   document.getElementById('pa-rollover-btn')?.addEventListener('click', async e => {

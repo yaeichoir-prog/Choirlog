@@ -24,7 +24,11 @@ const ADV_DOC_TYPE_LABELS = {
   parent_assembly: '保護者会 定期総会資料',
   lecturer_receipt: '講師 出勤簿兼領収書',
   kian: '校内起案用紙',
-  circulation: '顧問回覧表'
+  circulation: '顧問回覧表',
+  voucher_7: '支出7号（伺票＋決定票）',
+  voucher_8: '支出8号（立替事前承認）',
+  voucher_8_2: '支出8号-2（前渡・精算）',
+  voucher_5: '収入5号（収入金調書・青）'
 };
 
 const KIAN_ACTION_WORDS = ['報告', '提出', '回答', '通知', '送付', '申込み', '配付', '掲載', '活用', '企画'];
@@ -2343,6 +2347,7 @@ function renderParentDocsSubTab(s) {
           ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
           <button type="button" id="adv-pdoc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.parentDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-pdoc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
+          <button type="button" id="adv-pdoc-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
         </div>
       </div>
 
@@ -2518,6 +2523,8 @@ function renderLecturerSubTab(s) {
           ${ADV_STATE.lecturerDocId ? '<button type="button" id="adv-lec-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
           <button type="button" id="adv-lec-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.lecturerDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-lec-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
+          <button type="button" id="adv-lec-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
+          <button type="button" id="adv-lec-voucher82" class="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">🧾 8号-2伝票を作成</button>
         </div>
       </div>
 
@@ -2630,6 +2637,7 @@ function renderKianSubTab(s) {
           ${activeId ? '<button type="button" id="adv-kc-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
           <button type="button" id="adv-kc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${activeId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-kc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
+          <button type="button" id="adv-kc-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
         </div>
       </div>
 
@@ -3151,6 +3159,24 @@ function bindAdvisorDocsView() {
       if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, d.title || '保護者文書', { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
+    document.getElementById('adv-pdoc-drive')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+      try {
+        const html = buildParentDocumentHTML(ADV_STATE.parentDocType, d, s);
+        const fyReiwa = Number(ADV_STATE.selectedYear) - 2018;
+        const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${ADV_STATE.selectedYear}年度`;
+        const fileName = `${fyLabel}_${String(d.title || '保護者文書').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}.pdf`;
+        showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
+        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true });
+        d.drivePdfUrl = res.fileUrl;
+        if (ADV_STATE.parentDocId) {
+          const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.parentDocId).select('id');
+          assertAffectedRows(updRes, 1, '保存済み文書のDrive URL更新に失敗しました');
+        }
+        showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+      } catch (err) {
+        showToast(`Drive保存失敗：${err?.message || err}`, 'error');
+      }
+    }, { label: '⏳ PDF保存中...' }));
   }
 
   // --- 3. 講師出勤簿兼領収書タブ ---
@@ -3540,6 +3566,34 @@ function bindAdvisorDocsView() {
       if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, `講師領収書_${d.lecturerName || ''}`, { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
+    document.getElementById('adv-lec-drive')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+      try {
+        const html = buildLecturerReceiptHTML(d, s);
+        const fyReiwa = Number(ADV_STATE.selectedYear) - 2018;
+        const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${ADV_STATE.selectedYear}年度`;
+        const fileName = `${fyLabel}_講師領収書_${String(d.lecturerName || '講師').replace(/[\\/:*?"<>|\s]+/g, '_')}.pdf`;
+        showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
+        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true });
+        d.drivePdfUrl = res.fileUrl;
+        if (ADV_STATE.lecturerDocId) {
+          const updRes = await sb.from('advisor_documents').update({ payload: d }).eq('id', ADV_STATE.lecturerDocId).select('id');
+          assertAffectedRows(updRes, 1, '保存済み講師領収書のDrive URL更新に失敗しました');
+        }
+        showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+      } catch (err) {
+        showToast(`Drive保存失敗：${err?.message || err}`, 'error');
+      }
+    }, { label: '⏳ PDF保存中...' }));
+    document.getElementById('adv-lec-voucher82')?.addEventListener('click', () => {
+      window.__ACC_VOUCHER_PREFILL__ = {
+        voucherType: 'voucher_8_2',
+        fiscalYear: Number(ADV_STATE.selectedYear),
+        bookId: String(d.bookId || ADV_STATE.lecturerCalBookId || ''),
+        lecturerDraft: JSON.parse(JSON.stringify(d))
+      };
+      if (typeof navigate === 'function') navigate('accounting');
+      else { ui.tab = 'accounting'; renderView(); }
+    });
   }
 
   // --- 4. 起案・回覧タブ ---
@@ -3687,6 +3741,28 @@ function bindAdvisorDocsView() {
       if (typeof printHtmlViaPrintRoot === 'function') printHtmlViaPrintRoot(html, isKian ? (ADV_STATE.kianDraft.subject || '起案用紙') : '顧問回覧表', { pageStyle: getAdvisorDocPageRuleCSS() });
       else window.print();
     });
+    document.getElementById('adv-kc-drive')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+      try {
+        const isKian = ADV_STATE.kianMode === 'kian';
+        const draftObj = isKian ? ADV_STATE.kianDraft : ADV_STATE.circDraft;
+        const html = isKian ? buildKianDocumentHTML(draftObj, s) : buildCirculationHTML(draftObj, s);
+        const fyReiwa = Number(ADV_STATE.selectedYear) - 2018;
+        const fyLabel = fyReiwa >= 1 ? `令和${String(fyReiwa).replace(/[0-9]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0))}` : `${ADV_STATE.selectedYear}年度`;
+        const baseName = isKian ? (draftObj.subject || '校内起案用紙') : (draftObj.title || '顧問回覧表');
+        const fileName = `${fyLabel}_${String(baseName).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40)}.pdf`;
+        showToast('PDFを生成してGoogleドライブへ保存中...', 'info');
+        const res = await savePrintableHtmlPdfToDrive({ html, fileName, category: 'advisor_doc_pdf', subFolder: `${fyLabel}/顧問文書PDF`, fitSinglePage: true });
+        draftObj.drivePdfUrl = res.fileUrl;
+        const activeId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
+        if (activeId) {
+          const updRes = await sb.from('advisor_documents').update({ payload: draftObj }).eq('id', activeId).select('id');
+          assertAffectedRows(updRes, 1, '保存済み文書のDrive URL更新に失敗しました');
+        }
+        showToast(`☁️ Googleドライブ（非公開）に保存しました：${res.fileName || fileName}`, 'success');
+      } catch (err) {
+        showToast(`Drive保存失敗：${err?.message || err}`, 'error');
+      }
+    }, { label: '⏳ PDF保存中...' }));
   }
 
   // --- 5. 保護者総会資料タブ ---

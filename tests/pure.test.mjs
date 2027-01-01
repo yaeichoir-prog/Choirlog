@@ -91,7 +91,7 @@ function loadChoirPureContext() {
   sandbox.globalThis = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js', 'js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js']) {
+  for (const rel of ['js/core.js', 'js/memo_tags.js', 'js/record_diary.js', 'js/song_database.js', 'js/tasks.js', 'js/concert_sheet.js', 'js/event_schedule_builder.js', 'js/today_plans.js', 'js/accounting.js', 'js/accounting_vouchers.js', 'js/advisor_docs.js', 'js/parent_assembly.js']) {
     const abs = path.join(ROOT, rel);
     const code = fs.readFileSync(abs, 'utf8');
     vm.runInContext(code, ctx, { filename: rel });
@@ -5761,4 +5761,102 @@ test('v20.157: Realtime破棄済み旧チャンネルのCLOSED無視による⚠
   assert.equal(deskEl.textContent, '⚠️');
   const activeReconnects = scheduled.filter(t => !t.cleared && t.ms === 2000);
   assert.equal(activeReconnects.length, 1, '初回バックオフ 2000ms で再接続予約される');
+});
+
+test('v20.158 会計伝票（7号・8号・8号-2・5号）純粋関数＆HTML出力とDrive証憑参照パーサが正しく動作する', () => {
+  const pure = Pure;
+
+  // parseAccountingReceiptRef: Drive形式 / URL形式 / 旧Supabase Storage形式
+  const driveRef = pure.parseAccountingReceiptRef('drive:abc_123-XYZ|pdf|receipt_01.pdf');
+  assert.equal(driveRef.isDrive, true);
+  assert.equal(driveRef.isPdf, true);
+  assert.equal(driveRef.fileId, 'abc_123-XYZ');
+  assert.equal(driveRef.name, 'receipt_01.pdf');
+  assert.ok(driveRef.viewUrl.includes('/d/abc_123-XYZ/view'));
+
+  const driveImgRef = pure.parseAccountingReceiptRef('drive:img999|img|photo.jpg');
+  assert.equal(driveImgRef.isDrive, true);
+  assert.equal(driveImgRef.isPdf, false);
+  assert.ok(driveImgRef.thumbnailUrl.includes('id=img999'));
+
+  const legacyRef = pure.parseAccountingReceiptRef('book-id/123456_abc.jpg');
+  assert.equal(legacyRef.isDrive, false);
+  assert.equal(legacyRef.isPdf, false);
+  assert.equal(legacyRef.storagePath, 'book-id/123456_abc.jpg');
+
+  // formatVoucherDigits: 7桁・8桁右詰め＋直前マス ¥ 自動挿入
+  assert.deepEqual(Array.from(pure.formatVoucherDigits(12485, 7)), ['', '¥', '1', '2', '4', '8', '5']);
+  assert.deepEqual(Array.from(pure.formatVoucherDigits(25630, 8)), ['', '', '¥', '2', '5', '6', '3', '0']);
+  assert.deepEqual(Array.from(pure.formatVoucherDigits(0, 7)), ['', '', '', '', '', '', '']);
+  assert.equal(pure.formatVoucherDigits(1234567, 7)[0], '¥1');
+
+  // toVoucherWarekiParts
+  const wp = pure.toVoucherWarekiParts('2026-11-06', 2026);
+  assert.equal(wp.era, '令和');
+  assert.equal(wp.year, '8');
+  assert.equal(wp.month, '11');
+  assert.equal(wp.day, '6');
+  assert.equal(wp.fiscalYearFullWidth, '令和８');
+
+  // computeVoucherAmounts: 内訳合計 + IB手数料 + 精算 A-B=C
+  const calc = pure.computeVoucherAmounts({
+    items: [{ label: '謝礼', amount: '15000' }, { label: '交通費', amount: '1200' }],
+    useIb: true,
+    ibFee: '385',
+    advanceAmount: '20000',
+    actualExpense: '16585'
+  });
+  assert.equal(calc.baseAmount, 16200);
+  assert.equal(calc.ibFee, 385);
+  assert.equal(calc.totalAmount, 16585);
+  assert.equal(calc.advanceAmount, 20000);
+  assert.equal(calc.settlementBalance, 3415);
+
+  // 生徒会費系ブックは既定会計名「生徒会費」
+  assert.equal(pure.resolveDefaultVoucherAccountName({ book_type: 'student_council', name: '生徒会費' }), '生徒会費');
+  assert.equal(pure.resolveDefaultVoucherAccountName({ book_type: 'student_council_lecturer', name: '生徒会費（講師用）' }), '生徒会費');
+  assert.equal(pure.resolveDefaultVoucherAccountName({ book_type: 'student_council_concert', name: '生徒会費（定期演奏会補助費）' }), '生徒会費');
+
+  // 4様式HTML検証（決裁7枠・注記・IB手数料・支払方法○囲み・青印字・固有名詞非混入）
+  const baseDraft = pure.buildDefaultVoucherDraft({
+    voucherType: 'voucher_8_2',
+    book: { id: 'b1', book_type: 'student_council_lecturer', fiscal_year: 2026, name: '生徒会費（講師用）' },
+    fiscalYear: 2026,
+    lecturerDraft: { lecturerName: 'テスト講師', docDate: '2026-11-06', subject: 'レッスン謝礼', total: 10000 }
+  });
+  baseDraft.useIb = true;
+  baseDraft.ibFee = '385';
+  baseDraft.paymentMethod = 'bank';
+  baseDraft.advanceAmount = '15000';
+  baseDraft.actualExpense = '10385';
+
+  const html82 = pure.buildAccountingVoucherHTML(baseDraft);
+  assert.ok(html82.includes('第８号様式の２'));
+  assert.ok(html82.includes('資金前渡（概算払）精算報告票'));
+  assert.ok(html82.includes('生徒会費'));
+  assert.ok(html82.includes('出納責任者'));
+  assert.ok(html82.includes('IB'));
+  assert.ok(html82.includes('385'));
+  assert.ok(html82.includes('4,615'));
+  assert.ok(html82.includes('border-radius:9999px'));
+  assert.ok(html82.includes('小口現金出納簿'));
+  assert.ok(!html82.includes('音楽科学科運営費'), '実固有学科名が混入しない');
+
+  const html8 = pure.buildAccountingVoucherHTML({ ...baseDraft, voucherType: 'voucher_8' });
+  assert.ok(html8.includes('第８号様式'));
+  assert.ok(html8.includes('立替払いの事前承認の際に使用'));
+  assert.ok(html8.includes('領収書等と現物を照合'));
+
+  const html7 = pure.buildAccountingVoucherHTML({ ...baseDraft, voucherType: 'voucher_7' });
+  assert.ok(html7.includes('第７号様式'));
+  assert.ok(html7.includes('支　出　伺　票'));
+  assert.ok(html7.includes('支　出　決　定　票'));
+  assert.ok(html7.includes('納品書等と現物を照合'));
+
+  const html5 = pure.buildAccountingVoucherHTML({ ...baseDraft, voucherType: 'voucher_5' });
+  assert.ok(html5.includes('第５号様式'));
+  assert.ok(html5.includes('収　入　金　調　書'));
+  assert.ok(html5.includes('#003399'), '収入5号は青印字');
+  assert.ok(html5.includes('窓口徴収'));
+  assert.ok(html5.includes('預金口座'));
 });

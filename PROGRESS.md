@@ -451,4 +451,5 @@
 - 反映・確認済(2027-01-01 v20.155): 本番Supabaseへ `20270101010000_v20_155_accounting_books_and_wallets.sql` 適用＆9種CHECK制約確認、公開URL（`?v=20.155`・SW `choirlog-cache-v20.155`・PC/モバイル390x844・顧問）で会計5点・講師2ルート・会場DB表形式(19件)をHTTP/コンソールエラー0・ページ横はみ出し0・DB無変更で検証完了。
 - 完了・push済(2027-01-01 v20.156 / `194aca2`): サイドメニュー（PC/モバイルドロワー）を選択中1グループのみ開くアコーディオン形式へ変更し、再描画時のスクロール位置（`scrollTop`）保持を実装（`npm test` 78/78 PASS・DB変更なし）。
 - 完了(2027-01-01 v20.157): Realtime破棄済み旧チャンネルの`CLOSED`誤検知による2秒周期`⚠️`点滅ループを修正（`_rtChannelSeq`世代ガード・`_rtStableTimer`安定接続リセット・トピック名分離・`hdr-sync`同期・復帰時再接続：`js/core.js`, `tests/pure.test.mjs`, 版数`20.157`同期、`npm test` 79/79 PASS・DB変更なし・未push）。
-- 次: ユーザー承認後に `git commit & push` し、公開URLでサイドメニュー開閉と`⚡`/`⚠️`表示の安定を実機確認。
+- 完了・反映済(2027-01-01 v20.158): 生徒会費会計伝票4様式（支出7号・8号・8号-2・収入5号青印字）A4 PDF生成・履歴保存＆領収書/出力PDFのGoogleドライブ顧問専用非公開保管切替を実装（`npm test` 80/80 PASS・`drive-upload` Edge Function本番デプロイ済・`docs/drive_upload_gas.gs` 非共有マイドライブ直下対応）。
+- 次: ①SQL Editorで `20270101020000_v20_158_accounting_vouchers.sql` 適用（CLI管理外24本衝突回避のため手動） ②GAS貼り替え＆`UPLOAD_SECRET_TOKEN`設定・新バージョン再デプロイ ③公開URLで伝票4様式・Drive非公開保存を実機確認。

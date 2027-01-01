@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.157';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.158';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -34,7 +34,7 @@ const TAB_SCRIPT_DEPS = {
   absence: ['js/absence_advisor.js'],
   advisorBox: ['js/absence_advisor.js'],
   muse: ['js/tasks.js', 'js/muse.js'],
-  accounting: ['js/events.js', 'js/accounting.js'],
+  accounting: ['js/events.js', 'js/accounting.js', 'js/accounting_vouchers.js'],
   advisorDocs: ['js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js']
 };
 
@@ -1359,7 +1359,7 @@ function openDriveSettingModal() {
   openModal(`
     <div class="space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-extrabold text-slate-900">📁 Drive保存先（録音・予定表 GAS / 秘匿プロキシ）</h2>
+        <h2 class="text-sm font-extrabold text-slate-900">📁 Drive保存先（録音・予定表・顧問専用会計/文書 GAS）</h2>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
       </div>
       <p class="text-[11px] text-slate-500 leading-relaxed">

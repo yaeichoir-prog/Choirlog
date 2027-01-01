@@ -455,4 +455,5 @@
 - 次: ①SQL Editorで `20270101020000_v20_158_accounting_vouchers.sql` 適用（CLI管理外24本衝突回避のため手動） ②GAS貼り替え＆`UPLOAD_SECRET_TOKEN`設定・新バージョン再デプロイ ③公開URLで伝票4様式・Drive非公開保存を実機確認。
 
 - 完了(2027-01-01 v20.159): v20.158点検修正一式（GAS/Edgeカテゴリ拒否＆非公開フェイルクローズ、伝票計算/桁拡張/収-/フォーム/seq・assertAffectedRows、pa-doc修正・複数ページPDF分割・余白、プリフィル年度連動、Drive URL DB保存＆バナー、README追記）。
-- 次: ①SQL Editorで `20270101020000_v20_158_accounting_vouchers.sql` 適用 ②`drive-upload`再デプロイ＆GAS貼り替え・再デプロイ ③承認後に`git push`＆公開URLで伝票4様式・Drive非公開保存・PDF分割を実機確認。
+- 反映・確認済(2027-01-01 v20.159 / `2b3d489`): DB制約11種適用済確認、`drive-upload`再デプロイ（無認証401確認）、`app_secrets.drive_upload_secret`同期＆GAS v6再デプロイ、GitHub Pages配信完了。公開URL（`?v=20.159`・エラー0）で伝票4様式/自動計算/モバイル幅/DB保存削除/Drive非公開PDF保存(`.pa-doc`プレビュー込)を検証済（Drive検証PDF `令和８_支出7号_v20159_verify_temp.pdf` は任意でゴミ箱移動）。
+- 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。

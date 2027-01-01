@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.155';
+const CHOIR_APP_VERSION = '20.156';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -294,6 +294,9 @@ function createInitialUi() {
     realtimeDebounceTimer: null,
     pendingBackgroundRender: false,
     _lastSidebarSig: '',
+    deskOpenGroupId: null,
+    _lastDeskNavTab: '',
+    drawerOpenGroupId: null,
     repQuery: '',
     repUsage: 'all',
     repVoicing: 'all',
@@ -6033,6 +6036,20 @@ function printHtmlViaPrintRoot(html, docTitle = '', options = {}) {
   return true;
 }
 
+function resolveAccordionNavGroupId(groups, currentOpenId, activeGroupId, tabChanged) {
+  const ids = new Set((groups || []).map(g => g && g.id).filter(Boolean));
+  const validActive = activeGroupId && ids.has(activeGroupId) ? activeGroupId : '';
+  if (tabChanged && validActive) return validActive;
+  if (currentOpenId === '') return '';
+  if (currentOpenId && ids.has(currentOpenId)) return currentOpenId;
+  return validActive || ((groups || []).find(g => g && g.id)?.id || '');
+}
+
+function toggleAccordionNavGroupId(currentOpenId, clickedGroupId) {
+  if (!clickedGroupId) return '';
+  return currentOpenId === clickedGroupId ? '' : clickedGroupId;
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     CHOIR_APP_VERSION,
@@ -6041,6 +6058,8 @@ if (typeof globalThis !== 'undefined') {
     computeDefaultCohortsForFiscalYear,
     createInitialDb,
     createInitialUi,
+    resolveAccordionNavGroupId,
+    toggleAccordionNavGroupId,
     getJstNowParts,
     getTodayISO,
     offsetDateISO,

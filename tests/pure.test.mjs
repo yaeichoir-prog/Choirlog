@@ -5624,3 +5624,39 @@ test('v20.155: 会計改善5点（モーダル固定・講師2ルート・新ブ
   assert.ok(accJs.includes('PC / タブレット向け出納帳テーブル'));
   assert.ok(venuesJs.includes('PC / タブレット向けテーブル'));
 });
+
+test('v20.156: サイドメニューのアコーディオン開閉＆スクロール位置保持', () => {
+  const P = loadChoirPureContext();
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const groups = [
+    { id: 'daily', items: [] },
+    { id: 'tasksContact', items: [] },
+    { id: 'archive', items: [] },
+    { id: 'settings', items: [] }
+  ];
+
+  // 1. resolveAccordionNavGroupId
+  assert.equal(P.resolveAccordionNavGroupId(groups, null, 'tasksContact', false), 'tasksContact', '初回はアクティブグループ1つを開く');
+  assert.equal(P.resolveAccordionNavGroupId(groups, null, '', false), 'daily', '初回でアクティブがない場合は先頭グループを開く');
+  assert.equal(P.resolveAccordionNavGroupId(groups, 'settings', 'tasksContact', false), 'settings', 'tabChanged=false では選択中グループを維持');
+  assert.equal(P.resolveAccordionNavGroupId(groups, '', 'tasksContact', false), '', '明示的全閉じは tabChanged=false で維持');
+  assert.equal(P.resolveAccordionNavGroupId(groups, 'settings', 'archive', true), 'archive', '別グループタブへ遷移時はその1つを開く');
+  assert.equal(P.resolveAccordionNavGroupId(groups, 'removed', 'tasksContact', false), 'tasksContact', '旧グループ消失時はアクティブへフォールバック');
+  assert.equal(P.resolveAccordionNavGroupId(groups, 'removed', '', false), 'daily', '旧グループ消失＋アクティブなし時は先頭へフォールバック');
+
+  // 2. toggleAccordionNavGroupId
+  assert.equal(P.toggleAccordionNavGroupId('daily', 'settings'), 'settings', '別グループ押下で切替');
+  assert.equal(P.toggleAccordionNavGroupId('settings', 'settings'), '', '展開中グループ再押下で全閉じ');
+  assert.equal(P.toggleAccordionNavGroupId('', 'archive'), 'archive', '全閉じから押下で展開');
+
+  // 3. app.js の実装契約（スクロール保持・旧個別マップ除去・aria-expanded）
+  assert.ok(appJs.includes('id="desk-sidebar-scroll"'));
+  assert.ok(appJs.includes("aside.querySelector('#desk-sidebar-scroll')?.scrollTop"));
+  assert.ok(appJs.includes('if (nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;'));
+  assert.ok(appJs.includes('const prevScrollTop = body.scrollTop || 0;'));
+  assert.ok(appJs.includes('body.scrollTop = prevScrollTop;'));
+  assert.ok(appJs.includes('resolveAccordionNavGroupId(') && appJs.includes('toggleAccordionNavGroupId('));
+  assert.ok(appJs.includes('data-desk-grp="${esc(g.id)}" aria-expanded="${!collapsed}"'));
+  assert.ok(!appJs.includes('deskCollapsedGroups') && !appJs.includes('drawerCollapsedGroups'));
+  assert.ok(!appJs.includes('function isNavGroupCollapsed'));
+});

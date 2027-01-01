@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.155';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.156';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -657,11 +657,6 @@ function getNavUtilityItems() {
   ];
 }
 
-function isNavGroupCollapsed(group, stateMap, hasActive) {
-  if (stateMap && typeof stateMap[group.id] === 'boolean') return stateMap[group.id];
-  return hasActive ? false : Boolean(group.defaultCollapsed);
-}
-
 function getGroupCollapsedSummary(group) {
   const alertItem = (group.items || []).find(it => it.badge && (!it.badgeTone || it.badgeTone === 'amber'));
   if (!alertItem) return null;
@@ -714,7 +709,13 @@ function renderDesktopSidebar() {
   if (!aside) return;
   const groups = getNavMenuGroups();
   const utilItems = getNavUtilityItems();
-  if (!ui.deskCollapsedGroups) ui.deskCollapsedGroups = {};
+  const activeGroup = groups.find(g => g.items.some(isNavItemActive));
+  const activeGroupId = activeGroup ? activeGroup.id : '';
+  const navTabKey = `${ui.tab || ''}:${ui.diarySubTab || 'diary'}`;
+  const tabChanged = Boolean(ui._lastDeskNavTab && ui._lastDeskNavTab !== navTabKey);
+  const openGroupId = resolveAccordionNavGroupId(groups, ui.deskOpenGroupId, activeGroupId, tabChanged);
+  ui.deskOpenGroupId = openGroupId;
+  ui._lastDeskNavTab = navTabKey;
   const roleLabel = typeof getFullRoleLabel === 'function' ? getFullRoleLabel(profile) : getRoleLabel(profile?.role);
   const subMeta = (!isNonSingingStaffProfile() && (profile?.cohort || profile?.part))
     ? [profile.cohort ? `${profile.cohort}期生` : '', profile.part || ''].filter(Boolean).join('・')
@@ -734,14 +735,14 @@ function renderDesktopSidebar() {
       </div>
     </div>
 
-    <div class="flex-1 overflow-y-auto px-2.5 py-3 space-y-2 no-scrollbar">
+    <div id="desk-sidebar-scroll" class="flex-1 overflow-y-auto px-2.5 py-3 space-y-2 no-scrollbar">
       ${groups.map(g => {
         const hasActive = g.items.some(isNavItemActive);
-        const collapsed = isNavGroupCollapsed(g, ui.deskCollapsedGroups, hasActive);
+        const collapsed = g.id !== openGroupId;
         const sumBadge = collapsed ? getGroupCollapsedSummary(g) : null;
         return `
           <div class="rounded-2xl bg-white/[0.03] border ${hasActive && collapsed ? 'border-indigo-500/50' : 'border-white/10'} p-1.5">
-            <button type="button" data-desk-grp="${esc(g.id)}"
+            <button type="button" data-desk-grp="${esc(g.id)}" aria-expanded="${!collapsed}"
               class="desk-grp-btn w-full px-2 py-1.5 rounded-xl flex items-center justify-between gap-1.5 text-[11px] font-extrabold text-slate-300 hover:text-white hover:bg-white/5 tracking-wide transition">
               <span class="truncate">${esc(g.label)}</span>
               <span class="flex items-center gap-1.5 shrink-0">
@@ -801,15 +802,15 @@ function renderDesktopSidebar() {
     if (deskSync) deskSync.textContent = ui.syncStatusIcon || '⚡';
     return;
   }
+  const prevScrollTop = aside.querySelector('#desk-sidebar-scroll')?.scrollTop || 0;
   ui._lastSidebarSig = sidebarBodyHtml;
   aside.innerHTML = sidebarBodyHtml.replace('__SYNC_ICON__', esc(ui.syncStatusIcon || '⚡'));
+  const nextScrollEl = aside.querySelector('#desk-sidebar-scroll');
+  if (nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
 
   aside.querySelectorAll('.desk-grp-btn').forEach(b => b.addEventListener('click', () => {
-    const gid = b.dataset.deskGrp;
-    const grp = groups.find(x => x.id === gid);
-    const hasActive = grp ? grp.items.some(isNavItemActive) : false;
-    const curCollapsed = grp ? isNavGroupCollapsed(grp, ui.deskCollapsedGroups, hasActive) : Boolean(ui.deskCollapsedGroups[gid]);
-    ui.deskCollapsedGroups[gid] = !curCollapsed;
+    const gid = b.dataset.deskGrp || '';
+    ui.deskOpenGroupId = toggleAccordionNavGroupId(ui.deskOpenGroupId, gid);
     ui._lastSidebarSig = '';
     renderDesktopSidebar();
     if (typeof window.updateFloatingRecBar === 'function') {
@@ -838,13 +839,18 @@ function openDrawer() {
 
   const groups = getNavMenuGroups();
   const utilItems = getNavUtilityItems();
-  if (!ui.drawerCollapsedGroups) ui.drawerCollapsedGroups = {};
+  const initActiveGroup = groups.find(g => g.items.some(isNavItemActive));
+  const activeGroupId = initActiveGroup ? initActiveGroup.id : '';
+  ui.drawerOpenGroupId = resolveAccordionNavGroupId(groups, null, activeGroupId, false);
 
   const drawGroups = () => {
+    const prevScrollTop = body.scrollTop || 0;
+    const openGroupId = resolveAccordionNavGroupId(groups, ui.drawerOpenGroupId, activeGroupId, false);
+    ui.drawerOpenGroupId = openGroupId;
     body.innerHTML = `
       ${groups.map(g => {
         const hasActive = g.items.some(isNavItemActive);
-        const collapsed = isNavGroupCollapsed(g, ui.drawerCollapsedGroups, hasActive);
+        const collapsed = g.id !== openGroupId;
         const sumBadge = collapsed ? getGroupCollapsedSummary(g) : null;
         return `
           <div class="rounded-2xl border ${hasActive && collapsed ? 'border-indigo-400' : 'border-slate-200'} overflow-hidden bg-slate-50/70">
@@ -888,13 +894,11 @@ function openDrawer() {
         </div>
       ` : ''}
     `;
+    body.scrollTop = prevScrollTop;
 
     body.querySelectorAll('.dgrp-btn').forEach(b => b.addEventListener('click', () => {
-      const gid = b.dataset.dgrp;
-      const grp = groups.find(x => x.id === gid);
-      const hasActive = grp ? grp.items.some(isNavItemActive) : false;
-      const curCollapsed = grp ? isNavGroupCollapsed(grp, ui.drawerCollapsedGroups, hasActive) : Boolean(ui.drawerCollapsedGroups[gid]);
-      ui.drawerCollapsedGroups[gid] = !curCollapsed;
+      const gid = b.dataset.dgrp || '';
+      ui.drawerOpenGroupId = toggleAccordionNavGroupId(ui.drawerOpenGroupId, gid);
       drawGroups();
     }));
     body.querySelectorAll('.ditem-btn').forEach(b => b.addEventListener('click', () => {

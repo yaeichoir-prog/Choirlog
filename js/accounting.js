@@ -13,6 +13,7 @@ const ACCOUNTING_BOOK_TYPES = [
   { id: 'student_council', label: '生徒会費', short: '生徒会' },
   { id: 'student_council_lecturer', label: '生徒会費（講師用）', short: '生徒講師' },
   { id: 'student_council_concert', label: '生徒会費（定期演奏会補助費）', short: '定演補助' },
+  { id: 'student_council_prefectural', label: '生徒会費（県費支出）', short: '県費支出' },
   { id: 'cultural_festival', label: '文化祭予算・会計', short: '文化祭' },
   { id: 'special_event', label: '大会・遠征特別会計', short: '遠征' },
   { id: 'agency_deposit', label: '楽譜・個人物品（預り金）', short: '楽譜' },
@@ -64,6 +65,15 @@ const ACCOUNTING_BOOK_TEMPLATES = [
     shortCode: '定演補助',
     income: ['生徒会費（定期演奏会補助費）'],
     expense: ['会場費', '印刷・プログラム費', '運搬・設営費', '講師・伴奏謝礼', '雑費']
+  },
+  {
+    key: 'student_council_prefectural',
+    label: '生徒会費（県費支出）',
+    bookType: 'student_council_prefectural',
+    defaultName: '生徒会費（県費支出）',
+    shortCode: '県費支出',
+    income: ['生徒会費（県費支出）配当'],
+    expense: ['備品購入費', '楽器・機材購入費', '備品修理・保守費']
   },
   {
     key: 'cultural_festival',
@@ -736,6 +746,7 @@ function getAvailableAccountingYears() {
   const set = new Set(ACC_STATE.books.map(b => Number(b.fiscal_year)).filter(n => Number.isFinite(n) && n > 2000));
   const defFy = getDefaultAccountingFiscalYear();
   set.add(defFy);
+  set.add(defFy + 1);
   return [...set].sort((a, b) => b - a);
 }
 
@@ -3587,6 +3598,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     ACCOUNTING_BOOK_TYPES,
     ACCOUNTING_BOOK_TEMPLATES,
+    getAvailableAccountingYears,
     formatAccountingVoucherNo,
     suggestNextAccountingVoucherNo,
     buildAccountingRenumberPlan,

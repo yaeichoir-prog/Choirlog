@@ -20,7 +20,8 @@ const ACC_VOUCHER_TYPE_SET = new Set(ACC_VOUCHER_TYPES.map(t => t.id));
 const ACC_STUDENT_COUNCIL_TYPES = new Set([
   'student_council',
   'student_council_lecturer',
-  'student_council_concert'
+  'student_council_concert',
+  'student_council_prefectural'
 ]);
 
 const ACC_VOUCHER_STATE = {

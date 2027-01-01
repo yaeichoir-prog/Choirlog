@@ -2182,7 +2182,7 @@ test('v20.120: 顧問専用マルチ会計管理（残高/未精算立替/実残
   vm.runInContext(accCode, ctx, { filename: 'js/accounting.js' });
   const A = ctx.ChoirPure;
 
-  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 10, '10種のブックテンプレートが定義されている（既存6種＋v20.155追加4種）');
+  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 11, '11種のブックテンプレートが定義されている（既存10種＋v20.164追加1種）');
 
   const book = {
     id: 'b1',
@@ -6253,4 +6253,47 @@ test('v20.163: 部費・保護者会費徴収案内(振込)・差出人切替・
   assert.ok(migSql.includes('parent_assoc_chair') && migSql.includes('parent_assoc_bank'));
   assert.ok(migSql.includes("'parent_club_fee'"));
   assert.ok(migSql.includes("NOTIFY pgrst, 'reload schema';"));
+});
+
+test('v20.164: 生徒会費（県費支出）ブック種別・備品テンプレート・翌年度選択対応', () => {
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270101050000_v20_164_student_council_prefectural.sql'), 'utf8');
+  const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+  assert.ok(migSql.includes("'student_council_prefectural'"), 'SQLに student_council_prefectural が含まれること');
+  assert.ok(migSql.includes("NOTIFY pgrst, 'reload schema';"), 'SQLにスキーマ再読込NOTIFYが含まれること');
+  assert.ok(migReadme.includes('20270101050000_v20_164_student_council_prefectural.sql'), 'マイグレーションREADMEに追記されていること');
+
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01', getFiscalYearFromISO: () => 2026 };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+
+  const typeObj = accBox.ChoirPure.ACCOUNTING_BOOK_TYPES.find(t => t.id === 'student_council_prefectural');
+  assert.ok(typeObj, 'ACCOUNTING_BOOK_TYPES に student_council_prefectural があること');
+  assert.equal(typeObj.label, '生徒会費（県費支出）');
+
+  const tplObj = accBox.ChoirPure.ACCOUNTING_BOOK_TEMPLATES.find(t => t.key === 'student_council_prefectural');
+  assert.ok(tplObj, 'ACCOUNTING_BOOK_TEMPLATES に student_council_prefectural があること');
+  assert.equal(tplObj.bookType, 'student_council_prefectural');
+  assert.deepEqual(Array.from(tplObj.expense), ['備品購入費', '楽器・機材購入費', '備品修理・保守費']);
+
+  const years = Array.from(accBox.ChoirPure.getAvailableAccountingYears());
+  assert.deepEqual(years, [2027, 2026], '翌年度(defFy + 1)と当年度(defFy)が降順で返ること');
+
+  const avJs = fs.readFileSync(path.join(ROOT, 'js/accounting_vouchers.js'), 'utf8');
+  const avBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
+  avBox.globalThis = avBox;
+  vm.createContext(avBox);
+  vm.runInContext(avJs, avBox);
+  assert.equal(
+    avBox.ChoirPure.resolveDefaultVoucherAccountName({ book_type: 'student_council_prefectural', name: '生徒会費（県費支出）' }),
+    '生徒会費'
+  );
+
+  const docsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const docsBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
+  docsBox.globalThis = docsBox;
+  vm.createContext(docsBox);
+  vm.runInContext(docsJs, docsBox);
+  assert.equal(docsBox.ChoirPure.getLecturerBookTypeShortLabel('student_council_prefectural'), '県費支出');
 });

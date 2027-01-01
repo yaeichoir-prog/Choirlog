@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.161 -->
+<!-- ChoirLog Web Application v20.162 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.161">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.162">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
@@ -950,19 +950,31 @@
           </p>
         </div>
 
-        <div id="su-member-fields" class="grid grid-cols-2 gap-2">
-          <div>
-            <label for="su-cohort" class="block text-[11px] font-extrabold text-slate-700 mb-1">期生</label>
-            <select id="su-cohort" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold"></select>
+        <div id="su-member-fields" class="space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="su-cohort" class="block text-[11px] font-extrabold text-slate-700 mb-1">期生</label>
+              <select id="su-cohort" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold"></select>
+            </div>
+            <div>
+              <label for="su-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">登録区分</label>
+              <select id="su-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                <option value="member" selected>🎤 一般部員（役職は登録後に設定）</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label for="su-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">登録区分</label>
-            <select id="su-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <option value="member" selected>🎤 一般部員（役職は登録後に設定）</option>
-            </select>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="su-class-no" class="block text-[11px] font-extrabold text-slate-700 mb-1">組 *</label>
+              <input id="su-class-no" type="number" inputmode="numeric" min="1" max="20" required placeholder="例：1" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+            <div>
+              <label for="su-seat-no" class="block text-[11px] font-extrabold text-slate-700 mb-1">出席番号 *</label>
+              <input id="su-seat-no" type="number" inputmode="numeric" min="1" max="60" required placeholder="例：12" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
           </div>
         </div>
-        <p id="su-part-hint" class="text-[10px] text-slate-500 leading-relaxed">※担当パートは登録後に「🎼 曲」から選べます（学指揮・パーリー・発声担当・伴奏担当などの役職は、登録後に顧問・幹部が名簿から設定します）。</p>
+        <p id="su-part-hint" class="text-[10px] text-slate-500 leading-relaxed">※担当パートは登録後に「🎼 曲」から選べます（学指揮・パーリー・発声担当・伴奏担当などの役職は、登録後に顧問・幹部が名簿から設定します）。<br>※進級して組・番号が変わった時は、プロフィール画面からいつでも更新できます。</p>
         <p id="signup-err" class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-xl hidden"></p>
         <button type="submit" id="signup-btn" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-md transition">登録してはじめる</button>
       </form>
@@ -996,16 +1008,28 @@
           <input id="act-nick" type="text" required maxlength="24" placeholder="氏名（実名フルネーム 例：山田 花子）" class="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-indigo-300 text-sm font-semibold">
           <p class="mt-1 text-[10px] font-bold text-indigo-800">※把握しやすいよう本名のフルネームで入力してください</p>
         </div>
-        <div id="act-member-fields" class="grid grid-cols-2 gap-2">
-          <div>
-            <label for="act-cohort" class="block text-[11px] font-extrabold text-slate-700 mb-1">期生</label>
-            <select id="act-cohort" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold"></select>
+        <div id="act-member-fields" class="space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="act-cohort" class="block text-[11px] font-extrabold text-slate-700 mb-1">期生</label>
+              <select id="act-cohort" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold"></select>
+            </div>
+            <div>
+              <label for="act-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">登録区分</label>
+              <select id="act-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                <option value="member" selected>🎤 一般部員（役職は登録後に設定）</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label for="act-role" class="block text-[11px] font-extrabold text-slate-700 mb-1">登録区分</label>
-            <select id="act-role" class="w-full px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
-              <option value="member" selected>🎤 一般部員（役職は登録後に設定）</option>
-            </select>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="act-class-no" class="block text-[11px] font-extrabold text-slate-700 mb-1">組 *</label>
+              <input id="act-class-no" type="number" inputmode="numeric" min="1" max="20" required placeholder="例：1" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+            <div>
+              <label for="act-seat-no" class="block text-[11px] font-extrabold text-slate-700 mb-1">出席番号 *</label>
+              <input id="act-seat-no" type="number" inputmode="numeric" min="1" max="60" required placeholder="例：12" class="w-full min-h-[44px] px-3 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
           </div>
         </div>
         <p id="activate-err" class="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 p-2.5 rounded-xl hidden"></p>
@@ -1232,11 +1256,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.161"></script>
-  <script src="js/memo_tags.js?v=20.161"></script>
-  <script src="js/today_plans.js?v=20.161"></script>
-  <script src="js/notify.js?v=20.161"></script>
-  <script src="js/tutorial.js?v=20.161"></script>
-  <script src="js/app.js?v=20.161"></script>
+  <script src="js/core.js?v=20.162"></script>
+  <script src="js/memo_tags.js?v=20.162"></script>
+  <script src="js/today_plans.js?v=20.162"></script>
+  <script src="js/notify.js?v=20.162"></script>
+  <script src="js/tutorial.js?v=20.162"></script>
+  <script src="js/app.js?v=20.162"></script>
 </body>
 </html>

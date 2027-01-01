@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.161';
+const CHOIR_APP_VERSION = '20.162';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1705,7 +1705,7 @@ async function loadAllData(options = {}) {
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(DELTA_MEMO_LIMIT),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         fetchAbsencesSecurely(DELTA_ABS_LIMIT),
-        sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
+        sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
         fetchAdminTasksSecurely(300),
         eventsQuery,
         msQuery,
@@ -1864,7 +1864,7 @@ async function loadAllData(options = {}) {
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*').order('updated_at', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null }),
       fetchAbsencesSecurely(120),
-      sb.from('profiles').select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
+      sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }).limit(500),
       repHeadPromise,

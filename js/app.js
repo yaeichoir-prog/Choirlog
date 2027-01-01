@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.161';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.162';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -987,6 +987,16 @@ function openProfileModal() {
               </select>
             </div>
           </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="pe-class-no" class="block text-[10px] font-extrabold text-slate-600 mb-1">組（進級時に更新）</label>
+              <input id="pe-class-no" type="number" inputmode="numeric" min="1" max="20" value="${esc(profile?.class_no ?? '')}" placeholder="例：1" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+            <div>
+              <label for="pe-seat-no" class="block text-[10px] font-extrabold text-slate-600 mb-1">出席番号</label>
+              <input id="pe-seat-no" type="number" inputmode="numeric" min="1" max="60" value="${esc(profile?.seat_no ?? '')}" placeholder="例：12" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
           <div class="p-2.5 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-1">
             <label for="pe-role" class="block text-[10px] font-extrabold text-indigo-950">🔄 役職・係</label>
             ${canManageMemberRoles() ? `
@@ -1166,6 +1176,25 @@ function openProfileModal() {
         patch.part = root.querySelector('#pe-part')?.value || '';
         const rawCohort = root.querySelector('#pe-cohort')?.value || '';
         patch.cohort = rawCohort ? (Number(rawCohort) || null) : (isAdvisor() ? null : (profile?.cohort ?? null));
+        const rawClassNo = String(root.querySelector('#pe-class-no')?.value ?? '').trim();
+        const rawSeatNo = String(root.querySelector('#pe-seat-no')?.value ?? '').trim();
+        if ((rawClassNo && !rawSeatNo) || (!rawClassNo && rawSeatNo)) {
+          showToast('組と出席番号は両方入力してください（未設定にする場合は両方空にしてください）', 'warn');
+          return;
+        }
+        if (rawClassNo && rawSeatNo) {
+          const cN = Number(rawClassNo);
+          const sN = Number(rawSeatNo);
+          if (!Number.isInteger(cN) || cN < 1 || cN > 20 || !Number.isInteger(sN) || sN < 1 || sN > 60) {
+            showToast('組（1〜20）と出席番号（1〜60）を正しく入力してください', 'warn');
+            return;
+          }
+          patch.class_no = cN;
+          patch.seat_no = sN;
+        } else {
+          patch.class_no = null;
+          patch.seat_no = null;
+        }
         const requestedRole = root.querySelector('#pe-role')?.value || profile?.role || 'member';
         patch.role = canManageMemberRoles()
           ? requestedRole
@@ -2097,7 +2126,7 @@ function openMemberRosterModal() {
         if (curF === 'staff' && !(isNonSingingStaffProfile(m) || m.role === 'accompanist')) return false;
         if (curF !== 'all' && curF !== 'duplicates' && curF !== 'staff' && String(m.cohort || '') !== curF) return false;
         if (normQuery) {
-          const hay = normRosterName(`${m.nickname || ''} ${m.part || ''} ${getRoleLabel(m.role)} ${getSubRoleLabels(m).join(' ')} ${m.cohort ? `${m.cohort}期` : ''}`);
+          const hay = normRosterName(`${m.nickname || ''} ${m.part || ''} ${getRoleLabel(m.role)} ${getSubRoleLabels(m).join(' ')} ${m.cohort ? `${m.cohort}期` : ''} ${m.class_no ? `${m.class_no}組` : ''} ${m.seat_no ? `${m.seat_no}番` : ''}`);
           if (!hay.includes(normQuery)) return false;
         }
         return true;
@@ -2161,6 +2190,7 @@ function openMemberRosterModal() {
                   ${m.part ? `<span class="px-1.5 py-0.5 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 text-[10px] font-extrabold">${esc(m.part)}</span>` : ''}
                   <span class="px-1.5 py-0.5 rounded-lg border text-[10px] font-extrabold ${roleBadgeCls(m.role)}">${esc(getRoleLabel(m.role))}</span>
                   ${subLabels.map(lb => `<span class="px-1.5 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
+                  ${(m.class_no || m.seat_no) ? `<span class="px-1.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-bold">🏫 ${m.class_no ? `${esc(m.class_no)}組` : '?組'} ${m.seat_no ? `${esc(m.seat_no)}番` : '?番'}</span>` : ''}
                   ${bdayStr ? `<span class="px-1.5 py-0.5 rounded-lg bg-pink-50 border border-pink-200 text-pink-800 text-[10px] font-bold">🎂 ${esc(bdayStr)}</span>` : ''}
                   ${actStat ? `<span class="px-1.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[9px] font-bold">曲${songPartCount} / 投稿${actStat.memos} / タスク${actStat.tasks}</span>` : ''}
                 </div>
@@ -2199,6 +2229,15 @@ function openMemberRosterModal() {
                         <option value="active" ${!retired ? 'selected' : ''}>🔥 現役</option>
                         <option value="retired" ${retired ? 'selected' : ''}>🎓 引退・OB</option>
                       </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-500 mb-1">🏫 組・出席番号</label>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <input type="number" inputmode="numeric" min="1" max="20" data-ros-class="${esc(m.id)}" value="${esc(m.class_no ?? '')}" placeholder="組" aria-label="組"
+                          class="w-full bg-sky-50/70 border border-sky-200 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-700">
+                        <input type="number" inputmode="numeric" min="1" max="60" data-ros-seat="${esc(m.id)}" value="${esc(m.seat_no ?? '')}" placeholder="番号" aria-label="出席番号"
+                          class="w-full bg-sky-50/70 border border-sky-200 rounded-xl px-2 py-1.5 text-xs font-bold text-slate-700">
+                      </div>
                     </div>
                   ` : ''}
                   <div>
@@ -2305,7 +2344,32 @@ function openMemberRosterModal() {
           const nickIn = listEl.querySelector(`[data-ros-nick="${escId}"]`);
           const bmSel = listEl.querySelector(`[data-ros-bm="${escId}"]`);
           const bdSel = listEl.querySelector(`[data-ros-bd="${escId}"]`);
+          const classIn = listEl.querySelector(`[data-ros-class="${escId}"]`);
+          const seatIn = listEl.querySelector(`[data-ros-seat="${escId}"]`);
           const subChecks = [...listEl.querySelectorAll(`[data-ros-sub="${escId}"]`)];
+          let nextClassNo = targetMem.class_no ?? null;
+          let nextSeatNo = targetMem.seat_no ?? null;
+          if (classIn || seatIn) {
+            const rawC = String(classIn?.value ?? '').trim();
+            const rawS = String(seatIn?.value ?? '').trim();
+            if ((rawC && !rawS) || (!rawC && rawS)) {
+              showToast('組と出席番号は両方入力してください（未設定にする場合は両方空にしてください）', 'warn');
+              return;
+            }
+            if (rawC && rawS) {
+              const cN = Number(rawC);
+              const sN = Number(rawS);
+              if (!Number.isInteger(cN) || cN < 1 || cN > 20 || !Number.isInteger(sN) || sN < 1 || sN > 60) {
+                showToast('組（1〜20）と出席番号（1〜60）を正しく入力してください', 'warn');
+                return;
+              }
+              nextClassNo = cN;
+              nextSeatNo = sN;
+            } else {
+              nextClassNo = null;
+              nextSeatNo = null;
+            }
+          }
           const rawBm = bmSel ? bmSel.value : '';
           const rawBd = bdSel ? bdSel.value : '';
           if ((rawBm && !rawBd) || (!rawBm && rawBd)) {
@@ -2353,6 +2417,10 @@ function openMemberRosterModal() {
             birth_day: rawBd ? Number(rawBd) : null,
             updated_at: new Date().toISOString()
           };
+          if (classIn || seatIn) {
+            patch.class_no = nextClassNo;
+            patch.seat_no = nextSeatNo;
+          }
           if (advisorMode) patch.nickname = nextNick;
 
           btn.disabled = true;
@@ -2591,6 +2659,8 @@ function writeCachedApprovedProfile(prof) {
       nickname: prof.nickname || '部員',
       part: prof.part || '',
       cohort: prof.cohort ?? null,
+      class_no: prof.class_no ?? null,
+      seat_no: prof.seat_no ?? null,
       role: prof.role || 'member',
       sub_roles: Array.isArray(prof.sub_roles) ? prof.sub_roles : [],
       member_status: prof.member_status || 'active',
@@ -2852,7 +2922,7 @@ async function loadOrPromptProfile(user) {
   currentUser = user;
   const { data, error } = await sb
     .from('profiles')
-    .select('id, nickname, part, cohort, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark, updated_at')
+    .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark, updated_at')
     .eq('id', user.id)
     .maybeSingle();
   if (error) {
@@ -3019,6 +3089,10 @@ function bindAuthEvents() {
     document.getElementById('su-advisor-guide').classList.add('hidden');
     document.getElementById('su-member-fields').classList.remove('hidden');
     document.getElementById('su-part-hint').classList.remove('hidden');
+    ['su-class-no', 'su-seat-no'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.required = true; el.disabled = false; }
+    });
     document.getElementById('su-passcode-label').textContent = '部員合言葉';
     const pcIn = document.getElementById('su-passcode');
     if (pcIn) pcIn.placeholder = '合言葉を入力';
@@ -3031,6 +3105,10 @@ function bindAuthEvents() {
     document.getElementById('su-advisor-guide').classList.remove('hidden');
     document.getElementById('su-member-fields').classList.add('hidden');
     document.getElementById('su-part-hint').classList.add('hidden');
+    ['su-class-no', 'su-seat-no'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.required = false; el.disabled = true; }
+    });
     syncStaffSignupLabels();
   });
 
@@ -3087,6 +3165,19 @@ function bindAuthEvents() {
     const role = isStaffMode
       ? (document.getElementById('su-staff-role')?.value || 'advisor')
       : document.getElementById('su-role').value;
+    let classNo = null;
+    let seatNo = null;
+    if (!isStaffMode) {
+      const rawClassNo = String(document.getElementById('su-class-no')?.value ?? '').trim();
+      const rawSeatNo = String(document.getElementById('su-seat-no')?.value ?? '').trim();
+      classNo = Number(rawClassNo);
+      seatNo = Number(rawSeatNo);
+      if (!rawClassNo || !rawSeatNo || !Number.isInteger(classNo) || classNo < 1 || classNo > 20 || !Number.isInteger(seatNo) || seatNo < 1 || seatNo > 60) {
+        errEl.textContent = '組（1〜20）と出席番号（1〜60）を正しく入力してください';
+        errEl.classList.remove('hidden');
+        return;
+      }
+    }
 
     if (btn) { btn.disabled = true; btn.textContent = '登録処理中...'; }
     try {
@@ -3117,7 +3208,9 @@ function bindAuthEvents() {
         p_nickname: nickname,
         p_part: '',
         p_cohort: cohort,
-        p_role: role
+        p_role: role,
+        p_class_no: isStaffMode ? null : classNo,
+        p_seat_no: isStaffMode ? null : seatNo
       });
       if (rpcErr || !rpcData?.ok) {
         errEl.textContent = rpcErr?.message || rpcData?.error || '合言葉が一致しません';
@@ -3151,6 +3244,10 @@ function bindAuthEvents() {
     document.getElementById('act-type-staff').className = 'py-2 rounded-xl text-xs font-extrabold border bg-slate-50 text-slate-600 border-slate-200';
     document.getElementById('act-staff-box')?.classList.add('hidden');
     document.getElementById('act-member-fields')?.classList.remove('hidden');
+    ['act-class-no', 'act-seat-no'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.required = true; el.disabled = false; }
+    });
     const pcIn = document.getElementById('act-passcode');
     if (pcIn) pcIn.placeholder = '部員合言葉を入力';
   });
@@ -3160,6 +3257,10 @@ function bindAuthEvents() {
     document.getElementById('act-type-member').className = 'py-2 rounded-xl text-xs font-extrabold border bg-slate-50 text-slate-600 border-slate-200';
     document.getElementById('act-staff-box')?.classList.remove('hidden');
     document.getElementById('act-member-fields')?.classList.add('hidden');
+    ['act-class-no', 'act-seat-no'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.required = false; el.disabled = true; }
+    });
     syncActivateStaffLabels();
   });
 
@@ -3185,6 +3286,19 @@ function bindAuthEvents() {
     const actRole = isStaffMode
       ? (document.getElementById('act-staff-role')?.value || 'advisor')
       : (document.getElementById('act-role')?.value || 'member');
+    let actClassNo = null;
+    let actSeatNo = null;
+    if (!isStaffMode) {
+      const rawClassNo = String(document.getElementById('act-class-no')?.value ?? '').trim();
+      const rawSeatNo = String(document.getElementById('act-seat-no')?.value ?? '').trim();
+      actClassNo = Number(rawClassNo);
+      actSeatNo = Number(rawSeatNo);
+      if (!rawClassNo || !rawSeatNo || !Number.isInteger(actClassNo) || actClassNo < 1 || actClassNo > 20 || !Number.isInteger(actSeatNo) || actSeatNo < 1 || actSeatNo > 60) {
+        errEl.textContent = '組（1〜20）と出席番号（1〜60）を正しく入力してください';
+        errEl.classList.remove('hidden');
+        return;
+      }
+    }
     if (btn) { btn.disabled = true; btn.textContent = '有効化中...'; }
     try {
       const { data: rpcData, error: rpcErr } = await sb.rpc('activate_member_profile', {
@@ -3192,7 +3306,9 @@ function bindAuthEvents() {
         p_nickname: nickname,
         p_part: isStaffMode ? '' : (profile?.part || ''),
         p_cohort: actCohort,
-        p_role: actRole
+        p_role: actRole,
+        p_class_no: isStaffMode ? null : actClassNo,
+        p_seat_no: isStaffMode ? null : actSeatNo
       });
       if (rpcErr || !rpcData?.ok) {
         errEl.textContent = rpcErr?.message || rpcData?.error || '合言葉が一致しません';

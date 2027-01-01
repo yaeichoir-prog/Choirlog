@@ -2309,10 +2309,13 @@ function bindParentAssemblySubTab(s = {}) {
     syncPreview();
   });
   document.getElementById('pa-roster-count-btn')?.addEventListener('click', () => {
-    const counts = computeRosterGradeCounts(ADV_STATE.roster || []);
+    const linkedRoster = typeof getLinkedAdvisorRoster === 'function'
+      ? getLinkedAdvisorRoster(ADV_STATE.selectedYear)
+      : (ADV_STATE.roster || []);
+    const counts = computeRosterGradeCounts(linkedRoster);
     const total = counts[1] + counts[2] + counts[3];
     if (total === 0) {
-      showToast('有効な現役部員が名簿に登録されていないため、人数を上書きしませんでした', 'warn');
+      showToast('該当年度に在籍する登録部員が見つからないため、人数を上書きしませんでした', 'warn');
       return;
     }
     const toHalfDigit = (s) => String(s || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));

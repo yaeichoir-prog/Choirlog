@@ -128,6 +128,68 @@ function getDefaultAdvisorFiscalYear() {
   return now.getMonth() + 1 >= 4 ? now.getFullYear() : now.getFullYear() - 1;
 }
 
+function computeGradeFromCohort(cohort, fiscalYear) {
+  const c = Number(cohort);
+  const fy = Number(fiscalYear);
+  if (!Number.isInteger(c) || c <= 0 || !Number.isInteger(fy) || fy < 2000) return null;
+  const g = fy - 2016 - c;
+  return (g >= 1 && g <= 3) ? g : null;
+}
+
+function buildAdvisorRosterFromMembers(members = [], fiscalYear = null) {
+  const fy = Number(fiscalYear) || getDefaultAdvisorFiscalYear();
+  const rows = [];
+  for (const m of (Array.isArray(members) ? members : [])) {
+    if (!m || m.is_approved === false || m.role === 'advisor' || m.role === 'trainer') continue;
+    const retired = m.member_status === 'retired' || m.member_status === 'withdrawn';
+    const rawCohort = Number(m.cohort);
+    const cohortNum = (m.cohort !== null && m.cohort !== undefined && String(m.cohort).trim() !== '' && Number.isInteger(rawCohort) && rawCohort > 0)
+      ? rawCohort
+      : null;
+    const memberGroup = cohortNum ? 'member' : 'helper';
+    const grade = cohortNum ? computeGradeFromCohort(cohortNum, fy) : null;
+    const isActive = !retired && (memberGroup === 'helper' || grade !== null);
+    const rawClass = Number(m.class_no);
+    const classNo = (m.class_no !== null && m.class_no !== undefined && String(m.class_no).trim() !== '' && Number.isInteger(rawClass) && rawClass >= 1 && rawClass <= 20)
+      ? rawClass
+      : null;
+    const rawSeat = Number(m.seat_no);
+    const seatNo = (m.seat_no !== null && m.seat_no !== undefined && String(m.seat_no).trim() !== '' && Number.isInteger(rawSeat) && rawSeat >= 1 && rawSeat <= 60)
+      ? rawSeat
+      : null;
+    rows.push({
+      id: m.id,
+      profile_id: m.id,
+      fiscal_year: fy,
+      cohort: cohortNum,
+      grade,
+      class_no: classNo,
+      seat_no: seatNo,
+      full_name: String(m.nickname || '').trim() || '未設定',
+      part: String(m.part || '').trim(),
+      member_group: memberGroup,
+      is_active: isActive
+    });
+  }
+  const numCmp = (a, b) => {
+    const an = a === null || a === undefined ? Number.POSITIVE_INFINITY : Number(a);
+    const bn = b === null || b === undefined ? Number.POSITIVE_INFINITY : Number(b);
+    return an - bn;
+  };
+  rows.sort((a, b) =>
+    numCmp(a.grade, b.grade)
+    || numCmp(a.class_no, b.class_no)
+    || numCmp(a.seat_no, b.seat_no)
+    || String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ja')
+  );
+  return rows;
+}
+
+function getLinkedAdvisorRoster(fiscalYear = ADV_STATE.selectedYear) {
+  const members = (typeof db !== 'undefined' && Array.isArray(db.members)) ? db.members : [];
+  return buildAdvisorRosterFromMembers(members, fiscalYear);
+}
+
 function toWarekiDateText(isoDate, { blankDay = false } = {}) {
   const s = String(isoDate || '').trim();
   const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
@@ -1145,9 +1207,8 @@ async function loadAdvisorDocsData(force = false) {
 
     const fyStart = `${fy}-04-01`;
     const fyEnd = `${fy + 1}-03-31`;
-    const [setRes, rosRes, colRes, docRes, calRes, booksRes] = await Promise.all([
+    const [setRes, colRes, docRes, calRes, booksRes] = await Promise.all([
       sb.from('advisor_office_settings').select('*').eq('fiscal_year', fy).maybeSingle(),
-      sb.from('advisor_roster').select('*').eq('fiscal_year', fy).order('grade', { ascending: true, nullsFirst: false }).order('class_no', { ascending: true, nullsFirst: false }).order('seat_no', { ascending: true, nullsFirst: false }).order('sort_order', { ascending: true }),
       sb.from('advisor_collections').select('*').eq('fiscal_year', fy).order('event_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
       sb.from('advisor_documents').select('*').eq('fiscal_year', fy).order('doc_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
       sb.from('calendar_sync_items').select('id, target_date, summary, description, sync_state, start_time, end_time').gte('target_date', fyStart).lte('target_date', fyEnd).order('target_date', { ascending: true }).limit(1200).then(r => r, () => ({ data: [], error: null })),
@@ -1155,7 +1216,6 @@ async function loadAdvisorDocsData(force = false) {
     ]);
     if (!ensureAdvisorAccessForDocs() || seq !== _advLoadSeq) return;
     if (setRes.error) throw setRes.error;
-    if (rosRes.error) throw rosRes.error;
     if (colRes.error) throw colRes.error;
     if (docRes.error) throw docRes.error;
 
@@ -1174,7 +1234,7 @@ async function loadAdvisorDocsData(force = false) {
       default_concert_rate: 10000,
       fee_guide_memo: ''
     };
-    ADV_STATE.roster = Array.isArray(rosRes.data) ? rosRes.data : [];
+    ADV_STATE.roster = getLinkedAdvisorRoster(fy);
     ADV_STATE.collections = Array.isArray(colRes.data) ? colRes.data : [];
     ADV_STATE.documents = Array.isArray(docRes.data) ? docRes.data : [];
     ADV_STATE.calendarItems = Array.isArray(calRes?.data) ? calRes.data : [];
@@ -1454,6 +1514,7 @@ function openAdvisorOfficeSettingsModal() {
         <textarea id="adv-s-memo" rows="4" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(s.fee_guide_memo || '')}</textarea>
       </div>
 
+      <p class="text-[11px] text-slate-600 bg-indigo-50/70 border border-indigo-200 rounded-xl px-2.5 py-1.5">※アプリ登録部員（期生・組・番号）から自動作成されます。組・番号の更新は各部員のプロフィールまたは部員名簿管理から行えます。</p>
       <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
         <button type="button" data-close-modal="1" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
         <button type="submit" id="adv-set-save" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">保存する</button>
@@ -1887,170 +1948,6 @@ function openQuickLecturerVisitModal(s) {
   }, { fixedLayout: true });
 }
 
-function openAdvisorRosterModal() {
-  if (!ensureAdvisorAccessForDocs()) return;
-  const list = ADV_STATE.roster || [];
-  openModal(`
-    <div class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-extrabold text-slate-900">👥 顧問専用 生徒・関係者名簿（${ADV_STATE.selectedYear}年度：${list.length}名）</h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
-      </div>
-
-      <form id="adv-ros-add" class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 grid grid-cols-2 sm:grid-cols-6 gap-1.5 items-end">
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600">年</label>
-          <input id="adv-r-grade" type="number" min="1" max="3" placeholder="1" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs">
-        </div>
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600">組</label>
-          <input id="adv-r-cls" type="number" min="1" max="20" placeholder="1" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs">
-        </div>
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600">番号</label>
-          <input id="adv-r-seat" type="number" min="1" max="60" placeholder="12" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs">
-        </div>
-        <div class="col-span-2 sm:col-span-1">
-          <label class="block text-[11px] font-bold text-slate-600">氏名 *</label>
-          <input id="adv-r-name" type="text" required placeholder="氏名" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold">
-        </div>
-        <div>
-          <label class="block text-[11px] font-bold text-slate-600">区分</label>
-          <select id="adv-r-grp" class="w-full px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs">
-            <option value="member">部員</option>
-            <option value="helper">助っ人</option>
-            <option value="teacher">教員</option>
-          </select>
-        </div>
-        <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-extrabold">＋ 追加</button>
-      </form>
-
-      <details class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-        <summary class="text-xs font-extrabold text-slate-700 cursor-pointer">📋 Excelから一括貼り付け登録（タブ区切り：年・組・番号・氏名・パート）</summary>
-        <div class="mt-2 space-y-2">
-          <textarea id="adv-ros-paste" rows="4" placeholder="1	1	12	山田花子	S" class="w-full px-2.5 py-2 rounded-xl bg-white border border-slate-200 text-xs font-mono"></textarea>
-          <button type="button" id="adv-ros-paste-btn" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">貼り付けデータを一括登録</button>
-        </div>
-      </details>
-
-      <div class="max-h-80 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-2xl bg-white">
-        ${list.length === 0 ? '<div class="p-4 text-center text-xs text-slate-400">名簿がまだ登録されていません</div>' : list.map(m => `
-          <div class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="font-mono text-slate-500 whitespace-nowrap">${m.grade ? `${esc(m.grade)}-${esc(m.class_no || '?')}-${esc(m.seat_no || '?')}` : (m.member_group === 'teacher' ? '教員' : '外部')}</span>
-              <span class="font-extrabold text-slate-900 truncate">${esc(m.full_name)}</span>
-              ${m.part ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">${esc(m.part)}</span>` : ''}
-              ${m.member_group === 'helper' ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">助っ人</span>' : ''}
-            </div>
-            <button type="button" data-del-ros="${esc(m.id)}" class="adv-ros-del px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">削除</button>
-          </div>
-        `).join('')}
-      </div>
-    </div>
-  `, root => {
-    root.querySelector('#adv-ros-add')?.addEventListener('submit', async e => {
-      e.preventDefault();
-      const addBtn = e.currentTarget.querySelector('button[type="submit"]');
-      if (addBtn?.disabled) return;
-      const name = String(root.querySelector('#adv-r-name')?.value || '').trim();
-      if (!name) return;
-      if (addBtn) addBtn.disabled = true;
-      try {
-        const g = parseInt(root.querySelector('#adv-r-grade')?.value || '', 10);
-        const c = parseInt(root.querySelector('#adv-r-cls')?.value || '', 10);
-        const s = parseInt(root.querySelector('#adv-r-seat')?.value || '', 10);
-        const { error } = await sb.from('advisor_roster').insert({
-          fiscal_year: ADV_STATE.selectedYear,
-          grade: Number.isFinite(g) ? g : null,
-          class_no: Number.isFinite(c) ? c : null,
-          seat_no: Number.isFinite(s) ? s : null,
-          full_name: name,
-          member_group: root.querySelector('#adv-r-grp')?.value || 'member'
-        });
-        if (error) throw error;
-        await loadAdvisorDocsData(true);
-        if (ui.tab === 'advisorDocs') {
-          openAdvisorRosterModal();
-          renderView();
-        }
-      } catch (err) {
-        showToast(`追加失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
-      } finally {
-        if (addBtn && addBtn.isConnected) addBtn.disabled = false;
-      }
-    });
-
-    root.querySelector('#adv-ros-paste-btn')?.addEventListener('click', async e => {
-      const btn = e.currentTarget;
-      if (btn.disabled) return;
-      const text = String(root.querySelector('#adv-ros-paste')?.value || '').trim();
-      if (!text) return;
-      const rows = [];
-      for (const line of text.split(/\r?\n/)) {
-        const cols = line.split(/\t|,/).map(x => x.trim());
-        if (cols.length < 4 || cols[0] === '年') continue;
-        const name = cols[3];
-        if (!name) continue;
-        const g = parseInt(cols[0], 10);
-        const c = parseInt(cols[1], 10);
-        const s = parseInt(cols[2], 10);
-        rows.push({
-          fiscal_year: ADV_STATE.selectedYear,
-          grade: Number.isFinite(g) ? g : null,
-          class_no: Number.isFinite(c) ? c : null,
-          seat_no: Number.isFinite(s) ? s : null,
-          full_name: name,
-          part: cols[4] || null,
-          member_group: Number.isFinite(g) ? 'member' : 'teacher'
-        });
-      }
-      if (!rows.length) { showToast('取り込める行がありません', 'warn'); return; }
-      btn.disabled = true;
-      try {
-        const { error } = await sb.from('advisor_roster').insert(rows);
-        if (error) throw error;
-        await loadAdvisorDocsData(true);
-        if (ui.tab === 'advisorDocs') {
-          openAdvisorRosterModal();
-          renderView();
-        }
-        showToast(`${rows.length}名を名簿登録しました`, 'success');
-      } catch (err) {
-        showToast(`一括登録失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
-      } finally {
-        if (btn.isConnected) btn.disabled = false;
-      }
-    });
-
-    root.querySelectorAll('.adv-ros-del').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        if (btn.disabled) return;
-        const ok = await openConfirmDialog({
-          title: '名簿から削除',
-          message: 'この生徒を名簿から削除しますか？',
-          confirmLabel: '削除する',
-          tone: 'danger'
-        });
-        if (!ok) return;
-        btn.disabled = true;
-        try {
-          const delRes = await sb.from('advisor_roster').delete().eq('id', btn.dataset.delRos).select('id');
-          assertAffectedRows(delRes, 1, '名簿行が見つからないか、削除権限がありません');
-          await loadAdvisorDocsData(true);
-          if (ui.tab === 'advisorDocs') {
-            openAdvisorRosterModal();
-            renderView();
-          }
-        } catch (err) {
-          showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
-        } finally {
-          if (btn.isConnected) btn.disabled = false;
-        }
-      });
-    });
-  }, { wide: true });
-}
-
 function openNewCollectionModal() {
   if (!ensureAdvisorAccessForDocs()) return;
   const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -2096,6 +1993,7 @@ function openNewCollectionModal() {
           <input id="adv-cn-date" type="date" value="${esc(todayIso)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
+      <p class="text-[11px] text-slate-600 bg-indigo-50/70 border border-indigo-200 rounded-xl px-2.5 py-1.5">※アプリ登録部員（期生・組・番号）から自動作成されます。組・番号の更新は各部員のプロフィールまたは部員名簿管理から行えます。</p>
       <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
         <button type="button" data-close-modal="1" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
         <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">作成する</button>
@@ -2113,7 +2011,7 @@ function openNewCollectionModal() {
       const unit_amount = Math.max(0, parseInt(root.querySelector('#adv-cn-unit')?.value || '0', 10) || 0);
       const scope = root.querySelector('#adv-cn-scope')?.value || 'active_members';
       const event_date = root.querySelector('#adv-cn-date')?.value || null;
-      const roster = (ADV_STATE.roster || []).filter(m => {
+      const roster = getLinkedAdvisorRoster(ADV_STATE.selectedYear).filter(m => {
         if (scope === 'active_members') return m.member_group === 'member' && m.is_active !== false;
         if (scope === 'all_with_helpers') return (m.member_group === 'member' || m.member_group === 'helper') && m.is_active !== false;
         if (scope === 'grade1') return m.member_group === 'member' && m.is_active !== false && Number(m.grade) === 1;
@@ -2219,7 +2117,6 @@ function renderAdvisorDocsView() {
             </select>
           </div>
           <div class="flex items-center gap-1.5">
-            <button type="button" id="adv-roster-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 text-white border border-slate-500 text-xs font-extrabold">👥 名簿 (${ADV_STATE.roster.length})</button>
             <button type="button" id="adv-settings-btn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold">⚙️ 基本設定</button>
           </div>
         </div>
@@ -2269,7 +2166,7 @@ function renderCollectionsSubTab() {
 
       ${!cur ? `<div class="p-6 text-center space-y-2.5">
         <p class="text-xs font-extrabold text-slate-700">まだ徴収・名簿シートがありません</p>
-        <p class="text-[11px] text-slate-500">${(ADV_STATE.roster || []).length === 0 ? '① 先に上部の「👥 名簿」から生徒名簿を登録 → ② 「＋ 新規シート」を作成してください。' : '「＋ 新規シート」から集金・懇談会・公欠届の名簿を作成できます。'}</p>
+        <p class="text-[11px] text-slate-500">アプリ登録部員（期生・組・番号）と自動連携して、「＋ 新規シート」から集金・懇談会・公欠届の名簿を作成できます。</p>
       </div>` : `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div class="space-y-0.5 text-xs">
@@ -2846,7 +2743,6 @@ function bindAdvisorDocsView() {
   });
 
   document.getElementById('adv-settings-btn')?.addEventListener('click', openAdvisorOfficeSettingsModal);
-  document.getElementById('adv-roster-btn')?.addEventListener('click', openAdvisorRosterModal);
 
   document.querySelectorAll('.adv-sub-tab').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -3842,11 +3738,17 @@ if (typeof window !== 'undefined') {
     bind: bindAdvisorDocsView
   };
   window.resetAdvisorDocsState = resetAdvisorDocsState;
+  window.computeGradeFromCohort = computeGradeFromCohort;
+  window.buildAdvisorRosterFromMembers = buildAdvisorRosterFromMembers;
+  window.getLinkedAdvisorRoster = getLinkedAdvisorRoster;
 }
 
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     toWarekiDateText,
+    computeGradeFromCohort,
+    buildAdvisorRosterFromMembers,
+    getLinkedAdvisorRoster,
     computeLecturerReceiptSummary,
     normalizeLecturerProfiles,
     normalizeCalendarMatchText,

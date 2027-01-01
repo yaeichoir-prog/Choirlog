@@ -3276,7 +3276,7 @@ test('v20.134: Phase 0 セキュリティ・XSS・機密遮断・Edge/GAS・マ�
   // 2. XSS 防御（#040, #041, #402）
   assert.match(appJs, /const safeCurUrl = typeof safeHttpUrl === 'function'/);
   assert.match(annualPlanJs, /\$\{esc\(ev\.name\)\}/);
-  assert.match(advisorDocsJs, /\$\{esc\(m\.grade\)\}-\$\{esc\(m\.class_no \|\| '\?'\)\}-\$\{esc\(m\.seat_no \|\| '\?'\)\}/);
+  // openAdvisorRosterModal は v20.162 で廃止（db.members 連携化）
   assert.match(advisorDocsJs, /\$\{esc\(e\.grade\)\}-\$\{esc\(e\.class_no \|\| '\?'\)\}-\$\{esc\(e\.seat_no \|\| '\?'\)\}/);
 
   // 3. 機密保護・ログアウト後競合・承認RPC（#030, #031, #035, #039）
@@ -3685,7 +3685,8 @@ test('v20.139: Phase 5 長期スケール・性能最適化・設定外出し・
   // 6. 会計年度限定取得・差分更新・複数ブック謝礼取得・非同期A4計測（#287, #387, #388）
   assert.ok(accountingJs.includes('loadedYear: null') && accountingJs.includes('function upsertLocalAccountingTx(') && accountingJs.includes(".in('book_id', yearBookIds)"));
   assert.ok(advisorDocsJs.includes(".in('book_id', bookIds)") && advisorDocsJs.includes('skipReload: true'));
-  assert.ok(advisorDocsJs.includes('adv-wareki-picker-wrap') && advisorDocsJs.includes('id="adv-roster-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-700'));
+  assert.ok(advisorDocsJs.includes('adv-wareki-picker-wrap') && advisorDocsJs.includes('function buildAdvisorRosterFromMembers('));
+  assert.equal(advisorDocsJs.includes('id="adv-roster-btn"'), false);
   assert.ok(concertJs.includes('async function paginateConcertSheetsToA4PagesAsync('));
 
   // 7. Google連携デフォルトの年度ハードコード除去（#296）
@@ -6035,4 +6036,56 @@ test('v20.161: 会場DBのPC/タブレット表レイアウト簡素化（table-
   // 3. Tailwindビルド出力確認
   assert.ok(tailwindCss.includes('table-fixed'));
   assert.ok(tailwindCss.includes('line-clamp-2'));
+});
+
+test('v20.162: 顧問事務の名簿(advisor_roster)廃止・profiles連携・初期設定クラス番号入力', () => {
+  // 1. 期生→学年変換（2026年度: 7期=3年 / 8期=2年 / 9期=1年）
+  assert.equal(Pure.computeGradeFromCohort(7, 2026), 3);
+  assert.equal(Pure.computeGradeFromCohort(8, 2026), 2);
+  assert.equal(Pure.computeGradeFromCohort(9, 2026), 1);
+  assert.equal(Pure.computeGradeFromCohort(6, 2026), null);
+  assert.equal(Pure.computeGradeFromCohort(10, 2026), null);
+  assert.equal(Pure.computeGradeFromCohort(10, 2027), 1);
+
+  // 2. db.members → 顧問事務名簿の変換・ソート・対象判定・人数集計連携
+  const linked = Pure.buildAdvisorRosterFromMembers([
+    { id: 'adv1', nickname: '顧問A', role: 'advisor', is_approved: true, member_status: 'active', cohort: null },
+    { id: 'tr1', nickname: '講師A', role: 'trainer', is_approved: true, member_status: 'active', cohort: null },
+    { id: 'unapp', nickname: '未承認', role: 'member', is_approved: false, member_status: 'active', cohort: 9, class_no: 1, seat_no: 1 },
+    { id: 'm3', nickname: '佐藤', role: 'member', is_approved: true, member_status: 'active', cohort: 7, class_no: 2, seat_no: 5, part: 'S' },
+    { id: 'm1b', nickname: '高橋', role: 'member', is_approved: true, member_status: 'active', cohort: 9, class_no: 1, seat_no: 12, part: 'A' },
+    { id: 'm1a', nickname: '青木', role: 'member', is_approved: true, member_status: 'active', cohort: 9, class_no: 1, seat_no: 3, part: 'S' },
+    { id: 'm2ret', nickname: '引退生', role: 'member', is_approved: true, member_status: 'retired', cohort: 8, class_no: 3, seat_no: 10 },
+    { id: 'mOut', nickname: '卒業生', role: 'member', is_approved: true, member_status: 'active', cohort: 6, class_no: 1, seat_no: 1 },
+    { id: 'hp1', nickname: '外部伴奏', role: 'accompanist', is_approved: true, member_status: 'active', cohort: null }
+  ], 2026);
+  assert.deepEqual([...linked.map(x => x.id)], ['m1a', 'm1b', 'm2ret', 'm3', 'mOut', 'hp1']);
+  assert.equal(linked.find(x => x.id === 'm2ret').is_active, false);
+  assert.equal(linked.find(x => x.id === 'mOut').is_active, false);
+  assert.equal(linked.find(x => x.id === 'hp1').member_group, 'helper');
+  assert.equal(linked.find(x => x.id === 'hp1').is_active, true);
+  assert.deepEqual({ ...Pure.computeRosterGradeCounts(linked) }, { 1: 2, 2: 0, 3: 1 });
+
+  // 3. 静的検査（旧名簿廃止・初期設定/プロフィール/名簿管理/SQL整合）
+  const advisorDocsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const parentAssemblyJs = fs.readFileSync(path.join(ROOT, 'js/parent_assembly.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270101030000_v20_162_profiles_class_seat_and_roster_link.sql'), 'utf8');
+
+  assert.equal(advisorDocsJs.includes("from('advisor_roster')"), false);
+  assert.equal(advisorDocsJs.includes('openAdvisorRosterModal'), false);
+  assert.equal(advisorDocsJs.includes('adv-roster-btn'), false);
+  assert.ok(parentAssemblyJs.includes('getLinkedAdvisorRoster'));
+
+  for (const id of ['su-class-no', 'su-seat-no', 'act-class-no', 'act-seat-no']) {
+    assert.ok(indexHtml.includes(`id="${id}"`), `index.html に ${id} が必要`);
+  }
+  for (const tok of ['p_class_no', 'p_seat_no', 'pe-class-no', 'pe-seat-no', 'data-ros-class', 'data-ros-seat']) {
+    assert.ok(appJs.includes(tok), `js/app.js に ${tok} が必要`);
+  }
+  assert.equal((coreJs.match(/cohort,\s*class_no,\s*seat_no/g) || []).length, 2, 'core.js の profiles select 2箇所に class_no, seat_no が必要');
+  assert.ok(migSql.includes('DROP FUNCTION IF EXISTS public.activate_member_profile(text, text, text, integer, text);'));
+  assert.ok(migSql.includes('REVOKE ALL ON FUNCTION public.activate_member_profile(text, text, text, integer, text, integer, integer) FROM PUBLIC, anon;'));
 });

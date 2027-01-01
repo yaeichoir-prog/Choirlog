@@ -18,7 +18,8 @@ const ADV_DOC_KINDS = {
 };
 
 const ADV_DOC_TYPE_LABELS = {
-  parent_fee: '集金案内（原符・領収書付）',
+  parent_club_fee: '部費・保護者会費徴収案内（振込）',
+  parent_fee: '個別集金案内（原符・領収書付）',
   parent_notice: '行事・練習案内',
   parent_budget: '保護者会費・予算決算案内',
   parent_assembly: '保護者会 定期総会資料',
@@ -209,6 +210,65 @@ function toWarekiDateText(isoDate, { blankDay = false } = {}) {
 
 function advFmtYen(n) {
   return Math.round(Number(n) || 0).toLocaleString('ja-JP');
+}
+
+function getDefaultParentSenderMode(docType) {
+  return (docType === 'parent_club_fee' || docType === 'parent_budget') ? 'parent_assoc' : 'school';
+}
+
+function toCircledNumber(n) {
+  const num = Math.round(Number(n) || 0);
+  if (num >= 1 && num <= 20) return String.fromCharCode(0x2460 + num - 1);
+  return `(${num})`;
+}
+
+function computeClubFeeBreakdown(payload = {}) {
+  const rawItems = Array.isArray(payload.breakdownItems) ? payload.breakdownItems : [];
+  const items = [];
+  let total = 0;
+  for (const it of rawItems) {
+    if (!it || typeof it !== 'object') continue;
+    const title = String(it.title || '').trim();
+    const formula = String(it.formula || '').trim();
+    const amount = Math.max(0, Math.round(Number(it.amount) || 0));
+    if (!title && !formula && amount <= 0) continue;
+    total += amount;
+    items.push({
+      title,
+      formula,
+      amount,
+      circledNo: toCircledNumber(items.length + 1)
+    });
+  }
+  const memberCount = Math.max(0, Math.round(Number(payload.memberCount) || 0));
+  const rawUnit = Number(payload.roundUnit);
+  const roundUnit = [0, 100, 500, 1000].includes(rawUnit) ? rawUnit : 100;
+  const exactPerPerson = memberCount > 0 ? total / memberCount : 0;
+  const approxPerPerson = memberCount > 0 ? Math.round(exactPerPerson) : 0;
+  const manualPerPerson = Math.max(0, Math.round(Number(payload.manualPerPerson) || 0));
+  const perPerson = (roundUnit === 0 || memberCount === 0)
+    ? manualPerPerson
+    : Math.ceil(exactPerPerson / roundUnit) * roundUnit;
+  const sumFormulaText = items.length
+    ? `${items.map(x => x.circledNo).join('＋')}＝${advFmtYen(total)}円`
+    : '';
+  return { items, total, memberCount, approxPerPerson, perPerson, roundUnit, sumFormulaText };
+}
+
+function normalizeParentAssocBank(rawBank = {}, chairFallback = '') {
+  const b = (rawBank && typeof rawBank === 'object') ? rawBank : {};
+  const rep = String(b.accountHolderRep ?? '').trim();
+  const chair = String(chairFallback || '').trim();
+  return {
+    bankName: String(b.bankName || '').trim(),
+    bankCode: String(b.bankCode || '').trim(),
+    branchName: String(b.branchName || '').trim(),
+    branchCode: String(b.branchCode || '').trim(),
+    accountType: String(b.accountType || '普通預金').trim() || '普通預金',
+    accountNumber: String(b.accountNumber || '').trim(),
+    accountHolder: String(b.accountHolder || '').trim(),
+    accountHolderRep: rep || (chair ? `代表　${chair}` : '')
+  };
 }
 
 function computeLecturerReceiptSummary(payload = {}) {
@@ -724,6 +784,53 @@ function getAdvisorDocPrintStylesHTML(options = {}) {
         border-top: 1px dashed var(--print-border, #000000);
         margin: 18px 0 12px 0;
       }
+      .adv-cut-wrap {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 14px 0 10px 0;
+        font-size: 9pt;
+      }
+      .adv-cut-wrap::before,
+      .adv-cut-wrap::after {
+        content: "";
+        flex: 1;
+        border-top: 1px dotted var(--print-border, #000000);
+      }
+      .adv-stamp-box {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        width: 68px;
+        height: 48px;
+        border: 1px solid var(--print-border, #000000);
+        font-size: 8.5pt;
+        padding-top: 2px;
+      }
+      .adv-breakdown-box {
+        border: 1px solid var(--print-border, #000000);
+        padding: 8px 12px;
+        font-size: 9.6pt;
+        line-height: 1.55;
+      }
+      .adv-bank-tbl {
+        border-collapse: collapse;
+        font-size: 9.4pt;
+        line-height: 1.5;
+      }
+      .adv-bank-tbl td {
+        padding: 1px 0;
+        vertical-align: top;
+      }
+      .adv-bank-tbl td.adv-bank-lbl {
+        white-space: nowrap;
+        padding-right: 4px;
+      }
+      .adv-bank-tbl td.adv-bank-sep {
+        white-space: nowrap;
+        padding: 1px 6px 1px 2px;
+      }
       .adv-slip-grid {
         display: grid;
         grid-template-columns: 1fr 1px 1fr;
@@ -811,6 +918,107 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
   const title = String(payload.title || 'ご案内').trim();
   const body = String(payload.body || '').trim();
   const bodyHtml = body.split(/\r?\n/).map(line => line.trim() ? `<p style="margin:0 0 6px 0;text-indent:1em;">${escFn(line)}</p>` : '<div style="height:8px;"></div>').join('');
+  const senderMode = (payload.senderMode === 'parent_assoc' || payload.senderMode === 'school')
+    ? payload.senderMode
+    : getDefaultParentSenderMode(docType);
+  const parentAssocOrg = String(payload.parentAssocOrg || `${clubName} 保護者会`).trim();
+  const parentAssocChair = String(payload.parentAssocChair ?? settings.parent_assoc_chair ?? '').trim();
+  const senderBlockHtml = senderMode === 'parent_assoc'
+    ? `
+        <div>${escFn(parentAssocOrg)}</div>
+        <div>代表　${escFn(parentAssocChair)}</div>
+      `
+    : `
+        <div>${escFn(schoolName)}</div>
+        ${principalName ? `<div>校 長　${escFn(principalName)}</div>` : ''}
+      `;
+
+  if (docType === 'parent_club_fee') {
+    const calc = computeClubFeeBreakdown(payload);
+    const showBreakdown = payload.showBreakdown !== false;
+    const breakdownHeading = String(payload.breakdownHeading || '追徴金内訳').trim();
+    const memberCountPrefix = String(payload.memberCountPrefix || '現在活動中の部員数').trim();
+    const displayAmount = calc.perPerson > 0 ? calc.perPerson : Math.max(0, Math.round(Number(payload.amount) || 0));
+    const amtText = `${advFmtYen(displayAmount)}円`;
+    const transferDeadline = String(payload.transferDeadline || '〇月〇日(〇)').trim();
+    const rawTransferLine = String(payload.transferLine || '').trim();
+    let transferLineHtml = '';
+    if (rawTransferLine) {
+      const idx = rawTransferLine.indexOf(amtText);
+      if (idx >= 0) {
+        transferLineHtml = `${escFn(rawTransferLine.slice(0, idx))}<strong>${escFn(amtText)}</strong>${escFn(rawTransferLine.slice(idx + amtText.length))}`;
+      } else {
+        transferLineHtml = escFn(rawTransferLine);
+      }
+    } else {
+      transferLineHtml = `${escFn(transferDeadline)}までに、1人当たり <strong style="white-space:nowrap;">${escFn(amtText)}</strong>を以下の口座にお振りこみをお願いいたします。`;
+    }
+
+    const mergedBank = Object.assign({}, settings.parent_assoc_bank || {}, payload.bank || {});
+    const bank = normalizeParentAssocBank(mergedBank, parentAssocChair);
+    const bankNameDisp = `${bank.bankName}${bank.bankCode ? `　（銀行コード：${bank.bankCode}）` : ''}`;
+    const branchNameDisp = `${bank.branchName}${bank.branchCode ? `　（支店コード：${bank.branchCode}）` : ''}`;
+    const clubBodyHtml = body.split(/\r?\n/).map(line => line.trim() ? `<p style="margin:0 0 4px 0;text-indent:1em;">${escFn(line)}</p>` : '<div style="height:5px;"></div>').join('');
+
+    return `
+      ${getAdvisorDocPrintStylesHTML()}
+      <div class="adv-doc" style="padding:2px 2px;font-size:9.8pt;line-height:1.55;">
+        <div class="adv-right">${escFn(dateText)}</div>
+        <div style="margin-top:4px;">${escFn(recipient)}</div>
+        <div class="adv-right" style="margin-top:4px;line-height:1.5;">
+          ${senderBlockHtml}
+        </div>
+        <div class="adv-title" style="margin:12px 0 10px 0;">${escFn(title)}</div>
+        <div style="margin-top:8px;">${clubBodyHtml}</div>
+        ${showBreakdown ? `
+          <div style="margin-top:10px;">
+            <div style="font-size:9.6pt;margin-bottom:2px;">${escFn(breakdownHeading)}</div>
+            <div class="adv-breakdown-box">
+              ${calc.items.map(it => `
+                <div style="margin-bottom:3px;">
+                  <div>・${escFn(it.title)}</div>
+                  <div style="padding-left:2em;">${it.formula ? `${escFn(it.formula)} ＝ ` : ''}<strong style="white-space:nowrap;">${advFmtYen(it.amount)}円</strong>…${escFn(it.circledNo)}</div>
+                </div>
+              `).join('')}
+              ${calc.sumFormulaText ? `<div style="margin-top:6px;">以上より、${escFn(calc.sumFormulaText)}</div>` : ''}
+              ${calc.memberCount > 0 ? `<div style="margin-top:6px;">${escFn(memberCountPrefix)} ${calc.memberCount}名で割ると 一人当たり約${advFmtYen(calc.approxPerPerson)}円。${calc.roundUnit > 0 ? '端数を繰り上げて ' : ''}<strong style="white-space:nowrap;">${advFmtYen(calc.perPerson)}円</strong></div>` : ''}
+            </div>
+          </div>
+        ` : ''}
+        <div style="margin:12px 0 10px 0;">
+          <span style="text-decoration:underline;text-underline-offset:3px;">${transferLineHtml}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-top:12px;">
+          <div style="flex:1;min-width:0;">
+            <div style="font-size:9.6pt;margin-bottom:2px;">＜お振込み先口座＞</div>
+            <table class="adv-bank-tbl">
+              <tbody>
+                <tr><td class="adv-bank-lbl">金融機関</td><td class="adv-bank-sep">：</td><td>${escFn(bankNameDisp)}</td></tr>
+                <tr><td class="adv-bank-lbl">支店名</td><td class="adv-bank-sep">：</td><td>${escFn(branchNameDisp)}</td></tr>
+                <tr><td class="adv-bank-lbl">口座種別</td><td class="adv-bank-sep">：</td><td>${escFn(bank.accountType)}</td></tr>
+                <tr><td class="adv-bank-lbl">口座番号</td><td class="adv-bank-sep">：</td><td>${escFn(bank.accountNumber)}</td></tr>
+                <tr>
+                  <td class="adv-bank-lbl">口座名義</td>
+                  <td class="adv-bank-sep">：</td>
+                  <td>
+                    <div>${escFn(bank.accountHolder)}</div>
+                    ${bank.accountHolderRep ? `<div>${escFn(bank.accountHolderRep)}</div>` : ''}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="flex-shrink:0;text-align:right;white-space:nowrap;">
+            <div class="adv-contact-box">
+              <div>問合せ先</div>
+              <div style="padding-left:0.8em;">${escFn(clubName)}顧問　${escFn(advisorName)}</div>
+              ${contactPhone ? `<div style="padding-left:0.8em;">電 話　${escFn(contactPhone)}</div>` : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   if (docType === 'parent_notice') {
     const items = Array.isArray(payload.items) ? payload.items : [];
@@ -820,8 +1028,7 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
         <div class="adv-right">${escFn(dateText)}</div>
         <div style="margin-top:8px;">${escFn(recipient)}</div>
         <div class="adv-right" style="margin-top:8px;">
-          <div>${escFn(schoolName)}</div>
-          ${principalName ? `<div>校 長　${escFn(principalName)}</div>` : ''}
+          ${senderBlockHtml}
         </div>
         <div class="adv-title">${escFn(title)}</div>
         <div style="margin-top:12px;">${bodyHtml}</div>
@@ -856,8 +1063,7 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
         <div class="adv-right">${escFn(dateText)}</div>
         <div style="margin-top:6px;">${escFn(recipient)}</div>
         <div class="adv-right" style="margin-top:6px;">
-          <div>${escFn(schoolName)}</div>
-          ${principalName ? `<div>校 長　${escFn(principalName)}</div>` : ''}
+          ${senderBlockHtml}
         </div>
         <div class="adv-title">${escFn(title)}</div>
         <div style="margin-top:10px;">${bodyHtml}</div>
@@ -873,12 +1079,40 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
     `;
   }
 
-  // parent_fee: 集金案内＋キリトリ線付き原符・領収書
+  // parent_fee: 個別集金案内＋キリトリ線付き原符・領収書
   const deadlineLine = String(payload.deadlineLine || '').trim();
   const amount = Math.max(0, Math.round(Number(payload.amount) || 0));
+  const amountBlank = Boolean(payload.amountBlank);
   const purpose = String(payload.purpose || '参加費用として').trim();
   const receiptDateText = String(payload.receiptDateText || toWarekiDateText(payload.docDate, { blankDay: true })).trim();
   const noteAboveCut = String(payload.noteAboveCut || '※原符の押印はこちらで行います。').trim();
+  const feeItems = (Array.isArray(payload.feeItems) ? payload.feeItems : [])
+    .filter(it => it && (String(it.name || '').trim() || String(it.priceLine || '').trim()));
+  let deadlineHtml = '';
+  if (deadlineLine) {
+    const splitToken = 'までに、';
+    const splitIdx = deadlineLine.indexOf(splitToken);
+    if (splitIdx >= 0) {
+      const head = deadlineLine.slice(0, splitIdx + splitToken.length);
+      const tail = deadlineLine.slice(splitIdx + splitToken.length);
+      deadlineHtml = `<span style="border-bottom:1px solid #000;padding-bottom:1px;font-weight:700;">${escFn(head)}</span>${escFn(tail)}`;
+    } else {
+      deadlineHtml = `<span style="border-bottom:1px solid #000;padding-bottom:2px;font-weight:700;">${escFn(deadlineLine)}</span>`;
+    }
+  }
+  const amountDispHtml = amountBlank
+    ? '<span style="display:inline-block;min-width:110px;">￥　　　　　</span>'
+    : `￥ ${advFmtYen(amount)}`;
+  const receiptSignerHtml = senderMode === 'parent_assoc'
+    ? `
+        <div>${escFn(parentAssocOrg)}</div>
+        <div>代表　${escFn(parentAssocChair)}　㊞</div>
+      `
+    : `
+        <div>${escFn(schoolName)}</div>
+        ${principalName ? `<div>校 長　${escFn(principalName)}</div>` : ''}
+        <div>${escFn(clubName)}顧問　${escFn(advisorName)}　㊞</div>
+      `;
 
   return `
     ${getAdvisorDocPrintStylesHTML()}
@@ -886,37 +1120,46 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
       <div class="adv-right">${escFn(dateText)}</div>
       <div style="margin-top:6px;">${escFn(recipient)}</div>
       <div class="adv-right" style="margin-top:6px;">
-        <div>${escFn(schoolName)}</div>
-        ${principalName ? `<div>校 長　${escFn(principalName)}</div>` : ''}
+        ${senderBlockHtml}
       </div>
       <div class="adv-title">${escFn(title)}</div>
       <div style="margin-top:10px;">${bodyHtml}</div>
-      ${deadlineLine ? `
-        <div style="margin:18px 0 14px 1em;">
-          <span style="border-bottom:1px solid #000;padding-bottom:2px;font-weight:700;">${escFn(deadlineLine)}</span>
+      ${feeItems.length ? `
+        <div style="margin:12px 0 12px 2em;">
+          ${feeItems.map(it => `
+            <div style="margin-bottom:4px;">
+              <div>${escFn(it.name || '')}</div>
+              ${String(it.priceLine || '').trim() ? `<div style="padding-left:3em;">${escFn(it.priceLine)}</div>` : ''}
+            </div>
+          `).join('')}
         </div>
       ` : ''}
-      <div class="adv-right" style="margin-top:20px;">
+      ${deadlineLine ? `
+        <div style="margin:16px 0 12px 1em;">
+          ${deadlineHtml}
+        </div>
+      ` : ''}
+      <div class="adv-right" style="margin-top:18px;">
         <div class="adv-contact-box">
           <div>問合せ先</div>
           <div style="padding-left:1em;">${escFn(clubName)}顧問　${escFn(advisorName)}</div>
           ${contactPhone ? `<div style="padding-left:1em;">電 話　${escFn(contactPhone)}</div>` : ''}
         </div>
       </div>
-      ${noteAboveCut ? `<div style="margin-top:28px;font-size:9.2pt;">${escFn(noteAboveCut)}</div>` : ''}
-      <div class="adv-cut-line"></div>
+      ${noteAboveCut ? `<div style="margin-top:20px;font-size:9.2pt;">${escFn(noteAboveCut)}</div>` : ''}
+      <div class="adv-cut-wrap">キリトリ</div>
       <div class="adv-slip-grid">
         <div>
           <div class="adv-right" style="margin-bottom:4px;">№ ＿＿＿＿</div>
           <div style="margin-bottom:8px;">原 符</div>
           <div class="adv-center" style="font-size:11.5pt;font-weight:700;text-decoration:underline;margin-bottom:4px;">
-            ￥ ${advFmtYen(amount)}
+            ${amountDispHtml}
           </div>
           <div class="adv-center" style="margin-bottom:14px;">${escFn(purpose)}</div>
           <div style="margin-bottom:14px;">生徒氏名　＿＿＿＿＿＿＿＿＿＿　保護者納</div>
-          <div class="adv-center" style="margin-bottom:22px;">${escFn(receiptDateText)}</div>
+          <div class="adv-center" style="margin-bottom:14px;">${escFn(receiptDateText)}</div>
           <div class="adv-right" style="padding-right:10px;">
-            <span style="display:inline-block;width:64px;height:14px;border-bottom:1px solid #000;border-left:1px solid #000;border-right:1px solid #000;"></span>
+            <div class="adv-stamp-box">取扱者印</div>
           </div>
         </div>
         <div class="adv-slip-divider"></div>
@@ -925,15 +1168,13 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
             領 収 書　　<span style="letter-spacing:0;font-weight:400;">№ ＿＿＿</span>
           </div>
           <div class="adv-center" style="font-size:11.5pt;font-weight:700;text-decoration:underline;margin-bottom:4px;">
-            ￥ ${advFmtYen(amount)}
+            ${amountDispHtml}
           </div>
           <div class="adv-center" style="margin-bottom:14px;">${escFn(purpose)}</div>
           <div style="margin-bottom:14px;">生徒氏名　＿＿＿＿＿＿＿＿＿＿　保護者様</div>
           <div class="adv-center" style="margin-bottom:8px;">${escFn(receiptDateText)}</div>
           <div class="adv-right" style="line-height:1.6;">
-            <div>${escFn(schoolName)}</div>
-            ${principalName ? `<div>校 長　${escFn(principalName)}</div>` : ''}
-            <div>${escFn(clubName)}顧問　${escFn(advisorName)}　印</div>
+            ${receiptSignerHtml}
           </div>
         </div>
       </div>
@@ -1232,6 +1473,8 @@ async function loadAdvisorDocsData(force = false) {
       lecturer_profiles: [],
       default_lecturer_rate: 4500,
       default_concert_rate: 10000,
+      parent_assoc_chair: '',
+      parent_assoc_bank: {},
       fee_guide_memo: ''
     };
     ADV_STATE.roster = getLinkedAdvisorRoster(fy);
@@ -1337,24 +1580,50 @@ function applyAdvisorDocPrefillIfAny() {
   return false;
 }
 
-function createDefaultParentDraft(s = {}) {
+const ADV_PARENT_FEE_DEFAULT_TITLE = '〇〇のご案内';
+const ADV_PARENT_FEE_DEFAULT_BODY = '時下、保護者の皆様におかれましては益々ご清祥のことと存じます。また、日ごろより本校の教育活動に、ご理解とご協力をいただきありがとうございます。\nさて合唱部において、下記のとおり実施することとなりました。ご理解とご協力をお願いいたします。';
+const ADV_PARENT_CLUB_FEE_DEFAULT_TITLE_SUFFIX = '保護者会費の追加徴収について';
+const ADV_PARENT_CLUB_FEE_DEFAULT_BODY = '時下、保護者の皆様におかれましては益々ご清祥のことと存じます。また、日ごろより本校の教育活動に、ご理解とご協力をいただきありがとうございます。\nさて、本年度保護者総会でご案内いたしました通り、外部講師への依頼等により年度当初の予算内で必要な経費を賄うことが難しくなったため、必要に応じて追加徴収をお願いしたいと考えております。\n保護者の皆様には、何かと出費のかさむ折大変恐縮ではございますが、事情をご賢察のうえ、費用納入へのご理解とご協力を賜りますようお願い申し上げます。';
+
+function createDefaultParentDraft(s = {}, docType = null) {
   const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const resolvedType = docType || ADV_STATE.parentDocType || 'parent_fee';
+  const clubName = s.club_name || '合唱部';
+  const chair = String(s.parent_assoc_chair || '').trim();
   return {
     docDate: todayIso,
-    dateText: toWarekiDateText(todayIso),
+    dateText: resolvedType === 'parent_club_fee' ? toWarekiDateText(todayIso, { blankDay: true }) : toWarekiDateText(todayIso),
+    dateBlankDay: resolvedType === 'parent_club_fee',
     schoolName: s.school_name || '',
-    clubName: s.club_name || '合唱部',
+    clubName,
     principalName: s.principal_name || '',
     advisorName: s.advisor_name || '',
     contactPhone: s.school_phone || '',
-    recipient: `${s.club_name || '合唱部'}保護者の皆様へ`,
-    title: '〇〇のご案内',
-    body: '時下、保護者の皆様におかれましては益々ご清祥のことと存じます。また、日ごろより本校の教育活動に、ご理解とご協力をいただきありがとうございます。\nさて合唱部において、下記のとおり実施することとなりました。ご理解とご協力をお願いいたします。',
+    senderMode: getDefaultParentSenderMode(resolvedType),
+    parentAssocOrg: `${clubName} 保護者会`,
+    parentAssocChair: chair,
+    recipient: resolvedType === 'parent_club_fee' ? `${clubName} 1,2年次保護者の皆様へ` : `${clubName}保護者の皆様へ`,
+    title: resolvedType === 'parent_club_fee' ? `${clubName}${ADV_PARENT_CLUB_FEE_DEFAULT_TITLE_SUFFIX}` : ADV_PARENT_FEE_DEFAULT_TITLE,
+    body: resolvedType === 'parent_club_fee' ? ADV_PARENT_CLUB_FEE_DEFAULT_BODY : ADV_PARENT_FEE_DEFAULT_BODY,
     deadlineLine: '〇月〇日(〇)までに、〇,〇〇〇円を、お子様を通じて顧問までお願いいたします。',
     amount: 1000,
+    amountBlank: false,
+    feeItems: [],
     purpose: '参加費用として',
     receiptDateText: toWarekiDateText(todayIso, { blankDay: true }),
     noteAboveCut: '※原符の押印はこちらで行います。',
+    showBreakdown: true,
+    breakdownHeading: '追徴金内訳',
+    breakdownItems: [
+      { title: '特別講師謝礼 〇〇さん 練習〇回・本番〇回', formula: '4,500円×〇回', amount: 0 }
+    ],
+    memberCountPrefix: '現在活動中の部員数',
+    memberCount: 0,
+    roundUnit: 100,
+    manualPerPerson: 0,
+    transferDeadline: '〇月〇日(〇)',
+    transferLine: '',
+    bank: normalizeParentAssocBank(s.parent_assoc_bank, chair),
     items: [
       { label: '場　所', value: '' },
       { label: '経　路', value: '' },
@@ -1362,6 +1631,49 @@ function createDefaultParentDraft(s = {}) {
     ],
     budgetSnapshot: null
   };
+}
+
+function applyParentDocTypePreset(draft, nextType, s = {}) {
+  if (!draft || typeof draft !== 'object') return;
+  const clubName = s.club_name || '合唱部';
+  const todayIso = draft.docDate || (typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
+  const defaultTitles = new Set([
+    '',
+    ADV_PARENT_FEE_DEFAULT_TITLE,
+    `${clubName}${ADV_PARENT_CLUB_FEE_DEFAULT_TITLE_SUFFIX}`,
+    '〇〇のご購入・集金について'
+  ]);
+  const defaultBodies = new Set(['', ADV_PARENT_FEE_DEFAULT_BODY, ADV_PARENT_CLUB_FEE_DEFAULT_BODY]);
+  const isUntouchedTitle = defaultTitles.has(String(draft.title || '').trim());
+  const isUntouchedBody = defaultBodies.has(String(draft.body || '').trim());
+  const defaultRecips = new Set([
+    '',
+    `${clubName}保護者の皆様へ`,
+    `${clubName} 1,2年次保護者の皆様へ`
+  ]);
+  const isUntouchedRecip = defaultRecips.has(String(draft.recipient || '').trim());
+
+  draft.senderMode = getDefaultParentSenderMode(nextType);
+  if (nextType === 'parent_club_fee') {
+    if (isUntouchedRecip) draft.recipient = `${clubName} 1,2年次保護者の皆様へ`;
+    if (isUntouchedTitle) draft.title = `${clubName}${ADV_PARENT_CLUB_FEE_DEFAULT_TITLE_SUFFIX}`;
+    if (isUntouchedBody) draft.body = ADV_PARENT_CLUB_FEE_DEFAULT_BODY;
+    if (!draft.dateBlankDay) {
+      draft.dateText = toWarekiDateText(todayIso, { blankDay: true });
+      draft.dateBlankDay = true;
+    }
+    draft.bank = normalizeParentAssocBank(draft.bank && (draft.bank.bankName || draft.bank.accountNumber) ? draft.bank : s.parent_assoc_bank, draft.parentAssocChair || s.parent_assoc_chair);
+  } else if (nextType === 'parent_fee') {
+    if (isUntouchedRecip) draft.recipient = `${clubName}保護者の皆様へ`;
+    if (isUntouchedTitle) draft.title = '〇〇のご購入・集金について';
+    if (isUntouchedBody) draft.body = ADV_PARENT_FEE_DEFAULT_BODY;
+    if (draft.dateBlankDay) {
+      draft.dateText = toWarekiDateText(todayIso);
+      draft.dateBlankDay = false;
+    }
+  } else if (nextType === 'parent_notice') {
+    if (isUntouchedRecip) draft.recipient = `${clubName}保護者の皆様へ`;
+  }
 }
 
 function createDefaultLecturerDraft(s = {}) {
@@ -1496,6 +1808,55 @@ function openAdvisorOfficeSettingsModal() {
         <input id="adv-s-circ" type="text" value="${esc(circStr)}" placeholder="例：〇〇, △△, □□" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
       </div>
 
+      ${(() => {
+        const pb = normalizeParentAssocBank(s.parent_assoc_bank, s.parent_assoc_chair);
+        return `
+          <div class="p-3 rounded-2xl bg-indigo-50/50 border border-indigo-200 space-y-2">
+            <div class="text-xs font-extrabold text-indigo-950">🏦 保護者会設定（代表氏名・振込先口座）</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div class="sm:col-span-2">
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">保護者会 代表氏名</label>
+                <input id="adv-s-pachair" type="text" value="${esc(s.parent_assoc_chair || '')}" placeholder="例：〇〇 〇〇" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">金融機関名</label>
+                <input id="adv-s-bname" type="text" value="${esc(pb.bankName)}" placeholder="例：〇〇銀行" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">銀行コード</label>
+                <input id="adv-s-bcode" type="text" value="${esc(pb.bankCode)}" placeholder="例：0000" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">支店名</label>
+                <input id="adv-s-brname" type="text" value="${esc(pb.branchName)}" placeholder="例：〇〇支店" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">支店コード</label>
+                <input id="adv-s-brcode" type="text" value="${esc(pb.branchCode)}" placeholder="例：000" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">口座種別</label>
+                <select id="adv-s-btype" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                  ${['普通預金', '当座預金', 'ゆうちょ銀行（総合）'].map(t => `<option value="${esc(t)}" ${pb.accountType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">口座番号</label>
+                <input id="adv-s-bnum" type="text" value="${esc(pb.accountNumber)}" placeholder="例：0000000" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">口座名義（1行目）</label>
+                <input id="adv-s-bholder" type="text" value="${esc(pb.accountHolder)}" placeholder="例：〇〇高等学校合唱部学校活動費" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-[11px] font-bold text-slate-700 mb-0.5">口座名義（2行目・代表表記、任意）</label>
+                <input id="adv-s-bholder-rep" type="text" value="${esc(String(s.parent_assoc_bank?.accountHolderRep || ''))}" placeholder="空欄時は「代表　〇〇」を自動付与" class="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+              </div>
+            </div>
+          </div>
+        `;
+      })()}
+
       <div class="space-y-1.5">
         <div class="flex flex-wrap items-center justify-between gap-1.5">
           <label class="text-xs font-extrabold text-slate-700">🎓 特別講師マスタ（氏名・カレンダー記号・通常/本番単価・アプリ連携）</label>
@@ -1607,6 +1968,17 @@ function openAdvisorOfficeSettingsModal() {
           circulation_members: circ,
           lecturer_names: parsedProfiles.map(x => x.name),
           lecturer_profiles: parsedProfiles,
+          parent_assoc_chair: String(root.querySelector('#adv-s-pachair')?.value || '').trim(),
+          parent_assoc_bank: {
+            bankName: String(root.querySelector('#adv-s-bname')?.value || '').trim(),
+            bankCode: String(root.querySelector('#adv-s-bcode')?.value || '').trim(),
+            branchName: String(root.querySelector('#adv-s-brname')?.value || '').trim(),
+            branchCode: String(root.querySelector('#adv-s-brcode')?.value || '').trim(),
+            accountType: String(root.querySelector('#adv-s-btype')?.value || '普通預金').trim() || '普通預金',
+            accountNumber: String(root.querySelector('#adv-s-bnum')?.value || '').trim(),
+            accountHolder: String(root.querySelector('#adv-s-bholder')?.value || '').trim(),
+            accountHolderRep: String(root.querySelector('#adv-s-bholder-rep')?.value || '').trim()
+          },
           fee_guide_memo: String(root.querySelector('#adv-s-memo')?.value || '').trim() || null
         };
         const { error } = await sb.from('advisor_office_settings').upsert(payload, { onConflict: 'fiscal_year' });
@@ -1652,6 +2024,9 @@ function openAdvisorOfficeSettingsModal() {
           ADV_STATE.parentDraft.clubName = nextClub;
           ADV_STATE.parentDraft.principalName = nextPrincipal;
           ADV_STATE.parentDraft.advisorName = nextAdvisor;
+          ADV_STATE.parentDraft.contactPhone = payload.school_phone || ADV_STATE.parentDraft.contactPhone || '';
+          ADV_STATE.parentDraft.parentAssocChair = payload.parent_assoc_chair || '';
+          ADV_STATE.parentDraft.bank = normalizeParentAssocBank(payload.parent_assoc_bank, payload.parent_assoc_chair);
         }
         if (ADV_STATE.kianDraft) {
           ADV_STATE.kianDraft.schoolName = nextSchool;
@@ -2237,13 +2612,19 @@ function renderAdvisorDriveSavedBanner(url, fileName = '') {
 
 function renderParentDocsSubTab(s) {
   const d = ADV_STATE.parentDraft;
-  const savedDocs = (ADV_STATE.documents || []).filter(x => ['parent_fee', 'parent_notice', 'parent_budget'].includes(x.doc_type));
+  const savedDocs = (ADV_STATE.documents || []).filter(x => ['parent_club_fee', 'parent_fee', 'parent_notice', 'parent_budget'].includes(x.doc_type));
+  const activeSenderMode = (d.senderMode === 'parent_assoc' || d.senderMode === 'school')
+    ? d.senderMode
+    : getDefaultParentSenderMode(ADV_STATE.parentDocType);
+  const clubCalc = ADV_STATE.parentDocType === 'parent_club_fee' ? computeClubFeeBreakdown(d) : null;
+  const bankDraft = normalizeParentAssocBank(d.bank, d.parentAssocChair || s.parent_assoc_chair);
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 flex-wrap">
           ${[
-            { id: 'parent_fee', label: '💰 集金案内（原符・領収書付）' },
+            { id: 'parent_club_fee', label: '🏦 部費・保護者会費徴収案内（振込）' },
+            { id: 'parent_fee', label: '🧾 個別集金案内（原符・領収書付）' },
             { id: 'parent_notice', label: '📢 行事・練習案内' },
             { id: 'parent_budget', label: '📊 保護者会費・予算決算案内' }
           ].map(t => `
@@ -2260,12 +2641,37 @@ function renderParentDocsSubTab(s) {
       </div>
       ${renderAdvisorDriveSavedBanner(d.drivePdfUrl, d.driveFileName)}
 
+      <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-extrabold text-slate-700 whitespace-nowrap">差出人（発行元）：</span>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" data-sender-mode="parent_assoc" class="adv-p-sender-btn px-3 py-1.5 rounded-xl text-xs font-extrabold border ${activeSenderMode === 'parent_assoc' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white text-slate-700 border-slate-300'}">① 保護者会（代表名義）</button>
+            <button type="button" data-sender-mode="school" class="adv-p-sender-btn px-3 py-1.5 rounded-xl text-xs font-extrabold border ${activeSenderMode === 'school' ? 'bg-navy-900 text-white border-navy-900' : 'bg-white text-slate-700 border-slate-300'}">② 学校長・合唱部顧問</button>
+          </div>
+          ${(ADV_STATE.parentDocType === 'parent_club_fee' && activeSenderMode === 'school')
+            ? '<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[11px] font-bold">※部費・保護者会費の徴収は通常「① 保護者会」名義で発行します</span>'
+            : ''}
+        </div>
+        ${activeSenderMode === 'parent_assoc' ? `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-0.5">保護者会名</label>
+              <input id="adv-p-pa-org" type="text" value="${esc(d.parentAssocOrg || `${d.clubName || s.club_name || '合唱部'} 保護者会`)}" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-0.5">代表氏名</label>
+              <input id="adv-p-pa-chair" type="text" value="${esc(d.parentAssocChair || '')}" placeholder="基本設定の代表氏名を自動引用" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+        ` : ''}
+      </div>
+
       ${savedDocs.length ? `
         <div class="flex items-center gap-2 text-xs">
           <span class="font-bold text-slate-500 whitespace-nowrap">保存済文書：</span>
           <select id="adv-pdoc-history" class="flex-1 min-w-0 w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="">（保存済みから呼び出す…）</option>
-            ${savedDocs.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.parentDocId ? 'selected' : ''}>${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
+            ${savedDocs.map(doc => `<option value="${esc(doc.id)}" ${doc.id === ADV_STATE.parentDocId ? 'selected' : ''}>[${esc(ADV_DOC_TYPE_LABELS[doc.doc_type] || doc.doc_type)}] ${esc(doc.doc_date || '')} ${esc(doc.title)}</option>`).join('')}
           </select>
           ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-del" aria-label="保存済み保護者文書を削除" class="ml-3 min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center shrink-0">🗑️</button>' : ''}
         </div>
@@ -2276,6 +2682,7 @@ function renderParentDocsSubTab(s) {
           <label class="block text-xs font-bold text-slate-600 mb-0.5">日付表記</label>
           <div class="flex items-center gap-1.5">
             <input id="adv-p-date" type="text" value="${esc(d.dateText || '')}" class="flex-1 min-w-0 min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            <button type="button" id="adv-p-blank-day" class="shrink-0 min-h-[44px] px-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-[11px] font-bold text-slate-700" title="日を空欄にして印刷時に手書き">日空欄</button>
             <div class="adv-wareki-picker-wrap relative w-11 h-11 shrink-0 overflow-hidden rounded-xl bg-white hover:bg-slate-50 border border-slate-300 flex items-center justify-center cursor-pointer" title="日付を選択して和暦に変換">
               <span aria-hidden="true" class="text-sm pointer-events-none select-none">📅</span>
               <input type="date" data-wareki-target="adv-p-date" aria-label="カレンダーから日付を選択" class="adv-wareki-picker absolute inset-0 w-full h-full opacity-0 cursor-pointer">
@@ -2297,15 +2704,102 @@ function renderParentDocsSubTab(s) {
         <textarea id="adv-p-body" rows="4" class="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(d.body || '')}</textarea>
       </div>
 
+      ${ADV_STATE.parentDocType === 'parent_club_fee' ? `
+        <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="flex items-center gap-1.5 text-xs font-extrabold text-amber-950 cursor-pointer">
+              <input id="adv-p-show-bd" type="checkbox" class="w-4 h-4 accent-amber-600" ${d.showBreakdown !== false ? 'checked' : ''}>
+              <span>追徴金・費用内訳の枠を表示する</span>
+            </label>
+            <input id="adv-p-bd-heading" type="text" value="${esc(d.breakdownHeading || '追徴金内訳')}" placeholder="見出し（例：追徴金内訳）" class="w-40 min-w-0 px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold">
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-700">内訳項目（自動で ①②③ 採番）</span>
+              <button type="button" id="adv-p-add-bd" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">＋ 内訳項目を追加</button>
+            </div>
+            ${(d.breakdownItems || []).map((it, idx) => `
+              <div class="p-2 rounded-xl bg-white border border-amber-200 grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
+                <input type="text" class="adv-p-bd-title sm:col-span-5 w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(it.title || '')}" placeholder="項目名（例：特別講師謝礼 〇〇さん 練習8回）">
+                <input type="text" class="adv-p-bd-formula sm:col-span-4 w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs" data-idx="${idx}" value="${esc(it.formula || '')}" placeholder="計算式（例：4,500円×8回）">
+                <input type="number" min="0" class="adv-p-bd-amount sm:col-span-2 w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold text-right" data-idx="${idx}" value="${Number(it.amount) || 0}" placeholder="金額">
+                <button type="button" class="adv-p-bd-del sm:col-span-1 justify-self-end px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}" aria-label="内訳行を削除">×</button>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
+            <div class="col-span-2 sm:col-span-1">
+              <label class="block text-[11px] font-bold text-slate-700 mb-0.5">対象部員数</label>
+              <input id="adv-p-mcount" type="number" min="0" value="${Number(d.memberCount) || 0}" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-bold text-right">
+            </div>
+            <div class="col-span-2 sm:col-span-1 flex items-center gap-1">
+              <button type="button" id="adv-p-mcount-all" class="flex-1 px-2 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-950 whitespace-nowrap">現役全員</button>
+              <button type="button" id="adv-p-mcount-12" class="flex-1 px-2 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-[11px] font-bold text-amber-950 whitespace-nowrap">1・2年次</button>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-0.5">端数処理</label>
+              <select id="adv-p-round" class="w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-bold">
+                <option value="100" ${Number(d.roundUnit ?? 100) === 100 ? 'selected' : ''}>100円単位切上</option>
+                <option value="500" ${Number(d.roundUnit) === 500 ? 'selected' : ''}>500円単位切上</option>
+                <option value="1000" ${Number(d.roundUnit) === 1000 ? 'selected' : ''}>1,000円単位切上</option>
+                <option value="0" ${Number(d.roundUnit) === 0 ? 'selected' : ''}>手動入力</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-0.5">手動1人当たり額</label>
+              <input id="adv-p-manual-pp" type="number" min="0" value="${Number(d.manualPerPerson) || 0}" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-bold text-right">
+            </div>
+          </div>
+
+          <div id="adv-p-club-calc" class="px-3 py-2 rounded-xl bg-white border border-amber-200 text-xs font-extrabold text-amber-950">
+            合計：${advFmtYen(clubCalc.total)}円${clubCalc.memberCount > 0 ? ` ／ ${clubCalc.memberCount}名割：約${advFmtYen(clubCalc.approxPerPerson)}円 → 徴収額 ${advFmtYen(clubCalc.perPerson)}円` : ''}
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-700 mb-0.5">振込期限</label>
+              <input id="adv-p-tdeadline" type="text" value="${esc(d.transferDeadline || '〇月〇日(〇)')}" placeholder="例：12月18日(金)" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-bold">
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-bold text-slate-700 mb-0.5">振込案内文（空欄なら期限と算出額から自動生成）</label>
+              <input id="adv-p-tline" type="text" value="${esc(d.transferLine || '')}" placeholder="例：〇月〇日(〇)までに、1人当たり 〇,〇〇〇円を以下の口座にお振りこみをお願いいたします。" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-amber-200 text-xs font-bold">
+            </div>
+          </div>
+
+          <div class="p-2.5 rounded-xl bg-white border border-amber-200 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-extrabold text-slate-700">＜お振込み先口座＞（基本設定から自動引用）</span>
+              <button type="button" id="adv-p-reload-bank" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">⚙️ 基本設定から再読込</button>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <input id="adv-p-bname" type="text" value="${esc(bankDraft.bankName)}" placeholder="金融機関名" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input id="adv-p-bcode" type="text" value="${esc(bankDraft.bankCode)}" placeholder="銀行コード" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+              <input id="adv-p-brname" type="text" value="${esc(bankDraft.branchName)}" placeholder="支店名" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input id="adv-p-brcode" type="text" value="${esc(bankDraft.branchCode)}" placeholder="支店コード" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+              <input id="adv-p-btype" type="text" value="${esc(bankDraft.accountType)}" placeholder="口座種別" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input id="adv-p-bnum" type="text" value="${esc(bankDraft.accountNumber)}" placeholder="口座番号" class="w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input id="adv-p-bholder" type="text" value="${esc(bankDraft.accountHolder)}" placeholder="口座名義（1行目）" class="col-span-2 w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input id="adv-p-bholder-rep" type="text" value="${esc(bankDraft.accountHolderRep)}" placeholder="口座名義（2行目・代表 〇〇）" class="col-span-2 sm:col-span-4 w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
       ${ADV_STATE.parentDocType === 'parent_fee' ? `
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-2xl bg-indigo-50/60 border border-indigo-200">
           <div class="sm:col-span-3">
-            <label class="block text-xs font-bold text-slate-700 mb-0.5">納入案内行（下線強調）</label>
+            <label class="block text-xs font-bold text-slate-700 mb-0.5">納入案内行（「までに、」まで下線強調）</label>
             <input id="adv-p-deadline" type="text" value="${esc(d.deadlineLine || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-0.5">領収書金額（円）</label>
             <input id="adv-p-amount" type="number" min="0" value="${Number(d.amount) || 0}" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right">
+            <label class="mt-1 flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer">
+              <input id="adv-p-amount-blank" type="checkbox" class="w-3.5 h-3.5 accent-indigo-600" ${d.amountBlank ? 'checked' : ''}>
+              <span>手書き空欄にする（希望制・複数品目）</span>
+            </label>
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-0.5">但し書き</label>
@@ -2314,6 +2808,19 @@ function renderParentDocsSubTab(s) {
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-0.5">領収書日付表記</label>
             <input id="adv-p-rdate" type="text" value="${esc(d.receiptDateText || '')}" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+          </div>
+          <div class="sm:col-span-3 pt-2 border-t border-indigo-200/70 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold text-slate-700">品目・単価リスト（楽譜購入など・任意）</span>
+              <button type="button" id="adv-p-add-fi" class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">＋ 品目追加</button>
+            </div>
+            ${(d.feeItems || []).map((it, idx) => `
+              <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                <input type="text" class="adv-p-fi-name flex-1 min-w-[160px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" data-idx="${idx}" value="${esc(it.name || '')}" placeholder="品目名（例：「〇〇」楽譜）">
+                <input type="text" class="adv-p-fi-price w-36 shrink-0 min-w-0 px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs" data-idx="${idx}" value="${esc(it.priceLine || '')}" placeholder="例：1冊 ￥440円">
+                <button type="button" class="adv-p-fi-del shrink-0 px-2 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold" data-idx="${idx}" aria-label="品目を削除">×</button>
+              </div>
+            `).join('')}
           </div>
         </div>
       ` : ''}
@@ -2938,12 +3445,35 @@ function bindAdvisorDocsView() {
     const syncParentPreview = () => {
       const box = document.getElementById('adv-parent-preview');
       if (box) box.innerHTML = buildParentDocumentHTML(ADV_STATE.parentDocType, d, s);
+      const calcEl = document.getElementById('adv-p-club-calc');
+      if (calcEl && ADV_STATE.parentDocType === 'parent_club_fee') {
+        const c = computeClubFeeBreakdown(d);
+        calcEl.textContent = `合計：${advFmtYen(c.total)}円${c.memberCount > 0 ? ` ／ ${c.memberCount}名割：約${advFmtYen(c.approxPerPerson)}円 → 徴収額 ${advFmtYen(c.perPerson)}円` : ''}`;
+      }
     };
     document.querySelectorAll('.adv-pdoc-type').forEach(btn => {
       btn.addEventListener('click', () => {
-        ADV_STATE.parentDocType = btn.dataset.pdocType || 'parent_fee';
+        const nextType = btn.dataset.pdocType || 'parent_fee';
+        ADV_STATE.parentDocType = nextType;
+        if (!ADV_STATE.parentDocId) {
+          applyParentDocTypePreset(d, nextType, s);
+        }
         renderView();
       });
+    });
+    document.querySelectorAll('.adv-p-sender-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        d.senderMode = btn.dataset.senderMode === 'parent_assoc' ? 'parent_assoc' : 'school';
+        renderView();
+      });
+    });
+    document.getElementById('adv-p-blank-day')?.addEventListener('click', () => {
+      const iso = d.docDate || advTodayIso();
+      d.dateBlankDay = true;
+      d.dateText = toWarekiDateText(iso, { blankDay: true });
+      const dateIn = document.getElementById('adv-p-date');
+      if (dateIn) dateIn.value = d.dateText;
+      syncParentPreview();
     });
     const bindField = (id, key, isNum = false) => {
       document.getElementById(id)?.addEventListener('input', e => {
@@ -2951,6 +3481,8 @@ function bindAdvisorDocsView() {
         syncParentPreview();
       });
     };
+    bindField('adv-p-pa-org', 'parentAssocOrg');
+    bindField('adv-p-pa-chair', 'parentAssocChair');
     bindField('adv-p-date', 'dateText');
     bindField('adv-p-recip', 'recipient');
     bindField('adv-p-title', 'title');
@@ -2959,6 +3491,111 @@ function bindAdvisorDocsView() {
     bindField('adv-p-amount', 'amount', true);
     bindField('adv-p-purpose', 'purpose');
     bindField('adv-p-rdate', 'receiptDateText');
+
+    document.getElementById('adv-p-amount-blank')?.addEventListener('change', e => {
+      d.amountBlank = Boolean(e.target.checked);
+      syncParentPreview();
+    });
+    document.getElementById('adv-p-add-fi')?.addEventListener('click', () => {
+      d.feeItems = Array.isArray(d.feeItems) ? d.feeItems : [];
+      d.feeItems.push({ name: '', priceLine: '' });
+      renderView();
+    });
+    document.querySelectorAll('.adv-p-fi-name').forEach(el => {
+      el.addEventListener('input', () => {
+        if (d.feeItems?.[parseInt(el.dataset.idx, 10)]) d.feeItems[parseInt(el.dataset.idx, 10)].name = el.value;
+        syncParentPreview();
+      });
+    });
+    document.querySelectorAll('.adv-p-fi-price').forEach(el => {
+      el.addEventListener('input', () => {
+        if (d.feeItems?.[parseInt(el.dataset.idx, 10)]) d.feeItems[parseInt(el.dataset.idx, 10)].priceLine = el.value;
+        syncParentPreview();
+      });
+    });
+    document.querySelectorAll('.adv-p-fi-del').forEach(el => {
+      el.addEventListener('click', () => { d.feeItems.splice(parseInt(el.dataset.idx, 10), 1); renderView(); });
+    });
+
+    // 部費・保護者会費徴収案内（振込）バインド
+    document.getElementById('adv-p-show-bd')?.addEventListener('change', e => {
+      d.showBreakdown = Boolean(e.target.checked);
+      syncParentPreview();
+    });
+    bindField('adv-p-bd-heading', 'breakdownHeading');
+    bindField('adv-p-mcount', 'memberCount', true);
+    bindField('adv-p-manual-pp', 'manualPerPerson', true);
+    bindField('adv-p-tdeadline', 'transferDeadline');
+    bindField('adv-p-tline', 'transferLine');
+    document.getElementById('adv-p-round')?.addEventListener('change', e => {
+      d.roundUnit = parseInt(e.target.value, 10) || 0;
+      syncParentPreview();
+    });
+    document.getElementById('adv-p-mcount-all')?.addEventListener('click', () => {
+      const cnt = getLinkedAdvisorRoster(ADV_STATE.selectedYear).filter(m => m.member_group === 'member' && m.is_active !== false).length;
+      d.memberCount = cnt;
+      const el = document.getElementById('adv-p-mcount');
+      if (el) el.value = String(cnt);
+      syncParentPreview();
+    });
+    document.getElementById('adv-p-mcount-12')?.addEventListener('click', () => {
+      const cnt = getLinkedAdvisorRoster(ADV_STATE.selectedYear).filter(m => m.member_group === 'member' && m.is_active !== false && (Number(m.grade) === 1 || Number(m.grade) === 2)).length;
+      d.memberCount = cnt;
+      const el = document.getElementById('adv-p-mcount');
+      if (el) el.value = String(cnt);
+      syncParentPreview();
+    });
+    document.getElementById('adv-p-add-bd')?.addEventListener('click', () => {
+      d.breakdownItems = Array.isArray(d.breakdownItems) ? d.breakdownItems : [];
+      d.breakdownItems.push({ title: '', formula: '', amount: 0 });
+      renderView();
+    });
+    document.querySelectorAll('.adv-p-bd-title').forEach(el => {
+      el.addEventListener('input', () => {
+        if (d.breakdownItems?.[parseInt(el.dataset.idx, 10)]) d.breakdownItems[parseInt(el.dataset.idx, 10)].title = el.value;
+        syncParentPreview();
+      });
+    });
+    document.querySelectorAll('.adv-p-bd-formula').forEach(el => {
+      el.addEventListener('input', () => {
+        if (d.breakdownItems?.[parseInt(el.dataset.idx, 10)]) d.breakdownItems[parseInt(el.dataset.idx, 10)].formula = el.value;
+        syncParentPreview();
+      });
+    });
+    document.querySelectorAll('.adv-p-bd-amount').forEach(el => {
+      el.addEventListener('input', () => {
+        if (d.breakdownItems?.[parseInt(el.dataset.idx, 10)]) d.breakdownItems[parseInt(el.dataset.idx, 10)].amount = Math.max(0, parseInt(el.value || '0', 10) || 0);
+        syncParentPreview();
+      });
+    });
+    document.querySelectorAll('.adv-p-bd-del').forEach(el => {
+      el.addEventListener('click', () => { d.breakdownItems.splice(parseInt(el.dataset.idx, 10), 1); renderView(); });
+    });
+    const ensureBankDraft = () => {
+      d.bank = normalizeParentAssocBank(d.bank, d.parentAssocChair || s.parent_assoc_chair);
+      return d.bank;
+    };
+    const bindBankField = (id, key) => {
+      document.getElementById(id)?.addEventListener('input', e => {
+        const b = ensureBankDraft();
+        b[key] = e.target.value;
+        syncParentPreview();
+      });
+    };
+    bindBankField('adv-p-bname', 'bankName');
+    bindBankField('adv-p-bcode', 'bankCode');
+    bindBankField('adv-p-brname', 'branchName');
+    bindBankField('adv-p-brcode', 'branchCode');
+    bindBankField('adv-p-btype', 'accountType');
+    bindBankField('adv-p-bnum', 'accountNumber');
+    bindBankField('adv-p-bholder', 'accountHolder');
+    bindBankField('adv-p-bholder-rep', 'accountHolderRep');
+    document.getElementById('adv-p-reload-bank')?.addEventListener('click', () => {
+      d.parentAssocChair = String(s.parent_assoc_chair || '').trim();
+      d.bank = normalizeParentAssocBank(s.parent_assoc_bank, s.parent_assoc_chair);
+      renderView();
+      showToast('基本設定の保護者会・口座情報を再読込しました', 'info');
+    });
 
     document.getElementById('adv-p-add-item')?.addEventListener('click', () => {
       d.items = Array.isArray(d.items) ? d.items : [];
@@ -3005,6 +3642,9 @@ function bindAdvisorDocsView() {
       ADV_STATE.parentDocId = doc.id;
       ADV_STATE.parentDocType = doc.doc_type;
       ADV_STATE.parentDraft = Object.assign(createDefaultParentDraft(s), doc.payload || {});
+      ADV_STATE.parentDraft.bank = normalizeParentAssocBank(doc.payload?.bank || s.parent_assoc_bank, doc.payload?.parentAssocChair || s.parent_assoc_chair);
+      if (!Array.isArray(ADV_STATE.parentDraft.breakdownItems)) ADV_STATE.parentDraft.breakdownItems = [];
+      if (!Array.isArray(ADV_STATE.parentDraft.feeItems)) ADV_STATE.parentDraft.feeItems = [];
       renderView();
     });
     document.getElementById('adv-pdoc-new')?.addEventListener('click', () => {
@@ -3762,6 +4402,8 @@ if (typeof globalThis !== 'undefined') {
     groupUnpaidLecturerTransactions,
     buildLecturerSessionsFromTransactions,
     computeCollectionStats,
+    getDefaultParentSenderMode,
+    computeClubFeeBreakdown,
     buildParentBudgetTableHTML,
     buildParentDocumentHTML,
     buildLecturerReceiptHTML,

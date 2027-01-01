@@ -6089,3 +6089,168 @@ test('v20.162: 顧問事務の名簿(advisor_roster)廃止・profiles連携・�
   assert.ok(migSql.includes('DROP FUNCTION IF EXISTS public.activate_member_profile(text, text, text, integer, text);'));
   assert.ok(migSql.includes('REVOKE ALL ON FUNCTION public.activate_member_profile(text, text, text, integer, text, integer, integer) FROM PUBLIC, anon;'));
 });
+
+test('v20.163: 部費・保護者会費徴収案内(振込)・差出人切替・個別集金案内強化・個人情報非混入', () => {
+  const P = loadChoirPureContext();
+
+  // 1. デフォルト差出人モード
+  assert.equal(P.getDefaultParentSenderMode('parent_club_fee'), 'parent_assoc');
+  assert.equal(P.getDefaultParentSenderMode('parent_budget'), 'parent_assoc');
+  assert.equal(P.getDefaultParentSenderMode('parent_fee'), 'school');
+  assert.equal(P.getDefaultParentSenderMode('parent_notice'), 'school');
+
+  // 2. 追徴金内訳自動計算（丸数字採番・合計・部員数割・端数切上・手動・0名ガード）
+  const c1 = P.computeClubFeeBreakdown({
+    breakdownItems: [
+      { title: '講師謝礼A', formula: '4,500円×8回、10,000円×4回', amount: 76000 },
+      { title: '講師謝礼B', formula: '4,500円×8回', amount: 36000 },
+      { title: '', formula: '', amount: 0 },
+      { title: '参加費・楽譜費', formula: '18,325円+18,525円', amount: 36850 }
+    ],
+    memberCount: 17,
+    roundUnit: 100
+  });
+  assert.equal(c1.items.length, 3);
+  assert.deepEqual([...c1.items.map(x => x.circledNo)], ['①', '②', '③']);
+  assert.equal(c1.total, 148850);
+  assert.equal(c1.approxPerPerson, 8756);
+  assert.equal(c1.perPerson, 8800);
+  assert.equal(c1.sumFormulaText, '①＋②＋③＝148,850円');
+
+  const c500 = P.computeClubFeeBreakdown({
+    breakdownItems: [{ title: '項目', formula: '', amount: 10000 }],
+    memberCount: 6,
+    roundUnit: 500
+  });
+  assert.equal(c500.perPerson, 2000);
+
+  const c1000 = P.computeClubFeeBreakdown({
+    breakdownItems: [{ title: '項目', formula: '', amount: 10000 }],
+    memberCount: 6,
+    roundUnit: 1000
+  });
+  assert.equal(c1000.perPerson, 2000);
+
+  const cManual = P.computeClubFeeBreakdown({
+    breakdownItems: [{ title: '項目', formula: '', amount: 10000 }],
+    memberCount: 6,
+    roundUnit: 0,
+    manualPerPerson: 1500
+  });
+  assert.equal(cManual.perPerson, 1500);
+
+  const cZero = P.computeClubFeeBreakdown({
+    breakdownItems: [{ title: '項目', formula: '', amount: 10000 }],
+    memberCount: 0,
+    roundUnit: 100,
+    manualPerPerson: 3000
+  });
+  assert.equal(cZero.approxPerPerson, 0);
+  assert.equal(cZero.perPerson, 3000);
+
+  // 3. parent_club_fee HTML生成（保護者会名義・XSSエスケープ・学校長名義への切替）
+  const clubHtml = P.buildParentDocumentHTML('parent_club_fee', {
+    dateText: '令和8年10月　日',
+    recipient: '合唱部 1,2年次保護者の皆様へ',
+    title: '合唱部保護者会費の追加徴収について',
+    body: 'テスト本文<script>alert(1)</script>',
+    breakdownHeading: '追徴金内訳',
+    breakdownItems: [
+      { title: '講師謝礼A<b>x</b>', formula: '4,500円×8回', amount: 76000 },
+      { title: '講師謝礼B', formula: '4,500円×8回', amount: 36000 },
+      { title: '参加費', formula: '18,325円+18,525円', amount: 36850 }
+    ],
+    memberCount: 17,
+    roundUnit: 100,
+    transferDeadline: '12月18日(金)'
+  }, {
+    school_name: '〇〇高等学校',
+    club_name: '合唱部',
+    principal_name: '校長テスト',
+    advisor_name: '顧問テスト',
+    school_phone: '000(000)0000',
+    parent_assoc_chair: '代表テスト',
+    parent_assoc_bank: {
+      bankName: '〇〇銀行',
+      bankCode: '0000',
+      branchName: '〇〇支店',
+      branchCode: '000',
+      accountType: '普通預金',
+      accountNumber: '0000000',
+      accountHolder: '〇〇高等学校合唱部学校活動費',
+      accountHolderRep: ''
+    }
+  });
+  assert.ok(clubHtml.includes('合唱部 保護者会'));
+  assert.ok(clubHtml.includes('代表　代表テスト'));
+  assert.ok(!clubHtml.includes('校 長　校長テスト'), '既定は保護者会名義');
+  assert.ok(clubHtml.includes('追徴金内訳'));
+  assert.ok(clubHtml.includes('148,850円'));
+  assert.ok(clubHtml.includes('8,800円'));
+  assert.ok(clubHtml.includes('12月18日(金)までに、1人当たり'));
+  assert.ok(clubHtml.includes('＜お振込み先口座＞'));
+  assert.ok(clubHtml.includes('〇〇銀行　（銀行コード：0000）'));
+  assert.ok(clubHtml.includes('〇〇高等学校合唱部学校活動費'));
+  assert.ok(clubHtml.includes('問合せ先'));
+  assert.ok(clubHtml.includes('合唱部顧問　顧問テスト'));
+  assert.ok(!clubHtml.includes('<script>alert(1)</script>'));
+  assert.ok(!clubHtml.includes('<b>x</b>'));
+
+  const clubSchoolHtml = P.buildParentDocumentHTML('parent_club_fee', {
+    senderMode: 'school',
+    title: '追加徴収について',
+    breakdownItems: [{ title: '項目', formula: '', amount: 1000 }],
+    memberCount: 1
+  }, { school_name: '〇〇高等学校', principal_name: '校長テスト' });
+  assert.ok(clubSchoolHtml.includes('〇〇高等学校') && clubSchoolHtml.includes('校 長　校長テスト'));
+
+  // 4. parent_fee 強化（任意品目・キリトリ・取扱者印・手書き空欄・保護者会名義切替）
+  const feeSchoolHtml = P.buildParentDocumentHTML('parent_fee', {
+    title: '楽譜購入について',
+    deadlineLine: '5月22日(金)までに、お子様を通じて納入をお願いいたします。',
+    amountBlank: true,
+    purpose: '楽譜購入費用として',
+    feeItems: [
+      { name: '「課題曲」楽譜', priceLine: '1冊 ￥440円' },
+      { name: '「自由曲」楽譜', priceLine: '1冊 ￥660円' }
+    ]
+  }, { school_name: '〇〇高等学校', club_name: '合唱部', principal_name: '校長テスト', advisor_name: '顧問テスト' });
+  assert.ok(feeSchoolHtml.includes('「課題曲」楽譜') && feeSchoolHtml.includes('1冊 ￥440円'));
+  assert.ok(feeSchoolHtml.includes('キリトリ') && feeSchoolHtml.includes('取扱者印'));
+  assert.ok(feeSchoolHtml.includes('￥　　　　　'));
+  assert.ok(feeSchoolHtml.includes('5月22日(金)までに、</span>お子様を通じて'));
+  assert.ok(feeSchoolHtml.includes('校 長　校長テスト'));
+
+  const feeParentAssocHtml = P.buildParentDocumentHTML('parent_fee', {
+    senderMode: 'parent_assoc',
+    title: '集金について',
+    amount: 2500
+  }, { school_name: '〇〇高等学校', club_name: '合唱部', principal_name: '校長テスト', parent_assoc_chair: '代表テスト' });
+  assert.ok(feeParentAssocHtml.includes('合唱部 保護者会'));
+  assert.ok(feeParentAssocHtml.includes('代表　代表テスト　㊞'));
+  assert.ok(!feeParentAssocHtml.includes('校 長　校長テスト'));
+
+  // 5. parent_notice / parent_budget の差出人切替
+  const noticePaHtml = P.buildParentDocumentHTML('parent_notice', {
+    senderMode: 'parent_assoc',
+    title: '行事案内'
+  }, { club_name: '合唱部', parent_assoc_chair: '代表テスト', principal_name: '校長テスト' });
+  assert.ok(noticePaHtml.includes('代表　代表テスト') && !noticePaHtml.includes('校 長　校長テスト'));
+
+  const budgetSchoolHtml = P.buildParentDocumentHTML('parent_budget', {
+    senderMode: 'school',
+    title: '予算報告'
+  }, { school_name: '〇〇高等学校', principal_name: '校長テスト', parent_assoc_chair: '代表テスト' });
+  assert.ok(budgetSchoolHtml.includes('校 長　校長テスト') && !budgetSchoolHtml.includes('代表　代表テスト'));
+
+  // 6. 個人情報非混入＆マイグレーションSQL契約チェック
+  const docsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270101040000_v20_163_parent_club_fee_doc.sql'), 'utf8');
+  assert.ok(!/0\d{1,3}[-(\s]\d{2,4}[-)\s]\d{4}/.test(docsJs), 'js/advisor_docs.js に実在電話番号パターンを含めない');
+  assert.ok(!/(?:県立|市立|都立|府立|道立)(?![^\s<"'`{}]*[〇○])[^\s<"'`{}]{1,12}(?:高校|高等学校)/.test(docsJs), 'js/advisor_docs.js に実在校名パターンを含めない');
+  assert.ok(!/銀行コード[：:]\s*[1-9]\d{3}/.test(docsJs), 'js/advisor_docs.js に実在銀行コードを含めない');
+  assert.ok(!/口座番号[\s\S]{0,20}[1-9]\d{6}/.test(docsJs), 'js/advisor_docs.js に実在口座番号を含めない');
+  assert.ok(migSql.includes('parent_assoc_chair') && migSql.includes('parent_assoc_bank'));
+  assert.ok(migSql.includes("'parent_club_fee'"));
+  assert.ok(migSql.includes("NOTIFY pgrst, 'reload schema';"));
+});

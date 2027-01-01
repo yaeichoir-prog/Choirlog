@@ -469,3 +469,7 @@
 
 - 完了(2027-01-01 v20.162): 顧問事務の名簿(`advisor_roster`)ボタン・モーダル・DB読込を廃止して `db.members`（`fy - 2016 - cohort` 学年算出）へ一元連携し、初期設定・プロフィール・部員名簿管理に組(`class_no`)・出席番号(`seat_no`)を追加（`npm test` 84/84 PASS・CSS再ビルド＆版数`20.162`同期・origin/main push済）。
 - 次: Supabase SQL Editor で `supabase/migrations/20270101030000_v20_162_profiles_class_seat_and_roster_link.sql` を適用 → ユーザー確認後に `git commit & push` → 公開URLで初期登録・プロフィール更新・徴収シート作成・保護者総会人数取込を実機確認。
+
+- 完了(2027-01-01 v20.163): 保護者文書に保護者会名義・口座振込型「部費・保護者会費徴収案内(`parent_club_fee`)」を新設し、全4種で差出人「① 保護者会 ⇔ ② 学校長・顧問」切替に対応。個別集金案内(`parent_fee`)も任意品目・手書き空欄・キリトリ・取扱者印・`までに、`下線へ強化（`advisor_docs.js`, `20270101040000_v20_163_parent_club_fee_doc.sql`, `tests/pure.test.mjs`、`npm test` 85/85 PASS・CSS再ビルド＆版数`20.163`同期・origin/main push済）。
+- 要DB適用: Supabase SQL Editor で `20270101040000_v20_163_parent_club_fee_doc.sql` を手動実行（MCP権限不足のため未適用）。
+- 次: 「生徒会費（県費支出）」項目の追加（今年度は未使用想定・来年度予算作成用の枠を用意）。

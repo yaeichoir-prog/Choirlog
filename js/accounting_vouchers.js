@@ -21,6 +21,7 @@ const ACC_STUDENT_COUNCIL_TYPES = new Set([
   'student_council',
   'student_council_lecturer',
   'student_council_concert',
+  'student_council_competition',
   'student_council_prefectural'
 ]);
 
@@ -936,9 +937,15 @@ function renderAccountingVouchersTab(book, cats, txs) {
   const maxBoxDigits = is82 ? 8 : 7;
   const isDigitOverflow = calc.totalAmount >= Math.pow(10, maxBoxDigits);
   const fmtYenFn = typeof fmtYen === 'function' ? fmtYen : avFmtNum;
+  const isStudentCouncilBook = ACC_STUDENT_COUNCIL_TYPES.has(String(book?.book_type || '').trim());
 
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
+      ${!isStudentCouncilBook ? `
+        <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 font-bold">
+          ℹ️ 選択中の「${avEsc(book?.name || '')}」は保護者会費・文化祭等の会計のため、通常は生徒会伝票（7号/8号/8号-2/5号）の作成は不要です（必要な場合のみ作成できます）。
+        </div>
+      ` : ''}
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 flex-wrap">
           ${ACC_VOUCHER_TYPES.map(t => `

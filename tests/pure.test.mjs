@@ -2182,7 +2182,7 @@ test('v20.120: 顧問専用マルチ会計管理（残高/未精算立替/実残
   vm.runInContext(accCode, ctx, { filename: 'js/accounting.js' });
   const A = ctx.ChoirPure;
 
-  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 11, '11種のブックテンプレートが定義されている（既存10種＋v20.164追加1種）');
+  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 7, '7種のブックテンプレートが定義されている（合唱部標準6種＋カスタム）');
 
   const book = {
     id: 'b1',
@@ -6270,12 +6270,14 @@ test('v20.164: 生徒会費（県費支出）ブック種別・備品テンプ�
 
   const typeObj = accBox.ChoirPure.ACCOUNTING_BOOK_TYPES.find(t => t.id === 'student_council_prefectural');
   assert.ok(typeObj, 'ACCOUNTING_BOOK_TYPES に student_council_prefectural があること');
-  assert.equal(typeObj.label, '生徒会費（県費支出）');
+  assert.equal(typeObj.label, '生徒会費（県費支出・旧枠）');
 
-  const tplObj = accBox.ChoirPure.ACCOUNTING_BOOK_TEMPLATES.find(t => t.key === 'student_council_prefectural');
-  assert.ok(tplObj, 'ACCOUNTING_BOOK_TEMPLATES に student_council_prefectural があること');
-  assert.equal(tplObj.bookType, 'student_council_prefectural');
-  assert.deepEqual(Array.from(tplObj.expense), ['備品購入費', '楽器・機材購入費', '備品修理・保守費']);
+  const tplObj = accBox.ChoirPure.ACCOUNTING_BOOK_TEMPLATES.find(t => t.key === 'student_council');
+  assert.ok(tplObj, 'ACCOUNTING_BOOK_TEMPLATES に student_council（生徒会費（部費））があること');
+  assert.equal(tplObj.bookType, 'student_council');
+  for (const cat of ['備品購入費', '楽器・機材購入費', '備品修理・保守費']) {
+    assert.ok(tplObj.expense.includes(cat), `生徒会費（部費）テンプレの支出科目に ${cat} が含まれること`);
+  }
 
   const years = Array.from(accBox.ChoirPure.getAvailableAccountingYears());
   assert.deepEqual(years, [2027, 2026], '翌年度(defFy + 1)と当年度(defFy)が降順で返ること');
@@ -6296,4 +6298,83 @@ test('v20.164: 生徒会費（県費支出）ブック種別・備品テンプ�
   vm.createContext(docsBox);
   vm.runInContext(docsJs, docsBox);
   assert.equal(docsBox.ChoirPure.getLecturerBookTypeShortLabel('student_council_prefectural'), '県費支出');
+});
+
+test('v20.165: 合唱部6テンプレ整理・大会登録補助費・案件起点会計起案フロー', () => {
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270101060000_v20_165_student_council_competition.sql'), 'utf8');
+  const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+  assert.ok(migSql.includes("'student_council_competition'"), 'SQLに student_council_competition が含まれること');
+  assert.ok(migSql.includes("NOTIFY pgrst, 'reload schema';"), 'SQLにスキーマ再読込NOTIFYが含まれること');
+  assert.ok(migReadme.includes('20270101060000_v20_165_student_council_competition.sql'), 'マイグレーションREADMEに追記されていること');
+
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  assert.ok(accJs.includes('id="acc-proposal-btn"') && accJs.includes('function openAccountingProposalModal'), '会計起案・処理ボタンとモーダルが定義されていること');
+
+  const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01', getFiscalYearFromISO: () => 2026 };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const P = accBox.ChoirPure;
+
+  assert.equal(P.ACCOUNTING_BOOK_TEMPLATES.length, 7, '合唱部標準6種＋カスタムの計7種');
+  const findTpl = k => P.ACCOUNTING_BOOK_TEMPLATES.find(t => t.key === k);
+  assert.equal(P.normalizeAccountingTemplateCategory(findTpl('student_council_competition').income[0], 'income', 0).budget_amount, 100000);
+  assert.equal(P.normalizeAccountingTemplateCategory(findTpl('student_council_concert').income[0], 'income', 0).budget_amount, 50000);
+  assert.equal(P.normalizeAccountingTemplateCategory(findTpl('cultural_festival').income[0], 'income', 0).budget_amount, 15000);
+
+  for (const bt of ['student_council', 'student_council_lecturer', 'student_council_concert', 'student_council_competition', 'student_council_prefectural']) {
+    assert.equal(P.requiresAccountingVoucherDocument(bt), true, `${bt} は生徒会伝票が必要`);
+  }
+  assert.equal(P.requiresAccountingVoucherDocument('parents'), false);
+  assert.equal(P.requiresAccountingVoucherDocument('cultural_festival'), false);
+
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'student_council_competition' }, txType: 'expense', paymentStyle: 'normal' }).voucherType, 'voucher_7');
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'student_council' }, txType: 'expense', paymentStyle: 'advance_request' }).voucherType, 'voucher_8_2');
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'student_council' }, txType: 'expense', paymentStyle: 'advisor_advance' }).voucherType, 'voucher_8');
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'student_council' }, txType: 'income', paymentStyle: 'normal' }).voucherType, 'voucher_5');
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'student_council_lecturer' }, txType: 'expense', paymentStyle: 'normal' }).voucherType, 'voucher_8_2');
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'parents' }, txType: 'expense', paymentStyle: 'normal' }).needsVoucher, false);
+  assert.equal(P.resolveAccountingProposalAction({ book: { book_type: 'cultural_festival' }, txType: 'expense', paymentStyle: 'normal' }).needsVoucher, false);
+
+  const wallets = P.buildAccountingProposalWalletOptions(
+    [
+      { id: 'b1', fiscal_year: 2026, book_type: 'student_council_competition', name: '大会登録補助費', carryover_amount: 100000, is_closed: false },
+      { id: 'b2', fiscal_year: 2026, book_type: 'parents', name: '保護者会費', carryover_amount: 50000, is_closed: false },
+      { id: 'b3', fiscal_year: 2026, book_type: 'student_council', name: '締済ブック', carryover_amount: 10000, is_closed: true },
+      { id: 'b4', fiscal_year: 2025, book_type: 'parents', name: '昨年度ブック', carryover_amount: 20000, is_closed: false }
+    ],
+    [
+      { id: 'c1', book_id: 'b1', type: 'expense', name: '大会参加登録料', budget_amount: 100000, is_archived: false }
+    ],
+    [
+      { id: 't1', book_id: 'b1', category_id: 'c1', type: 'expense', status: 'confirmed', entry_kind: 'normal', amount: 30000 },
+      { id: 't2', book_id: 'b1', category_id: 'c1', type: 'expense', status: 'planned', entry_kind: 'normal', amount: 20000 }
+    ],
+    2026
+  );
+  assert.equal(wallets.length, 2, '指定年度の未締めブックのみ返す');
+  assert.equal(wallets[0].balance, 70000);
+  assert.equal(wallets[0].projectedBalance, 50000);
+  assert.equal(wallets[0].expenseBudgetTotal, 100000);
+  assert.equal(wallets[0].expenseRemaining, 50000);
+  assert.equal(wallets[0].needsVoucher, true);
+  assert.equal(wallets[1].expenseBudgetTotal, null);
+  assert.equal(wallets[1].needsVoucher, false);
+
+  const avJs = fs.readFileSync(path.join(ROOT, 'js/accounting_vouchers.js'), 'utf8');
+  const avBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
+  avBox.globalThis = avBox;
+  vm.createContext(avBox);
+  vm.runInContext(avJs, avBox);
+  assert.equal(
+    avBox.ChoirPure.resolveDefaultVoucherAccountName({ book_type: 'student_council_competition', name: '生徒会費（大会登録補助費）' }),
+    '生徒会費'
+  );
+
+  const docsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const docsBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
+  docsBox.globalThis = docsBox;
+  vm.createContext(docsBox);
+  vm.runInContext(docsJs, docsBox);
+  assert.equal(docsBox.ChoirPure.getLecturerBookTypeShortLabel('student_council_competition'), '大会登録補助');
 });

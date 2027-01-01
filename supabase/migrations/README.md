@@ -42,6 +42,7 @@
 34. `20270101030000_v20_162_profiles_class_seat_and_roster_link.sql`（v20.162：`profiles` に `class_no` / `seat_no` 追加、`activate_member_profile` 拡張）
 35. `20270101040000_v20_163_parent_club_fee_doc.sql`（v20.163：`advisor_office_settings` に `parent_assoc_chair` / `parent_assoc_bank` 追加、`advisor_documents.doc_type` CHECK制約へ `parent_club_fee` を追加）
 36. `20270101050000_v20_164_student_council_prefectural.sql`（v20.164：`accounting_books.book_type` CHECK制約に `student_council_prefectural`（生徒会費（県費支出））を追加）
+37. `20270101060000_v20_165_student_council_competition.sql`（v20.165：`accounting_books.book_type` CHECK制約に `student_council_competition`（生徒会費（大会登録補助費））を追加）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

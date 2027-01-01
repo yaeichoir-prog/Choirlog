@@ -8,108 +8,87 @@
 const ACCOUNTING_BUCKET = 'accounting_receipts';
 
 const ACCOUNTING_BOOK_TYPES = [
+  { id: 'parents', label: '保護者会費（学校活動費）', short: '保護' },
+  { id: 'student_council_lecturer', label: '生徒会費（講師）', short: '生徒講師' },
+  { id: 'student_council', label: '生徒会費（部費）', short: '生徒部費' },
+  { id: 'student_council_competition', label: '生徒会費（大会登録補助費）', short: '大会補助' },
+  { id: 'student_council_concert', label: '生徒会費（定演会場補助費）', short: '定演補助' },
+  { id: 'cultural_festival', label: '文化祭会計', short: '文化祭' },
+  { id: 'student_council_prefectural', label: '生徒会費（県費支出・旧枠）', short: '県費支出' },
   { id: 'general', label: '部費（生徒集金）', short: '部費' },
-  { id: 'parents', label: '保護者会・後援会', short: '保護' },
-  { id: 'student_council', label: '生徒会費', short: '生徒会' },
-  { id: 'student_council_lecturer', label: '生徒会費（講師用）', short: '生徒講師' },
-  { id: 'student_council_concert', label: '生徒会費（定期演奏会補助費）', short: '定演補助' },
-  { id: 'student_council_prefectural', label: '生徒会費（県費支出）', short: '県費支出' },
-  { id: 'cultural_festival', label: '文化祭予算・会計', short: '文化祭' },
   { id: 'special_event', label: '大会・遠征特別会計', short: '遠征' },
   { id: 'agency_deposit', label: '楽譜・個人物品（預り金）', short: '楽譜' },
   { id: 'school_budget', label: '学校配当予算（消化メモ）', short: '学校' }
 ];
 
+const ACCOUNTING_STUDENT_COUNCIL_BOOK_TYPES = new Set([
+  'student_council',
+  'student_council_lecturer',
+  'student_council_concert',
+  'student_council_competition',
+  'student_council_prefectural'
+]);
+
 const ACCOUNTING_BOOK_TEMPLATES = [
-  {
-    key: 'general',
-    label: '部費（生徒集金）',
-    bookType: 'general',
-    defaultName: '部費会計',
-    shortCode: '部費',
-    income: ['部費集金', '雑収入'],
-    expense: ['楽譜・教材費', '消耗品費', '印刷・通信費', '大会・行事費', '備品費', '雑費']
-  },
   {
     key: 'parents',
     label: '保護者会費（学校活動費）',
     bookType: 'parents',
     defaultName: '保護者会費（学校活動費）',
     shortCode: '保護',
+    defaultNote: '',
     income: ['学校活動費（保護者会費）', '生徒会費等補助', 'チケット代', '雑収入'],
     expense: ['定期演奏会会場費', '定期演奏会経費', '練習会場費', '会費・参加費', '交流費', '楽譜費', '交通・通信費', '謝礼', '雑費']
   },
   {
-    key: 'student_council',
-    label: '生徒会費',
-    bookType: 'student_council',
-    defaultName: '生徒会費',
-    shortCode: '生徒会',
-    income: ['生徒会費配当', '雑収入'],
-    expense: ['消耗品費', '楽譜・教材費', '備品費', '活動費', '雑費']
-  },
-  {
     key: 'student_council_lecturer',
-    label: '生徒会費（講師用）',
+    label: '生徒会費（講師・半年20回目安）',
     bookType: 'student_council_lecturer',
-    defaultName: '生徒会費（講師用）',
+    defaultName: '生徒会費（講師）',
     shortCode: '生徒講師',
-    income: ['生徒会費（講師用）配当'],
+    defaultNote: '半年につき約20回分の講師予算枠',
+    income: [{ name: '生徒会費（講師）配当', note: '半年約20回分目安' }],
     expense: ['講師謝礼', '伴奏者謝礼', '交通費', '雑費']
   },
   {
-    key: 'student_council_concert',
-    label: '生徒会費（定期演奏会補助費）',
-    bookType: 'student_council_concert',
-    defaultName: '生徒会費（定期演奏会補助費）',
-    shortCode: '定演補助',
-    income: ['生徒会費（定期演奏会補助費）'],
-    expense: ['会場費', '印刷・プログラム費', '運搬・設営費', '講師・伴奏謝礼', '雑費']
+    key: 'student_council',
+    label: '生徒会費（部費・部員数で増減）',
+    bookType: 'student_council',
+    defaultName: '生徒会費（部費）',
+    shortCode: '生徒部費',
+    defaultNote: '部員数によって増減（備品購入・活動費）',
+    income: [{ name: '生徒会費（部費）配当', note: '部員数により増減' }],
+    expense: ['備品購入費', '楽器・機材購入費', '備品修理・保守費', '消耗品費', '楽譜・教材費', '雑費']
   },
   {
-    key: 'student_council_prefectural',
-    label: '生徒会費（県費支出）',
-    bookType: 'student_council_prefectural',
-    defaultName: '生徒会費（県費支出）',
-    shortCode: '県費支出',
-    income: ['生徒会費（県費支出）配当'],
-    expense: ['備品購入費', '楽器・機材購入費', '備品修理・保守費']
+    key: 'student_council_competition',
+    label: '生徒会費（大会登録補助費・10万円）',
+    bookType: 'student_council_competition',
+    defaultName: '生徒会費（大会登録補助費）',
+    shortCode: '大会補助',
+    defaultNote: '大会参加登録補助費（標準予算10万円）',
+    income: [{ name: '生徒会費（大会登録補助費）', budget_amount: 100000 }],
+    expense: [{ name: '大会参加登録料', budget_amount: 100000 }, '伴奏・出演関連費', '雑費']
+  },
+  {
+    key: 'student_council_concert',
+    label: '生徒会費（定演会場補助費・5万円）',
+    bookType: 'student_council_concert',
+    defaultName: '生徒会費（定演会場補助費）',
+    shortCode: '定演補助',
+    defaultNote: '定期演奏会会場補助費（標準予算5万円）',
+    income: [{ name: '生徒会費（定演会場補助費）', budget_amount: 50000 }],
+    expense: [{ name: '定期演奏会会場費', budget_amount: 50000 }, '付帯設備・設営費', '雑費']
   },
   {
     key: 'cultural_festival',
-    label: '文化祭予算・会計',
+    label: '文化祭会計（約1.5万円目安）',
     bookType: 'cultural_festival',
-    defaultName: '文化祭予算・会計',
+    defaultName: '文化祭会計',
     shortCode: '文化祭',
-    income: ['文化祭配当金', '文化祭関連収入'],
-    expense: ['装飾・設営費', '衣装・小道具費', '印刷・広報費', '消耗品費', '雑費']
-  },
-  {
-    key: 'special_event',
-    label: '大会・遠征特別会計',
-    bookType: 'special_event',
-    defaultName: '大会・遠征特別会計',
-    shortCode: '遠征',
-    income: ['参加費集金', '補助金受入'],
-    expense: ['参加登録料', '交通・バス代', '宿泊・弁当代', '楽器運搬費', '返金・調整金', '雑費']
-  },
-  {
-    key: 'agency_deposit',
-    label: '楽譜・個人物品（預り金）',
-    bookType: 'agency_deposit',
-    defaultName: '楽譜・個人物品預り金',
-    shortCode: '楽譜',
-    income: ['個人集金預り'],
-    expense: ['楽譜一括購入代', '個人物品購入代', '差額返金']
-  },
-  {
-    key: 'school_budget',
-    label: '学校配当予算（消化メモ）',
-    bookType: 'school_budget',
-    defaultName: '学校配当予算メモ',
-    shortCode: '学校',
-    income: ['配当予算枠'],
-    expense: ['消耗品費', '図書・楽譜費', '備品費', '印刷・役務費']
+    defaultNote: '年によって増減あり（目安1.5万円）',
+    income: [{ name: '文化祭配当金', budget_amount: 15000, note: '年により増減' }, '文化祭関連収入'],
+    expense: [{ name: '装飾・設営費', budget_amount: 15000 }, '衣装・小道具費', '印刷・広報費', '消耗品費', '雑費']
   },
   {
     key: 'custom',
@@ -117,6 +96,7 @@ const ACCOUNTING_BOOK_TEMPLATES = [
     bookType: 'general',
     defaultName: '',
     shortCode: '会計',
+    defaultNote: '',
     income: [],
     expense: []
   }
@@ -210,6 +190,116 @@ function fmtYen(n, { signed = false } = {}) {
   if (num < 0) return `-${absStr}`;
   if (signed && num > 0) return `+${absStr}`;
   return absStr;
+}
+
+function normalizeAccountingTemplateCategory(item, type, idx = 0) {
+  const isObj = item && typeof item === 'object';
+  const name = String(isObj ? (item.name ?? '') : (item ?? '')).trim();
+  const hasBudget = isObj && item.budget_amount !== undefined && item.budget_amount !== null && item.budget_amount !== '';
+  const budget_amount = hasBudget ? Math.trunc(Number(item.budget_amount) || 0) : null;
+  const note = isObj && item.note ? String(item.note).trim() : null;
+  return {
+    type: type === 'income' ? 'income' : 'expense',
+    name,
+    budget_amount,
+    sort_order: (idx + 1) * 10,
+    note
+  };
+}
+
+function requiresAccountingVoucherDocument(bookOrType) {
+  const bt = typeof bookOrType === 'object' && bookOrType !== null
+    ? String(bookOrType.book_type || '').trim()
+    : String(bookOrType || '').trim();
+  return ACCOUNTING_STUDENT_COUNCIL_BOOK_TYPES.has(bt);
+}
+
+const ACCOUNTING_VOUCHER_LABELS = {
+  voucher_7: '支出7号（伺票＋決定票）',
+  voucher_8: '支出8号（立替事前承認）',
+  voucher_8_2: '支出8号-2（前渡・精算）',
+  voucher_5: '収入5号（収入金調書）'
+};
+
+function resolveAccountingProposalAction({
+  book = null,
+  txType = 'expense',
+  paymentStyle = 'normal',
+  categoryName = ''
+} = {}) {
+  const needsVoucher = requiresAccountingVoucherDocument(book);
+  const isIncome = txType === 'income';
+  const bt = String(book?.book_type || '').trim();
+  const isLecturerOrHonorarium = bt === 'student_council_lecturer' || /謝礼/.test(String(categoryName || ''));
+  let status = 'confirmed';
+  let payment_method = 'cash';
+  let reimbursement_status = 'none';
+  let voucherType = '';
+
+  if (isIncome) {
+    status = 'confirmed';
+    payment_method = paymentStyle === 'bank' ? 'bank' : 'cash';
+    reimbursement_status = 'none';
+    voucherType = needsVoucher ? 'voucher_5' : '';
+  } else if (paymentStyle === 'advance_request') {
+    status = 'planned';
+    payment_method = 'cash';
+    reimbursement_status = 'none';
+    voucherType = needsVoucher ? 'voucher_8_2' : '';
+  } else if (paymentStyle === 'advisor_advance') {
+    status = 'confirmed';
+    payment_method = 'advisor_advance';
+    reimbursement_status = 'pending';
+    voucherType = needsVoucher ? 'voucher_8' : '';
+  } else if (paymentStyle === 'bank') {
+    status = 'confirmed';
+    payment_method = 'bank';
+    reimbursement_status = 'none';
+    voucherType = needsVoucher ? (isLecturerOrHonorarium ? 'voucher_8_2' : 'voucher_7') : '';
+  } else {
+    status = 'confirmed';
+    payment_method = 'cash';
+    reimbursement_status = 'none';
+    voucherType = needsVoucher ? (isLecturerOrHonorarium ? 'voucher_8_2' : 'voucher_7') : '';
+  }
+
+  return {
+    needsVoucher,
+    voucherType,
+    voucherLabel: voucherType ? (ACCOUNTING_VOUCHER_LABELS[voucherType] || '') : '',
+    status,
+    payment_method,
+    reimbursement_status
+  };
+}
+
+function buildAccountingProposalWalletOptions(books = [], categories = [], transactions = [], fiscalYear = null) {
+  const hasFy = fiscalYear !== null && fiscalYear !== undefined && fiscalYear !== '';
+  const targetFy = hasFy ? Number(fiscalYear) : null;
+  return (Array.isArray(books) ? books : [])
+    .filter(b => b && !b.is_closed && (!hasFy || Number(b.fiscal_year) === targetFy))
+    .map(book => {
+      const bookCats = (Array.isArray(categories) ? categories : []).filter(c => c && c.book_id === book.id && !c.is_archived);
+      const bookTxs = (Array.isArray(transactions) ? transactions : []).filter(t => t && t.book_id === book.id);
+      const summary = computeAccountingSummary(book, bookTxs);
+      const budgetCats = bookCats.filter(c => c.type === 'expense' && c.budget_amount !== null && c.budget_amount !== undefined && c.budget_amount !== '');
+      const expenseBudgetTotal = budgetCats.length > 0
+        ? budgetCats.reduce((sum, c) => sum + (Number(c.budget_amount) || 0), 0)
+        : null;
+      const expenseRemaining = expenseBudgetTotal !== null
+        ? expenseBudgetTotal - (summary.totalExpense + summary.plannedExpense)
+        : null;
+      return {
+        book,
+        balance: summary.bookBalance,
+        projectedBalance: summary.projectedBalance,
+        totalExpense: summary.totalExpense,
+        plannedExpense: summary.plannedExpense,
+        expenseBudgetTotal,
+        expenseRemaining,
+        needsVoucher: requiresAccountingVoucherDocument(book)
+      };
+    });
 }
 
 function getDefaultAccountingFiscalYear() {
@@ -1388,13 +1478,14 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
     ? computeAccountingSummary(carryoverFrom, getTransactionsForBook(carryoverFrom.id)).bookBalance
     : (existingBook ? Number(existingBook.carryover_amount) || 0 : 0);
 
-  const initialName = carryoverFrom ? carryoverFrom.name : (existingBook?.name || '部費会計');
-  const initialShort = carryoverFrom ? carryoverFrom.short_code : (existingBook?.short_code || '部費');
-  const initialType = carryoverFrom ? carryoverFrom.book_type : (existingBook?.book_type || 'general');
+  const defTpl = ACCOUNTING_BOOK_TEMPLATES[0];
+  const initialName = carryoverFrom ? carryoverFrom.name : (existingBook?.name || defTpl.defaultName);
+  const initialShort = carryoverFrom ? carryoverFrom.short_code : (existingBook?.short_code || defTpl.shortCode);
+  const initialType = carryoverFrom ? carryoverFrom.book_type : (existingBook?.book_type || defTpl.bookType);
   const initialEventId = existingBook?.linked_event_id || '';
   const initialOrg = carryoverFrom?.report_org_name || existingBook?.report_org_name || '';
   const initialPeriod = existingBook?.report_period_text || getDefaultReportPeriodText(defFy);
-  const initialNote = existingBook?.note || '';
+  const initialNote = existingBook?.note || (carryoverFrom ? '' : (defTpl.defaultNote || ''));
 
   openModal(`
     <form id="acc-book-form" class="flex flex-col min-h-0 flex-1 overflow-hidden">
@@ -1507,12 +1598,18 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
     const fyIn = root.querySelector('#acc-bk-fy');
     const periodIn = root.querySelector('#acc-bk-period');
 
+    const noteIn = root.querySelector('#acc-bk-note');
+    const knownTplNotes = new Set(ACCOUNTING_BOOK_TEMPLATES.map(x => String(x.defaultNote || '')));
+
     tplSel?.addEventListener('change', () => {
       const tpl = ACCOUNTING_BOOK_TEMPLATES.find(x => x.key === tplSel.value);
       if (!tpl) return;
       if (nameIn) nameIn.value = tpl.defaultName;
       if (shortIn) shortIn.value = tpl.shortCode;
       if (typeSel) typeSel.value = tpl.bookType;
+      if (noteIn && (!String(noteIn.value || '').trim() || knownTplNotes.has(String(noteIn.value || '').trim()))) {
+        noteIn.value = tpl.defaultNote || '';
+      }
     });
 
     fyIn?.addEventListener('change', () => {
@@ -1605,10 +1702,16 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
               });
             });
           } else {
-            const tpl = ACCOUNTING_BOOK_TEMPLATES.find(x => x.key === (tplSel?.value || 'general'));
+            const tpl = ACCOUNTING_BOOK_TEMPLATES.find(x => x.key === (tplSel?.value || ACCOUNTING_BOOK_TEMPLATES[0].key));
             if (tpl) {
-              tpl.income.forEach((nm, idx) => catRows.push({ type: 'income', name: nm, sort_order: (idx + 1) * 10 }));
-              tpl.expense.forEach((nm, idx) => catRows.push({ type: 'expense', name: nm, sort_order: (idx + 1) * 10 }));
+              tpl.income.forEach((item, idx) => {
+                const row = normalizeAccountingTemplateCategory(item, 'income', idx);
+                if (row.name) catRows.push(row);
+              });
+              tpl.expense.forEach((item, idx) => {
+                const row = normalizeAccountingTemplateCategory(item, 'expense', idx);
+                if (row.name) catRows.push(row);
+              });
             }
           }
           const rpcRes = await sb.rpc('create_accounting_book_with_categories', {
@@ -2157,6 +2260,362 @@ function openAccountingTransactionModal(book, existingTx = null) {
   }, { fixedLayout: true });
 }
 
+function openAccountingProposalModal(fiscalYear) {
+  if (!ensureAdvisorAccessForAccounting()) return;
+  const fy = Number(fiscalYear) || Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
+  const walletOptions = buildAccountingProposalWalletOptions(ACC_STATE.books, ACC_STATE.categories, ACC_STATE.transactions, fy);
+  if (!walletOptions.length) {
+    showToast('まずこの年度の会計ブックを作成してください', 'warn');
+    openAccountingBookModal(null);
+    return;
+  }
+
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const initialBookId = walletOptions.some(o => o.book.id === ACC_STATE.selectedBookId)
+    ? ACC_STATE.selectedBookId
+    : walletOptions[0].book.id;
+
+  const renderStyleOptions = (txType, cur = 'normal') => {
+    const opts = txType === 'income'
+      ? [
+          { value: 'normal', label: '現金入金' },
+          { value: 'bank', label: '口座入金' }
+        ]
+      : [
+          { value: 'normal', label: '通常支出（領収書・請求書）' },
+          { value: 'advance_request', label: '前渡・支払予定（8号-2想定）' },
+          { value: 'advisor_advance', label: '顧問立替（8号想定）' },
+          { value: 'bank', label: '口座振込' }
+        ];
+    const hasCur = opts.some(o => o.value === cur);
+    const chosen = hasCur ? cur : 'normal';
+    return opts.map(o => `<option value="${o.value}" ${o.value === chosen ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+  };
+
+  openModal(`
+    <form id="acc-prop-form" class="flex flex-col min-h-0 flex-1 overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+        <div>
+          <h2 class="text-sm font-extrabold text-slate-900">🧾 会計起案・処理（${esc(fy)}年度）</h2>
+          <p class="text-[11px] text-slate-500">①内容入力 → ②財源選択 → ③自動記帳＆必要書式へ連携</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+
+      <div class="modal-fixed-body py-3 space-y-4 pr-0.5">
+        <section class="space-y-2.5">
+          <div class="text-xs font-extrabold text-indigo-800">① 何をするか（会計起案）</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 mb-0.5">区分</label>
+              <select id="acc-prop-type" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                <option value="expense" selected>支出</option>
+                <option value="income">収入</option>
+              </select>
+            </div>
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 mb-0.5">日付 *</label>
+              <input id="acc-prop-date" type="date" required value="${esc(todayIso)}"
+                class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-0.5">件名・用途 *</label>
+            <input id="acc-prop-sum" type="text" required maxlength="120" placeholder="例：〇〇大会 参加登録料 / 譜面台購入"
+              class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 mb-0.5">金額（円） *</label>
+              <input id="acc-prop-amt" type="number" required min="1" step="1" placeholder="例：10000"
+                class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+            <div class="min-w-0">
+              <label class="block text-[11px] font-bold text-slate-600 mb-0.5">相手先・支払先</label>
+              <input id="acc-prop-cp" type="text" maxlength="80" placeholder="例：〇〇連盟 / 楽器店"
+                class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-0.5">処理方法</label>
+            <select id="acc-prop-style" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              ${renderStyleOptions('expense', 'normal')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-0.5">メモ・積算根拠（任意）</label>
+            <textarea id="acc-prop-memo" rows="2" placeholder="例：内訳・備考・決裁メモなど"
+              class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"></textarea>
+          </div>
+        </section>
+
+        <section class="space-y-2">
+          <div class="text-xs font-extrabold text-indigo-800">② どの会計から出すか（残高・予算残を確認）</div>
+          <div id="acc-prop-wallets" class="space-y-1.5">
+            ${walletOptions.map(opt => {
+              const checked = opt.book.id === initialBookId;
+              const badgeCls = opt.needsVoucher
+                ? 'bg-indigo-100 text-indigo-800'
+                : 'bg-emerald-100 text-emerald-800';
+              const badgeTxt = opt.needsVoucher ? '🧾 要・生徒会伝票' : '📒 記帳のみ';
+              return `
+                <label class="acc-prop-wallet flex items-start gap-2.5 p-2.5 rounded-2xl border cursor-pointer transition ${checked ? 'bg-indigo-50 border-indigo-400' : 'bg-white border-slate-200 hover:bg-slate-50'}">
+                  <input type="radio" name="acc-prop-book" value="${esc(opt.book.id)}" ${checked ? 'checked' : ''} class="mt-1 accent-indigo-600 shrink-0">
+                  <div class="min-w-0 flex-1 space-y-0.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <span class="text-xs font-extrabold text-slate-900 truncate">${esc(opt.book.name)}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${badgeCls}">${badgeTxt}</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-bold text-slate-600 tabular-nums">
+                      <span>現在残高 ${fmtYen(opt.balance)}円</span>
+                      ${opt.plannedExpense > 0 ? `<span class="text-amber-700">予定後 ${fmtYen(opt.projectedBalance)}円</span>` : ''}
+                      ${opt.expenseBudgetTotal !== null ? `<span class="${opt.expenseRemaining < 0 ? 'text-rose-700' : 'text-emerald-700'}">予算残 ${fmtYen(opt.expenseRemaining)}円</span>` : ''}
+                    </div>
+                  </div>
+                </label>
+              `;
+            }).join('')}
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-0.5">科目 *</label>
+            <select id="acc-prop-cat" required class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold"></select>
+          </div>
+        </section>
+
+        <section class="space-y-1.5">
+          <div class="text-xs font-extrabold text-indigo-800">③ 作成される処理・書式プレビュー</div>
+          <div id="acc-prop-plan" class="p-3 rounded-2xl border text-xs space-y-2"></div>
+        </section>
+      </div>
+
+      <div class="shrink-0 flex items-center justify-end gap-2 pt-2.5 border-t border-slate-200 bg-white">
+        <button type="button" data-close-modal="1" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
+        <button type="submit" id="acc-prop-save-btn" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">記帳して次へ</button>
+      </div>
+    </form>
+  `, root => {
+    const typeSel = root.querySelector('#acc-prop-type');
+    const styleSel = root.querySelector('#acc-prop-style');
+    const catSel = root.querySelector('#acc-prop-cat');
+    const planEl = root.querySelector('#acc-prop-plan');
+    const saveBtn = root.querySelector('#acc-prop-save-btn');
+    let selectedVoucherTypeOverride = '';
+
+    const getSelectedWallet = () => {
+      const id = root.querySelector('input[name="acc-prop-book"]:checked')?.value || '';
+      return walletOptions.find(o => o.book.id === id) || walletOptions[0];
+    };
+
+    const syncWalletHighlight = () => {
+      const activeId = getSelectedWallet()?.book.id || '';
+      root.querySelectorAll('.acc-prop-wallet').forEach(lbl => {
+        const isOn = lbl.querySelector('input[name="acc-prop-book"]')?.value === activeId;
+        lbl.classList.toggle('bg-indigo-50', isOn);
+        lbl.classList.toggle('border-indigo-400', isOn);
+        lbl.classList.toggle('bg-white', !isOn);
+        lbl.classList.toggle('border-slate-200', !isOn);
+      });
+    };
+
+    const refreshCategories = () => {
+      const wallet = getSelectedWallet();
+      const txType = typeSel?.value || 'expense';
+      const list = wallet
+        ? getCategoriesForBook(wallet.book.id).filter(c => !c.is_archived && c.type === txType)
+        : [];
+      const prev = catSel?.value || '';
+      if (!catSel) return;
+      if (!list.length) {
+        catSel.innerHTML = '<option value="">（該当区分の科目がありません）</option>';
+        return;
+      }
+      catSel.innerHTML = list.map(c => {
+        const selected = list.some(x => x.id === prev) ? c.id === prev : false;
+        return `<option value="${esc(c.id)}" ${selected ? 'selected' : ''}>${esc(c.name)}</option>`;
+      }).join('');
+    };
+
+    const refreshPlan = () => {
+      const wallet = getSelectedWallet();
+      if (!wallet || !planEl) return;
+      const txType = typeSel?.value || 'expense';
+      const paymentStyle = styleSel?.value || 'normal';
+      const catName = catSel?.selectedOptions?.[0]?.textContent || '';
+      const action = resolveAccountingProposalAction({
+        book: wallet.book,
+        txType,
+        paymentStyle,
+        categoryName: catName
+      });
+      const chosenVtype = action.needsVoucher ? (selectedVoucherTypeOverride || action.voucherType) : '';
+
+      if (action.needsVoucher) {
+        planEl.className = 'p-3 rounded-2xl border border-indigo-200 bg-indigo-50 text-indigo-950 text-xs space-y-2';
+        planEl.innerHTML = `
+          <div class="font-extrabold">🧾 「${esc(wallet.book.name)}」へ記帳し、生徒会伝票を作成します</div>
+          <div class="text-[11px] text-indigo-800">推奨様式：<strong>${esc(action.voucherLabel)}</strong>（記帳ステータス：${action.status === 'planned' ? '支払・入金予定' : '確定済'}）</div>
+          <div>
+            <label class="block text-[11px] font-bold text-indigo-900 mb-0.5">作成する伝票様式（任意変更可）</label>
+            <select id="acc-prop-vtype" class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-slate-800">
+              <option value="voucher_7" ${chosenVtype === 'voucher_7' ? 'selected' : ''}>支出7号（伺票＋決定票）</option>
+              <option value="voucher_8" ${chosenVtype === 'voucher_8' ? 'selected' : ''}>支出8号（立替事前承認）</option>
+              <option value="voucher_8_2" ${chosenVtype === 'voucher_8_2' ? 'selected' : ''}>支出8号-2（前渡・精算）</option>
+              <option value="voucher_5" ${chosenVtype === 'voucher_5' ? 'selected' : ''}>収入5号（収入金調書）</option>
+            </select>
+          </div>
+        `;
+        planEl.querySelector('#acc-prop-vtype')?.addEventListener('change', e => {
+          selectedVoucherTypeOverride = e.target.value || '';
+        });
+        if (saveBtn) saveBtn.textContent = '記帳して伝票作成へ';
+      } else {
+        const showLecturerChk = /謝礼/.test(catName);
+        planEl.className = 'p-3 rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-950 text-xs space-y-2';
+        planEl.innerHTML = `
+          <div class="font-extrabold">📒 生徒会伝票は不要です</div>
+          <div class="text-[11px] text-emerald-800">選択した「${esc(wallet.book.name)}」の出納帳へ記帳して完了します（ステータス：${action.status === 'planned' ? '支払・入金予定' : '確定済'}）。</div>
+          ${showLecturerChk ? `
+            <label class="flex items-center gap-2 text-[11px] font-bold text-emerald-900 pt-1">
+              <input id="acc-prop-open-lecturer" type="checkbox" class="accent-emerald-600">
+              <span>記帳後に講師謝礼領収書画面へ進む</span>
+            </label>
+          ` : ''}
+        `;
+        if (saveBtn) saveBtn.textContent = '記帳して完了';
+      }
+    };
+
+    typeSel?.addEventListener('change', () => {
+      if (styleSel) styleSel.innerHTML = renderStyleOptions(typeSel.value, 'normal');
+      selectedVoucherTypeOverride = '';
+      refreshCategories();
+      refreshPlan();
+    });
+    styleSel?.addEventListener('change', () => {
+      selectedVoucherTypeOverride = '';
+      refreshPlan();
+    });
+    catSel?.addEventListener('change', () => {
+      selectedVoucherTypeOverride = '';
+      refreshPlan();
+    });
+    root.querySelectorAll('input[name="acc-prop-book"]').forEach(r => {
+      r.addEventListener('change', () => {
+        selectedVoucherTypeOverride = '';
+        syncWalletHighlight();
+        refreshCategories();
+        refreshPlan();
+      });
+    });
+
+    refreshCategories();
+    refreshPlan();
+
+    root.querySelector('#acc-prop-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const wallet = getSelectedWallet();
+      if (!wallet) return;
+      const catId = catSel?.value || '';
+      if (!catId) {
+        showToast('科目を選択してください（該当区分の科目が無い場合は先にブックへ科目を追加してください）', 'warn');
+        return;
+      }
+      const txType = typeSel?.value || 'expense';
+      const paymentStyle = styleSel?.value || 'normal';
+      const catName = catSel?.selectedOptions?.[0]?.textContent || '';
+      const action = resolveAccountingProposalAction({
+        book: wallet.book,
+        txType,
+        paymentStyle,
+        categoryName: catName
+      });
+      const chosenVoucherType = action.needsVoucher
+        ? (root.querySelector('#acc-prop-vtype')?.value || selectedVoucherTypeOverride || action.voucherType)
+        : '';
+      const openLecturerAfter = !action.needsVoucher && Boolean(root.querySelector('#acc-prop-open-lecturer')?.checked);
+      const selectedBook = wallet.book;
+      const amount = Math.max(0, parseInt(root.querySelector('#acc-prop-amt')?.value || '0', 10) || 0);
+      const summary = String(root.querySelector('#acc-prop-sum')?.value || '').trim();
+      const counterparty = String(root.querySelector('#acc-prop-cp')?.value || '').trim() || null;
+      const txDate = root.querySelector('#acc-prop-date')?.value || todayIso;
+      const memo = String(root.querySelector('#acc-prop-memo')?.value || '').trim() || null;
+      const voucherNo = action.status === 'confirmed'
+        ? suggestNextAccountingVoucherNo(selectedBook, getTransactionsForBook(selectedBook.id))
+        : null;
+
+      const payload = {
+        book_id: selectedBook.id,
+        category_id: catId,
+        transaction_date: txDate,
+        voucher_no: voucherNo,
+        type: txType,
+        status: action.status,
+        entry_kind: 'normal',
+        amount,
+        summary,
+        counterparty,
+        payment_method: action.payment_method,
+        reimbursement_status: action.reimbursement_status,
+        reimbursed_at: null,
+        receipt_path: null,
+        memo
+      };
+
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const { data: savedTx, error } = await sb.from('accounting_transactions').insert(payload).select().single();
+        if (error) throw error;
+        if (savedTx) upsertLocalAccountingTx(savedTx);
+        ACC_STATE.selectedBookId = selectedBook.id;
+        ACC_STATE.filterMonth = 'all';
+        ACC_STATE.filterCategoryId = 'all';
+        ACC_STATE.filterPayment = 'all';
+        ACC_STATE.filterKeyword = '';
+
+        if (action.needsVoucher) {
+          if (typeof window !== 'undefined' && savedTx) {
+            window.__ACC_VOUCHER_PREFILL__ = {
+              txId: savedTx.id,
+              bookId: selectedBook.id,
+              fiscalYear: Number(selectedBook.fiscal_year) || fy,
+              voucherType: chosenVoucherType || action.voucherType
+            };
+          }
+          ACC_STATE.subTab = 'vouchers';
+          closeModal(true);
+          renderView();
+          showToast('出納帳へ記帳し、生徒会伝票作成画面を開きました', 'success');
+        } else if (openLecturerAfter && savedTx) {
+          window.__ADV_DOC_PREFILL__ = {
+            subTab: 'lecturer',
+            fiscalYear: Number(selectedBook.fiscal_year) || fy,
+            bookId: selectedBook.id,
+            linkedTxId: savedTx.id,
+            status: String(savedTx.status || 'confirmed'),
+            amount: savedTx.amount,
+            summary: savedTx.summary,
+            counterparty: savedTx.counterparty || '',
+            date: savedTx.transaction_date || ''
+          };
+          closeModal(true);
+          showToast(`${selectedBook.name}の出納帳へ記帳しました`, 'success');
+          if (typeof navigate === 'function') navigate('advisorDocs');
+          else { ui.tab = 'advisorDocs'; renderView(); }
+        } else {
+          ACC_STATE.subTab = 'ledger';
+          closeModal(true);
+          renderView();
+          showToast(`${selectedBook.name}の出納帳へ記帳しました`, 'success');
+        }
+      } catch (err) {
+        showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (saveBtn?.isConnected) saveBtn.disabled = false;
+      }
+    });
+  }, { fixedLayout: true });
+}
+
 // ----------------------------------------------------------------------------
 // 5. メイン画面レンダラー ＆ イベントバインド
 // ----------------------------------------------------------------------------
@@ -2263,10 +2722,16 @@ function renderAccountingView() {
               ${years.map(y => `<option value="${y}" class="text-slate-900" ${y === curYear ? 'selected' : ''}>${y}年度</option>`).join('')}
             </select>
           </div>
-          <button type="button" id="acc-new-book-btn"
-            class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
-            ＋ 新規会計ブック
-          </button>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" id="acc-proposal-btn"
+              class="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
+              🧾 会計起案・処理
+            </button>
+            <button type="button" id="acc-new-book-btn"
+              class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
+              ＋ 新規会計ブック
+            </button>
+          </div>
         </div>
 
         <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -2913,6 +3378,7 @@ function bindAccountingView() {
     });
   });
 
+  document.getElementById('acc-proposal-btn')?.addEventListener('click', () => openAccountingProposalModal(Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear()));
   document.getElementById('acc-new-book-btn')?.addEventListener('click', () => openAccountingBookModal(null));
 
   const book = getCurrentAccountingBook();
@@ -3598,6 +4064,10 @@ if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     ACCOUNTING_BOOK_TYPES,
     ACCOUNTING_BOOK_TEMPLATES,
+    normalizeAccountingTemplateCategory,
+    requiresAccountingVoucherDocument,
+    resolveAccountingProposalAction,
+    buildAccountingProposalWalletOptions,
     getAvailableAccountingYears,
     formatAccountingVoucherNo,
     suggestNextAccountingVoucherNo,

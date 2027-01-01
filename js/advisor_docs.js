@@ -566,7 +566,8 @@ function getLecturerWalletBookOptions(books = []) {
     if (bt === 'student_council_lecturer') return 1;
     if (bt === 'student_council_concert') return 2;
     if (bt === 'student_council') return 3;
-    if (bt === 'student_council_prefectural') return 4;
+    if (bt === 'student_council_competition') return 4;
+    if (bt === 'student_council_prefectural') return 5;
     return 9;
   };
   return (Array.isArray(books) ? books : [])
@@ -580,6 +581,7 @@ function getLecturerBookTypeShortLabel(bookType) {
   if (bookType === 'student_council_lecturer') return '生徒会費（講師用）';
   if (bookType === 'student_council_concert') return '定演補助費';
   if (bookType === 'student_council') return '生徒会費';
+  if (bookType === 'student_council_competition') return '大会登録補助';
   if (bookType === 'student_council_prefectural') return '県費支出';
   if (bookType === 'cultural_festival') return '文化祭';
   return '会計';

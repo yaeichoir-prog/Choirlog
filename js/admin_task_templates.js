@@ -1112,6 +1112,17 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         require_submission: false
       },
       {
+        key: 'nh_p2_budget_consult',
+        phase: 'p2',
+        phase_label: '② 次年度方針・春休み計画・業務引継ぎ',
+        title: '【次年度幹部×顧問】来年度の活動計画・必要経費の見通し相談（部費原案の前提整理）',
+        offset_days: -35,
+        owner_role: 'leader',
+        note: '新体制の幹部（部長・副部長等）と顧問で、来年度の出場大会・レッスン・定演規模などの活動方針と必要経費の見通しを共有し、保護者会へ提示する部費原案の前提をすり合わせる。',
+        require_submission: true,
+        submission_prompt: '来年度の活動方針・優先したい取り組みの相談メモを記録してください'
+      },
+      {
         key: 'nh_p2_role_handover',
         phase: 'p2',
         phase_label: '② 次年度方針・春休み計画・業務引継ぎ',
@@ -2752,10 +2763,17 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         require_submission: false
       },
       {
+        title: '次年度幹部と来年度の活動計画・必要経費見通しを相談（部費原案の前提確認）',
+        offset_days: -35,
+        owner_role: 'advisor',
+        note: '来年度の幹部（次期部長・副部長等）と活動方針・必要経費の見通しを話し合い、保護者会へ出す部費原案の根拠を整理する',
+        require_submission: false
+      },
+      {
         title: '定演見込経費を含めた年度末着地試算・超過額（追徴額）の確定',
         offset_days: -30,
         owner_role: 'advisor',
-        note: '定期演奏会の残額見込を含めて収支試算し、1人あたりの追徴額を確定',
+        note: '定期演奏会の残額見込を含めて収支試算し、1人あたりの追徴額を確定。会計管理『科目・予算』タブの部費シミュレーターで生徒数別の来年度部費原案も試算',
         require_submission: false
       },
       {
@@ -2767,10 +2785,10 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         submission_prompt: '文書2種（超過分徴収・次年度部費再検討依頼）の起案・決裁状況を記録'
       },
       {
-        title: '保護者会代表へ年度末会計見込＆次年度部費改定案を送付・合意取得',
+        title: '保護者会代表へ年度末会計見込＆次年度部費原案を早期共有・協議',
         offset_days: -18,
         owner_role: 'advisor',
-        note: '追徴額と次年度部費見直し案の根拠資料を共有し、保護者会の事前合意を取得',
+        note: '今年度の使い込み見込を定演で収支が分かる段階で早めに提示できるよう原案資料を共有し、生徒数見込を踏まえた来年度部費算出を依頼',
         require_submission: false
       },
       {
@@ -2779,6 +2797,14 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         owner_role: 'advisor',
         note: '定演終演後（または直前）に保護者・部員へ超過分徴収文書を配布',
         require_submission: false
+      },
+      {
+        title: '定演後の今年度収支確定見込を保護者会へ早期提示・来年度部費額の最終算出依頼',
+        offset_days: 2,
+        owner_role: 'advisor',
+        note: '定演の収支が判明した段階で、会計管理の予定込着地見込＋生徒数別部費シミュレーターから原案文書を出力し、保護者会へ早めに提示して来年度部費を算出していただく',
+        require_submission: true,
+        submission_prompt: '保護者会への提示日・協議した来年度部費案（生徒数シナリオ）を記録'
       },
       {
         title: '最終出納簿・領収書一式を保護者会会計へ提出・監査完了',

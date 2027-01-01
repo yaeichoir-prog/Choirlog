@@ -2808,7 +2808,7 @@ test('v20.132: 講師書き戻しのgoogle-sync隔離・顧問専用会計/保�
   // 3. 基準日からの逆算日付と顧問自動割当
   const activeMembers = [{ id: 'adv1', role: 'advisor', nickname: '顧問A' }, { id: 'm1', role: 'member', nickname: '部員B' }];
   const accItems = W.buildAdminTaskTemplateItems('advisor_year_end_accounting', '2027-03-26', { activeMembers });
-  assert.equal(accItems.length, 6);
+  assert.equal(accItems.length, 8);
   const draftDocItem = accItems.find(x => x.offset_days === -24);
   assert.equal(draftDocItem?.due_date, '2027-03-02');
   assert.deepEqual(Array.from(draftDocItem?.assignee_ids || []), ['adv1']);
@@ -6482,7 +6482,7 @@ test('v20.166: 点検修正(CSS/二重送信/伝票ゲート/品名・予算残)
   const handover = tplBox.window.getDefaultAdminTaskTemplatesConfig().templates.find(t => t.key === 'next_year_handover');
   assert.ok(handover, 'next_year_handover テンプレートが存在すること');
   assert.equal(handover.category, '次年度引継ぎ');
-  assert.equal(handover.items.length, 10, '3フェーズ10項目で構成されていること');
+  assert.equal(handover.items.length, 11, '3フェーズ11項目で構成されていること');
   const phases = new Set(handover.items.map(i => i.phase));
   assert.deepEqual([...phases].sort(), ['p1', 'p2', 'p3']);
   assert.equal(tplBox.window.inferAdminTaskTemplateKey('１年生研修'), 'next_year_handover');
@@ -6569,4 +6569,131 @@ test('v20.167: カスタムテンプレ環境への next_year_handover 自動補
   assert.equal(byTitle['アンケート'].require_submission, true);
   assert.equal(byTitle['春休みの長さを決める。'].phase, 'p2');
   assert.equal(byTitle['コンクール自由曲 候補選抜'].phase, 'p3');
+});
+
+test('v20.168: 保護者会費シミュレーター・予定込着地見込・来年度部費原案HTML・総会逆算・次年度幹部相談テンプレ', () => {
+  const P = loadChoirPureContext();
+
+  // 1. computeParentFeeSimulation（通常・赤字繰越・1/2年0名・切り上げ）
+  const sim = P.computeParentFeeSimulation({
+    grade1Count: 10,
+    grade2Count: 8,
+    grade3Count: 5,
+    grade12UnitPrice: 12000,
+    grade3UnitPrice: 3000,
+    plannedExpenseTotal: 300000,
+    expectedCarryover: -20000,
+    otherIncomeTotal: 50000,
+    reserveTarget: 30000,
+    currentUnitPrice: 12000
+  });
+  // requiredExpenseWithReserve = 330,000
+  // netNeededFromG12 = 330,000 - (-20,000) - 50,000 - 15,000 = 285,000
+  // 285,000 / 18 = 15,833.33 -> 15,834
+  assert.equal(sim.g12Count, 18);
+  assert.equal(sim.totalStudents, 23);
+  assert.equal(sim.feeIncomeTotal, 18 * 12000 + 5 * 3000);
+  assert.equal(sim.totalIncome, -20000 + 231000 + 50000);
+  assert.equal(sim.balance, 261000 - 330000);
+  assert.equal(sim.netNeededFromG12, 285000);
+  assert.equal(sim.requiredUnitExact, 15834);
+  assert.equal(sim.requiredUnit100, 15900);
+  assert.equal(sim.requiredUnit500, 16000);
+  assert.equal(sim.requiredUnit1000, 16000);
+  assert.equal(sim.diffFromCurrent1000, 4000);
+
+  const simZero = P.computeParentFeeSimulation({ grade1Count: 0, grade2Count: 0, grade3Count: 3, plannedExpenseTotal: 50000 });
+  assert.equal(simZero.requiredUnitExact, null);
+  assert.equal(simZero.requiredUnit1000, null);
+
+  // 2. buildParentFeeScenarios（−3 / 0 / +3、下限0ガード）
+  const scenarios = P.buildParentFeeScenarios({
+    grade1Count: 2,
+    grade2Count: 8,
+    grade3Count: 4,
+    grade12UnitPrice: 12000,
+    grade3UnitPrice: 3000,
+    plannedExpenseTotal: 200000,
+    expectedCarryover: 0,
+    otherIncomeTotal: 0,
+    reserveTarget: 0
+  }, [-3, 0, 3]);
+  assert.equal(scenarios.length, 3);
+  assert.equal(scenarios[0].grade1Count, 0, '下限0名でクランプされる');
+  assert.equal(scenarios[1].grade1Count, 2);
+  assert.equal(scenarios[2].grade1Count, 5);
+  assert.ok(scenarios[2].requiredUnit1000 <= scenarios[0].requiredUnit1000, '人数が増えると1人あたり必要額は下がるか同額');
+
+  // 3. buildParentBudgetTableHTML（includePlanned: true の両列＋着地見込＋XSS防御）
+  const projHtml = P.buildParentBudgetTableHTML({
+    includePlanned: true,
+    carryover: 10000,
+    incomeWithCarryover: 60000,
+    totalExpense: 40000,
+    bookBalance: 20000,
+    projectedBalance: -30000,
+    incomeRows: [{ name: '<img src=x>会費', budget: 50000, amount: 50000, plannedAmount: 50000, note: '' }],
+    expenseRows: [{ name: '定演経費', budget: 50000, amount: 40000, plannedAmount: 90000, note: '予定込' }]
+  });
+  assert.ok(projHtml.includes('予定込見込'));
+  assert.ok(projHtml.includes('90,000'));
+  assert.ok(projHtml.includes('年度末着地見込残高（予定込）：-30,000 円'));
+  assert.ok(!projHtml.includes('<img src=x>会費'));
+  assert.ok(projHtml.includes('&lt;img src=x&gt;会費'));
+
+  // 4. buildParentFeeProposalHTML（XSSエスケープ＆シナリオ表）
+  const propHtml = P.buildParentFeeProposalHTML({
+    nextFiscalYear: 2027,
+    grade1Count: 10,
+    grade2Count: 8,
+    grade3Count: 5,
+    grade12UnitPrice: 12000,
+    grade3UnitPrice: 3000,
+    plannedExpenseTotal: 300000,
+    expectedCarryover: -20000,
+    otherIncomeTotal: 50000,
+    reserveTarget: 30000,
+    balance: -69000,
+    requiredUnit500: 16000,
+    requiredUnit1000: 16000,
+    scenarios: [{ label: '<script>s</script>標準', delta: 0, grade1Count: 10, totalStudents: 23, feeIncomeTotal: 231000, balance: -69000, requiredUnit1000: 16000 }]
+  });
+  assert.ok(propHtml.includes('2027年度 保護者会費（部費）試算'));
+  assert.ok(propHtml.includes('16,000 円'));
+  assert.ok(!propHtml.includes('<script>s</script>'));
+  assert.ok(propHtml.includes('&lt;script&gt;s&lt;/script&gt;標準'));
+
+  // 5. computeParentAssemblyRequiredFee（総会資料予算案からの逆算）
+  const req = P.computeParentAssemblyRequiredFee({
+    carryover: 20000,
+    gradeFees: [
+      { label: '１年次生', unitPrice: 12000, count: 10 },
+      { label: '2年次生', unitPrice: 12000, count: 10 },
+      { label: '3年次生', unitPrice: 3000, count: 6 }
+    ],
+    extraIncomeItems: [{ label: '生徒会費', amount: 30000 }],
+    expenseItems: [
+      { label: '学校活動費', amount: 300000, isReserve: false },
+      { label: '予備費', amount: 50000, isReserve: true }
+    ]
+  });
+  // netNeededFromG12 = 300,000 - 20,000 - 30,000 - 18,000 = 232,000 / 20 = 11,600
+  assert.equal(req.g12Count, 20);
+  assert.equal(req.requiredUnitExact, 11600);
+  assert.equal(req.requiredUnit500, 12000);
+  assert.equal(req.requiredUnit1000, 12000);
+  assert.equal(req.delta3Amount, 36000);
+
+  // 6. admin_task_templates.js（次年度幹部相談＆定演後早期提示）
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const tplBox = { window: {}, globalThis: {} };
+  vm.runInNewContext(tplJs, tplBox);
+  const cfg = tplBox.window.normalizeAdminTaskTemplatesConfig({ version: 1, templates: [] });
+  const handover = cfg.templates.find(t => t.key === 'next_year_handover');
+  const yearEnd = cfg.templates.find(t => t.key === 'advisor_year_end_accounting');
+  assert.ok(handover && handover.items.some(it => it.key === 'nh_p2_budget_consult'), 'next_year_handover に次年度幹部相談があること');
+  const consultItem = handover.items.find(it => it.key === 'nh_p2_budget_consult');
+  assert.ok(!/口座|追徴|監査/.test(`${consultItem.title} ${consultItem.note}`), '公開テンプレに顧問機密語句が混入していないこと');
+  assert.ok(yearEnd && yearEnd.items.some(it => /次年度幹部/.test(it.title)), '顧問専用年度末テンプレに次年度幹部相談があること');
+  assert.ok(yearEnd && yearEnd.items.some(it => /定演後の今年度収支確定見込を保護者会へ早期提示/.test(it.title)), '顧問専用年度末テンプレに定演後早期提示があること');
 });

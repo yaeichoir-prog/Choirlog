@@ -483,6 +483,47 @@ function computeParentAssemblyBudget(budget = {}) {
   };
 }
 
+function computeParentAssemblyRequiredFee(budget = {}) {
+  const b = budget || {};
+  const carryover = paToNum(b.carryover, 0);
+  const gradeFees = Array.isArray(b.gradeFees) ? b.gradeFees : [];
+  const toHalfDigit = (s) => String(s || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  let g12Count = 0;
+  let otherGradeFeeTotal = 0;
+  let g1UnitPrice = 0;
+  for (const g of gradeFees) {
+    const lbl = toHalfDigit(g?.label);
+    const cnt = Math.max(0, paToNum(g?.count, 0));
+    const unit = Math.max(0, paToNum(g?.unitPrice, 0));
+    if (/[12]/.test(lbl)) {
+      g12Count += cnt;
+      if (/1/.test(lbl) && g1UnitPrice === 0) g1UnitPrice = unit;
+    } else {
+      otherGradeFeeTotal += cnt * unit;
+    }
+  }
+  const extraIncomeTotal = (Array.isArray(b.extraIncomeItems) ? b.extraIncomeItems : [])
+    .reduce((sum, it) => sum + paToNum(it?.amount, 0), 0);
+  const nonReserveExpenseTotal = (Array.isArray(b.expenseItems) ? b.expenseItems : [])
+    .filter(it => !it?.isReserve)
+    .reduce((sum, it) => sum + paToNum(it?.amount, 0), 0);
+  const netNeededFromG12 = Math.max(0, nonReserveExpenseTotal - carryover - extraIncomeTotal - otherGradeFeeTotal);
+  const requiredUnitExact = g12Count > 0 ? Math.ceil(netNeededFromG12 / g12Count) : null;
+  const requiredUnit500 = requiredUnitExact !== null ? Math.ceil(requiredUnitExact / 500) * 500 : null;
+  const requiredUnit1000 = requiredUnitExact !== null ? Math.ceil(requiredUnitExact / 1000) * 1000 : null;
+  const delta3Amount = g1UnitPrice * 3;
+  return {
+    g12Count,
+    otherGradeFeeTotal,
+    nonReserveExpenseTotal,
+    netNeededFromG12,
+    requiredUnitExact,
+    requiredUnit500,
+    requiredUnit1000,
+    delta3Amount
+  };
+}
+
 function computeSchoolActivityComparison(sheet = {}) {
   const incomeItems = Array.isArray(sheet?.incomeItems) ? sheet.incomeItems : [];
   const expenseItems = Array.isArray(sheet?.expenseItems) ? sheet.expenseItems : [];
@@ -1607,6 +1648,7 @@ function renderParentAssemblySectionEditor(d) {
   if (sec === 'budget') {
     const b = d.budget;
     const calc = computeParentAssemblyBudget(b);
+    const reqFee = computeParentAssemblyRequiredFee(b);
     return `
       <div class="space-y-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1636,6 +1678,17 @@ function renderParentAssemblySectionEditor(d) {
               <button type="button" class="pa-b-grade-del col-span-2 sm:col-span-1 min-h-[40px] rounded-lg bg-rose-50 text-rose-700 font-bold" data-idx="${idx}" aria-label="学年区分を削除">×</button>
             </div>
           `).join('')}
+        </div>
+        <div id="pa-b-fee-helper" class="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="space-y-0.5">
+            <div class="font-extrabold text-amber-950">逆算目安（1・2年次生1人あたり／計${reqFee.g12Count}名）：
+              <span class="tabular-nums">厳密 ${reqFee.requiredUnitExact !== null ? `¥${paFmt(reqFee.requiredUnitExact)}` : '—'}</span> ／
+              <span class="tabular-nums">500円単位 ${reqFee.requiredUnit500 !== null ? `¥${paFmt(reqFee.requiredUnit500)}` : '—'}</span> ／
+              <span class="tabular-nums text-indigo-900">1,000円単位 ${reqFee.requiredUnit1000 !== null ? `¥${paFmt(reqFee.requiredUnit1000)}` : '—'}</span>
+            </div>
+            <div class="text-[11px] text-amber-900/90 tabular-nums">新入生が ±3名 変動すると収入が ±¥${paFmt(reqFee.delta3Amount)} 変わります</div>
+          </div>
+          ${reqFee.requiredUnit1000 !== null ? '<button type="button" id="pa-apply-req-fee-btn" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shrink-0">1,000円目安を1・2年次単価へ反映</button>' : ''}
         </div>
         <div class="space-y-1.5">
           <div class="flex items-center justify-between gap-2">
@@ -2340,6 +2393,17 @@ function bindParentAssemblySubTab(s = {}) {
     renderView();
     showToast(`名簿から人数を反映しました（1年:${counts[1]} / 2年:${counts[2]} / 3年:${counts[3]}）`, 'success');
   });
+  document.getElementById('pa-apply-req-fee-btn')?.addEventListener('click', () => {
+    const req = computeParentAssemblyRequiredFee(d.budget);
+    if (req.requiredUnit1000 === null) return;
+    const toHalfDigit = (s) => String(s || '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+    (d.budget.gradeFees || []).forEach(g => {
+      if (/[12]/.test(toHalfDigit(g.label))) g.unitPrice = req.requiredUnit1000;
+    });
+    markDirty();
+    renderView();
+    showToast(`1・2年次生の単価を ¥${paFmt(req.requiredUnit1000)} に反映しました`, 'success');
+  });
   document.getElementById('pa-auto-reserve-btn')?.addEventListener('click', () => {
     const bc = computeParentAssemblyBudget(d.budget);
     const resItem = (d.budget.expenseItems || []).find(it => it.isReserve || /予備費/.test(String(it.label || '')));
@@ -2396,6 +2460,7 @@ if (typeof globalThis !== 'undefined') {
     normalizeParentAssemblyDraft,
     computeParentAssemblySettlement,
     computeParentAssemblyBudget,
+    computeParentAssemblyRequiredFee,
     computeSchoolActivityComparison,
     rolloverParentAssemblyDraft,
     computeRosterGradeCounts,

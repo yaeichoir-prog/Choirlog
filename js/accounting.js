@@ -148,6 +148,7 @@ const ACC_STATE = {
   optShowZeroCats: true,
   optShowActualBreakdown: false,
   reportDateText: '',
+  feeSim: null,
   signedUrlCache: new Map() // path -> { url, expiresAt }
 };
 
@@ -172,6 +173,7 @@ function resetAccountingState() {
   ACC_STATE.filterCategoryId = 'all';
   ACC_STATE.filterPayment = 'all';
   ACC_STATE.filterKeyword = '';
+  ACC_STATE.feeSim = null;
   ACC_STATE.signedUrlCache.clear();
   if (typeof resetAccountingVouchersState === 'function') resetAccountingVouchersState();
   if (typeof window !== 'undefined') {
@@ -524,6 +526,146 @@ function computeAccountingCategoryBreakdown(categories = [], transactions = [], 
     income: buildList('income'),
     expense: buildList('expense')
   };
+}
+
+function computeParentFeeSimulation(params = {}) {
+  const g1 = Math.max(0, Math.trunc(Number(params.grade1Count) || 0));
+  const g2 = Math.max(0, Math.trunc(Number(params.grade2Count) || 0));
+  const g3 = Math.max(0, Math.trunc(Number(params.grade3Count) || 0));
+  const g12Count = g1 + g2;
+  const totalStudents = g1 + g2 + g3;
+
+  const g12Unit = Math.max(0, Math.round(Number(params.grade12UnitPrice ?? 12000) || 0));
+  const g3Unit = Math.max(0, Math.round(Number(params.grade3UnitPrice ?? 3000) || 0));
+  const currentUnit = Math.max(0, Math.round(Number(params.currentUnitPrice ?? 12000) || 0));
+
+  const exp = Math.max(0, Math.round(Number(params.plannedExpenseTotal) || 0));
+  const carry = Math.round(Number(params.expectedCarryover) || 0);
+  const otherInc = Math.max(0, Math.round(Number(params.otherIncomeTotal) || 0));
+  const reserve = Math.max(0, Math.round(Number(params.reserveTarget) || 0));
+
+  const feeIncomeG12 = g12Count * g12Unit;
+  const feeIncomeG3 = g3 * g3Unit;
+  const feeIncomeTotal = feeIncomeG12 + feeIncomeG3;
+  const totalIncome = carry + feeIncomeTotal + otherInc;
+  const requiredExpenseWithReserve = exp + reserve;
+  const balance = totalIncome - requiredExpenseWithReserve;
+
+  const netNeededFromG12 = Math.max(0, requiredExpenseWithReserve - carry - otherInc - feeIncomeG3);
+  const requiredUnitExact = g12Count > 0 ? Math.ceil(netNeededFromG12 / g12Count) : null;
+  const requiredUnit100 = requiredUnitExact !== null ? Math.ceil(requiredUnitExact / 100) * 100 : null;
+  const requiredUnit500 = requiredUnitExact !== null ? Math.ceil(requiredUnitExact / 500) * 500 : null;
+  const requiredUnit1000 = requiredUnitExact !== null ? Math.ceil(requiredUnitExact / 1000) * 1000 : null;
+  const diffFromCurrent1000 = requiredUnit1000 !== null ? (requiredUnit1000 - currentUnit) : null;
+
+  return {
+    grade1Count: g1,
+    grade2Count: g2,
+    grade3Count: g3,
+    g12Count,
+    totalStudents,
+    grade12UnitPrice: g12Unit,
+    grade3UnitPrice: g3Unit,
+    currentUnitPrice: currentUnit,
+    plannedExpenseTotal: exp,
+    expectedCarryover: carry,
+    otherIncomeTotal: otherInc,
+    reserveTarget: reserve,
+    feeIncomeG12,
+    feeIncomeG3,
+    feeIncomeTotal,
+    totalIncome,
+    requiredExpenseWithReserve,
+    balance,
+    netNeededFromG12,
+    requiredUnitExact,
+    requiredUnit100,
+    requiredUnit500,
+    requiredUnit1000,
+    diffFromCurrent1000
+  };
+}
+
+function buildParentFeeScenarios(baseParams = {}, deltas = [-3, 0, 3]) {
+  const baseG1 = Math.max(0, Math.trunc(Number(baseParams.grade1Count) || 0));
+  return (Array.isArray(deltas) ? deltas : [-3, 0, 3]).map(rawDelta => {
+    const delta = Math.trunc(Number(rawDelta) || 0);
+    const grade1Count = Math.max(0, baseG1 + delta);
+    const sim = computeParentFeeSimulation({ ...baseParams, grade1Count });
+    const label = delta < 0 ? `少なめ(${delta}名)` : (delta === 0 ? '標準' : `多め(+${delta}名)`);
+    return {
+      label,
+      delta,
+      grade1Count: sim.grade1Count,
+      g12Count: sim.g12Count,
+      totalStudents: sim.totalStudents,
+      feeIncomeTotal: sim.feeIncomeTotal,
+      totalIncome: sim.totalIncome,
+      balance: sim.balance,
+      requiredUnitExact: sim.requiredUnitExact,
+      requiredUnit500: sim.requiredUnit500,
+      requiredUnit1000: sim.requiredUnit1000
+    };
+  });
+}
+
+function computeNextYearGradeCountsFromMembers(fiscalYear) {
+  const nextFy = (Number(fiscalYear) || getDefaultAccountingFiscalYear()) + 1;
+  const members = (typeof db !== 'undefined' && Array.isArray(db?.members)) ? db.members : [];
+  let g1Cur = 0;
+  let g2Cur = 0;
+  let g3Cur = 0;
+  const curFy = Number(fiscalYear) || getDefaultAccountingFiscalYear();
+  for (const m of members) {
+    if (!m) continue;
+    const status = String(m.member_status || m.memberStatus || 'active');
+    if (status === 'retired' || status === 'inactive') continue;
+    const role = String(m.role || '');
+    if (role === 'advisor' || role === 'trainer' || role === 'accompanist') continue;
+    const cohort = Number(m.cohort);
+    if (!Number.isInteger(cohort) || cohort <= 0) continue;
+    const gNow = curFy - 2016 - cohort;
+    if (gNow === 1) g1Cur += 1;
+    else if (gNow === 2) g2Cur += 1;
+    else if (gNow === 3) g3Cur += 1;
+  }
+  return {
+    nextFy,
+    grade1Count: g1Cur > 0 ? g1Cur : 10,
+    grade2Count: g1Cur,
+    grade3Count: g2Cur,
+    currentCounts: { 1: g1Cur, 2: g2Cur, 3: g3Cur }
+  };
+}
+
+function getOrInitParentFeeSimState(book, summary, breakdown, breakdownPlanned) {
+  if (!book || book.book_type !== 'parents') return null;
+  if (ACC_STATE.feeSim && String(ACC_STATE.feeSim.bookId) === String(book.id)) {
+    return ACC_STATE.feeSim;
+  }
+  const counts = computeNextYearGradeCountsFromMembers(book.fiscal_year);
+  const expBudgetSum = (breakdown?.expense || []).reduce((s, r) => s + (r.budget ?? 0), 0);
+  const plannedExpTotal = expBudgetSum > 0 ? expBudgetSum : (summary.totalExpense + summary.plannedExpense);
+  const nonFeeIncBudget = (breakdown?.income || [])
+    .filter(r => !/保護者会費|部費/.test(String(r.name || '')))
+    .reduce((s, r) => s + (r.budget ?? 0), 0);
+  const nonFeeIncActual = (breakdownPlanned?.income || [])
+    .filter(r => !/保護者会費|部費/.test(String(r.name || '')))
+    .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  ACC_STATE.feeSim = {
+    bookId: String(book.id),
+    grade1Count: counts.grade1Count,
+    grade2Count: counts.grade2Count,
+    grade3Count: counts.grade3Count,
+    grade12UnitPrice: 12000,
+    grade3UnitPrice: 3000,
+    currentUnitPrice: 12000,
+    plannedExpenseTotal: Math.max(0, Math.round(plannedExpTotal)),
+    expectedCarryover: Math.round(summary.projectedBalance),
+    otherIncomeTotal: Math.max(0, Math.round(nonFeeIncBudget > 0 ? nonFeeIncBudget : nonFeeIncActual)),
+    reserveTarget: 30000
+  };
+  return ACC_STATE.feeSim;
 }
 
 function buildAccountingLedgerRows(book, categories = [], transactions = []) {
@@ -3186,11 +3328,153 @@ function renderAccountingView() {
         `;
         })() : (ACC_STATE.subTab === 'budget' ? (() => {
           const breakdown = computeAccountingCategoryBreakdown(cats, txs);
+          const breakdownPlanned = computeAccountingCategoryBreakdown(cats, txs, { includePlanned: true });
           const txCounts = getAccountingCategoryTxCountsMap(book.id);
           const incBudgetSum = breakdown.income.reduce((s, r) => s + (r.budget ?? 0), 0);
           const expBudgetSum = breakdown.expense.reduce((s, r) => s + (r.budget ?? 0), 0);
           const budgetBalance = summary.carryover + incBudgetSum - expBudgetSum;
+          const isParentsBook = book.book_type === 'parents';
+          const feeSimState = isParentsBook ? getOrInitParentFeeSimState(book, summary, breakdown, breakdownPlanned) : null;
+          const feeSim = feeSimState ? computeParentFeeSimulation(feeSimState) : null;
+          const feeScenarios = feeSimState ? buildParentFeeScenarios(feeSimState, [-3, 0, 3]) : [];
+          const nextFy = (Number(book.fiscal_year) || getDefaultAccountingFiscalYear()) + 1;
           const catObjMap = new Map(cats.map(c => [String(c.id), c]));
+          const feeSimSectionHtml = (isParentsBook && feeSimState && feeSim) ? `
+            <details open class="p-3 rounded-2xl bg-amber-50/60 border border-amber-200 space-y-2.5">
+              <summary class="cursor-pointer list-none flex flex-wrap items-center justify-between gap-2 text-xs font-extrabold text-amber-950">
+                <span>🧮 保護者会費・${nextFy}年度 部費シミュレーター（生徒数別原案作成）</span>
+                <span class="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-[10px] font-bold text-amber-900">開く／閉じる</span>
+              </summary>
+
+              <div class="p-2.5 rounded-xl bg-white border ${summary.projectedBalance < 0 ? 'border-rose-300' : 'border-amber-200'} space-y-1">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span class="font-extrabold text-slate-700">${book.fiscal_year}年度 着地見込（定演等の予定込・早期提示用）</span>
+                  ${summary.projectedBalance < 0 ? '<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-extrabold">⚠️ 不足見込：定演収支判明時点で早めに保護者会へ提示推奨</span>' : ''}
+                </div>
+                <div class="grid grid-cols-3 gap-2 text-xs tabular-nums">
+                  <div><div class="text-[10px] text-slate-500">確定残高</div><div class="font-extrabold ${summary.bookBalance < 0 ? 'text-rose-700' : 'text-slate-800'}">${fmtYen(summary.bookBalance)}円</div></div>
+                  <div><div class="text-[10px] text-slate-500">予定(収/支)</div><div class="font-bold text-slate-700">+${fmtYen(summary.plannedIncome)} / -${fmtYen(summary.plannedExpense)}</div></div>
+                  <div><div class="text-[10px] text-slate-500">年度末着地見込</div><div class="font-extrabold ${summary.projectedBalance < 0 ? 'text-rose-700' : 'text-emerald-700'}">${fmtYen(summary.projectedBalance)}円</div></div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">新1年次 見込人数</label>
+                  <input id="acc-fsim-g1" type="number" min="0" value="${feeSimState.grade1Count}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">2年次 人数</label>
+                  <input id="acc-fsim-g2" type="number" min="0" value="${feeSimState.grade2Count}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">3年次 人数</label>
+                  <input id="acc-fsim-g3" type="number" min="0" value="${feeSimState.grade3Count}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div class="flex items-end">
+                  <button type="button" id="acc-fsim-import-roster" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">👥 進級人数取込</button>
+                </div>
+
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">1・2年次 部費案(円)</label>
+                  <input id="acc-fsim-u12" type="number" min="0" step="100" value="${feeSimState.grade12UnitPrice}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">3年次 部費案(円)</label>
+                  <input id="acc-fsim-u3" type="number" min="0" step="100" value="${feeSimState.grade3UnitPrice}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">その他収入見込(円)</label>
+                  <input id="acc-fsim-other" type="number" min="0" value="${feeSimState.otherIncomeTotal}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">予備費目標(円)</label>
+                  <input id="acc-fsim-reserve" type="number" min="0" value="${feeSimState.reserveTarget}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+
+                <div class="col-span-2">
+                  <div class="flex items-center justify-between gap-1 mb-0.5">
+                    <label class="text-[10px] font-bold text-slate-600">来年度想定支出計(円)</label>
+                    <div class="flex items-center gap-1">
+                      <button type="button" id="acc-fsim-exp-proj" class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-slate-600">今年度見込支出</button>
+                      <button type="button" id="acc-fsim-exp-budget" class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-slate-600">予算計</button>
+                    </div>
+                  </div>
+                  <input id="acc-fsim-exp" type="number" min="0" value="${feeSimState.plannedExpenseTotal}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+                <div class="col-span-2">
+                  <div class="flex items-center justify-between gap-1 mb-0.5">
+                    <label class="text-[10px] font-bold text-slate-600">次年度繰越見込(円)</label>
+                    <div class="flex items-center gap-1">
+                      <button type="button" id="acc-fsim-carry-proj" class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-slate-600">着地見込</button>
+                      <button type="button" id="acc-fsim-carry-zero" class="px-1.5 py-0.5 rounded bg-white border border-amber-200 text-[10px] font-bold text-slate-600">0円</button>
+                    </div>
+                  </div>
+                  <input id="acc-fsim-carry" type="number" value="${feeSimState.expectedCarryover}" class="w-full min-w-0 min-h-[38px] px-2 py-1 rounded-lg bg-white border border-amber-200 text-xs font-bold text-right tabular-nums">
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-xl bg-white border border-amber-200 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div class="space-y-1">
+                  <div class="text-[10px] font-bold text-slate-500">逆算：1・2年次生 1人あたり必要部費（計${feeSim.g12Count}名）</div>
+                  <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+                    <span class="text-sm font-extrabold text-indigo-900">1,000円目安 ${feeSim.requiredUnit1000 !== null ? `${fmtYen(feeSim.requiredUnit1000)}円` : '—'}</span>
+                    <span class="text-[11px] font-bold text-slate-600">500円目安 ${feeSim.requiredUnit500 !== null ? `${fmtYen(feeSim.requiredUnit500)}円` : '—'}</span>
+                    <span class="text-[10px] text-slate-400">厳密 ${feeSim.requiredUnitExact !== null ? `${fmtYen(feeSim.requiredUnitExact)}円` : '—'}</span>
+                  </div>
+                  ${feeSim.diffFromCurrent1000 !== null ? `<div class="text-[10px] font-bold ${feeSim.diffFromCurrent1000 > 0 ? 'text-rose-700' : 'text-emerald-700'}">現行 ${fmtYen(feeSim.currentUnitPrice)}円 比：${feeSim.diffFromCurrent1000 > 0 ? '+' : ''}${fmtYen(feeSim.diffFromCurrent1000)}円</div>` : ''}
+                  <div class="flex flex-wrap gap-1 pt-0.5">
+                    ${feeSim.requiredUnit1000 !== null ? `<button type="button" id="acc-fsim-apply-u1000" class="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-bold">1,000円目安を単価へ</button>` : ''}
+                    ${feeSim.requiredUnit500 !== null ? `<button type="button" id="acc-fsim-apply-u500" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold">500円目安を単価へ</button>` : ''}
+                  </div>
+                </div>
+                <div class="space-y-1 tabular-nums">
+                  <div class="text-[10px] font-bold text-slate-500">設定単価（${fmtYen(feeSim.grade12UnitPrice)}円 / 3年${fmtYen(feeSim.grade3UnitPrice)}円）での収支</div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span class="text-slate-600">部費収入計</span><span class="font-extrabold text-slate-900">${fmtYen(feeSim.feeIncomeTotal)}円</span>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span class="text-slate-600">総収入計（繰越・他込）</span><span class="font-extrabold text-slate-900">${fmtYen(feeSim.totalIncome)}円</span>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span class="text-slate-600">収支差（予備費目標込）</span><span class="font-extrabold ${feeSim.balance < 0 ? 'text-rose-700' : 'text-emerald-700'}">${feeSim.balance >= 0 ? '+' : ''}${fmtYen(feeSim.balance)}円</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="overflow-x-auto border border-amber-200 rounded-xl bg-white">
+                <table class="w-full text-left border-collapse text-[11px]">
+                  <thead>
+                    <tr class="bg-amber-100/70 border-b border-amber-200 text-[10px] font-extrabold text-amber-950">
+                      <th class="px-2 py-1.5 whitespace-nowrap">新入生シナリオ</th>
+                      <th class="px-2 py-1.5 text-right whitespace-nowrap">新1年</th>
+                      <th class="px-2 py-1.5 text-right whitespace-nowrap">総数</th>
+                      <th class="px-2 py-1.5 text-right whitespace-nowrap">部費収入計</th>
+                      <th class="px-2 py-1.5 text-right whitespace-nowrap">収支差</th>
+                      <th class="px-2 py-1.5 text-right whitespace-nowrap">必要単価(千円)</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-amber-100 tabular-nums">
+                    ${feeScenarios.map(sc => `
+                      <tr class="${sc.delta === 0 ? 'bg-amber-50/50 font-bold' : ''}">
+                        <td class="px-2 py-1.5 whitespace-nowrap">${esc(sc.label)}</td>
+                        <td class="px-2 py-1.5 text-right whitespace-nowrap">${sc.grade1Count}名</td>
+                        <td class="px-2 py-1.5 text-right whitespace-nowrap">${sc.totalStudents}名</td>
+                        <td class="px-2 py-1.5 text-right whitespace-nowrap">${fmtYen(sc.feeIncomeTotal)}円</td>
+                        <td class="px-2 py-1.5 text-right whitespace-nowrap font-bold ${sc.balance < 0 ? 'text-rose-700' : 'text-emerald-700'}">${sc.balance >= 0 ? '+' : ''}${fmtYen(sc.balance)}円</td>
+                        <td class="px-2 py-1.5 text-right whitespace-nowrap font-extrabold text-indigo-900">${sc.requiredUnit1000 !== null ? `${fmtYen(sc.requiredUnit1000)}円` : '—'}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                ${!book.is_closed ? '<button type="button" id="acc-fsim-apply-budget" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold">📥 試算部費収入を予算額へ反映</button>' : ''}
+                <button type="button" id="acc-fsim-create-doc" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">✉️ 保護者会へ提示する原案文書を作成</button>
+              </div>
+            </details>
+          ` : '';
           const renderBudgetGroup = (type, label, rows) => `
             <div class="space-y-1.5">
               <div class="flex items-center justify-between gap-2">
@@ -3301,6 +3585,8 @@ function renderAccountingView() {
                 <div class="font-extrabold text-indigo-950 tabular-nums">${fmtYen(budgetBalance)}円</div>
               </div>
             </div>
+
+            ${feeSimSectionHtml}
 
             ${book.is_closed
               ? '<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">🔒 年度締めロック中のため閲覧専用です。</div>'
@@ -3902,6 +4188,147 @@ function bindAccountingView() {
     });
   });
 
+  // 保護者会費シミュレーター操作
+  const bindFeeSimInput = (id, key, { allowNegative = false } = {}) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', () => {
+      if (!ACC_STATE.feeSim) return;
+      const num = Number(el.value);
+      const val = Number.isFinite(num) ? (allowNegative ? Math.round(num) : Math.max(0, Math.round(num))) : 0;
+      ACC_STATE.feeSim[key] = val;
+      renderView();
+    });
+  };
+  if (book.book_type === 'parents' && ACC_STATE.subTab === 'budget') {
+    bindFeeSimInput('acc-fsim-g1', 'grade1Count');
+    bindFeeSimInput('acc-fsim-g2', 'grade2Count');
+    bindFeeSimInput('acc-fsim-g3', 'grade3Count');
+    bindFeeSimInput('acc-fsim-u12', 'grade12UnitPrice');
+    bindFeeSimInput('acc-fsim-u3', 'grade3UnitPrice');
+    bindFeeSimInput('acc-fsim-other', 'otherIncomeTotal');
+    bindFeeSimInput('acc-fsim-reserve', 'reserveTarget');
+    bindFeeSimInput('acc-fsim-exp', 'plannedExpenseTotal');
+    bindFeeSimInput('acc-fsim-carry', 'expectedCarryover', { allowNegative: true });
+
+    document.getElementById('acc-fsim-import-roster')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      const c = computeNextYearGradeCountsFromMembers(book.fiscal_year);
+      ACC_STATE.feeSim.grade1Count = c.grade1Count;
+      ACC_STATE.feeSim.grade2Count = c.grade2Count;
+      ACC_STATE.feeSim.grade3Count = c.grade3Count;
+      renderView();
+      showToast(`現役名簿から進級人数を取込しました（新1年仮:${c.grade1Count} / 2年:${c.grade2Count} / 3年:${c.grade3Count}）`, 'success');
+    });
+    document.getElementById('acc-fsim-exp-proj')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      ACC_STATE.feeSim.plannedExpenseTotal = Math.max(0, Math.round(summary.totalExpense + summary.plannedExpense));
+      renderView();
+    });
+    document.getElementById('acc-fsim-exp-budget')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      const bd = computeAccountingCategoryBreakdown(cats, txs);
+      const sumB = (bd.expense || []).reduce((s, r) => s + (r.budget ?? 0), 0);
+      ACC_STATE.feeSim.plannedExpenseTotal = Math.max(0, Math.round(sumB));
+      renderView();
+    });
+    document.getElementById('acc-fsim-carry-proj')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      ACC_STATE.feeSim.expectedCarryover = Math.round(summary.projectedBalance);
+      renderView();
+    });
+    document.getElementById('acc-fsim-carry-zero')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      ACC_STATE.feeSim.expectedCarryover = 0;
+      renderView();
+    });
+    document.getElementById('acc-fsim-apply-u1000')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      const simNow = computeParentFeeSimulation(ACC_STATE.feeSim);
+      if (simNow.requiredUnit1000 !== null) {
+        ACC_STATE.feeSim.grade12UnitPrice = simNow.requiredUnit1000;
+        renderView();
+      }
+    });
+    document.getElementById('acc-fsim-apply-u500')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      const simNow = computeParentFeeSimulation(ACC_STATE.feeSim);
+      if (simNow.requiredUnit500 !== null) {
+        ACC_STATE.feeSim.grade12UnitPrice = simNow.requiredUnit500;
+        renderView();
+      }
+    });
+    document.getElementById('acc-fsim-apply-budget')?.addEventListener('click', () => {
+      if (book.is_closed || !ACC_STATE.feeSim) return;
+      const simNow = computeParentFeeSimulation(ACC_STATE.feeSim);
+      const incCats = cats.filter(c => c && c.type === 'income' && !c.is_archived);
+      const targetCat = incCats.find(c => /保護者会費|部費/.test(String(c.name || ''))) || incCats[0] || null;
+      if (!targetCat) {
+        showToast('反映先の収入科目が見つかりません', 'warn');
+        return;
+      }
+      const rows = [...document.querySelectorAll(`[data-budget-row="${targetCat.id}"]`)];
+      const noteText = `1年${simNow.grade1Count}名・2年${simNow.grade2Count}名×${fmtYen(simNow.grade12UnitPrice)}円、3年${simNow.grade3Count}名×${fmtYen(simNow.grade3UnitPrice)}円`;
+      let updated = false;
+      rows.forEach(row => {
+        const bEl = row.querySelector('.acc-bcat-budget');
+        const nEl = row.querySelector('.acc-bcat-note');
+        if (bEl) { bEl.value = String(simNow.feeIncomeTotal); updated = true; }
+        if (nEl) nEl.value = noteText;
+      });
+      if (updated) {
+        showToast(`「${targetCat.name}」の予算欄に ${fmtYen(simNow.feeIncomeTotal)}円 を反映しました。「変更を一括保存」または「保存」で確定してください。`, 'success');
+      } else {
+        showToast('反映先の入力欄が見つかりません', 'warn');
+      }
+    });
+    document.getElementById('acc-fsim-create-doc')?.addEventListener('click', () => {
+      if (!ACC_STATE.feeSim) return;
+      const bd = computeAccountingCategoryBreakdown(cats, txs);
+      const bdP = computeAccountingCategoryBreakdown(cats, txs, { includePlanned: true });
+      const simNow = computeParentFeeSimulation(ACC_STATE.feeSim);
+      const scenariosNow = buildParentFeeScenarios(ACC_STATE.feeSim, [-3, 0, 3]);
+      const fy = Number(book.fiscal_year) || getDefaultAccountingFiscalYear();
+      const nFy = fy + 1;
+      const mapRowsWithPlanned = (baseList, plannedList) => {
+        const pMap = new Map((plannedList || []).map(r => [String(r.id), Number(r.amount) || 0]));
+        return (baseList || []).map(r => ({
+          name: r.name,
+          budget: r.budget,
+          amount: r.amount,
+          plannedAmount: pMap.has(String(r.id)) ? pMap.get(String(r.id)) : r.amount,
+          note: r.note || ''
+        }));
+      };
+      window.__ADV_DOC_PREFILL__ = {
+        subTab: 'parent',
+        parentDocType: 'parent_budget',
+        fiscalYear: fy,
+        title: `${fy}年度 収支見込のご報告および${nFy}年度 部費原案のご相談`,
+        body: `時下、保護者の皆様におかれましては益々ご清祥のことと存じます。日ごろより本校の教育活動に、ご理解とご協力をいただきありがとうございます。\nさて、${fy}年度の定期演奏会等を含めた収支見込がまとまってまいりましたので、早めにご報告申し上げます。\nあわせて、部員数の変動を見込んだ${nFy}年度の部費（保護者会費）原案を下記のとおり試算いたしました。次年度幹部とも活動計画をすり合わせたうえで、保護者会の皆様とご相談させていただきたいと存じます。`,
+        budgetSnapshot: {
+          includePlanned: true,
+          carryover: summary.carryover,
+          incomeWithCarryover: summary.incomeWithCarryover,
+          totalExpense: summary.totalExpense,
+          bookBalance: summary.bookBalance,
+          plannedIncome: summary.plannedIncome,
+          plannedExpense: summary.plannedExpense,
+          projectedBalance: summary.projectedBalance,
+          incomeRows: mapRowsWithPlanned(bd.income, bdP.income),
+          expenseRows: mapRowsWithPlanned(bd.expense, bdP.expense)
+        },
+        feeProposalSnapshot: {
+          nextFiscalYear: nFy,
+          ...simNow,
+          scenarios: scenariosNow
+        }
+      };
+      if (typeof navigate === 'function') navigate('advisorDocs');
+      else { ui.tab = 'advisorDocs'; renderView(); }
+    });
+  }
+
   // 帳票タブ操作
   document.querySelectorAll('.acc-rep-tab').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -4203,7 +4630,8 @@ if (typeof window !== 'undefined') {
     return {
       book,
       summary: computeAccountingSummary(book, txs),
-      breakdown: computeAccountingCategoryBreakdown(cats, txs)
+      breakdown: computeAccountingCategoryBreakdown(cats, txs),
+      breakdownWithPlanned: computeAccountingCategoryBreakdown(cats, txs, { includePlanned: true })
     };
   };
 }
@@ -4587,6 +5015,8 @@ if (typeof globalThis !== 'undefined') {
     buildAccountingLedgerRows,
     buildAccountingSummaryCsv,
     buildAccountingLedgerCsv,
+    computeParentFeeSimulation,
+    buildParentFeeScenarios,
     buildSettlementReportHTML,
     buildLedgerReportHTML
   });

@@ -887,6 +887,42 @@ function buildParentBudgetTableHTML(snap, escFn) {
   const hasAnyExpBudget = expenseRows.some(r => r.budget !== null && r.budget !== undefined && r.budget !== '');
   const incBudgetTotal = incomeRows.reduce((s, r) => s + (Number(r.budget) || 0), 0) + (Number(snap.carryover) || 0);
   const expBudgetTotal = expenseRows.reduce((s, r) => s + (Number(r.budget) || 0), 0);
+
+  if (snap.includePlanned) {
+    const carryover = Number(snap.carryover) || 0;
+    const plannedIncSum = incomeRows.reduce((s, r) => s + (r.plannedAmount !== undefined ? (Number(r.plannedAmount) || 0) : (Number(r.amount) || 0)), 0) + carryover;
+    const plannedExpSum = expenseRows.reduce((s, r) => s + (r.plannedAmount !== undefined ? (Number(r.plannedAmount) || 0) : (Number(r.amount) || 0)), 0);
+    const projectedBalance = snap.projectedBalance !== undefined ? (Number(snap.projectedBalance) || 0) : (plannedIncSum - plannedExpSum);
+    const renderPlannedRows = (list) => list.map(r => {
+      const pAmt = r.plannedAmount !== undefined ? (Number(r.plannedAmount) || 0) : (Number(r.amount) || 0);
+      return `<tr><td>${e(r.name || '')}</td><td class="adv-num">${r.budget !== null && r.budget !== undefined && r.budget !== '' ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td class="adv-num">${advFmtYen(pAmt)}</td><td style="font-size:8pt;">${e(r.note || '')}</td></tr>`;
+    }).join('');
+    return `
+      <div style="font-weight:700;margin-bottom:4px;">1. 収入の部（予定込見込）</div>
+      <table class="adv-tbl" style="margin-bottom:10px;">
+        <thead><tr><th>項目</th><th style="width:15%;">予算額</th><th style="width:15%;">確定実績</th><th style="width:15%;">予定込見込</th><th>備考</th></tr></thead>
+        <tbody>
+          <tr><td>前年度繰越金</td><td class="adv-num">${hasAnyIncBudget ? advFmtYen(carryover) : '—'}</td><td class="adv-num">${advFmtYen(carryover)}</td><td class="adv-num">${advFmtYen(carryover)}</td><td></td></tr>
+          ${renderPlannedRows(incomeRows)}
+          <tr style="font-weight:700;background:#f8fafc;"><td>収入計 (A)</td><td class="adv-num">${hasAnyIncBudget ? advFmtYen(incBudgetTotal) : '—'}</td><td class="adv-num">${advFmtYen(snap.incomeWithCarryover)}</td><td class="adv-num">${advFmtYen(plannedIncSum)}</td><td></td></tr>
+        </tbody>
+      </table>
+      <div style="font-weight:700;margin-bottom:4px;">2. 支出の部（予定込見込）</div>
+      <table class="adv-tbl">
+        <thead><tr><th>項目</th><th style="width:15%;">予算額</th><th style="width:15%;">確定実績</th><th style="width:15%;">予定込見込</th><th>備考</th></tr></thead>
+        <tbody>
+          ${renderPlannedRows(expenseRows)}
+          <tr style="font-weight:700;background:#f8fafc;"><td>支出計 (B)</td><td class="adv-num">${hasAnyExpBudget ? advFmtYen(expBudgetTotal) : '—'}</td><td class="adv-num">${advFmtYen(snap.totalExpense)}</td><td class="adv-num">${advFmtYen(plannedExpSum)}</td><td></td></tr>
+        </tbody>
+      </table>
+      <div style="margin-top:8px;font-size:9.5pt;text-align:right;line-height:1.6;">
+        <div>確定差引残高 (A−B)：<strong>${advFmtYen(snap.bookBalance)} 円</strong></div>
+        <div style="font-weight:700;${projectedBalance < 0 ? 'color:#b91c1c;' : ''}">年度末着地見込残高（予定込）：${advFmtYen(projectedBalance)} 円</div>
+        <div style="font-size:8pt;color:#475569;">※定期演奏会等の予定経費を含む現時点の着地見込です</div>
+      </div>
+    `;
+  }
+
   const renderRows = (list) => list.map(r => `<tr><td>${e(r.name || '')}</td><td class="adv-num">${r.budget !== null && r.budget !== undefined && r.budget !== '' ? advFmtYen(r.budget) : '—'}</td><td class="adv-num">${advFmtYen(r.amount)}</td><td style="font-size:8.5pt;">${e(r.note || '')}</td></tr>`).join('');
   return `
     <div style="font-weight:700;margin-bottom:4px;">1. 収入の部</div>
@@ -907,6 +943,78 @@ function buildParentBudgetTableHTML(snap, escFn) {
       </tbody>
     </table>
     <div style="margin-top:8px;font-weight:700;text-align:right;">差引残高 (A−B)：${advFmtYen(snap.bookBalance)} 円</div>
+  `;
+}
+
+function buildParentFeeProposalHTML(proposal, escFn) {
+  if (!proposal || typeof proposal !== 'object') return '';
+  const e = typeof escFn === 'function' ? escFn : (s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+  const nextFy = Number(proposal.nextFiscalYear) || '';
+  const g1 = Number(proposal.grade1Count) || 0;
+  const g2 = Number(proposal.grade2Count) || 0;
+  const g3 = Number(proposal.grade3Count) || 0;
+  const scenarios = Array.isArray(proposal.scenarios) ? proposal.scenarios : [];
+  const req500 = proposal.requiredUnit500 !== null && proposal.requiredUnit500 !== undefined ? `${advFmtYen(proposal.requiredUnit500)} 円` : '—';
+  const req1000 = proposal.requiredUnit1000 !== null && proposal.requiredUnit1000 !== undefined ? `${advFmtYen(proposal.requiredUnit1000)} 円` : '—';
+  const bal = Number(proposal.balance) || 0;
+  return `
+    <div style="margin-top:16px;">
+      <div style="font-weight:700;margin-bottom:4px;">【原案】${e(nextFy)}年度 保護者会費（部費）試算・生徒数別シミュレーション</div>
+      <table class="adv-tbl" style="margin-bottom:8px;">
+        <tbody>
+          <tr>
+            <th style="width:24%;">想定支出計</th><td class="adv-num" style="width:26%;">${advFmtYen(proposal.plannedExpenseTotal)} 円</td>
+            <th style="width:24%;">次年度繰越見込</th><td class="adv-num" style="width:26%;">${advFmtYen(proposal.expectedCarryover)} 円</td>
+          </tr>
+          <tr>
+            <th>その他収入見込</th><td class="adv-num">${advFmtYen(proposal.otherIncomeTotal)} 円</td>
+            <th>予備費目標</th><td class="adv-num">${advFmtYen(proposal.reserveTarget)} 円</td>
+          </tr>
+          <tr>
+            <th>想定部員数</th><td colspan="3">1年次 ${g1}名 ／ 2年次 ${g2}名 ／ 3年次 ${g3}名（計 ${g1 + g2 + g3}名）</td>
+          </tr>
+          <tr>
+            <th>原案部費単価</th><td>1・2年次 ${advFmtYen(proposal.grade12UnitPrice)} 円 ／ 3年次 ${advFmtYen(proposal.grade3UnitPrice)} 円</td>
+            <th>収支過不足</th><td class="adv-num" style="font-weight:700;${bal < 0 ? 'color:#b91c1c;' : ''}">${bal >= 0 ? '+' : ''}${advFmtYen(bal)} 円</td>
+          </tr>
+          <tr style="background:#f8fafc;">
+            <th>必要部費目安（1・2年次）</th>
+            <td colspan="3" style="font-weight:700;">500円単位：${e(req500)} ／ 1,000円単位：${e(req1000)}</td>
+          </tr>
+        </tbody>
+      </table>
+      ${scenarios.length ? `
+        <div style="font-weight:700;font-size:9.5pt;margin:6px 0 3px 0;">生徒数変動シナリオ比較（原案単価適用時）</div>
+        <table class="adv-tbl">
+          <thead>
+            <tr>
+              <th>シナリオ</th>
+              <th style="width:14%;">新1年次</th>
+              <th style="width:13%;">総人数</th>
+              <th style="width:19%;">部費収入計</th>
+              <th style="width:19%;">収支過不足</th>
+              <th style="width:18%;">必要単価目安</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${scenarios.map(sc => {
+              const sBal = Number(sc.balance) || 0;
+              return `
+                <tr ${Number(sc.delta) === 0 ? 'style="background:#f8fafc;font-weight:700;"' : ''}>
+                  <td>${e(sc.label || '')}</td>
+                  <td class="adv-num">${Number(sc.grade1Count) || 0}名</td>
+                  <td class="adv-num">${Number(sc.totalStudents) || 0}名</td>
+                  <td class="adv-num">${advFmtYen(sc.feeIncomeTotal)}</td>
+                  <td class="adv-num" style="${sBal < 0 ? 'color:#b91c1c;' : ''}">${sBal >= 0 ? '+' : ''}${advFmtYen(sBal)}</td>
+                  <td class="adv-num">${sc.requiredUnit1000 !== null && sc.requiredUnit1000 !== undefined ? `${advFmtYen(sc.requiredUnit1000)}円` : '—'}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      ` : ''}
+      <div style="margin-top:5px;font-size:8pt;color:#475569;">※部員数（特に新入生数）に応じて収入総額が変動するため、今年度着地見込と合わせて保護者会・次年度幹部と協議のうえ確定します。</div>
+    </div>
   `;
 }
 
@@ -1061,6 +1169,9 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
     const rowsHtml = payload.budgetSnapshot
       ? buildParentBudgetTableHTML(payload.budgetSnapshot, escFn)
       : '';
+    const proposalHtml = payload.feeProposalSnapshot
+      ? buildParentFeeProposalHTML(payload.feeProposalSnapshot, escFn)
+      : '';
     return `
       ${getAdvisorDocPrintStylesHTML()}
       <div class="adv-doc" style="padding:4px 2px;">
@@ -1072,6 +1183,7 @@ function buildParentDocumentHTML(docType, payload = {}, settings = {}) {
         <div class="adv-title">${escFn(title)}</div>
         <div style="margin-top:10px;">${bodyHtml}</div>
         ${rowsHtml ? `<div style="margin-top:14px;">${rowsHtml}</div>` : ''}
+        ${proposalHtml}
         <div class="adv-right" style="margin-top:24px;">
           <div class="adv-contact-box">
             <div>問合せ先</div>
@@ -1579,6 +1691,19 @@ function applyAdvisorDocPrefillIfAny() {
       targetBookId: pf.bookId ? String(pf.bookId) : '',
       linkedTxId: isPlanned ? null : (pf.linkedTxId || null)
     };
+    return true;
+  }
+  if (pf.subTab === 'parent') {
+    ADV_STATE.subTab = 'parent';
+    ADV_STATE.parentDocId = '';
+    ADV_STATE.parentDocType = pf.parentDocType || 'parent_budget';
+    const draft = createDefaultParentDraft(s, ADV_STATE.parentDocType);
+    if (pf.title) draft.title = String(pf.title);
+    if (pf.body) draft.body = String(pf.body);
+    if (pf.recipient) draft.recipient = String(pf.recipient);
+    if (pf.budgetSnapshot) draft.budgetSnapshot = pf.budgetSnapshot;
+    if (pf.feeProposalSnapshot) draft.feeProposalSnapshot = pf.feeProposalSnapshot;
+    ADV_STATE.parentDraft = draft;
     return true;
   }
   return false;
@@ -2661,7 +2786,7 @@ function renderParentDocsSubTab(s) {
           `).join('')}
         </div>
         <div class="flex items-center gap-1.5 flex-wrap">
-          ${ADV_STATE.parentDocType === 'parent_budget' ? '<button type="button" id="adv-pdoc-load-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold">📥 会計データを差込</button>' : ''}
+          ${ADV_STATE.parentDocType === 'parent_budget' ? '<button type="button" id="adv-pdoc-load-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold">📥 会計データを差込</button><button type="button" id="adv-pdoc-load-acc-projected" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">📊 予定込で着地見込を差込</button>' : ''}
           ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
           <button type="button" id="adv-pdoc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.parentDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
           <button type="button" id="adv-pdoc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
@@ -2669,6 +2794,12 @@ function renderParentDocsSubTab(s) {
         </div>
       </div>
       ${renderAdvisorDriveSavedBanner(d.drivePdfUrl, d.driveFileName)}
+      ${(ADV_STATE.parentDocType === 'parent_budget' && d.feeProposalSnapshot) ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs">
+          <span class="font-extrabold text-indigo-900">🧮 来年度部費原案テーブル（生徒数別シミュレーション）を添付中</span>
+          <button type="button" id="adv-pdoc-clear-proposal" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">解除</button>
+        </div>
+      ` : ''}
 
       <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
         <div class="flex flex-wrap items-center gap-2">
@@ -3715,6 +3846,46 @@ function bindAdvisorDocsView() {
       renderView();
       showToast(`「${snap.book.name}」の最新集計を差し込みました`, 'success');
     });
+    document.getElementById('adv-pdoc-load-acc-projected')?.addEventListener('click', async () => {
+      if (typeof window.getAccountingSnapshotForAdvisorDocs !== 'function') {
+        showToast('会計データを取得できません', 'error');
+        return;
+      }
+      const snap = await window.getAccountingSnapshotForAdvisorDocs(ADV_STATE.selectedYear);
+      if (!snap) { showToast('当年度の会計ブックが見つかりません', 'warn'); return; }
+      const mapPlanned = (baseList, plannedList) => {
+        const pMap = new Map((plannedList || []).map(r => [String(r.id), Number(r.amount) || 0]));
+        return (baseList || []).map(r => ({
+          name: r.name,
+          budget: r.budget,
+          amount: r.amount,
+          plannedAmount: pMap.has(String(r.id)) ? pMap.get(String(r.id)) : r.amount,
+          note: r.note || ''
+        }));
+      };
+      const bdP = snap.breakdownWithPlanned || snap.breakdown;
+      d.title = `${snap.book.fiscal_year}年度 ${snap.book.name} 収支着地見込のご報告`;
+      d.budgetSnapshot = {
+        includePlanned: true,
+        carryover: snap.summary.carryover,
+        incomeWithCarryover: snap.summary.incomeWithCarryover,
+        totalExpense: snap.summary.totalExpense,
+        bookBalance: snap.summary.bookBalance,
+        plannedIncome: snap.summary.plannedIncome,
+        plannedExpense: snap.summary.plannedExpense,
+        projectedBalance: snap.summary.projectedBalance,
+        incomeRows: mapPlanned(snap.breakdown.income, bdP.income),
+        expenseRows: mapPlanned(snap.breakdown.expense, bdP.expense)
+      };
+      delete d.tableHtml;
+      renderView();
+      showToast(`「${snap.book.name}」の予定込着地見込を差し込みました`, 'success');
+    });
+    document.getElementById('adv-pdoc-clear-proposal')?.addEventListener('click', () => {
+      delete d.feeProposalSnapshot;
+      renderView();
+      showToast('来年度部費原案テーブルの添付を解除しました', 'info');
+    });
     document.getElementById('adv-pdoc-history')?.addEventListener('change', e => {
       const doc = (ADV_STATE.documents || []).find(x => x.id === e.target.value);
       if (!doc) {
@@ -4553,6 +4724,7 @@ if (typeof globalThis !== 'undefined') {
     getDefaultParentSenderMode,
     computeClubFeeBreakdown,
     buildParentBudgetTableHTML,
+    buildParentFeeProposalHTML,
     buildParentDocumentHTML,
     buildLecturerReceiptHTML,
     buildKianDocumentHTML,

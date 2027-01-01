@@ -10,6 +10,10 @@ const ACCOUNTING_BUCKET = 'accounting_receipts';
 const ACCOUNTING_BOOK_TYPES = [
   { id: 'general', label: '部費（生徒集金）', short: '部費' },
   { id: 'parents', label: '保護者会・後援会', short: '保護' },
+  { id: 'student_council', label: '生徒会費', short: '生徒会' },
+  { id: 'student_council_lecturer', label: '生徒会費（講師用）', short: '生徒講師' },
+  { id: 'student_council_concert', label: '生徒会費（定期演奏会補助費）', short: '定演補助' },
+  { id: 'cultural_festival', label: '文化祭予算・会計', short: '文化祭' },
   { id: 'special_event', label: '大会・遠征特別会計', short: '遠征' },
   { id: 'agency_deposit', label: '楽譜・個人物品（預り金）', short: '楽譜' },
   { id: 'school_budget', label: '学校配当予算（消化メモ）', short: '学校' }
@@ -33,6 +37,42 @@ const ACCOUNTING_BOOK_TEMPLATES = [
     shortCode: '保護',
     income: ['学校活動費（保護者会費）', '生徒会費等補助', 'チケット代', '雑収入'],
     expense: ['定期演奏会会場費', '定期演奏会経費', '練習会場費', '会費・参加費', '交流費', '楽譜費', '交通・通信費', '謝礼', '雑費']
+  },
+  {
+    key: 'student_council',
+    label: '生徒会費',
+    bookType: 'student_council',
+    defaultName: '生徒会費',
+    shortCode: '生徒会',
+    income: ['生徒会費配当', '雑収入'],
+    expense: ['消耗品費', '楽譜・教材費', '備品費', '活動費', '雑費']
+  },
+  {
+    key: 'student_council_lecturer',
+    label: '生徒会費（講師用）',
+    bookType: 'student_council_lecturer',
+    defaultName: '生徒会費（講師用）',
+    shortCode: '生徒講師',
+    income: ['生徒会費（講師用）配当'],
+    expense: ['講師謝礼', '伴奏者謝礼', '交通費', '雑費']
+  },
+  {
+    key: 'student_council_concert',
+    label: '生徒会費（定期演奏会補助費）',
+    bookType: 'student_council_concert',
+    defaultName: '生徒会費（定期演奏会補助費）',
+    shortCode: '定演補助',
+    income: ['生徒会費（定期演奏会補助費）'],
+    expense: ['会場費', '印刷・プログラム費', '運搬・設営費', '講師・伴奏謝礼', '雑費']
+  },
+  {
+    key: 'cultural_festival',
+    label: '文化祭予算・会計',
+    bookType: 'cultural_festival',
+    defaultName: '文化祭予算・会計',
+    shortCode: '文化祭',
+    income: ['文化祭配当金', '文化祭関連収入'],
+    expense: ['装飾・設営費', '衣装・小道具費', '印刷・広報費', '消耗品費', '雑費']
   },
   {
     key: 'special_event',
@@ -106,7 +146,7 @@ const ACC_STATE = {
   loadedYear: null,
   selectedYear: null,
   selectedBookId: '',
-  subTab: 'ledger', // 'ledger' | 'reports'
+  subTab: 'ledger', // 'ledger' | 'budget' | 'reports'
   filterMonth: 'all',
   filterCategoryId: 'all',
   filterPayment: 'all', // 'all' | 'cash' | 'bank' | 'advisor_advance' | 'pending_advance' | 'planned' | 'advance_transfer'
@@ -1308,80 +1348,81 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
   const initialNote = existingBook?.note || '';
 
   openModal(`
-    <form id="acc-book-form" class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
+    <form id="acc-book-form" class="flex flex-col min-h-0 flex-1 overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
         <h2 class="text-sm font-extrabold text-slate-900">
           ${carryoverFrom ? '⏭️ 次年度へ繰越して新規ブック作成' : (isEdit ? '⚙️ 会計ブック設定' : '➕ 新しい会計ブックを作成')}
         </h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+        <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
       </div>
 
+      <div class="modal-fixed-body py-3 space-y-3 pr-0.5">
       ${(!isEdit && !carryoverFrom) ? `
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">テンプレート（初期科目を自動作成）</label>
-          <select id="acc-bk-tpl" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-bk-tpl" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             ${ACCOUNTING_BOOK_TEMPLATES.map(t => `<option value="${esc(t.key)}">${esc(t.label)}</option>`).join('')}
           </select>
         </div>
       ` : ''}
 
       <div class="grid grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">年度 *</label>
           <input id="acc-bk-fy" type="number" min="2000" max="2100" required value="${esc(defFy)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">証憑略称 *</label>
           <input id="acc-bk-short" type="text" required maxlength="10" value="${esc(initialShort)}" placeholder="例：部費"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">会計名 *</label>
         <input id="acc-bk-name" type="text" required maxlength="60" value="${esc(initialName)}" placeholder="例：部費会計"
-          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
       </div>
 
       <div class="grid grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">会計種別</label>
-          <select id="acc-bk-type" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-bk-type" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             ${ACCOUNTING_BOOK_TYPES.map(t => `<option value="${esc(t.id)}" ${t.id === initialType ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
           </select>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">前年度繰越金（円）</label>
           <input id="acc-bk-carry" type="number" step="1" required value="${esc(carryAmt)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">紐づける行事・本番（任意）</label>
-        <select id="acc-bk-ev" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+        <select id="acc-bk-ev" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           <option value="">（紐づけなし）</option>
           ${events.map(ev => `<option value="${esc(ev.id)}" ${String(ev.id) === String(initialEventId) ? 'selected' : ''}>${esc(ev.date || '')} ${esc(ev.name || '')}</option>`).join('')}
         </select>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">団体名（帳票印字用）</label>
           <input id="acc-bk-org" type="text" maxlength="80" value="${esc(initialOrg)}" placeholder="例：〇〇高等学校 合唱部"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">対象期間（帳票印字用）</label>
           <input id="acc-bk-period" type="text" maxlength="80" value="${esc(initialPeriod)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">メモ（任意）</label>
-        <textarea id="acc-bk-note" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(initialNote)}</textarea>
+        <textarea id="acc-bk-note" rows="2" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(initialNote)}</textarea>
       </div>
 
       ${isEdit ? `
@@ -1393,8 +1434,9 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
           <input id="acc-bk-closed" type="checkbox" ${existingBook.is_closed ? 'checked' : ''} class="w-5 h-5 accent-indigo-600">
         </div>
       ` : ''}
+      </div>
 
-      <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+      <div class="shrink-0 flex items-center justify-between gap-2 pt-2.5 border-t border-slate-200 bg-white">
         ${isEdit ? `
           <button type="button" id="acc-bk-del-btn" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold">
             🗑️ ブック削除
@@ -1559,7 +1601,17 @@ function openAccountingBookModal(existingBook = null, { carryoverFrom = null } =
         if (saveBtn?.isConnected) saveBtn.disabled = false;
       }
     });
-  });
+  }, { fixedLayout: true });
+}
+
+function getAccountingCategoryTxCountsMap(bookId) {
+  const counts = new Map();
+  for (const tx of getTransactionsForBook(bookId)) {
+    if (!tx || !tx.category_id) continue;
+    const k = String(tx.category_id);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  return counts;
 }
 
 function openAccountingCategoriesModal(book) {
@@ -1567,34 +1619,46 @@ function openAccountingCategoriesModal(book) {
   const isClosed = Boolean(book.is_closed);
   const renderList = () => {
     const cats = getCategoriesForBook(book.id);
+    const txCounts = getAccountingCategoryTxCountsMap(book.id);
     const renderGroup = (type, label) => {
       const list = cats.filter(c => c.type === type);
       return `
         <div class="space-y-1.5">
-          <div class="text-xs font-extrabold text-slate-700">${label}</div>
-          ${list.length === 0 ? '<div class="text-xs text-slate-400">科目がありません</div>' : list.map(c => `
+          <div class="text-xs font-extrabold text-slate-700">${label}（${list.length}科目）</div>
+          ${list.length === 0 ? '<div class="text-xs text-slate-400">科目がありません</div>' : list.map(c => {
+            const used = txCounts.get(String(c.id)) || 0;
+            return `
             <div class="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5" data-cat-row="${esc(c.id)}">
               <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5">
                 <input type="text" ${isClosed ? 'disabled' : ''} class="acc-cat-name col-span-2 w-full sm:flex-1 sm:min-w-[140px] min-w-0 min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold" value="${esc(c.name)}">
-                <input type="number" ${isClosed ? 'disabled' : ''} class="acc-cat-budget w-full sm:w-28 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-right" placeholder="予算額" value="${c.budget_amount ?? ''}">
+                <input type="number" ${isClosed ? 'disabled' : ''} class="acc-cat-budget w-full sm:w-28 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-right tabular-nums" placeholder="予算額" value="${c.budget_amount ?? ''}">
                 <input type="number" ${isClosed ? 'disabled' : ''} class="acc-cat-sort w-full sm:w-16 min-w-0 min-h-[40px] px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-xs text-center" title="並び順" value="${Number(c.sort_order) || 0}">
                 <label class="inline-flex items-center gap-1.5 min-h-[40px] text-xs text-slate-600">
                   <input type="checkbox" ${isClosed ? 'disabled' : ''} class="acc-cat-arch w-4 h-4" ${c.is_archived ? 'checked' : ''}>非表示
                 </label>
-                ${isClosed ? '' : '<button type="button" class="acc-cat-save min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold justify-self-end">保存</button>'}
+                ${isClosed ? '' : `
+                  <div class="flex items-center gap-1 justify-self-end">
+                    <button type="button" class="acc-cat-save min-h-[40px] px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">保存</button>
+                    ${used === 0
+                      ? `<button type="button" class="acc-cat-del min-h-[40px] px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold" data-cat-id="${esc(c.id)}" data-cat-name="${esc(c.name)}">🗑️</button>`
+                      : `<span class="px-2 py-1 rounded-lg bg-slate-200/70 text-slate-600 text-[10px] font-bold whitespace-nowrap" title="明細が紐づいているため削除不可（非表示で対応）">明細${used}件</span>`}
+                  </div>
+                `}
               </div>
               <input type="text" ${isClosed ? 'disabled' : ''} class="acc-cat-note w-full min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs" placeholder="備考（決算書・予算書に印字：例 ホール代、施設設備使用料）" value="${esc(c.note || '')}">
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       `;
     };
     return `
-      <div class="space-y-4">
-        <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-col min-h-0 flex-1 overflow-hidden">
+        <div class="shrink-0 flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
           <h2 class="text-sm font-extrabold text-slate-900">📂 科目・予算設定（${esc(book.name)}）</h2>
-          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-11 h-11 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+          <button type="button" data-close-modal="1" aria-label="閉じる" class="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
         </div>
+        <div class="modal-fixed-body py-3 space-y-4 pr-0.5">
         ${isClosed
           ? '<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950">🔒 年度締めロック中のため閲覧専用です（編集するにはブック設定でロックを解除してください）。</div>'
           : `<form id="acc-cat-add-form" class="p-3 rounded-2xl bg-indigo-50 border border-indigo-200 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
@@ -1610,6 +1674,10 @@ function openAccountingCategoriesModal(book) {
         </form>`}
         ${renderGroup('income', '💰 収入科目')}
         ${renderGroup('expense', '💸 支出科目')}
+        </div>
+        <div class="shrink-0 flex justify-end pt-2.5 border-t border-slate-200 bg-white">
+          <button type="button" data-close-modal="1" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">閉じる</button>
+        </div>
       </div>
     `;
   };
@@ -1668,7 +1736,40 @@ function openAccountingCategoriesModal(book) {
         }
       });
     });
-  }, { wide: true });
+
+    root.querySelectorAll('.acc-cat-del').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        if (isClosed || btn.disabled) return;
+        const id = btn.dataset.catId;
+        const cname = btn.dataset.catName || '';
+        const used = getAccountingCategoryTxCountsMap(book.id).get(String(id)) || 0;
+        if (used > 0) {
+          showToast(`明細が${used}件紐づいているため削除できません。代わりに「非表示」にしてください`, 'warn');
+          return;
+        }
+        const ok = await openConfirmDialog({
+          title: '科目を削除',
+          message: `科目「${cname}」を削除しますか？`,
+          confirmLabel: '削除する',
+          tone: 'danger'
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          const delRes = await sb.from('accounting_categories').delete().eq('id', id).select('id');
+          assertAffectedRows(delRes, 1, '科目が見つからないか、削除権限がありません');
+          await loadAccountingData(true);
+          openAccountingCategoriesModal(book);
+          if (ui.tab === 'accounting') renderView();
+          showToast('科目を削除しました', 'success');
+        } catch (err) {
+          showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+        } finally {
+          if (btn.isConnected) btn.disabled = false;
+        }
+      });
+    });
+  }, { wide: true, fixedLayout: true });
 }
 
 function openAccountingTransactionModal(book, existingTx = null) {
@@ -1697,72 +1798,73 @@ function openAccountingTransactionModal(book, existingTx = null) {
   };
 
   openModal(`
-    <form id="acc-tx-form" class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
+    <form id="acc-tx-form" class="flex flex-col min-h-0 flex-1 overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
         <h2 class="text-sm font-extrabold text-slate-900">${isEdit ? '✏️ 明細を編集' : '➕ 入出金明細を登録'}</h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold">×</button>
+        <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
       </div>
 
+      <div class="modal-fixed-body py-3 space-y-3 pr-0.5">
       <div class="grid grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">収支区分 *</label>
-          <select id="acc-tx-type" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-tx-type" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="expense" ${initType === 'expense' ? 'selected' : ''}>💸 支出</option>
             <option value="income" ${initType === 'income' ? 'selected' : ''}>💰 収入</option>
           </select>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">取引日 *</label>
           <input id="acc-tx-date" type="date" required value="${esc(initDate)}"
-            class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           <p id="acc-tx-date-fy-warn" class="hidden mt-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1"></p>
         </div>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">科目 *</label>
-          <select id="acc-tx-cat" required class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-tx-cat" required class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             ${renderCatOptions(initType, existingTx?.category_id || '')}
           </select>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">金額（円）*</label>
           <input id="acc-tx-amt" type="number" min="0" step="1" required value="${existingTx ? esc(existingTx.amount) : ''}" placeholder="例：3500"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
         </div>
       </div>
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">摘要（品目・内容）*</label>
         <input id="acc-tx-sum" type="text" required maxlength="120" value="${esc(existingTx?.summary || '')}" placeholder="例：コンクール課題曲楽譜 20冊"
-          class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">支払先・入金元</label>
           <input id="acc-tx-cp" type="text" maxlength="80" value="${esc(existingTx?.counterparty || '')}" placeholder="例：〇〇楽器店 / 1年生部員"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">証憑No.</label>
           <input id="acc-tx-vno" type="text" maxlength="40" value="${esc(initVoucher)}"
-            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">状態</label>
-          <select id="acc-tx-status" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-tx-status" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="confirmed" ${initStatus === 'confirmed' ? 'selected' : ''}>✅ 確定済</option>
             <option value="planned" ${initStatus === 'planned' ? 'selected' : ''}>⏳ 支払・入金予定</option>
           </select>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">仕訳区分</label>
-          <select id="acc-tx-kind" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-tx-kind" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="normal" ${initEntryKind === 'normal' ? 'selected' : ''}>通常収支（決算書計上）</option>
             <option value="advance_in" ${initEntryKind === 'advance_in' ? 'selected' : ''}>🔄 立替・借入受入（EX会計等）</option>
             <option value="advance_repay" ${initEntryKind === 'advance_repay' ? 'selected' : ''}>🔄 立替・借入返済</option>
@@ -1771,17 +1873,17 @@ function openAccountingTransactionModal(book, existingTx = null) {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <div>
+        <div class="min-w-0">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">支払方法</label>
-          <select id="acc-tx-pm" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="acc-tx-pm" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="cash" ${initPm === 'cash' ? 'selected' : ''}>現金</option>
             <option value="bank" ${initPm === 'bank' ? 'selected' : ''}>口座振込・引落</option>
             <option value="advisor_advance" ${initPm === 'advisor_advance' ? 'selected' : ''}>顧問立替（自腹）</option>
           </select>
         </div>
-        <div id="acc-tx-reimb-wrap" class="${initPm === 'advisor_advance' ? '' : 'hidden'}">
+        <div id="acc-tx-reimb-wrap" class="min-w-0 ${initPm === 'advisor_advance' ? '' : 'hidden'}">
           <label class="block text-xs font-extrabold text-slate-700 mb-1">立替精算状態</label>
-          <select id="acc-tx-reimb" class="w-full px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold">
+          <select id="acc-tx-reimb" class="w-full min-w-0 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold">
             <option value="pending" ${initReimb === 'pending' ? 'selected' : ''}>未精算</option>
             <option value="settled" ${initReimb === 'settled' ? 'selected' : ''}>精算済</option>
           </select>
@@ -1791,7 +1893,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">領収書画像・PDF（自動リサイズ・非公開保存）</label>
         <input id="acc-tx-file" type="file" accept="image/*,application/pdf"
-          class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-bold">
+          class="w-full min-w-0 text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-bold">
         ${existingTx?.receipt_path ? `
           <div class="mt-1 flex items-center gap-2 text-xs text-emerald-700 font-bold">
             <span>📎 証憑登録済</span>
@@ -1804,10 +1906,11 @@ function openAccountingTransactionModal(book, existingTx = null) {
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">備考</label>
-        <textarea id="acc-tx-memo" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existingTx?.memo || '')}</textarea>
+        <textarea id="acc-tx-memo" rows="2" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">${esc(existingTx?.memo || '')}</textarea>
+      </div>
       </div>
 
-      <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+      <div class="shrink-0 flex items-center justify-between gap-2 pt-2.5 border-t border-slate-200 bg-white">
         ${isEdit ? `
           <button type="button" id="acc-tx-del-btn" class="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold">🗑️ 削除</button>
         ` : '<span></span>'}
@@ -1994,7 +2097,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
         if (saveBtn?.isConnected) saveBtn.disabled = false;
       }
     });
-  });
+  }, { fixedLayout: true });
 }
 
 // ----------------------------------------------------------------------------
@@ -2105,119 +2208,126 @@ function renderAccountingView() {
         </div>
       ` : `
         <!-- ブック操作バー＆サブタブ -->
-        <section class="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
+        <section class="p-2.5 sm:p-3 rounded-2xl bg-white border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" data-acc-sub="ledger"
               class="acc-sub-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${ACC_STATE.subTab === 'ledger' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">
-              📒 収支・明細 (${txs.length})
+              📒 出納帳 (${txs.length})
+            </button>
+            <button type="button" data-acc-sub="budget"
+              class="acc-sub-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${ACC_STATE.subTab === 'budget' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">
+              📊 科目・予算 (${cats.filter(c => !c.is_archived).length})
             </button>
             <button type="button" data-acc-sub="reports"
               class="acc-sub-btn px-3 py-1.5 rounded-xl text-xs font-extrabold ${ACC_STATE.subTab === 'reports' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">
-              🖨️ 帳票出力・印刷・CSV
+              🖨️ 帳票・CSV
             </button>
-            ${book.is_closed ? '<span class="px-2.5 py-1 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🔒 年度締め確定済</span>' : ''}
+            ${book.is_closed ? '<span class="px-2.5 py-1 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🔒 年度締め済</span>' : ''}
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="acc-cats-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">📂 科目・予算</button>
+            <button type="button" id="acc-cats-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">📂 科目ポップアップ</button>
             <button type="button" id="acc-carry-btn" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold">⏭️ 次年度繰越</button>
             <button type="button" id="acc-book-edit-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">⚙️ ブック設定</button>
           </div>
         </section>
 
-        <!-- 残高サマリー＆実残高照合 -->
-        <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200">
-              <div class="text-xs text-slate-500 font-bold">前年度繰越金</div>
-              <div class="text-sm font-extrabold text-slate-800 mt-0.5">${fmtYen(summary.carryover)} 円</div>
+        <!-- 残高サマリー表＆実残高照合（折りたたみ） -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div class="px-3 py-2 flex items-center justify-between sm:block gap-1">
+              <div class="text-[11px] text-slate-500 font-bold">前年度繰越</div>
+              <div class="text-sm font-extrabold text-slate-800 tabular-nums">${fmtYen(summary.carryover)}<span class="text-[10px] font-bold text-slate-400 ml-0.5">円</span></div>
             </div>
-            <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200">
-              <div class="text-xs text-emerald-700 font-bold">収入合計</div>
-              <div class="text-sm font-extrabold text-emerald-900 mt-0.5">+${fmtYen(summary.totalIncome)} 円</div>
+            <div class="px-3 py-2 bg-emerald-50/40 flex items-center justify-between sm:block gap-1">
+              <div class="text-[11px] text-emerald-700 font-bold">収入計</div>
+              <div class="text-sm font-extrabold text-emerald-800 tabular-nums">+${fmtYen(summary.totalIncome)}<span class="text-[10px] font-bold text-emerald-600 ml-0.5">円</span></div>
             </div>
-            <div class="p-2.5 rounded-2xl bg-rose-50 border border-rose-200">
-              <div class="text-xs text-rose-700 font-bold">支出合計</div>
-              <div class="text-sm font-extrabold text-rose-900 mt-0.5">-${fmtYen(summary.totalExpense)} 円</div>
+            <div class="px-3 py-2 bg-rose-50/40 flex items-center justify-between sm:block gap-1">
+              <div class="text-[11px] text-rose-700 font-bold">支出計</div>
+              <div class="text-sm font-extrabold text-rose-800 tabular-nums">-${fmtYen(summary.totalExpense)}<span class="text-[10px] font-bold text-rose-600 ml-0.5">円</span></div>
             </div>
-            <div class="p-2.5 rounded-2xl bg-indigo-50 border border-indigo-300">
-              <div class="text-xs text-indigo-700 font-bold">確定収支残高</div>
-              <div class="text-base font-extrabold text-indigo-950 mt-0.5">${fmtYen(summary.bookBalance)} 円</div>
+            <div class="px-3 py-2 bg-indigo-50/60 flex items-center justify-between sm:block gap-1">
+              <div class="text-[11px] text-indigo-700 font-bold">確定残高</div>
+              <div class="text-base font-extrabold text-indigo-950 tabular-nums">${fmtYen(summary.bookBalance)}<span class="text-[10px] font-bold text-indigo-600 ml-0.5">円</span></div>
             </div>
           </div>
 
           ${(summary.plannedCount > 0 || summary.advanceNetBalance !== 0) ? `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div class="px-3 py-2 border-t border-slate-200 bg-slate-50/60 flex flex-wrap items-center gap-2 text-xs">
               ${summary.plannedCount > 0 ? `
-                <button type="button" id="acc-filter-planned-btn" class="text-left p-2.5 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 transition">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-extrabold text-amber-900">⏳ 支払・入金予定（${summary.plannedCount}件）</span>
-                    <span class="text-xs font-extrabold text-amber-900">見込残高 ${fmtYen(summary.projectedBalance)} 円</span>
-                  </div>
-                  <div class="text-xs text-amber-700 mt-0.5">
-                    予定収入 +${fmtYen(summary.plannedIncome)} 円 ／ 予定支出 -${fmtYen(summary.plannedExpense)} 円（タップで予定のみ表示）
-                  </div>
+                <button type="button" id="acc-filter-planned-btn" class="px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold">
+                  ⏳ 予定 ${summary.plannedCount}件（収 +${fmtYen(summary.plannedIncome)} / 支 -${fmtYen(summary.plannedExpense)} ／ 見込 ${fmtYen(summary.projectedBalance)}円）
                 </button>
               ` : ''}
               ${summary.advanceNetBalance !== 0 ? `
-                <button type="button" id="acc-filter-adv-transfer-btn" class="text-left p-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 border border-violet-200 transition">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-extrabold text-violet-900">🔄 立替・借入補填残高（決算収支外）</span>
-                    <span class="text-xs font-extrabold text-violet-950">${fmtYen(summary.advanceNetBalance)} 円</span>
-                  </div>
-                  <div class="text-xs text-violet-700 mt-0.5">
-                    ${summary.advanceByCounterparty.map(x => `${esc(x.name)}：${fmtYen(x.amount)}円`).join(' ／ ')}
-                    （補填込資金 ${fmtYen(summary.bookBalance + summary.advanceNetBalance)} 円）
-                  </div>
+                <button type="button" id="acc-filter-adv-transfer-btn" class="px-2.5 py-1 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 font-bold">
+                  🔄 立替補填残 ${fmtYen(summary.advanceNetBalance)}円（補填込 ${fmtYen(summary.bookBalance + summary.advanceNetBalance)}円）
                 </button>
               ` : ''}
             </div>
           ` : ''}
 
-          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="text-xs font-extrabold text-slate-700">
-                💵 実残高チェック（手元にあるべき資金：${fmtYen(summary.expectedActualTotal)} 円）
+          <details class="border-t border-slate-200 bg-slate-50/40">
+            <summary class="px-3 py-2 cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-extrabold text-slate-700">💵 実残高チェック（理論値 ${fmtYen(summary.expectedActualTotal)}円）</span>
+                ${discBadge}
               </div>
-              ${summary.pendingAdvanceTotal > 0 ? `
-                <button type="button" id="acc-filter-pending-btn"
-                  class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 text-xs font-extrabold">
-                  💳 顧問立替 未精算 ${summary.pendingAdvanceCount}件（${fmtYen(summary.pendingAdvanceTotal)} 円）
-                </button>
-              ` : '<span class="text-xs text-emerald-700 font-bold">顧問立替 未精算なし</span>'}
-            </div>
-
-            <div class="flex flex-wrap items-end gap-2">
+              <div class="flex items-center gap-2">
+                ${summary.pendingAdvanceTotal > 0 ? `
+                  <button type="button" id="acc-filter-pending-btn"
+                    class="px-2 py-0.5 rounded-lg bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 text-[11px] font-extrabold">
+                    💳 未精算立替 ${summary.pendingAdvanceCount}件（${fmtYen(summary.pendingAdvanceTotal)}円）
+                  </button>
+                ` : '<span class="text-[11px] text-emerald-700 font-bold">未精算立替なし</span>'}
+              </div>
+            </summary>
+            <div class="px-3 pb-3 pt-1 flex flex-wrap items-end gap-2">
               <div>
-                <label class="block text-xs text-slate-500 font-bold mb-0.5">手元現金メモ（円）</label>
+                <label class="block text-[11px] text-slate-500 font-bold mb-0.5">手元現金メモ（円）</label>
                 <input id="acc-actual-cash" type="number" step="1" value="${book.actual_cash_memo ?? ''}" placeholder="0"
-                  class="w-32 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right">
+                  class="w-32 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right tabular-nums">
               </div>
               <div>
-                <label class="block text-xs text-slate-500 font-bold mb-0.5">通帳残高メモ（円）</label>
+                <label class="block text-[11px] text-slate-500 font-bold mb-0.5">通帳残高メモ（円）</label>
                 <input id="acc-actual-bank" type="number" step="1" value="${book.actual_bank_memo ?? ''}" placeholder="0"
-                  class="w-32 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right">
+                  class="w-32 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right tabular-nums">
               </div>
               <button type="button" id="acc-save-actual-btn"
                 class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">
                 実残高を保存
               </button>
-              <div class="flex-1 min-w-0">${discBadge}</div>
             </div>
-          </div>
+          </details>
         </section>
 
-        ${ACC_STATE.subTab === 'ledger' ? `
-          <!-- 明細タブ -->
-          <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
+        ${ACC_STATE.subTab === 'ledger' ? (() => {
+          const allLedgerRows = buildAccountingLedgerRows(book, cats, txs);
+          const balMap = new Map();
+          for (const lr of allLedgerRows) {
+            if (!lr.isCarryover && lr.id) balMap.set(String(lr.id), lr.balance);
+          }
+          const isFiltered = ACC_STATE.filterMonth !== 'all' || ACC_STATE.filterCategoryId !== 'all' || ACC_STATE.filterPayment !== 'all' || Boolean(kw);
+          let dispIncomeSum = 0;
+          let dispExpenseSum = 0;
+          for (const tx of filteredTxs) {
+            const ek = String(tx.entry_kind || 'normal');
+            const amt = Math.max(0, Number(tx.amount) || 0);
+            if (ek === 'advance_in' || (ek === 'normal' && tx.type === 'income')) dispIncomeSum += amt;
+            else dispExpenseSum += amt;
+          }
+          return `
+          <!-- 出納帳タブ（シンプル表形式） -->
+          <section class="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" id="acc-add-tx-btn" ${book.is_closed ? 'disabled' : ''}
                   class="px-3.5 py-2 rounded-xl ${book.is_closed ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 text-white'} text-xs font-extrabold shadow-sm">
-                  ＋ 明細を登録
+                  ＋ 明細を追加
                 </button>
                 <button type="button" id="acc-renumber-btn" ${book.is_closed || !txs.length ? 'disabled' : ''}
                   class="px-3 py-2 rounded-xl ${book.is_closed || !txs.length ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'} text-xs font-bold">
-                  🔢 日付順に証憑No.振り直し
+                  🔢 証憑No.振り直し
                 </button>
               </div>
               <span class="text-xs text-slate-500 font-bold">表示 ${filteredTxs.length} / 全 ${txs.length} 件</span>
@@ -2246,74 +2356,307 @@ function renderAccountingView() {
                 class="w-full min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             </div>
 
-            <!-- 明細リスト -->
             ${filteredTxs.length === 0 ? `
-              <div class="p-6 text-center space-y-2.5">
+              <div class="p-6 text-center space-y-2.5 border border-slate-100 rounded-2xl">
                 <p class="text-xs font-bold text-slate-500">該当する明細がありません。</p>
                 <div class="flex items-center justify-center gap-2 flex-wrap">
-                  ${(ACC_STATE.filterMonth !== 'all' || ACC_STATE.filterCategoryId !== 'all' || ACC_STATE.filterPayment !== 'all' || kw) ? '<button type="button" id="acc-reset-filters-btn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">フィルタを解除</button>' : ''}
+                  ${isFiltered ? '<button type="button" id="acc-reset-filters-btn" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">フィルタを解除</button>' : ''}
                   ${!book.is_closed ? '<button type="button" id="acc-empty-new-tx-btn" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">＋ 明細を登録</button>' : ''}
                 </div>
               </div>
             ` : `
-              <div class="divide-y divide-slate-100">
-                ${filteredTxs.map(tx => {
-                  const isInc = tx.type === 'income';
-                  const isPlanned = String(tx.status || 'confirmed') === 'planned';
-                  const entryKind = String(tx.entry_kind || 'normal');
-                  const isAdvanceTransfer = entryKind !== 'normal';
-                  const isPendingAdv = !isPlanned && !isAdvanceTransfer && !isInc && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
-                  const catName = catMap.get(String(tx.category_id)) || '不明科目';
-                  const isLecturerHonorarium = !isInc && !isAdvanceTransfer && /謝礼/.test(catName);
-                  return `
-                    <div class="py-2.5 px-2 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${isPlanned ? 'bg-amber-50/70' : (isAdvanceTransfer ? 'bg-violet-50/50' : '')}">
-                      <div class="min-w-0 space-y-0.5">
-                        <div class="flex items-center gap-1.5 flex-wrap text-xs">
-                          <span class="font-bold text-slate-500">${esc(tx.transaction_date)}</span>
-                          ${tx.voucher_no ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">${esc(tx.voucher_no)}</span>` : ''}
-                          ${isPlanned ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-extrabold">⏳ 予定</span>' : ''}
-                          ${entryKind === 'advance_in' ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 font-extrabold">🔄 立替受入</span>' : ''}
-                          ${entryKind === 'advance_repay' ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 font-extrabold">🔄 立替返済</span>' : ''}
-                          ${!isAdvanceTransfer ? `<span class="px-1.5 py-0.5 rounded ${isInc ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'} font-extrabold">${esc(catName)}</span>` : ''}
-                          <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">${esc(ACCOUNTING_PAYMENT_LABELS[tx.payment_method] || tx.payment_method)}</span>
-                          ${isPendingAdv ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-extrabold">未精算</span>' : ''}
-                          ${tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'settled' ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">精算済${tx.reimbursed_at ? `(${esc(tx.reimbursed_at)})` : ''}</span>` : ''}
-                        </div>
-                        <div class="text-sm font-extrabold text-slate-900 break-words">
-                          ${esc(tx.summary)}${tx.counterparty ? ` <span class="text-xs font-bold text-slate-500">（${esc(tx.counterparty)}）</span>` : ''}
-                        </div>
-                        ${tx.memo ? `<div class="text-xs text-slate-500">${esc(tx.memo)}</div>` : ''}
-                      </div>
+              <!-- PC / タブレット向け出納帳テーブル -->
+              <div class="hidden md:block border border-slate-200 rounded-xl overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-slate-100 border-b border-slate-200 text-[11px] font-extrabold text-slate-600">
+                      <th class="px-2.5 py-2 whitespace-nowrap">日付</th>
+                      <th class="px-2 py-2 whitespace-nowrap">証憑</th>
+                      <th class="px-2 py-2 whitespace-nowrap">科目</th>
+                      <th class="px-2.5 py-2">摘要・支払先</th>
+                      <th class="px-2.5 py-2 whitespace-nowrap text-right">収入</th>
+                      <th class="px-2.5 py-2 whitespace-nowrap text-right">支出</th>
+                      <th class="px-2.5 py-2 whitespace-nowrap text-right">残高</th>
+                      <th class="px-2 py-2 whitespace-nowrap">支払・状態</th>
+                      <th class="px-2 py-2 whitespace-nowrap text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${!isFiltered ? `
+                      <tr class="bg-slate-50/70 text-slate-600">
+                        <td class="px-2.5 py-2 whitespace-nowrap">—</td>
+                        <td class="px-2 py-2 whitespace-nowrap">—</td>
+                        <td class="px-2 py-2 whitespace-nowrap font-bold">繰越</td>
+                        <td class="px-2.5 py-2">前年度繰越金</td>
+                        <td class="px-2.5 py-2 text-right tabular-nums font-bold text-slate-700">${fmtYen(summary.carryover)}</td>
+                        <td class="px-2.5 py-2 text-right text-slate-300">—</td>
+                        <td class="px-2.5 py-2 text-right tabular-nums font-extrabold text-slate-800">${fmtYen(summary.carryover)}</td>
+                        <td class="px-2 py-2">—</td>
+                        <td class="px-2 py-2"></td>
+                      </tr>
+                    ` : ''}
+                    ${filteredTxs.map((tx, rowIdx) => {
+                      const isInc = tx.type === 'income';
+                      const isPlanned = String(tx.status || 'confirmed') === 'planned';
+                      const entryKind = String(tx.entry_kind || 'normal');
+                      const isAdvanceTransfer = entryKind !== 'normal';
+                      const isIncomeSide = entryKind === 'advance_in' || (entryKind === 'normal' && isInc);
+                      const isPendingAdv = !isPlanned && !isAdvanceTransfer && !isInc && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
+                      const catName = entryKind === 'advance_in'
+                        ? '立替受入'
+                        : (entryKind === 'advance_repay' ? '立替返済' : (catMap.get(String(tx.category_id)) || '不明科目'));
+                      const isLecturerHonorarium = !isInc && !isAdvanceTransfer && /謝礼/.test(catName);
+                      const rowBal = balMap.get(String(tx.id));
+                      return `
+                        <tr class="${isPlanned ? 'bg-amber-50/60' : (isAdvanceTransfer ? 'bg-violet-50/40' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'))} hover:bg-indigo-50/40">
+                          <td class="px-2.5 py-2 align-middle whitespace-nowrap tabular-nums text-slate-600 font-bold">${esc(tx.transaction_date)}</td>
+                          <td class="px-2 py-2 align-middle whitespace-nowrap text-[11px] font-mono text-slate-600">${tx.voucher_no ? esc(tx.voucher_no) : '<span class="text-slate-300">—</span>'}</td>
+                          <td class="px-2 py-2 align-middle whitespace-nowrap">
+                            <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-extrabold ${isAdvanceTransfer ? 'bg-violet-100 text-violet-900' : (isInc ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800')}">${esc(catName)}</span>
+                          </td>
+                          <td class="px-2.5 py-2 align-middle min-w-[160px]">
+                            <div class="font-bold text-slate-900 break-words">${esc(tx.summary)}${tx.counterparty ? ` <span class="text-[11px] font-normal text-slate-500">(${esc(tx.counterparty)})</span>` : ''}</div>
+                            ${tx.memo ? `<div class="text-[10px] text-slate-500 truncate max-w-[260px]" title="${esc(tx.memo)}">${esc(tx.memo)}</div>` : ''}
+                          </td>
+                          <td class="px-2.5 py-2 align-middle whitespace-nowrap text-right tabular-nums font-extrabold ${isIncomeSide ? (isAdvanceTransfer ? 'text-violet-800' : 'text-emerald-700') : 'text-slate-300'}">${isIncomeSide ? fmtYen(tx.amount) : '—'}</td>
+                          <td class="px-2.5 py-2 align-middle whitespace-nowrap text-right tabular-nums font-extrabold ${!isIncomeSide ? (isAdvanceTransfer ? 'text-violet-800' : 'text-rose-700') : 'text-slate-300'}">${!isIncomeSide ? fmtYen(tx.amount) : '—'}</td>
+                          <td class="px-2.5 py-2 align-middle whitespace-nowrap text-right tabular-nums font-bold text-slate-700">${isPlanned ? '<span class="text-amber-700 text-[10px]">予定</span>' : (rowBal != null ? fmtYen(rowBal) : '—')}</td>
+                          <td class="px-2 py-2 align-middle whitespace-nowrap text-[10px]">
+                            <div class="flex items-center gap-1 flex-wrap">
+                              <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">${esc(ACCOUNTING_PAYMENT_LABELS[tx.payment_method] || tx.payment_method)}</span>
+                              ${isPlanned ? '<span class="px-1.5 py-0.5 rounded bg-amber-200 text-amber-950 font-extrabold">予定</span>' : ''}
+                              ${isPendingAdv ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-extrabold">未精算</span>' : ''}
+                              ${tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'settled' ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">精算済</span>` : ''}
+                            </div>
+                          </td>
+                          <td class="px-2 py-2 align-middle whitespace-nowrap text-right">
+                            <div class="inline-flex items-center gap-1">
+                              ${isPlanned && !book.is_closed ? `<button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-extrabold">確定</button>` : ''}
+                              ${isLecturerHonorarium ? `<button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-[10px] font-bold" title="出勤簿兼領収書を作成">領収書</button>` : ''}
+                              ${tx.receipt_path ? `<button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 text-slate-700 text-[10px] font-bold" title="証憑を表示">📎</button>` : ''}
+                              ${isPendingAdv && !book.is_closed ? `<button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn px-2 py-1 rounded bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold">精算済</button>` : ''}
+                              ${!book.is_closed ? `<button type="button" data-acc-edit="${esc(tx.id)}" aria-label="明細を編集" class="acc-edit-tx px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold">✏️</button>` : ''}
+                            </div>
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                  <tfoot>
+                    <tr class="bg-slate-100 border-t border-slate-300 text-xs font-extrabold text-slate-800">
+                      <td colspan="4" class="px-2.5 py-2 text-right">${isFiltered ? '表示中の合計（予定・補填含む）' : '全明細合計（予定・補填含む）'}</td>
+                      <td class="px-2.5 py-2 text-right tabular-nums text-emerald-800">${fmtYen(dispIncomeSum)}</td>
+                      <td class="px-2.5 py-2 text-right tabular-nums text-rose-800">${fmtYen(dispExpenseSum)}</td>
+                      <td class="px-2.5 py-2 text-right tabular-nums text-indigo-950">${fmtYen(summary.bookBalance)}</td>
+                      <td colspan="2" class="px-2 py-2 text-[10px] text-slate-500 font-bold">※右残高は確定収支</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
 
-                      <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0">
-                        <span class="text-sm font-extrabold ${isAdvanceTransfer ? 'text-violet-800' : (isInc ? 'text-emerald-700' : 'text-rose-700')}">
-                          ${(entryKind === 'advance_in' || (entryKind === 'normal' && isInc)) ? '+' : '-'}${fmtYen(tx.amount)} 円
-                        </span>
-                        <div class="flex items-center gap-1.5 flex-wrap justify-end">
-                          ${isPlanned && !book.is_closed ? `
-                            <button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn min-h-[40px] px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✅ 確定</button>
-                          ` : ''}
-                          ${isLecturerHonorarium ? `
-                            <button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn min-h-[40px] px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold" title="出勤簿兼領収書を作成">📄 領収書</button>
-                          ` : ''}
-                          ${tx.receipt_path ? `
-                            <button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 text-xs font-bold">📎 証憑</button>
-                          ` : ''}
-                          ${isPendingAdv && !book.is_closed ? `
-                            <button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn min-h-[40px] px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold">✅ 精算済</button>
-                          ` : ''}
-                          ${!book.is_closed ? `
-                            <button type="button" data-acc-edit="${esc(tx.id)}" aria-label="明細を編集" class="acc-edit-tx min-w-[40px] min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center">✏️</button>
-                          ` : ''}
+              <!-- モバイル向け罫線テーブル行 -->
+              <div class="md:hidden border border-slate-200 rounded-xl overflow-hidden bg-white">
+                <div class="px-2.5 py-1.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-[10px] font-extrabold text-slate-600">
+                  <span>日付 / 科目・摘要</span>
+                  <span>収支 / 残高</span>
+                </div>
+                <div class="divide-y divide-slate-100">
+                  ${filteredTxs.map((tx, rowIdx) => {
+                    const isInc = tx.type === 'income';
+                    const isPlanned = String(tx.status || 'confirmed') === 'planned';
+                    const entryKind = String(tx.entry_kind || 'normal');
+                    const isAdvanceTransfer = entryKind !== 'normal';
+                    const isIncomeSide = entryKind === 'advance_in' || (entryKind === 'normal' && isInc);
+                    const isPendingAdv = !isPlanned && !isAdvanceTransfer && !isInc && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
+                    const catName = entryKind === 'advance_in'
+                      ? '立替受入'
+                      : (entryKind === 'advance_repay' ? '立替返済' : (catMap.get(String(tx.category_id)) || '不明科目'));
+                    const isLecturerHonorarium = !isInc && !isAdvanceTransfer && /謝礼/.test(catName);
+                    const rowBal = balMap.get(String(tx.id));
+                    return `
+                      <div class="px-2.5 py-2 space-y-1 ${isPlanned ? 'bg-amber-50/70' : (isAdvanceTransfer ? 'bg-violet-50/40' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white'))}">
+                        <div class="flex items-start justify-between gap-2">
+                          <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="flex items-center gap-1 flex-wrap text-[10px]">
+                              <span class="font-bold text-slate-500 tabular-nums">${esc(tx.transaction_date)}</span>
+                              <span class="px-1.5 py-0.5 rounded font-extrabold ${isAdvanceTransfer ? 'bg-violet-100 text-violet-900' : (isInc ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800')}">${esc(catName)}</span>
+                              ${isPlanned ? '<span class="px-1 py-0.5 rounded bg-amber-200 text-amber-950 font-extrabold">予定</span>' : ''}
+                              ${isPendingAdv ? '<span class="px-1 py-0.5 rounded bg-amber-100 text-amber-900 font-extrabold">未精算</span>' : ''}
+                            </div>
+                            <div class="text-xs font-extrabold text-slate-900 break-words">
+                              ${esc(tx.summary)}${tx.counterparty ? ` <span class="text-[11px] font-normal text-slate-500">(${esc(tx.counterparty)})</span>` : ''}
+                            </div>
+                          </div>
+                          <div class="text-right shrink-0 tabular-nums">
+                            <div class="text-xs font-extrabold ${isAdvanceTransfer ? 'text-violet-800' : (isIncomeSide ? 'text-emerald-700' : 'text-rose-700')}">
+                              ${isIncomeSide ? '+' : '-'}${fmtYen(tx.amount)}
+                            </div>
+                            <div class="text-[10px] font-bold text-slate-500">${isPlanned ? '予定' : (rowBal != null ? `残 ${fmtYen(rowBal)}` : '—')}</div>
+                          </div>
+                        </div>
+                        <div class="flex items-center justify-between gap-1.5 pt-0.5">
+                          <span class="text-[10px] font-bold text-slate-500 truncate">${tx.voucher_no ? `${esc(tx.voucher_no)} ・ ` : ''}${esc(ACCOUNTING_PAYMENT_LABELS[tx.payment_method] || tx.payment_method)}</span>
+                          <div class="flex items-center gap-1 flex-wrap justify-end shrink-0">
+                            ${isPlanned && !book.is_closed ? `<button type="button" data-acc-confirm="${esc(tx.id)}" class="acc-confirm-btn min-h-[34px] px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-extrabold">確定</button>` : ''}
+                            ${isLecturerHonorarium ? `<button type="button" data-acc-lecturer="${esc(tx.id)}" class="acc-lecturer-doc-btn min-h-[34px] px-2 py-1 rounded bg-indigo-50 text-indigo-800 text-[10px] font-bold">領収書</button>` : ''}
+                            ${tx.receipt_path ? `<button type="button" data-acc-receipt="${esc(tx.receipt_path)}" class="acc-view-receipt min-h-[34px] px-2 py-1 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">📎</button>` : ''}
+                            ${isPendingAdv && !book.is_closed ? `<button type="button" data-acc-settle="${esc(tx.id)}" class="acc-settle-btn min-h-[34px] px-2 py-1 rounded bg-amber-500 text-white text-[10px] font-extrabold">精算済</button>` : ''}
+                            ${!book.is_closed ? `<button type="button" data-acc-edit="${esc(tx.id)}" aria-label="明細を編集" class="acc-edit-tx min-w-[34px] min-h-[34px] px-2 py-1 rounded bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center">✏️</button>` : ''}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  `;
-                }).join('')}
+                    `;
+                  }).join('')}
+                </div>
               </div>
             `}
           </section>
-        ` : `
+        `;
+        })() : (ACC_STATE.subTab === 'budget' ? (() => {
+          const breakdown = computeAccountingCategoryBreakdown(cats, txs);
+          const txCounts = getAccountingCategoryTxCountsMap(book.id);
+          const incBudgetSum = breakdown.income.reduce((s, r) => s + (r.budget ?? 0), 0);
+          const expBudgetSum = breakdown.expense.reduce((s, r) => s + (r.budget ?? 0), 0);
+          const budgetBalance = summary.carryover + incBudgetSum - expBudgetSum;
+          const catObjMap = new Map(cats.map(c => [String(c.id), c]));
+          const renderBudgetGroup = (type, label, rows) => `
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-xs font-extrabold text-slate-800">${label}（${rows.length}科目）</h3>
+                <span class="text-[11px] font-bold text-slate-500 tabular-nums">予算計 ${fmtYen(rows.reduce((s, r) => s + (r.budget ?? 0), 0))}円 ／ 実績計 ${fmtYen(rows.reduce((s, r) => s + r.amount, 0))}円</span>
+              </div>
+              ${rows.length === 0 ? '<div class="p-4 text-center text-xs text-slate-400 border border-slate-200 rounded-xl">科目がありません。上のフォームから追加できます。</div>' : `
+                <div class="hidden md:block border border-slate-200 rounded-xl overflow-x-auto">
+                  <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr class="bg-slate-100 border-b border-slate-200 text-[11px] font-extrabold text-slate-600">
+                        <th class="px-2 py-2">科目名</th>
+                        <th class="px-2 py-2 w-28 text-right">予算額(円)</th>
+                        <th class="px-2 py-2 w-24 text-right">実績額</th>
+                        <th class="px-2 py-2 w-24 text-right">残/差額</th>
+                        <th class="px-2 py-2">備考（帳票印字）</th>
+                        <th class="px-2 py-2 w-14 text-center">順</th>
+                        <th class="px-2 py-2 w-14 text-center">非表示</th>
+                        <th class="px-2 py-2 w-28 text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      ${rows.map(r => {
+                        const c = catObjMap.get(String(r.id)) || {};
+                        const used = txCounts.get(String(r.id)) || 0;
+                        const remain = r.budget !== null ? (type === 'expense' ? (r.budget - r.amount) : (r.amount - r.budget)) : null;
+                        return `
+                          <tr data-budget-row="${esc(r.id)}" class="${c.is_archived ? 'bg-slate-50 opacity-70' : 'bg-white'}">
+                            <td class="px-2 py-1.5"><input type="text" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-name w-full min-w-[120px] px-2 py-1 rounded border border-slate-200 text-xs font-bold" value="${esc(r.name)}"></td>
+                            <td class="px-2 py-1.5"><input type="number" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-budget w-full px-2 py-1 rounded border border-slate-200 text-xs text-right tabular-nums" placeholder="未設定" value="${c.budget_amount ?? ''}"></td>
+                            <td class="px-2 py-1.5 text-right tabular-nums font-bold text-slate-700 whitespace-nowrap">${fmtYen(r.amount)}</td>
+                            <td class="px-2 py-1.5 text-right tabular-nums font-extrabold whitespace-nowrap ${remain === null ? 'text-slate-300' : (remain < 0 ? 'text-rose-700' : 'text-emerald-700')}">${remain === null ? '—' : fmtYen(remain, { signed: true })}</td>
+                            <td class="px-2 py-1.5"><input type="text" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-note w-full min-w-[100px] px-2 py-1 rounded border border-slate-200 text-xs" placeholder="備考" value="${esc(c.note || '')}"></td>
+                            <td class="px-2 py-1.5"><input type="number" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-sort w-full px-1 py-1 rounded border border-slate-200 text-xs text-center tabular-nums" value="${Number(c.sort_order) || 0}"></td>
+                            <td class="px-2 py-1.5 text-center"><input type="checkbox" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-arch w-4 h-4" ${c.is_archived ? 'checked' : ''}></td>
+                            <td class="px-2 py-1.5 text-right whitespace-nowrap">
+                              ${book.is_closed ? '<span class="text-[10px] text-slate-400">ロック</span>' : `
+                                <div class="inline-flex items-center gap-1">
+                                  <button type="button" class="acc-bcat-save px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold">保存</button>
+                                  ${used === 0
+                                    ? `<button type="button" class="acc-bcat-del px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-bold" data-cat-id="${esc(r.id)}" data-cat-name="${esc(r.name)}">削除</button>`
+                                    : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold" title="明細${used}件で使用中">${used}件</span>`}
+                                </div>
+                              `}
+                            </td>
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div class="md:hidden border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100 bg-white">
+                  ${rows.map(r => {
+                    const c = catObjMap.get(String(r.id)) || {};
+                    const used = txCounts.get(String(r.id)) || 0;
+                    const remain = r.budget !== null ? (type === 'expense' ? (r.budget - r.amount) : (r.amount - r.budget)) : null;
+                    return `
+                      <div data-budget-row="${esc(r.id)}" class="p-2.5 space-y-1.5 ${c.is_archived ? 'bg-slate-50 opacity-75' : ''}">
+                        <div class="grid grid-cols-2 gap-1.5">
+                          <input type="text" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-name col-span-2 w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold" value="${esc(r.name)}">
+                          <input type="number" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-budget w-full min-w-0 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-right tabular-nums" placeholder="予算額" value="${c.budget_amount ?? ''}">
+                          <div class="flex items-center justify-end gap-1.5 text-[11px] tabular-nums">
+                            <span class="text-slate-500">実 ${fmtYen(r.amount)}</span>
+                            ${remain !== null ? `<span class="font-extrabold ${remain < 0 ? 'text-rose-700' : 'text-emerald-700'}">(${fmtYen(remain, { signed: true })})</span>` : ''}
+                          </div>
+                        </div>
+                        <input type="text" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-note w-full min-w-0 px-2 py-1 rounded-lg border border-slate-200 text-xs" placeholder="備考" value="${esc(c.note || '')}">
+                        <div class="flex items-center justify-between gap-2 text-xs">
+                          <div class="flex items-center gap-2">
+                            <label class="inline-flex items-center gap-1 text-[11px] text-slate-600"><input type="checkbox" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-arch w-4 h-4" ${c.is_archived ? 'checked' : ''}>非表示</label>
+                            <input type="number" ${book.is_closed ? 'disabled' : ''} class="acc-bcat-sort w-14 px-1 py-0.5 rounded border border-slate-200 text-[11px] text-center tabular-nums" title="並び順" value="${Number(c.sort_order) || 0}">
+                          </div>
+                          ${book.is_closed ? '' : `
+                            <div class="flex items-center gap-1">
+                              <button type="button" class="acc-bcat-save min-h-[34px] px-2.5 py-1 rounded bg-indigo-600 text-white text-[11px] font-bold">保存</button>
+                              ${used === 0
+                                ? `<button type="button" class="acc-bcat-del min-h-[34px] px-2 py-1 rounded bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold" data-cat-id="${esc(r.id)}" data-cat-name="${esc(r.name)}">削除</button>`
+                                : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 text-[10px] font-bold">${used}件</span>`}
+                            </div>
+                          `}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `}
+            </div>
+          `;
+          return `
+          <!-- 科目・予算タブ -->
+          <section class="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div class="px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                <div class="text-[10px] text-slate-500 font-bold">前年度繰越</div>
+                <div class="font-extrabold text-slate-800 tabular-nums">${fmtYen(summary.carryover)}円</div>
+              </div>
+              <div class="px-2.5 py-2 rounded-xl bg-emerald-50/60 border border-emerald-200">
+                <div class="text-[10px] text-emerald-700 font-bold">収入予算計</div>
+                <div class="font-extrabold text-emerald-800 tabular-nums">${fmtYen(incBudgetSum)}円</div>
+              </div>
+              <div class="px-2.5 py-2 rounded-xl bg-rose-50/60 border border-rose-200">
+                <div class="text-[10px] text-rose-700 font-bold">支出予算計</div>
+                <div class="font-extrabold text-rose-800 tabular-nums">${fmtYen(expBudgetSum)}円</div>
+              </div>
+              <div class="px-2.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div class="text-[10px] text-indigo-700 font-bold">予算収支差</div>
+                <div class="font-extrabold text-indigo-950 tabular-nums">${fmtYen(budgetBalance)}円</div>
+              </div>
+            </div>
+
+            ${book.is_closed
+              ? '<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900">🔒 年度締めロック中のため閲覧専用です。</div>'
+              : `
+                <form id="acc-bcat-add-form" class="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                  <select id="acc-bcat-new-type" class="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-xs font-bold">
+                    <option value="expense">支出科目</option>
+                    <option value="income">収入科目</option>
+                  </select>
+                  <input id="acc-bcat-new-name" type="text" required maxlength="40" placeholder="新しい科目名"
+                    class="min-h-[40px] col-span-1 sm:flex-1 sm:min-w-[140px] w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-xs font-bold">
+                  <input id="acc-bcat-new-budget" type="number" placeholder="予算額(任意)"
+                    class="min-h-[40px] w-full sm:w-28 min-w-0 px-2 py-1.5 rounded-lg bg-white border border-indigo-200 text-xs text-right tabular-nums">
+                  <input id="acc-bcat-new-note" type="text" maxlength="100" placeholder="備考(任意)"
+                    class="min-h-[40px] w-full sm:w-40 min-w-0 px-2 py-1.5 rounded-lg bg-white border border-indigo-200 text-xs">
+                  <button type="submit" id="acc-bcat-add-btn" class="col-span-2 sm:col-span-1 min-h-[40px] px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">＋ 科目を追加</button>
+                </form>
+                <div class="flex justify-end">
+                  <button type="button" id="acc-bcat-save-all-btn" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold">💾 変更を一括保存</button>
+                </div>
+              `}
+
+            ${renderBudgetGroup('income', '💰 収入科目・予算', breakdown.income)}
+            ${renderBudgetGroup('expense', '💸 支出科目・予算', breakdown.expense)}
+            <p class="text-[11px] text-slate-500">※ 明細が0件の科目は「削除」できます。すでに明細が紐づく科目は「非表示」チェックで選択肢から外せます。</p>
+          </section>
+        `;
+        })() : `
           <!-- 帳票出力・印刷・CSVタブ -->
           <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -2405,7 +2748,7 @@ function renderAccountingView() {
               </div>
             </div>
           </section>
-        `}
+        `)}
       `}
     </div>
   `;
@@ -2620,6 +2963,7 @@ function bindAccountingView() {
       window.__ADV_DOC_PREFILL__ = {
         subTab: 'lecturer',
         fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),
+        bookId: book.id,
         linkedTxId: tx.id,
         status: String(tx.status || 'confirmed'),
         amount: tx.amount,
@@ -2689,6 +3033,130 @@ function bindAccountingView() {
         `);
       } catch (err) {
         showToast(`証憑の読み込みに失敗しました：${err?.message || err}`, 'error');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+    });
+  });
+
+  // 科目・予算タブ操作
+  document.getElementById('acc-bcat-add-form')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (book.is_closed) return;
+    const addBtn = document.getElementById('acc-bcat-add-btn');
+    if (addBtn?.disabled) return;
+    const type = document.getElementById('acc-bcat-new-type')?.value || 'expense';
+    const name = String(document.getElementById('acc-bcat-new-name')?.value || '').trim();
+    const rawB = document.getElementById('acc-bcat-new-budget')?.value;
+    const budget_amount = rawB === '' ? null : (parseInt(rawB, 10) || 0);
+    const note = String(document.getElementById('acc-bcat-new-note')?.value || '').trim() || null;
+    if (!name) return;
+    if (addBtn) addBtn.disabled = true;
+    try {
+      const existing = getCategoriesForBook(book.id).filter(c => c.type === type);
+      const sort_order = (existing.length + 1) * 10;
+      const { error } = await sb.from('accounting_categories').insert({ book_id: book.id, type, name, budget_amount, sort_order, note });
+      if (error) throw error;
+      await loadAccountingData(true);
+      renderView();
+      showToast('科目を追加しました', 'success');
+    } catch (err) {
+      showToast(`追加失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+    } finally {
+      if (addBtn?.isConnected) addBtn.disabled = false;
+    }
+  });
+
+  const collectBudgetRowPatch = (row) => {
+    const name = String(row.querySelector('.acc-bcat-name')?.value || '').trim();
+    const rawB = row.querySelector('.acc-bcat-budget')?.value;
+    const budget_amount = rawB === '' ? null : (parseInt(rawB, 10) || 0);
+    const sort_order = parseInt(row.querySelector('.acc-bcat-sort')?.value || '0', 10) || 0;
+    const is_archived = Boolean(row.querySelector('.acc-bcat-arch')?.checked);
+    const note = String(row.querySelector('.acc-bcat-note')?.value || '').trim() || null;
+    return { name, budget_amount, sort_order, is_archived, note };
+  };
+
+  document.querySelectorAll('.acc-bcat-save').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (book.is_closed) return;
+      const row = btn.closest('[data-budget-row]');
+      const id = row?.dataset.budgetRow;
+      if (!id || !row) return;
+      const patch = collectBudgetRowPatch(row);
+      if (!patch.name) { showToast('科目名を入力してください', 'warn'); return; }
+      btn.disabled = true;
+      try {
+        const updRes = await sb.from('accounting_categories').update(patch).eq('id', id).select('id');
+        assertAffectedRows(updRes, 1, '科目が見つからないか、更新権限がありません');
+        await loadAccountingData(true);
+        renderView();
+        showToast('科目・予算を保存しました', 'success');
+      } catch (err) {
+        showToast(`保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+    });
+  });
+
+  document.getElementById('acc-bcat-save-all-btn')?.addEventListener('click', async e => {
+    if (book.is_closed) return;
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    const seen = new Set();
+    const targets = [];
+    document.querySelectorAll('[data-budget-row]').forEach(row => {
+      if (row.offsetParent === null) return;
+      const id = row.dataset.budgetRow;
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      targets.push({ id, patch: collectBudgetRowPatch(row) });
+    });
+    if (!targets.length) return;
+    if (targets.some(t => !t.patch.name)) { showToast('科目名が空の行があります', 'warn'); return; }
+    btn.disabled = true;
+    try {
+      for (const t of targets) {
+        const updRes = await sb.from('accounting_categories').update(t.patch).eq('id', t.id).select('id');
+        assertAffectedRows(updRes, 1, '科目が見つからないか、更新権限がありません');
+      }
+      await loadAccountingData(true);
+      renderView();
+      showToast(`${targets.length}科目の予算・設定を保存しました`, 'success');
+    } catch (err) {
+      showToast(`一括保存失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+    } finally {
+      if (btn.isConnected) btn.disabled = false;
+    }
+  });
+
+  document.querySelectorAll('.acc-bcat-del').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (book.is_closed || btn.disabled) return;
+      const id = btn.dataset.catId;
+      const cname = btn.dataset.catName || '';
+      const used = getAccountingCategoryTxCountsMap(book.id).get(String(id)) || 0;
+      if (used > 0) {
+        showToast(`明細が${used}件紐づいているため削除できません。代わりに「非表示」にしてください`, 'warn');
+        return;
+      }
+      const ok = await openConfirmDialog({
+        title: '科目を削除',
+        message: `科目「${cname}」を削除しますか？`,
+        confirmLabel: '削除する',
+        tone: 'danger'
+      });
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const delRes = await sb.from('accounting_categories').delete().eq('id', id).select('id');
+        assertAffectedRows(delRes, 1, '科目が見つからないか、削除権限がありません');
+        await loadAccountingData(true);
+        renderView();
+        showToast('科目を削除しました', 'success');
+      } catch (err) {
+        showToast(`削除失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       } finally {
         if (btn.isConnected) btn.disabled = false;
       }
@@ -2830,7 +3298,11 @@ async function quickInsertAccountingFromAdvisorDocs(prefill = {}) {
     await loadAccountingData(true, { fiscalYear: fy, reloadBooks: !ACC_STATE.loaded });
   }
   const candidates = ACC_STATE.books.filter(b => Number(b.fiscal_year) === fy && !b.is_closed);
-  const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || null;
+  const book = (prefill.bookId ? candidates.find(b => b.id === prefill.bookId) : null)
+    || (prefill.bookType ? candidates.find(b => b.book_type === prefill.bookType) : null)
+    || candidates.find(b => b.book_type === 'parents')
+    || candidates[0]
+    || null;
   if (!book) throw new Error(`${fy}年度の未締め会計ブックが見つかりません。先に「🔒 会計管理」でブックを作成してください。`);
   const cats = getCategoriesForBook(book.id).filter(c => c.type === (prefill.type || 'expense') && !c.is_archived);
   const keyword = String(prefill.categoryHint || '');
@@ -2939,6 +3411,7 @@ if (typeof window !== 'undefined') {
 
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
+    ACCOUNTING_BOOK_TYPES,
     ACCOUNTING_BOOK_TEMPLATES,
     formatAccountingVoucherNo,
     suggestNextAccountingVoucherNo,

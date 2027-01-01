@@ -2182,7 +2182,7 @@ test('v20.120: 顧問専用マルチ会計管理（残高/未精算立替/実残
   vm.runInContext(accCode, ctx, { filename: 'js/accounting.js' });
   const A = ctx.ChoirPure;
 
-  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 6, '6種のブックテンプレートが定義されている');
+  assert.equal(A.ACCOUNTING_BOOK_TEMPLATES.length, 10, '10種のブックテンプレートが定義されている（既存6種＋v20.155追加4種）');
 
   const book = {
     id: 'b1',
@@ -2483,7 +2483,7 @@ test('v20.125: 点検修正6件（異年度誤記帳防止・最新スナップ�
     !accCode.includes("candidates.find(b => b.book_type === 'parents') || candidates[0] || ACC_STATE.books.find(b => !b.is_closed)"),
     '異年度ブックへのフォールバック誤記帳が除去されている'
   );
-  assert.ok(accCode.includes("const book = candidates.find(b => b.book_type === 'parents') || candidates[0] || null;"), '指定年度の未締めブックのみ対象とする');
+  assert.ok(accCode.includes("const candidates = ACC_STATE.books.filter(b => Number(b.fiscal_year) === fy && !b.is_closed);") && accCode.includes("candidates.find(b => b.book_type === 'parents')"), '指定年度の未締めブックのみ対象とする');
   assert.ok(
     /window\.getAccountingSnapshotForAdvisorDocs\s*=\s*async\s*\(fy\)\s*=>\s*\{[\s\S]*?from\('accounting_books'\)[\s\S]*?from\('accounting_categories'\)[\s\S]*?from\('accounting_transactions'\)/.test(accCode),
     '保護者文書差込時に会計データを最新取得する（ACC_STATE非汚染の直接取得）'
@@ -5568,4 +5568,59 @@ test('v20.154: 楽曲DB編成版カラーバッジ（混声版/女声版/男声�
     const escaped = '.' + cls.replace(/([^a-zA-Z0-9_-])/g, '\\$1');
     assert.ok(css.includes(escaped), `css/tailwind.css に ${cls} が含まれること`);
   }
+});
+
+test('v20.155: 会計改善5点（モーダル固定・講師2ルート・新ブック種別4種・科目予算増減/削除・表形式出納帳＆会場DB表）', () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const venuesJs = fs.readFileSync(path.join(ROOT, 'js/venues.js'), 'utf8');
+  const sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270101010000_v20_155_accounting_books_and_wallets.sql'), 'utf8');
+
+  // 1. 新マイグレーションSQLに4種ブック追加
+  for (const bt of ['student_council', 'student_council_lecturer', 'student_council_concert', 'cultural_festival']) {
+    assert.ok(sql.includes(`'${bt}'`), `SQLに book_type '${bt}' が含まれること`);
+  }
+
+  // 2. ポップアップ固定CSS & core.js fixedLayout
+  assert.ok(indexHtml.includes('.modal-box-fixed') && indexHtml.includes('.modal-fixed-body'));
+  assert.ok(indexHtml.includes('overscroll-behavior: none;'));
+  assert.ok(coreJs.includes('options.fixedLayout') && coreJs.includes("'modal-box-fixed'"));
+  assert.ok(accJs.includes('fixedLayout: true'));
+
+  // 3. 新ブック種別・テンプレート & ChoirPure検証
+  const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const typeIds = new Set(accBox.ChoirPure.ACCOUNTING_BOOK_TYPES.map(t => t.id));
+  for (const bt of ['student_council', 'student_council_lecturer', 'student_council_concert', 'cultural_festival']) {
+    assert.ok(typeIds.has(bt), `ACCOUNTING_BOOK_TYPES に ${bt} があること`);
+  }
+  const tplKeys = new Set(accBox.ChoirPure.ACCOUNTING_BOOK_TEMPLATES.map(t => t.key));
+  for (const bt of ['student_council', 'student_council_lecturer', 'student_council_concert', 'cultural_festival']) {
+    assert.ok(tplKeys.has(bt), `ACCOUNTING_BOOK_TEMPLATES に ${bt} があること`);
+  }
+
+  // 4. 講師2ルート選択（保護者会費 / 生徒会費（講師用））& 未払いブック別分離
+  assert.ok(docsJs.includes('id="adv-qv-book"') && docsJs.includes('id="adv-lec-cal-book"') && docsJs.includes('id="adv-l-book"'));
+  const docsBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
+  docsBox.globalThis = docsBox;
+  vm.createContext(docsBox);
+  vm.runInContext(docsJs, docsBox);
+  const splitGroups = docsBox.ChoirPure.groupUnpaidLecturerTransactions([
+    { id: 't1', book_id: 'b_parents', transaction_date: '2027-01-10', status: 'planned', counterparty: '講師A', amount: 4500 },
+    { id: 't2', book_id: 'b_sc_lec', transaction_date: '2027-01-12', status: 'planned', counterparty: '講師A', amount: 5000 }
+  ], [
+    { id: 'b_parents', name: '保護者会費', book_type: 'parents' },
+    { id: 'b_sc_lec', name: '生徒会費（講師用）', book_type: 'student_council_lecturer' }
+  ]);
+  assert.equal(splitGroups.length, 2, '同一講師でも会計ルート（book_id）が異なれば分離集計される');
+  assert.deepEqual(Array.from(splitGroups, g => g.bookId).sort(), ['b_parents', 'b_sc_lec']);
+
+  // 5. 会計出納帳テーブル・科目予算タブ・削除機能・会場DBテーブル
+  assert.ok(accJs.includes('data-acc-sub="budget"') && accJs.includes('acc-bcat-add-form') && accJs.includes('acc-bcat-del') && accJs.includes('acc-cat-del'));
+  assert.ok(accJs.includes('PC / タブレット向け出納帳テーブル'));
+  assert.ok(venuesJs.includes('PC / タブレット向けテーブル'));
 });

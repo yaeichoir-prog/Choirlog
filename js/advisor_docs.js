@@ -40,6 +40,8 @@ const ADV_STATE = {
   collections: [],
   documents: [],
   calendarItems: [],
+  accountingBooks: [],
+  lecturerCalBookId: '',
   lecturerAccTxs: [],
   plannedLecturerTxs: [],
   selectedCollectionId: '',
@@ -78,6 +80,8 @@ function resetAdvisorDocsState() {
   ADV_STATE.collections = [];
   ADV_STATE.documents = [];
   ADV_STATE.calendarItems = [];
+  ADV_STATE.accountingBooks = [];
+  ADV_STATE.lecturerCalBookId = '';
   ADV_STATE.lecturerAccTxs = [];
   ADV_STATE.plannedLecturerTxs = [];
   ADV_STATE.selectedCollectionId = '';
@@ -430,13 +434,50 @@ function detectLecturerVisitsFromCalendar(calendarItems = [], lecturerProfiles =
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.lecturerName.localeCompare(b.lecturerName, 'ja'));
 }
 
-function groupUnpaidLecturerTransactions(plannedTxs = []) {
+function getLecturerWalletBookOptions(books = []) {
+  const rank = (bt) => {
+    if (bt === 'parents') return 0;
+    if (bt === 'student_council_lecturer') return 1;
+    if (bt === 'student_council_concert') return 2;
+    if (bt === 'student_council') return 3;
+    return 9;
+  };
+  return (Array.isArray(books) ? books : [])
+    .filter(b => b && !b.is_closed)
+    .slice()
+    .sort((a, b) => rank(a.book_type) - rank(b.book_type) || String(a.name || '').localeCompare(String(b.name || ''), 'ja'));
+}
+
+function getLecturerBookTypeShortLabel(bookType) {
+  if (bookType === 'parents') return '保護者会費';
+  if (bookType === 'student_council_lecturer') return '生徒会費（講師用）';
+  if (bookType === 'student_council_concert') return '定演補助費';
+  if (bookType === 'student_council') return '生徒会費';
+  if (bookType === 'cultural_festival') return '文化祭';
+  return '会計';
+}
+
+function groupUnpaidLecturerTransactions(plannedTxs = [], books = []) {
+  const bookMap = new Map((Array.isArray(books) ? books : []).filter(b => b && b.id).map(b => [String(b.id), b]));
   const map = new Map();
   for (const tx of (Array.isArray(plannedTxs) ? plannedTxs : [])) {
     if (!tx || String(tx.status || '') !== 'planned') continue;
     const name = String(tx.counterparty || '').trim() || '（講師未指定）';
-    if (!map.has(name)) map.set(name, { name, count: 0, total: 0, items: [] });
-    const g = map.get(name);
+    const bookId = tx.book_id ? String(tx.book_id) : '';
+    const key = `${name}::${bookId}`;
+    if (!map.has(key)) {
+      const bObj = bookId ? (bookMap.get(bookId) || null) : null;
+      map.set(key, {
+        name,
+        bookId,
+        bookName: bObj ? String(bObj.name || '') : '',
+        bookType: bObj ? String(bObj.book_type || '') : '',
+        count: 0,
+        total: 0,
+        items: []
+      });
+    }
+    const g = map.get(key);
     g.count += 1;
     g.total += Math.max(0, Math.round(Number(tx.amount) || 0));
     g.items.push(tx);
@@ -444,7 +485,7 @@ function groupUnpaidLecturerTransactions(plannedTxs = []) {
   for (const g of map.values()) {
     g.items.sort((a, b) => String(a.transaction_date || '').localeCompare(String(b.transaction_date || '')));
   }
-  return [...map.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ja'));
+  return [...map.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ja') || a.bookName.localeCompare(b.bookName, 'ja'));
 }
 
 function buildLecturerSessionsFromTransactions(txs = [], normalRate = 4500, concertRate = 10000) {
@@ -1138,6 +1179,7 @@ async function loadAdvisorDocsData(force = false) {
     ADV_STATE.lecturerAccTxs = [];
     ADV_STATE.plannedLecturerTxs = [];
     const books = Array.isArray(booksRes?.data) ? booksRes.data : [];
+    ADV_STATE.accountingBooks = books;
     const bookIds = books.map(b => b?.id).filter(Boolean);
     if (bookIds.length) {
       const catRes = await sb
@@ -1223,6 +1265,7 @@ function applyAdvisorDocPrefillIfAny() {
       concertRate,
       travelExtra: 0,
       sessions,
+      targetBookId: pf.bookId ? String(pf.bookId) : '',
       linkedTxId: isPlanned ? null : (pf.linkedTxId || null)
     };
     return true;
@@ -1569,7 +1612,7 @@ function openAdvisorOfficeSettingsModal() {
   }, { wide: true });
 }
 
-async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerName, kind = 'normal', amount, memo = '', skipReload = false }) {
+async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerName, kind = 'normal', amount, memo = '', bookId = '', skipReload = false }) {
   if (!ensureAdvisorAccessForDocs() || !sb) throw new Error('顧問権限が必要です');
   const fy = Number(fiscalYear) || ADV_STATE.selectedYear || getDefaultAdvisorFiscalYear();
   const md = formatShortMDFromIso(date);
@@ -1579,6 +1622,7 @@ async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerNam
   if (typeof window.quickInsertAccountingFromAdvisorDocs === 'function') {
     return window.quickInsertAccountingFromAdvisorDocs({
       fiscalYear: fy,
+      bookId: bookId || undefined,
       type: 'expense',
       status: 'planned',
       categoryHint: '謝礼',
@@ -1592,10 +1636,10 @@ async function insertLecturerPlannedAccountingTx({ fiscalYear, date, lecturerNam
   }
 
   // 会計モジュール未読込時でも直接未払い予定を安全にINSERT
-  const { data: books, error: bErr } = await sb.from('accounting_books').select('id, fiscal_year, book_type, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true });
+  const { data: books, error: bErr } = await sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true });
   if (bErr) throw bErr;
   const openBooks = (books || []).filter(b => !b.is_closed);
-  const book = openBooks.find(b => b.book_type === 'parents') || openBooks[0];
+  const book = (bookId ? openBooks.find(b => b.id === bookId) : null) || openBooks.find(b => b.book_type === 'parents') || openBooks[0];
   if (!book) throw new Error(`${fy}年度の未締め会計ブックが見つかりません`);
   const { data: cats, error: cErr } = await sb.from('accounting_categories').select('id, type, name, is_archived').eq('book_id', book.id).eq('type', 'expense');
   if (cErr) throw cErr;
@@ -1665,14 +1709,16 @@ function openQuickLecturerVisitModal(s) {
   const profiles = normalizeLecturerProfiles(s, allMembers);
   const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const first = profiles[0] || { name: '', calendarMark: '', normalRate: parseNonNegRate(s?.default_lecturer_rate, 4500), concertRate: parseNonNegRate(s?.default_concert_rate, 10000) };
+  const walletBooks = getLecturerWalletBookOptions(ADV_STATE.accountingBooks);
 
   openModal(`
-    <form id="adv-qv-form" class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
+    <form id="adv-qv-form" class="flex flex-col min-h-0 flex-1 overflow-hidden">
+      <div class="shrink-0 flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
         <h2 class="text-sm font-extrabold text-slate-900">📅 講師来校をサッと登録（未払い蓄積＆カレンダー連携）</h2>
-        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
+        <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 font-bold shrink-0">×</button>
       </div>
 
+      <div class="modal-fixed-body py-3 space-y-3 pr-0.5">
       ${profiles.length ? `
         <div class="flex flex-wrap items-center gap-1.5">
           ${profiles.map((lp, idx) => `
@@ -1684,18 +1730,26 @@ function openQuickLecturerVisitModal(s) {
       ` : ''}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="sm:col-span-2 min-w-0">
+          <label class="block text-xs font-extrabold text-slate-700 mb-1">会計ルート（支払元のお財布・ブック）</label>
+          <select id="adv-qv-book" class="w-full min-w-0 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-xs font-bold">
+            ${walletBooks.length
+              ? walletBooks.map(b => `<option value="${esc(b.id)}">[${esc(getLecturerBookTypeShortLabel(b.book_type))}] ${esc(b.name)}</option>`).join('')
+              : '<option value="">（未締めブックがありません）</option>'}
+          </select>
+        </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">講師氏名</label>
-          <input id="adv-qv-name" type="text" required value="${esc(first.name)}" placeholder="フルネーム" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="adv-qv-name" type="text" required value="${esc(first.name)}" placeholder="フルネーム" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">来校日</label>
-          <input id="adv-qv-date" type="date" required value="${todayIso}" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="adv-qv-date" type="date" required value="${todayIso}" class="w-full min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
           <p id="adv-qv-fy-preview" class="mt-1 text-[11px] font-bold text-indigo-800"></p>
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">区分</label>
-          <select id="adv-qv-kind" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <select id="adv-qv-kind" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
             <option value="normal">通常指導（¥${advFmtYen(first.normalRate)}）</option>
             <option value="concert">本番・伴奏（¥${advFmtYen(first.concertRate)}）</option>
             <option value="custom">特別金額（手動入力）</option>
@@ -1703,29 +1757,30 @@ function openQuickLecturerVisitModal(s) {
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">予定謝礼額（円）</label>
-          <input id="adv-qv-amt" type="number" min="0" required value="${parseNonNegRate(first.normalRate, 4500)}" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
+          <input id="adv-qv-amt" type="number" min="0" required value="${parseNonNegRate(first.normalRate, 4500)}" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-right">
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">開始時刻（任意・空欄で終日）</label>
-          <input id="adv-qv-start" type="time" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="adv-qv-start" type="time" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
         <div>
           <label class="block text-xs font-extrabold text-slate-700 mb-1">終了時刻（任意）</label>
-          <input id="adv-qv-end" type="time" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          <input id="adv-qv-end" type="time" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
         </div>
       </div>
 
       <div>
         <label class="block text-xs font-extrabold text-slate-700 mb-1">メモ（任意）</label>
-        <input id="adv-qv-memo" type="text" placeholder="例：短縮指導 / 定期演奏会合わせ" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+        <input id="adv-qv-memo" type="text" placeholder="例：短縮指導 / 定期演奏会合わせ" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
       </div>
 
       <label class="flex items-center gap-2 p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-900 cursor-pointer">
         <input id="adv-qv-push-cal" type="checkbox" checked class="w-4 h-4">
         <span>📅 Googleカレンダー連携キューにも登録する（次回同期でカレンダーへ自動反映）</span>
       </label>
+      </div>
 
-      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+      <div class="shrink-0 flex justify-end gap-2 pt-2.5 border-t border-slate-200 bg-white">
         <button type="button" data-close-modal="1" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
         <button type="submit" id="adv-qv-save" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-extrabold">登録する（未払いへ蓄積）</button>
       </div>
@@ -1798,7 +1853,8 @@ function openQuickLecturerVisitModal(s) {
 
         const matchedLp = findLecturerProfileByName(profiles, lecturerName);
         const fy = typeof getFiscalYearFromISO === 'function' ? (getFiscalYearFromISO(date) || ADV_STATE.selectedYear) : ADV_STATE.selectedYear;
-        await insertLecturerPlannedAccountingTx({ fiscalYear: fy, date, lecturerName, kind, amount, memo });
+        const selectedBookId = fy === ADV_STATE.selectedYear ? String(root.querySelector('#adv-qv-book')?.value || '').trim() : '';
+        await insertLecturerPlannedAccountingTx({ fiscalYear: fy, date, lecturerName, kind, amount, memo, bookId: selectedBookId });
 
         let calMsg = '';
         if (pushCal) {
@@ -1824,7 +1880,7 @@ function openQuickLecturerVisitModal(s) {
         showToast(`登録失敗：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
       }
     });
-  });
+  }, { fixedLayout: true });
 }
 
 function openAdvisorRosterModal() {
@@ -2384,14 +2440,21 @@ function renderLecturerSubTab(s) {
   const allMembers = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
   const lecturerProfiles = normalizeLecturerProfiles(s, allMembers);
   const detectedVisits = detectLecturerVisitsFromCalendar(ADV_STATE.calendarItems, lecturerProfiles, ADV_STATE.lecturerAccTxs);
-  const unpaidGroups = groupUnpaidLecturerTransactions(ADV_STATE.plannedLecturerTxs);
+  const unpaidGroups = groupUnpaidLecturerTransactions(ADV_STATE.plannedLecturerTxs, ADV_STATE.accountingBooks);
+  const walletBooks = getLecturerWalletBookOptions(ADV_STATE.accountingBooks);
+  const activeCalBookId = (ADV_STATE.lecturerCalBookId && walletBooks.some(b => b.id === ADV_STATE.lecturerCalBookId))
+    ? ADV_STATE.lecturerCalBookId
+    : (walletBooks[0]?.id || '');
+  const activeDraftBookId = (d.targetBookId && walletBooks.some(b => b.id === d.targetBookId))
+    ? d.targetBookId
+    : (walletBooks[0]?.id || '');
 
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div class="text-sm font-extrabold text-slate-900">📅 講師来校・未払い謝礼管理</div>
-          <div class="text-[11px] text-slate-500">来校登録やカレンダー記号検知から未払い（支払予定）を蓄積し、領収書作成→支払確定まで一気通貫で連携します。</div>
+          <div class="text-[11px] text-slate-500">保護者会費・生徒会費（講師用）などの会計ルート別に未払い（支払予定）を蓄積し、領収書作成→支払確定まで連携します。</div>
         </div>
         <button type="button" id="adv-lec-quick-visit" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">＋ 講師来校をサッと登録</button>
       </div>
@@ -2400,7 +2463,14 @@ function renderLecturerSubTab(s) {
         <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-1.5">
             <span class="text-xs font-extrabold text-amber-900">🔔 カレンダーから未計上の講師来校を ${detectedVisits.length}件 検知</span>
-            <button type="button" id="adv-lec-add-all-cal" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold">まとめて未払いへ計上</button>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${walletBooks.length ? `
+                <select id="adv-lec-cal-book" class="px-2 py-1 rounded-lg bg-white border border-amber-300 text-[11px] font-bold text-slate-800">
+                  ${walletBooks.map(b => `<option value="${esc(b.id)}" ${b.id === activeCalBookId ? 'selected' : ''}>[${esc(getLecturerBookTypeShortLabel(b.book_type))}] ${esc(b.name)}</option>`).join('')}
+                </select>
+              ` : ''}
+              <button type="button" id="adv-lec-add-all-cal" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold">まとめて未払いへ計上</button>
+            </div>
           </div>
           <div class="space-y-1 max-h-72 overflow-y-auto">
             ${detectedVisits.map((v, idx) => `
@@ -2419,13 +2489,17 @@ function renderLecturerSubTab(s) {
       ` : ''}
 
       <div class="space-y-1.5">
-        <div class="text-xs font-extrabold text-slate-700">💰 講師別・未払い（支払予定）まとめ</div>
+        <div class="text-xs font-extrabold text-slate-700">💰 講師・会計ルート別 未払い（支払予定）まとめ</div>
         ${unpaidGroups.length ? `
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             ${unpaidGroups.map((g, idx) => `
               <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-xs font-extrabold text-slate-900">${esc(g.name)} <span class="text-rose-600 ml-1">¥${advFmtYen(g.total)}</span></div>
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-extrabold text-slate-900">${esc(g.name)}</span>
+                    ${g.bookName ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold ${g.bookType === 'student_council_lecturer' ? 'bg-violet-100 text-violet-900' : 'bg-amber-100 text-amber-900'}">${esc(g.bookName)}</span>` : ''}
+                    <span class="text-xs font-extrabold text-rose-600">¥${advFmtYen(g.total)}</span>
+                  </div>
                   <div class="text-[11px] text-slate-500 truncate">${g.count}件：${esc(g.items.map(x => formatShortMDFromIso(x.transaction_date)).join(', '))}</div>
                 </div>
                 <button type="button" class="adv-lec-from-unpaid shrink-0 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold" data-idx="${idx}">📄 領収書を作成</button>
@@ -2446,6 +2520,15 @@ function renderLecturerSubTab(s) {
           <button type="button" id="adv-lec-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
         </div>
       </div>
+
+      ${walletBooks.length ? `
+        <div class="flex flex-wrap items-center gap-2 p-2 rounded-xl bg-amber-50/70 border border-amber-200 text-xs">
+          <span class="font-extrabold text-amber-950 whitespace-nowrap">記帳先（会計ルート）：</span>
+          <select id="adv-l-book" class="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-xs font-bold">
+            ${walletBooks.map(b => `<option value="${esc(b.id)}" ${b.id === activeDraftBookId ? 'selected' : ''}>[${esc(getLecturerBookTypeShortLabel(b.book_type))}] ${esc(b.name)}</option>`).join('')}
+          </select>
+        </div>
+      ` : ''}
 
       ${saved.length ? `
         <div class="flex items-center gap-2 text-xs">
@@ -3114,12 +3197,20 @@ function bindAdvisorDocsView() {
     const allMembersNow = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
     const lecProfilesNow = normalizeLecturerProfiles(s, allMembersNow);
     const detectedNow = detectLecturerVisitsFromCalendar(ADV_STATE.calendarItems, lecProfilesNow, ADV_STATE.lecturerAccTxs);
-    const unpaidGroupsNow = groupUnpaidLecturerTransactions(ADV_STATE.plannedLecturerTxs);
+    const unpaidGroupsNow = groupUnpaidLecturerTransactions(ADV_STATE.plannedLecturerTxs, ADV_STATE.accountingBooks);
+
+    document.getElementById('adv-lec-cal-book')?.addEventListener('change', e => {
+      ADV_STATE.lecturerCalBookId = String(e.target.value || '');
+    });
+    document.getElementById('adv-l-book')?.addEventListener('change', e => {
+      d.targetBookId = String(e.target.value || '');
+    });
 
     document.querySelectorAll('.adv-lec-add-cal').forEach(btn => {
       btn.addEventListener('click', async () => {
         const v = detectedNow[parseInt(btn.dataset.idx, 10)];
         if (!v) return;
+        const selectedBookId = String(document.getElementById('adv-lec-cal-book')?.value || ADV_STATE.lecturerCalBookId || '');
         btn.disabled = true;
         try {
           await insertLecturerPlannedAccountingTx({
@@ -3128,6 +3219,7 @@ function bindAdvisorDocsView() {
             lecturerName: v.lecturerName,
             kind: v.kind,
             amount: v.amount,
+            bookId: selectedBookId,
             memo: `カレンダー自動検知: ${v.eventTitle}`
           });
           await loadAdvisorDocsData(true);
@@ -3142,9 +3234,12 @@ function bindAdvisorDocsView() {
 
     document.getElementById('adv-lec-add-all-cal')?.addEventListener('click', async e => {
       if (!detectedNow.length) return;
+      const selectedBookId = String(document.getElementById('adv-lec-cal-book')?.value || ADV_STATE.lecturerCalBookId || '');
+      const targetBookObj = (ADV_STATE.accountingBooks || []).find(b => b.id === selectedBookId);
+      const bookLabel = targetBookObj ? `「${targetBookObj.name}」` : '既定のブック';
       const ok = await openConfirmDialog({
         title: 'カレンダー検知分を会計へ計上',
-        message: `カレンダー検知分 ${detectedNow.length}件 をまとめて会計（謝礼・未払い予定）へ計上しますか？`,
+        message: `カレンダー検知分 ${detectedNow.length}件 をまとめて${bookLabel}（謝礼・未払い予定）へ計上しますか？`,
         confirmLabel: 'まとめて計上',
         tone: 'primary'
       });
@@ -3160,6 +3255,7 @@ function bindAdvisorDocsView() {
             lecturerName: v.lecturerName,
             kind: v.kind,
             amount: v.amount,
+            bookId: selectedBookId,
             memo: `カレンダー自動検知: ${v.eventTitle}`,
             skipReload: true
           });
@@ -3210,6 +3306,7 @@ function bindAdvisorDocsView() {
           sourcePlannedTxIds: g.items.map(x => x.id).filter(Boolean),
           sourceTxMeta: buildLecturerSourceTxMeta(g.items, builtSessions),
           sourceSessionLinked: true,
+          targetBookId: g.bookId || '',
           linkedTxId: null
         });
         renderView();
@@ -3345,9 +3442,12 @@ function bindAdvisorDocsView() {
       const dupWarn = d.linkedTxId ? '⚠️ この領収書は既に会計明細と連携済みです。\n重複して追加記帳しますか？\n\n' : '';
       const srcIds = getActiveSourcePlannedTxIds(d);
       const srcNote = srcIds.length ? `\n（※元の未払い予定明細 ${srcIds.length}件 は自動的に整理されます）` : '';
+      const targetBookId = String(document.getElementById('adv-l-book')?.value || d.targetBookId || '').trim();
+      const targetBookObj = (ADV_STATE.accountingBooks || []).find(b => b.id === targetBookId);
+      const targetBookLabel = targetBookObj ? `「${targetBookObj.name}」` : '既定のブック';
       const ok = await openConfirmDialog({
         title: '講師謝礼を会計へ確定記帳',
-        message: `${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を会計（謝礼）へ確定記帳しますか？${srcNote}`,
+        message: `${dupWarn}特別講師謝礼 ${d.lecturerName || ''} ¥${advFmtYen(calc.total)} を ${targetBookLabel}（謝礼）へ確定記帳しますか？${srcNote}`,
         confirmLabel: '確定記帳する',
         tone: 'primary'
       });
@@ -3357,6 +3457,7 @@ function bindAdvisorDocsView() {
         if (typeof window.quickInsertAccountingFromAdvisorDocs !== 'function') throw new Error('会計モジュールが未読込です');
         const { book, tx } = await window.quickInsertAccountingFromAdvisorDocs({
           fiscalYear: ADV_STATE.selectedYear,
+          bookId: targetBookId || undefined,
           type: 'expense',
           categoryHint: '謝礼',
           amount: calc.total,

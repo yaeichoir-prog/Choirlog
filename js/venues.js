@@ -198,66 +198,114 @@ function getVenueLinkedStats(venueId, prebuiltMap = null) {
 }
 
 function renderVenueCardsGridHTML(filtered, selected, all, canEdit, statsMap) {
+  if (!filtered.length) {
+    return `
+      <div class="p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
+        <p class="text-xs font-extrabold text-slate-600">${all.length ? '条件に一致する会場はありません' : 'まだ会場が登録されていません'}</p>
+        ${(!all.length && canEdit) ? '<p class="text-[11px] text-slate-500">右上の「＋ 会場を登録」からよく使う練習場所や本番ホールを追加できます</p>' : ''}
+      </div>
+    `;
+  }
+
+  const preparedRows = filtered.map((v, rowIdx) => {
+    const meta = venueTypeMeta(v.venue_type);
+    const stats = getVenueLinkedStats(v.id, statsMap);
+    const active = Boolean(selected && selected.id === v.id);
+    const accessText = v.access_info || v.address || '';
+    const countItems = [
+      stats.events.length ? `🎤 本番 ${stats.events.length}` : '',
+      stats.venueRecords.length ? `🏛️ 音響 ${stats.venueRecords.length}` : '',
+      stats.plans.length ? `📅 練習 ${stats.plans.length}` : '',
+      stats.memos.length ? `💭 ${stats.memos.length}` : ''
+    ].filter(Boolean);
+    const mapHref = safeHttpUrl(v.map_url);
+    const bookHref = safeHttpUrl(v.booking_url);
+    return { v, rowIdx, meta, active, accessText, countItems, mapHref, bookHref };
+  });
+
   return `
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-start">
-      ${filtered.length ? filtered.map(v => {
-        const meta = venueTypeMeta(v.venue_type);
-        const stats = getVenueLinkedStats(v.id, statsMap);
-        const active = selected && selected.id === v.id;
-        const subMeta = [
-          meta.label,
-          v.capacity ? `${v.capacity}名` : '',
-          v.piano_info ? `🎹 ${v.piano_info}` : ''
-        ].filter(Boolean).join(' ・ ');
-        const countItems = [
-          stats.events.length ? `🎤 本番 ${stats.events.length}` : '',
-          stats.venueRecords.length ? `🏛️ 音響 ${stats.venueRecords.length}` : '',
-          stats.plans.length ? `📅 練習 ${stats.plans.length}` : '',
-          stats.memos.length ? `💭 ${stats.memos.length}` : ''
-        ].filter(Boolean);
-        const mapHref = safeHttpUrl(v.map_url);
-        const bookHref = safeHttpUrl(v.booking_url);
+    <!-- PC / タブレット向けテーブル -->
+    <div class="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold text-slate-600">
+            <th class="px-3 py-2.5">会場名</th>
+            <th class="px-2.5 py-2.5 whitespace-nowrap">区分</th>
+            <th class="px-2.5 py-2.5 whitespace-nowrap text-right">定員</th>
+            <th class="px-2.5 py-2.5">ピアノ</th>
+            <th class="px-2.5 py-2.5">アクセス・所在地</th>
+            <th class="px-2.5 py-2.5 whitespace-nowrap">記録</th>
+            <th class="px-2.5 py-2.5 whitespace-nowrap text-right">リンク</th>
+            <th class="w-6 py-2.5 pr-3"></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-xs">
+          ${preparedRows.map(({ v, rowIdx, meta, active, accessText, countItems, mapHref, bookHref }) => `
+            <tr data-ven-select="${esc(v.id)}" role="button" tabindex="0"
+              class="ven-card cursor-pointer transition hover:bg-indigo-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50/70' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')}">
+              <td class="px-3 py-2.5 align-middle font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</td>
+              <td class="px-2.5 py-2.5 align-middle whitespace-nowrap">
+                <span class="inline-block px-2 py-0.5 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
+              </td>
+              <td class="px-2.5 py-2.5 align-middle text-[11px] font-bold text-slate-600 whitespace-nowrap text-right tabular-nums">${v.capacity ? `${esc(String(v.capacity))}名` : '<span class="text-slate-300">—</span>'}</td>
+              <td class="px-2.5 py-2.5 align-middle text-[11px] text-slate-700 max-w-[180px] truncate" title="${esc(v.piano_info || '')}">${v.piano_info ? esc(v.piano_info) : '<span class="text-slate-300">—</span>'}</td>
+              <td class="px-2.5 py-2.5 align-middle text-[11px] text-slate-600 max-w-[220px] truncate" title="${esc(accessText)}">${accessText ? esc(accessText) : '<span class="text-slate-300">—</span>'}</td>
+              <td class="px-2.5 py-2.5 align-middle whitespace-nowrap text-[10px] font-bold text-slate-500">${countItems.length ? countItems.map(c => `<span class="inline-block mr-1.5">${esc(c)}</span>`).join('') : '<span class="text-slate-300">—</span>'}</td>
+              <td class="px-2.5 py-2.5 align-middle whitespace-nowrap text-right text-[10px] font-extrabold">
+                ${(bookHref || mapHref) ? `
+                  <div class="inline-flex items-center gap-1.5">
+                    ${bookHref ? `<a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 whitespace-nowrap">📅 予約 ↗</a>` : ''}
+                    ${mapHref ? `<a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 whitespace-nowrap">📍 地図 ↗</a>` : ''}
+                  </div>
+                ` : '<span class="text-slate-300">—</span>'}
+              </td>
+              <td class="w-6 py-2.5 pr-3 align-middle text-right text-xs font-extrabold whitespace-nowrap ${active ? 'text-indigo-700' : 'text-slate-400'}">${active ? '表示中' : '›'}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
 
-        return `
-          <article data-ven-select="${esc(v.id)}" role="button" tabindex="0" class="ven-card cursor-pointer p-3.5 rounded-2xl bg-white border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${active ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200 hover:border-indigo-300'} shadow-sm space-y-1.5">
+    <!-- モバイル向け罫線テーブル行 -->
+    <div class="md:hidden bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold text-slate-600">
+        <span>会場名 / 区分・アクセス</span>
+        <span>定員</span>
+      </div>
+      <div class="divide-y divide-slate-100">
+        ${preparedRows.map(({ v, rowIdx, meta, active, accessText, countItems, mapHref, bookHref }) => `
+          <div data-ven-select="${esc(v.id)}" role="button" tabindex="0"
+            class="ven-card cursor-pointer px-3 py-2.5 transition hover:bg-indigo-50/50 active:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 ${active ? 'bg-indigo-50/70 border-l-4 border-l-indigo-500' : (rowIdx % 2 === 1 ? 'bg-slate-50/40' : 'bg-white')} space-y-1">
             <div class="flex items-start justify-between gap-2">
-              <h3 class="text-sm font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</h3>
-              <span class="text-xs font-extrabold ${active ? 'text-indigo-700' : 'text-slate-500'} shrink-0">${active ? '表示中' : '›'}</span>
+              <div class="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs font-extrabold text-slate-900 leading-snug break-words">${esc(v.name)}</span>
+                <span class="px-1.5 py-0.5 rounded border text-[10px] font-extrabold whitespace-nowrap ${meta.cls}">${meta.icon} ${esc(meta.label)}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${v.capacity ? `<span class="text-[11px] font-bold text-slate-500 whitespace-nowrap tabular-nums">${esc(String(v.capacity))}名</span>` : ''}
+                <span class="text-xs font-extrabold ${active ? 'text-indigo-700' : 'text-slate-400'}">${active ? '表示中' : '›'}</span>
+              </div>
             </div>
-
-            <p class="text-[11px] font-bold text-slate-500 truncate">${esc(subMeta)}</p>
-
-            ${(v.access_info || v.address) ? `<p class="text-xs text-slate-600 truncate">${esc(v.access_info || v.address)}</p>` : ''}
-
-            ${(countItems.length || mapHref || bookHref) ? `
-              <div class="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100 text-[10px] font-bold text-slate-500">
-                <div class="flex items-center gap-2 flex-wrap">
+            ${(v.piano_info || accessText) ? `
+              <div class="text-[11px] text-slate-600 space-y-0.5">
+                ${v.piano_info ? `<p class="truncate">🎹 ${esc(v.piano_info)}</p>` : ''}
+                ${accessText ? `<p class="truncate">${esc(accessText)}</p>` : ''}
+              </div>
+            ` : ''}
+            ${(countItems.length || bookHref || mapHref) ? `
+              <div class="flex items-center justify-between gap-2 flex-wrap pt-0.5 text-[10px] font-bold text-slate-500">
+                <div class="flex items-center gap-1.5 flex-wrap">
                   ${countItems.map(c => `<span>${esc(c)}</span>`).join('')}
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                  ${bookHref ? `
-                    <a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer"
-                      class="ven-card-ext-link inline-flex items-center gap-0.5 px-2.5 py-2 -my-1 min-h-[40px] text-amber-800 hover:underline font-extrabold">
-                      📅 空き・予約 ↗
-                    </a>
-                  ` : ''}
-                  ${mapHref ? `
-                    <a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer"
-                      class="ven-card-ext-link inline-flex items-center gap-0.5 px-2.5 py-2 -my-1 min-h-[40px] text-indigo-600 hover:underline font-extrabold">
-                      📍 地図 ↗
-                    </a>
-                  ` : ''}
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${bookHref ? `<a href="${esc(bookHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link inline-flex items-center px-2.5 py-1.5 min-h-[36px] text-amber-800 hover:underline font-extrabold">📅 予約 ↗</a>` : ''}
+                  ${mapHref ? `<a href="${esc(mapHref)}" target="_blank" rel="noopener noreferrer" class="ven-card-ext-link inline-flex items-center px-2.5 py-1.5 min-h-[36px] text-indigo-600 hover:underline font-extrabold">📍 地図 ↗</a>` : ''}
                 </div>
               </div>
             ` : ''}
-          </article>
-        `;
-      }).join('') : `
-        <div class="md:col-span-2 p-8 rounded-3xl bg-white border border-slate-200 text-center space-y-1.5">
-          <p class="text-xs font-extrabold text-slate-600">${all.length ? '条件に一致する会場はありません' : 'まだ会場が登録されていません'}</p>
-          ${(!all.length && canEdit) ? '<p class="text-[11px] text-slate-500">右上の「＋ 会場を登録」からよく使う練習場所や本番ホールを追加できます</p>' : ''}
-        </div>
-      `}
+          </div>
+        `).join('')}
+      </div>
     </div>
   `;
 }

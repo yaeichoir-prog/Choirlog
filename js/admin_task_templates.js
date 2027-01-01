@@ -56,6 +56,7 @@ const BUILTIN_AUTO_SUPPLEMENT_TEMPLATE_KEYS = new Set([
   'ncon_kanto_block',
   'kanagawa_coral_fest',
   'concours',
+  'next_year_handover',
   'hall_practice'
 ]);
 

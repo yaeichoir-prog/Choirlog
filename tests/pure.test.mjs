@@ -6488,3 +6488,85 @@ test('v20.166: 点検修正(CSS/二重送信/伝票ゲート/品名・予算残)
   assert.equal(tplBox.window.inferAdminTaskTemplateKey('１年生研修'), 'next_year_handover');
   assert.equal(tplBox.window.inferAdminTaskTemplateKey('次年度引継ぎ'), 'next_year_handover');
 });
+
+test('v20.167: カスタムテンプレ環境への next_year_handover 自動補完 & タスクそっくり統合ロジック', () => {
+  // 1. カスタム保存済み環境でも next_year_handover が自動補完され、deleted_template_keys 指定時は復活しない
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  const tplBox = { window: {}, globalThis: {} };
+  vm.runInNewContext(tplJs, tplBox);
+  const supplemented = tplBox.window.normalizeAdminTaskTemplatesConfig({
+    version: 1,
+    templates: [{ key: 'custom_1', group: 'spot', label: '１年生研修', items: [{ title: '既存項目' }] }]
+  });
+  assert.ok(supplemented.templates.some(t => t.key === 'next_year_handover'), 'カスタム保存済でも next_year_handover が自動補完されること');
+  const suppressed = tplBox.window.normalizeAdminTaskTemplatesConfig({
+    version: 1,
+    deleted_template_keys: ['next_year_handover'],
+    templates: [{ key: 'custom_1', group: 'spot', label: 'カスタム', items: [] }]
+  });
+  assert.equal(suppressed.templates.some(t => t.key === 'next_year_handover'), false, '明示削除済みの場合は復活しないこと');
+
+  // 2. buildMergedAdminTaskPayload: 全項目保持・ID衝突回避・①〜③フェーズ付与・顧問専用混入防御
+  const atJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const atBox = { window: {}, globalThis: {}, db: { members: [] } };
+  atBox.globalThis = atBox;
+  vm.createContext(atBox);
+  vm.runInContext(atJs, atBox);
+  const mergeFn = atBox.ChoirPure.buildMergedAdminTaskPayload;
+  assert.equal(typeof mergeFn, 'function');
+
+  // 公開タスクへ顧問専用タスクを統合するのは拒否
+  assert.throws(() => mergeFn(
+    { id: 't_pub', title: '公開', advisor_only: false, subtasks: [] },
+    { id: 't_adv', title: '顧問専用', advisor_only: true, subtasks: [] }
+  ), /顧問のみ表示/);
+
+  const target = {
+    id: 'handover_1',
+    title: '次年度引継ぎ',
+    category: '次年度引継ぎ',
+    description: '元の引継ぎメモ',
+    due_date: '2027-04-09',
+    assignee_ids: ['u1'],
+    advisor_only: false,
+    status: 'open',
+    subtasks: [
+      { id: 's1', title: '春休みの長さを決める。', due_date: '2027-02-05', assignee_ids: ['u2'], require_submission: true, description: '春休み詳細メモ' },
+      { id: 's2', title: 'コンクール自由曲 候補選抜', due_date: '2027-04-02', assignee_ids: ['u3'], description: '候補選定メモ' }
+    ]
+  };
+  const source = {
+    id: 'fresh_1',
+    title: '１年生研修 準備',
+    category: '年度更新',
+    description: 'イベント別テンプレート「１年生研修」から作成',
+    due_date: '2027-01-25',
+    assignee_ids: ['u4'],
+    advisor_only: false,
+    status: 'open',
+    subtasks: [
+      { id: 's1', title: 'アンケート', due_date: '2027-01-08', assignee_ids: ['u5', 'u6'], require_submission: true, description: 'アンケート詳細' },
+      { id: 's_a', title: '次年度役職発表', due_date: '2027-02-05', assignee_ids: ['u1'], require_submission: true, description: '発表メモ' }
+    ]
+  };
+
+  const { mergedTask, importedSubIds } = mergeFn(target, source, {
+    applyHandoverPhases: true,
+    templateKey: 'next_year_handover',
+    category: '次年度引継ぎ'
+  });
+  assert.equal(importedSubIds.length, 2);
+  assert.equal(mergedTask.subtasks.length, 4);
+  assert.equal(new Set(mergedTask.subtasks.map(s => s.id)).size, 4, '重複ID s1 が衝突せず採番されること');
+  assert.ok(mergedTask.description.includes('元の引継ぎメモ') && mergedTask.description.includes('１年生研修'));
+  assert.deepEqual([...mergedTask.assignee_ids].sort(), ['u1', 'u2', 'u3', 'u4', 'u5', 'u6']);
+  assert.equal(mergedTask.template_key, 'next_year_handover');
+
+  const byTitle = Object.fromEntries(mergedTask.subtasks.map(s => [s.title, s]));
+  assert.equal(byTitle['アンケート'].phase, 'p1');
+  assert.equal(byTitle['アンケート'].description, 'アンケート詳細');
+  assert.deepEqual([...byTitle['アンケート'].assignee_ids], ['u5', 'u6']);
+  assert.equal(byTitle['アンケート'].require_submission, true);
+  assert.equal(byTitle['春休みの長さを決める。'].phase, 'p2');
+  assert.equal(byTitle['コンクール自由曲 候補選抜'].phase, 'p3');
+});

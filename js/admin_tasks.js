@@ -2739,6 +2739,12 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
                 class="w-full min-h-[40px] py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-extrabold">
                 🧩 テンプレ照合・不足項目を追加（既存期限保持）
               </button>
+              ${!isSub ? `
+                <button type="button" id="atd-merge-other-btn"
+                  class="w-full min-h-[40px] py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold">
+                  🔀 別タスクをここへ統合（そっくり引継ぎ）
+                </button>
+              ` : ''}
             ` : ''}
             <div class="flex items-center gap-2">
               ${!isPastMode ? `
@@ -3057,6 +3063,11 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
         eventId: evIds[0] || '',
         baseDate: t.due_date || ''
       });
+    });
+
+    root.querySelector('#atd-merge-other-btn')?.addEventListener('click', () => {
+      const rawTarget = (db.adminTasks || []).find(x => x && x.id === t.id) || t;
+      openMergeAdminTaskModal(rawTarget);
     });
     root.querySelector('#atd-edit-btn')?.addEventListener('click', () => {
       openAdminTaskEditorModal(raw, { isClone: false });
@@ -7656,10 +7667,293 @@ if (typeof window !== 'undefined') {
   window.findExistingTemplateTask = findExistingTemplateTask;
 }
 
+function buildMergedAdminTaskPayload(targetTask, sourceTask, opts = {}) {
+  if (!targetTask || !sourceTask) throw new Error('統合先・統合元タスクを指定してください');
+  if (String(targetTask.id || '') === String(sourceTask.id || '')) {
+    throw new Error('同じタスク同士は統合できません');
+  }
+  if (!Boolean(targetTask.advisor_only) && Boolean(sourceTask.advisor_only)) {
+    throw new Error('公開タスクへ「顧問のみ表示」タスクを統合することはできません');
+  }
+
+  const targetRawSubs = Array.isArray(targetTask.subtasks) ? targetTask.subtasks.filter(Boolean) : [];
+  const sourceRawSubs = Array.isArray(sourceTask.subtasks) ? sourceTask.subtasks.filter(Boolean) : [];
+  const applyHandover = Boolean(opts.applyHandoverPhases);
+  const srcPhase = String(opts.sourcePhase || '').trim();
+  const srcPhaseLabel = String(opts.sourcePhaseLabel || '').trim();
+  const targetDefaultPhase = String(opts.targetPhase || '').trim();
+  const targetDefaultPhaseLabel = String(opts.targetPhaseLabel || '').trim();
+  const usedIds = new Set();
+
+  const makeUniqueSubId = rawId => {
+    const clean = String(rawId || '').trim();
+    if (clean && !usedIds.has(clean)) {
+      usedIds.add(clean);
+      return clean;
+    }
+    let nextId = '';
+    do {
+      nextId = `sub_m_${Math.random().toString(36).slice(2, 9)}`;
+    } while (usedIds.has(nextId));
+    usedIds.add(nextId);
+    return nextId;
+  };
+
+  const mappedTargetSubs = targetRawSubs.map(s => {
+    const copy = { ...s, id: makeUniqueSubId(s.id) };
+    if (applyHandover) {
+      if (!String(copy.phase_label || '').trim()) {
+        const isPhase3 = /コンクール|自由曲|オリエンテーション|新入生|仮入部|代交代/.test(String(copy.title || ''));
+        copy.phase = isPhase3 ? 'p3' : 'p2';
+        copy.phase_label = isPhase3 ? '③ 新入生準備・選曲・新体制始動' : '② 次年度方針・春休み計画・選曲';
+      }
+    } else if (targetDefaultPhaseLabel && !String(copy.phase_label || '').trim()) {
+      copy.phase = targetDefaultPhase || copy.phase || 'p2';
+      copy.phase_label = targetDefaultPhaseLabel;
+    }
+    return copy;
+  });
+
+  const importedSubIds = [];
+  const sourceInputs = sourceRawSubs.length > 0
+    ? sourceRawSubs
+    : (String(sourceTask.title || '').trim()
+        ? [{
+            id: `sub_from_${String(sourceTask.id || '').slice(0, 12)}`,
+            title: String(sourceTask.title || '').trim(),
+            description: String(sourceTask.description || ''),
+            due_date: sourceTask.due_date ? String(sourceTask.due_date).slice(0, 10) : '',
+            done: sourceTask.status === 'done',
+            assignee_ids: Array.isArray(sourceTask.assignee_ids) ? [...sourceTask.assignee_ids] : [],
+            assignee_id: Array.isArray(sourceTask.assignee_ids) && sourceTask.assignee_ids[0] ? String(sourceTask.assignee_ids[0]) : '',
+            require_submission: Boolean(sourceTask.require_submission),
+            submission_prompt: String(sourceTask.submission_prompt || ''),
+            submission_note: String(sourceTask.submission_note || ''),
+            submission_url: String(sourceTask.submission_url || ''),
+            done_by: sourceTask.completed_by || '',
+            done_at: sourceTask.completed_at || null,
+            verified_by: sourceTask.verified_by || '',
+            verified_at: sourceTask.verified_at || null,
+            advisor_comment: String(sourceTask.advisor_comment || ''),
+            advisor_only: Boolean(sourceTask.advisor_only)
+          }]
+        : []);
+
+  const mappedSourceSubs = sourceInputs.map(s => {
+    const newId = makeUniqueSubId(s.id);
+    const copy = { ...s, id: newId };
+    if (applyHandover) {
+      copy.phase = 'p1';
+      copy.phase_label = '① 1年生研修・次期役職決定';
+    } else if (srcPhaseLabel && !String(copy.phase_label || '').trim()) {
+      copy.phase = srcPhase || copy.phase || 'p1';
+      copy.phase_label = srcPhaseLabel;
+    }
+    importedSubIds.push(newId);
+    return copy;
+  });
+
+  const mergedSubs = sortSubtasksByDueDate([...mappedSourceSubs, ...mappedTargetSubs]);
+
+  const assigneeSet = new Set();
+  const addIds = arr => {
+    if (!Array.isArray(arr)) return;
+    arr.filter(Boolean).forEach(id => assigneeSet.add(String(id)));
+  };
+  addIds(targetTask.assignee_ids);
+  addIds(sourceTask.assignee_ids);
+  mergedSubs.forEach(s => {
+    addIds(s.assignee_ids);
+    if (s.assignee_id) assigneeSet.add(String(s.assignee_id));
+  });
+
+  const descParts = [];
+  const tDesc = String(targetTask.description || '').trim();
+  const sDesc = String(sourceTask.description || '').trim();
+  if (tDesc) descParts.push(tDesc);
+  if (sDesc && (!tDesc || !tDesc.includes(sDesc))) descParts.push(sDesc);
+
+  const eventIds = [...new Set([...getAdminTaskEventIds(targetTask), ...getAdminTaskEventIds(sourceTask)])];
+  const mergedTask = {
+    ...targetTask,
+    description: descParts.join('\n\n'),
+    event_ids: eventIds,
+    event_id: eventIds[0] || null,
+    assignee_ids: [...assigneeSet],
+    subtasks: mergedSubs,
+    ...(opts.templateKey !== undefined ? { template_key: opts.templateKey || null } : {}),
+    ...(opts.category !== undefined && String(opts.category).trim() ? { category: String(opts.category).trim() } : {})
+  };
+  if (mergedSubs.some(s => !s.done)) {
+    mergedTask.status = 'open';
+    mergedTask.completed_by = null;
+    mergedTask.completed_at = null;
+  }
+  return { mergedTask, importedSubIds };
+}
+
+function openMergeAdminTaskModal(targetTask) {
+  if (!canManageAdminTasks() || !targetTask) return;
+  const isAdvUser = typeof isAdvisor === 'function' && isAdvisor();
+  const candidates = (db.adminTasks || [])
+    .filter(raw => {
+      if (!raw || raw.id === targetTask.id || raw.status !== 'open') return false;
+      if (!isAdvUser && Boolean(raw.advisor_only)) return false;
+      if (!Boolean(targetTask.advisor_only) && Boolean(raw.advisor_only)) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const fyDiff = (Number(b.fiscal_year) || 0) - (Number(a.fiscal_year) || 0);
+      if (fyDiff !== 0) return fyDiff;
+      return String(a.due_date || '9999-12-31').localeCompare(String(b.due_date || '9999-12-31'));
+    });
+
+  if (!candidates.length) {
+    showToast('統合元として選択できる進行中タスクがありません', 'info');
+    return;
+  }
+
+  const isTargetHandover = /引継|引き継/.test(String(targetTask.title || '') + ' ' + String(targetTask.category || ''));
+  const defaultSrc = candidates.find(c => isTargetHandover && /1年生|１年生|研修/.test(String(c.title || ''))) || candidates[0];
+
+  openModal(`
+    <form id="at-merge-form" class="space-y-3">
+      <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+        <div>
+          <h2 class="text-sm font-extrabold text-slate-900">🔀 別タスクをここへ統合（そっくり引継ぎ）</h2>
+          <p class="text-[11px] text-slate-500">統合先：「${esc(targetTask.title)}」（既存サブタスク ${(targetTask.subtasks || []).length}件）</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+
+      <div>
+        <label for="at-merge-src-sel" class="block text-xs font-extrabold text-slate-700 mb-1">統合元のタスク（取り込む側）</label>
+        <select id="at-merge-src-sel" class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+          ${candidates.map(c => {
+            const sc = Array.isArray(c.subtasks) ? c.subtasks.length : 0;
+            return `<option value="${esc(c.id)}" ${c.id === defaultSrc.id ? 'selected' : ''}>${esc(c.title)}（${c.fiscal_year || ''}年度 / サブ${sc}件）</option>`;
+          }).join('')}
+        </select>
+      </div>
+
+      <div id="at-merge-handover-wrap" class="hidden p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+        <label class="flex items-start gap-2 text-xs font-bold text-indigo-950 cursor-pointer">
+          <input id="at-merge-handover-phases" type="checkbox" class="mt-0.5 accent-indigo-600 shrink-0" checked>
+          <span>①〜③ 引継ぎフェーズ（1年生研修→方針/春休み→選曲/新体制）を自動付与し、テンプレート紐づけを「次年度引継ぎ」へ更新する</span>
+        </label>
+      </div>
+
+      <div id="at-merge-phase-custom-wrap" class="space-y-1">
+        <label for="at-merge-src-phase-label" class="block text-[11px] font-bold text-slate-600">取り込み側フェーズ名（任意・未設定項目に付与）</label>
+        <input id="at-merge-src-phase-label" type="text" maxlength="40" placeholder="例：① 事前準備"
+          class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+      </div>
+
+      <div id="at-merge-preview" class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1"></div>
+
+      <label class="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950 cursor-pointer">
+        <input id="at-merge-del-src" type="checkbox" class="mt-0.5 accent-amber-600 shrink-0" checked>
+        <span>DB再取得で全項目の保存を確認した後、統合元タスクを削除する（不一致・エラー時は絶対に削除しません）</span>
+      </label>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" data-close-modal="1" class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-extrabold">キャンセル</button>
+        <button type="submit" id="at-merge-submit-btn" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">🔀 統合を実行</button>
+      </div>
+    </form>
+  `, root => {
+    const srcSel = root.querySelector('#at-merge-src-sel');
+    const handoverWrap = root.querySelector('#at-merge-handover-wrap');
+    const handoverChk = root.querySelector('#at-merge-handover-phases');
+    const customPhaseWrap = root.querySelector('#at-merge-phase-custom-wrap');
+    const customPhaseInp = root.querySelector('#at-merge-src-phase-label');
+    const previewEl = root.querySelector('#at-merge-preview');
+    const delChk = root.querySelector('#at-merge-del-src');
+    const submitBtn = root.querySelector('#at-merge-submit-btn');
+
+    const getSrc = () => candidates.find(c => c.id === srcSel?.value) || null;
+    const isHandoverPair = src => Boolean(isTargetHandover && src && /1年生|１年生|研修/.test(String(src.title || '')));
+
+    const refreshPreview = () => {
+      const src = getSrc();
+      if (!src || !previewEl) return;
+      const pairOn = isHandoverPair(src);
+      handoverWrap?.classList.toggle('hidden', !pairOn);
+      customPhaseWrap?.classList.toggle('hidden', pairOn);
+      if (pairOn && handoverChk && handoverChk.dataset.touched !== '1') handoverChk.checked = true;
+      const tgtCount = Array.isArray(targetTask.subtasks) ? targetTask.subtasks.length : 0;
+      const srcSubs = Array.isArray(src.subtasks) ? src.subtasks : [];
+      const addCount = srcSubs.length > 0 ? srcSubs.length : 1;
+      previewEl.innerHTML = `
+        <div class="font-extrabold text-slate-900">統合プレビュー：合計 ${tgtCount + addCount} 件のサブタスクになります</div>
+        <div>・既存（${esc(targetTask.title)}）：${tgtCount}件 ／ 取込（${esc(src.title)}）：${addCount}件</div>
+        <div>・担当全員・期限・提出必須フラグ・詳細メモ・親タスク説明を<strong>そっくり保持</strong>します</div>
+      `;
+    };
+
+    handoverChk?.addEventListener('change', () => { handoverChk.dataset.touched = '1'; });
+    srcSel?.addEventListener('change', refreshPreview);
+    refreshPreview();
+
+    root.querySelector('#at-merge-form')?.addEventListener('submit', e => {
+      e.preventDefault();
+      const src = getSrc();
+      if (!src) return;
+      withButtonLock(submitBtn, async () => {
+        try {
+          const applyHandover = isHandoverPair(src) && Boolean(handoverChk?.checked);
+          const { mergedTask, importedSubIds } = buildMergedAdminTaskPayload(targetTask, src, {
+            applyHandoverPhases: applyHandover,
+            sourcePhaseLabel: !applyHandover ? String(customPhaseInp?.value || '').trim() : '',
+            templateKey: applyHandover ? 'next_year_handover' : undefined,
+            category: applyHandover ? '次年度引継ぎ' : undefined
+          });
+
+          const saved = await saveAdminTaskRow(mergedTask, false, { expectedUpdatedAt: targetTask.updated_at });
+          if (!saved || !saved.id) throw new Error('統合先タスクの保存結果を確認できませんでした');
+
+          // DB再取得して全 importedSubIds の永続化を検証（1件でも欠落があれば統合元は絶対に削除しない）
+          const { data: verifyRow, error: verifyErr } = await sb
+            .from('admin_tasks')
+            .select('id, subtasks')
+            .eq('id', targetTask.id)
+            .single();
+          if (verifyErr || !verifyRow) {
+            throw new Error(`保存後のDB検証に失敗したため統合元タスクは削除しませんでした：${verifyErr?.message || ''}`);
+          }
+          const savedSubIds = new Set((Array.isArray(verifyRow.subtasks) ? verifyRow.subtasks : []).map(s => String(s?.id || '')));
+          const missing = importedSubIds.filter(id => !savedSubIds.has(String(id)));
+          if (missing.length > 0) {
+            throw new Error(`取り込み項目のうち ${missing.length}件 が確認できないため、統合元タスクは削除しませんでした`);
+          }
+
+          if (delChk?.checked) {
+            const delRes = await sb.from('admin_tasks').delete().eq('id', src.id).select('id');
+            assertAffectedRows(delRes, 1, '統合元タスクが見つからないか、削除権限がありません');
+            db.adminTasks = (db.adminTasks || []).filter(x => x && x.id !== src.id);
+          }
+
+          closeModal(true);
+          renderView();
+          showToast(
+            delChk?.checked
+              ? `🔀 「${src.title}」の全 ${importedSubIds.length}件 を「${targetTask.title}」へ統合し、元タスクを削除しました`
+              : `🔀 「${src.title}」の全 ${importedSubIds.length}件 を「${targetTask.title}」へ統合しました（元タスクは保持）`,
+            'success'
+          );
+        } catch (err) {
+          showToast(`統合エラー：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+        }
+      });
+    });
+  });
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     normalizeSeasonalTaskKey,
     normalizeAdminTask,
+    buildMergedAdminTaskPayload,
     getPendingVerifyItems,
     isUserAssignedToAdminTask,
     isUserAssignedToSubtask,

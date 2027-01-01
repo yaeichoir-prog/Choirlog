@@ -2729,6 +2729,12 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
                 ? `🔓 ${isSub ? 'このサブタスクを' : ''}部員にも公開する（顧問のみ解除）`
                 : `🔒 ${isSub ? 'このサブタスクを' : ''}顧問のみ表示にする`}
             </button>
+            ${!isSub && !parentAdvOnly && t.subtasks.length > 0 ? `
+              <button type="button" id="atd-sub-adv-bulk-btn"
+                class="w-full py-2 px-3 rounded-xl bg-slate-50 hover:bg-rose-50 border border-slate-200 text-slate-800 text-xs font-extrabold transition">
+                🔒 サブタスクの顧問のみを一括仕分け（${t.subtasks.filter(s => Boolean(s.advisor_only)).length}/${t.subtasks.length}件）
+              </button>
+            ` : ''}
             ${isSub && parentAdvOnly ? '<p class="text-[10px] font-bold text-rose-700 text-center">※ 親タスク自体が「🔒 顧問のみ」のため、部員には表示されません</p>' : ''}
           </div>
         ` : ''}
@@ -2927,6 +2933,10 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
       closeModal();
       ui.tab = 'accounting';
       renderView();
+    });
+
+    root.querySelector('#atd-sub-adv-bulk-btn')?.addEventListener('click', () => {
+      openAdminTaskAdvisorVisibilityModal(t.id);
     });
 
     root.querySelector('#atd-advisor-only-btn')?.addEventListener('click', async e => {
@@ -3233,6 +3243,14 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
           </div>
           <span class="text-slate-400 text-base font-bold shrink-0">›</span>
         </button>
+        ${isAdvUser && !isPastMode && isSub && !t.advisor_only ? `
+          <button type="button" data-at-sub-adv-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" data-next-adv="${st.advisor_only ? '0' : '1'}"
+            aria-label="${st.advisor_only ? 'このサブタスクの顧問のみ表示を解除' : 'このサブタスクを顧問のみ表示にする'}"
+            title="${st.advisor_only ? '顧問のみ表示中（タップで部員にも公開）' : '部員にも公開中（タップで顧問のみ表示）'}"
+            class="at-sub-adv-quick-btn min-w-[36px] min-h-[36px] px-2 py-1 rounded-xl border text-xs font-extrabold shrink-0 transition ${st.advisor_only ? 'bg-slate-800 hover:bg-slate-900 text-white border-slate-800' : 'bg-slate-50 hover:bg-rose-50 text-slate-500 border-slate-200'}">
+            ${st.advisor_only ? '🔒' : '🔓'}
+          </button>
+        ` : ''}
         ${(() => {
           const advLink = isSub ? resolveAdvisorAutoTaskJumpLink(st, t) : null;
           return advLink ? `<button type="button" data-at-adv-link="${esc(t.id)}" data-at-adv-sub="${esc(st.id)}" class="at-adv-link-btn px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap">${esc(advLink.label)}</button>` : '';
@@ -3367,6 +3385,14 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
           </div>
           <span class="text-slate-400 text-sm font-bold shrink-0">›</span>
         </button>
+        ${isAdvUser && !isPastMode && !t.advisor_only ? `
+          <button type="button" data-at-sub-adv-toggle="${esc(t.id)}" data-sub-id="${esc(st.id)}" data-next-adv="${st.advisor_only ? '0' : '1'}"
+            aria-label="${st.advisor_only ? 'このサブタスクの顧問のみ表示を解除' : 'このサブタスクを顧問のみ表示にする'}"
+            title="${st.advisor_only ? '顧問のみ表示中（タップで部員にも公開）' : '部員にも公開中（タップで顧問のみ表示）'}"
+            class="at-sub-adv-quick-btn min-w-[36px] min-h-[36px] px-2 py-1 rounded-xl border text-xs font-extrabold shrink-0 transition ${st.advisor_only ? 'bg-slate-800 hover:bg-slate-900 text-white border-slate-800' : 'bg-slate-50 hover:bg-rose-50 text-slate-500 border-slate-200'}">
+            ${st.advisor_only ? '🔒' : '🔓'}
+          </button>
+        ` : ''}
         ${(() => {
           const advLink = resolveAdvisorAutoTaskJumpLink(st, t);
           return advLink ? `<button type="button" data-at-adv-link="${esc(t.id)}" data-at-adv-sub="${esc(st.id)}" class="at-adv-link-btn px-2 py-1 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold shrink-0 whitespace-nowrap">${esc(advLink.label)}</button>` : '';
@@ -3437,6 +3463,15 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
 
       ${isExpanded ? `
         <div class="pt-1">
+          ${isAdvUser && !isPastMode && !t.advisor_only && t.subtasks.length > 0 ? `
+            <div class="pb-1.5 flex items-center justify-between gap-2">
+              <span class="text-[10px] font-bold text-slate-500">🔓/🔒 でサブタスク単位に公開切替</span>
+              <button type="button" data-atask-bulk-adv="${esc(t.id)}"
+                class="atask-bulk-adv-btn px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-rose-50 border border-slate-200 text-slate-800 text-[10px] font-extrabold shrink-0">
+                🔒 顧問のみをまとめて仕分け
+              </button>
+            </div>
+          ` : ''}
           ${undoneSubs.map(renderSimpleSubRowHTML).join('')}
           ${doneSubs.length ? `
             <div class="pt-2">
@@ -6863,6 +6898,39 @@ function bindAdminTasksListActions(scopeEl) {
       return;
     }
 
+    const advQuickBtn = target.closest('.at-sub-adv-quick-btn');
+    if (advQuickBtn) {
+      await withButtonLock(advQuickBtn, async () => {
+        const tid = advQuickBtn.dataset.atSubAdvToggle || '';
+        const sid = advQuickBtn.dataset.subId || '';
+        const nextAdv = advQuickBtn.dataset.nextAdv === '1';
+        if (!tid || !sid) return;
+        const raw = (db.adminTasks || []).find(x => x && x.id === tid);
+        const t = normalizeAdminTask(raw);
+        const st = t?.subtasks?.find(s => s.id === sid);
+        try {
+          await setAdminTaskAdvisorOnly(tid, sid, nextAdv);
+          rerenderKeepScroll();
+          showToast(
+            nextAdv
+              ? `🔒「${st?.title || 'サブタスク'}」を顧問のみ表示にしました`
+              : `🔓「${st?.title || 'サブタスク'}」を部員にも公開しました`,
+            'success'
+          );
+        } catch (err) {
+          showToast(`公開範囲の更新エラー：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+        }
+      });
+      return;
+    }
+
+    const bulkAdvBtn = target.closest('.atask-bulk-adv-btn');
+    if (bulkAdvBtn) {
+      const tid = bulkAdvBtn.dataset.ataskBulkAdv || '';
+      if (tid) openAdminTaskAdvisorVisibilityModal(tid);
+      return;
+    }
+
     const advLinkBtn = target.closest('.at-adv-link-btn');
     if (advLinkBtn) {
       const taskId = advLinkBtn.dataset.atAdvLink;
@@ -7045,6 +7113,21 @@ function bindAdminTasksListActions(scopeEl) {
 
 function bindAdminTasksView() {
   clearTimeout(_adminTaskKwTimer);
+  if (typeof isAdvisor === 'function' && isAdvisor()) {
+    Promise.resolve().then(async () => {
+      if (typeof window.autoSyncAdvisorOpsTasksIfNeeded !== 'function' && typeof ensureScriptsLoaded === 'function') {
+        await ensureScriptsLoaded(['js/accounting.js']).catch(() => {});
+      }
+      if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+        const syncRes = await window.autoSyncAdvisorOpsTasksIfNeeded({ source: 'admin_tasks_view' });
+        if (syncRes?.changed && ui.tab === 'adminTasks') {
+          const y = window.scrollY;
+          renderView();
+          window.scrollTo(0, y);
+        }
+      }
+    }).catch(() => {});
+  }
   document.getElementById('atask-add-menu-btn')?.addEventListener('click', () => openAdminTaskAddMenuModal());
   document.getElementById('atask-open-pending-verify')?.addEventListener('click', () => openAdminTaskPendingVerifyModal());
   document.getElementById('atask-open-seasonal')?.addEventListener('click', () => openAdminTaskSeasonalModal());
@@ -7949,11 +8032,175 @@ function openMergeAdminTaskModal(targetTask) {
   });
 }
 
+function applySubtaskAdvisorOnlySelection(task, selectedSubIds = []) {
+  if (!task || typeof task !== 'object') {
+    return { task: null, changedCount: 0 };
+  }
+  const selSet = selectedSubIds instanceof Set
+    ? new Set([...selectedSubIds].map(id => String(id || '')))
+    : new Set((Array.isArray(selectedSubIds) ? selectedSubIds : []).map(id => String(id || '')));
+  let changedCount = 0;
+  const origSubs = Array.isArray(task.subtasks) ? task.subtasks : [];
+  const nextSubs = origSubs.map(sub => {
+    if (!sub || typeof sub !== 'object') return sub;
+    const nextVal = selSet.has(String(sub.id || ''));
+    if (Boolean(sub.advisor_only) !== nextVal) {
+      changedCount += 1;
+      return { ...sub, advisor_only: nextVal };
+    }
+    return { ...sub };
+  });
+  return {
+    task: {
+      ...task,
+      subtasks: nextSubs
+    },
+    changedCount
+  };
+}
+
+function openAdminTaskAdvisorVisibilityModal(taskId) {
+  if (typeof isAdvisor !== 'function' || !isAdvisor()) {
+    showToast('顧問のみ表示の仕分けは顧問アカウントのみ行えます', 'warn');
+    return;
+  }
+  const raw = (db.adminTasks || []).find(x => x && x.id === taskId);
+  const t = normalizeAdminTask(raw);
+  if (!t || !Array.isArray(t.subtasks) || !t.subtasks.length) {
+    showToast('仕分け対象のサブタスクがありません', 'info');
+    return;
+  }
+  if (t.advisor_only) {
+    showToast('この親タスクはすでに全体が「🔒 顧問のみ」です', 'info');
+    return;
+  }
+
+  const advisorIds = new Set(
+    (Array.isArray(db?.members) ? db.members : [])
+      .filter(m => m && m.role === 'advisor')
+      .map(m => String(m.id))
+  );
+  const initialSelected = new Set(t.subtasks.filter(s => Boolean(s.advisor_only)).map(s => String(s.id)));
+
+  openModal(`
+    <div class="space-y-3.5">
+      <div class="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <h2 class="text-base font-extrabold text-slate-900">🔒 サブタスクの顧問のみ一括仕分け</h2>
+          <p class="text-xs font-bold text-slate-500 truncate">${esc(t.title)}</p>
+        </div>
+        <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
+      </div>
+
+      <p class="text-xs text-slate-600 leading-relaxed bg-rose-50/70 border border-rose-200 rounded-xl p-2.5">
+        チェックしたサブタスクは部員・幹部から非表示（🔒 顧問のみ）になります。親タスク自体は公開のまま維持されます。
+      </p>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" id="at-bulk-adv-pick-unassigned"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 text-[11px] font-extrabold border border-slate-200">
+          担当が顧問のみ/未割当をチェック
+        </button>
+        <button type="button" id="at-bulk-adv-clear"
+          class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-extrabold border border-slate-200">
+          全解除
+        </button>
+        <span id="at-bulk-adv-count" class="ml-auto text-xs font-extrabold text-rose-700">${initialSelected.size}/${t.subtasks.length}件 選択中</span>
+      </div>
+
+      <div id="at-bulk-adv-list" class="space-y-1.5 max-h-[52vh] overflow-y-auto pr-0.5">
+        ${t.subtasks.map(st => {
+          const checked = initialSelected.has(String(st.id));
+          const asgIds = getSubtaskAssigneeIds(st);
+          const asgLabel = asgIds.length ? asgIds.map(id => resolveMemberDisplayName(id, '部員')).join('・') : '未割当';
+          const isAdvOrUnassigned = asgIds.length === 0 || asgIds.every(id => advisorIds.has(String(id)));
+          return `
+            <label class="at-bulk-adv-row flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${checked ? 'bg-rose-50/60 border-rose-300' : 'bg-white border-slate-200 hover:bg-slate-50'}"
+              data-adv-or-unassigned="${isAdvOrUnassigned ? '1' : '0'}">
+              <input type="checkbox" class="at-bulk-adv-chk mt-0.5 w-4 h-4 rounded text-slate-800 shrink-0" value="${esc(st.id)}" ${checked ? 'checked' : ''}>
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-bold leading-snug ${st.done ? 'line-through text-slate-500' : 'text-slate-900'}">${esc(st.title)}</span>
+                  ${st.advisor_only ? '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[9px] font-extrabold">現在🔒</span>' : ''}
+                </div>
+                <div class="flex items-center gap-2 flex-wrap text-[10px] text-slate-500 font-bold">
+                  ${st.due_date ? `<span>📅 ${esc(formatCompactDueWithDow(st.due_date))}</span>` : ''}
+                  <span>👤 ${esc(asgLabel)}</span>
+                </div>
+              </div>
+            </label>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+        <button type="button" data-close-modal="1" class="flex-1 min-h-[44px] py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">キャンセル</button>
+        <button type="button" id="at-bulk-adv-save" class="flex-1 min-h-[44px] py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold">変更を保存</button>
+      </div>
+    </div>
+  `, root => {
+    const updateCountUI = () => {
+      const chks = [...root.querySelectorAll('.at-bulk-adv-chk')];
+      const checkedCount = chks.filter(c => c.checked).length;
+      const countEl = root.querySelector('#at-bulk-adv-count');
+      if (countEl) countEl.textContent = `${checkedCount}/${chks.length}件 選択中`;
+      chks.forEach(c => {
+        const row = c.closest('.at-bulk-adv-row');
+        if (!row) return;
+        row.classList.toggle('bg-rose-50/60', c.checked);
+        row.classList.toggle('border-rose-300', c.checked);
+        row.classList.toggle('bg-white', !c.checked);
+        row.classList.toggle('border-slate-200', !c.checked);
+      });
+    };
+
+    root.querySelectorAll('.at-bulk-adv-chk').forEach(c => c.addEventListener('change', updateCountUI));
+
+    root.querySelector('#at-bulk-adv-pick-unassigned')?.addEventListener('click', () => {
+      root.querySelectorAll('.at-bulk-adv-row').forEach(row => {
+        if (row.dataset.advOrUnassigned === '1') {
+          const c = row.querySelector('.at-bulk-adv-chk');
+          if (c) c.checked = true;
+        }
+      });
+      updateCountUI();
+    });
+
+    root.querySelector('#at-bulk-adv-clear')?.addEventListener('click', () => {
+      root.querySelectorAll('.at-bulk-adv-chk').forEach(c => { c.checked = false; });
+      updateCountUI();
+    });
+
+    root.querySelector('#at-bulk-adv-save')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+      const selectedSet = new Set(
+        [...root.querySelectorAll('.at-bulk-adv-chk:checked')].map(c => String(c.value || '')).filter(Boolean)
+      );
+      const { task: nextTask, changedCount } = applySubtaskAdvisorOnlySelection(t, selectedSet);
+      if (changedCount === 0) {
+        showToast('公開範囲の変更はありませんでした', 'info');
+        closeModal(true);
+        return;
+      }
+      try {
+        await saveAdminTaskRow(nextTask, false);
+        closeModal(true);
+        const y = window.scrollY;
+        renderView();
+        window.scrollTo(0, y);
+        showToast(`🔒 ${changedCount}件 のサブタスク公開範囲を更新しました`, 'success');
+      } catch (err) {
+        showToast(`更新エラー：${typeof formatErrorJP === 'function' ? formatErrorJP(err) : err.message}`, 'error');
+      }
+    }));
+  }, { wide: true });
+}
+
 if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     normalizeSeasonalTaskKey,
     normalizeAdminTask,
     buildMergedAdminTaskPayload,
+    applySubtaskAdvisorOnlySelection,
     getPendingVerifyItems,
     isUserAssignedToAdminTask,
     isUserAssignedToSubtask,

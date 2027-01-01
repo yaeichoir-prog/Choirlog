@@ -966,6 +966,18 @@ async function loadAccountingData(force = false, opts = {}) {
     if (!booksInYear.some(b => b.id === ACC_STATE.selectedBookId)) {
       ACC_STATE.selectedBookId = booksInYear[0]?.id || '';
     }
+    const accSnapshot = {
+      books: ACC_STATE.books.slice(),
+      categories: ACC_STATE.categories.slice(),
+      transactions: ACC_STATE.transactions.slice()
+    };
+    Promise.resolve().then(() => {
+      autoSyncAdvisorOpsTasksIfNeeded({
+        fiscalYear: targetYear,
+        source: 'accounting_load',
+        accountingData: accSnapshot
+      }).catch(e => console.warn('[AdvisorAutoSync] accounting_load skipped:', e?.message || e));
+    });
   } catch (err) {
     if (seq !== _accLoadSeq) return;
     ACC_STATE.error = typeof formatErrorJP === 'function' ? formatErrorJP(err) : String(err?.message || err);
@@ -2309,11 +2321,16 @@ function openAccountingTransactionModal(book, existingTx = null) {
         removeLocalAccountingTx(existingTx.id);
         if (typeof syncAdvisorAutoWorkflowTask === 'function') {
           const fyDel = Number(book.fiscal_year) || getDefaultAccountingFiscalYear();
+          const catMapDel = new Map(cats.map(c => [String(c.id), String(c.name || '')]));
+          const wasLecPlanned = isLecturerHonorariumPlannedTx(existingTx, book, catMapDel);
           await Promise.all([
             syncAdvisorAutoWorkflowTask({ kind: 'accounting', fiscalYear: fyDel, itemKey: `acc_voucher:${book.id}:${existingTx.id}`, removeIfOpen: true }),
             syncAdvisorAutoWorkflowTask({ kind: 'accounting', fiscalYear: fyDel, itemKey: `acc_planned:${book.id}:${existingTx.id}`, removeIfOpen: true }),
             syncAdvisorAutoWorkflowTask({ kind: 'accounting', fiscalYear: fyDel, itemKey: `acc_reimb:${book.id}:${existingTx.id}`, removeIfOpen: true })
           ]).catch(() => {});
+          if (wasLecPlanned) {
+            await autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: fyDel, force: true, source: 'tx_delete' }).catch(() => {});
+          }
         }
         showToast('明細を削除しました', 'success');
         closeModal(true);
@@ -2399,8 +2416,11 @@ function openAccountingTransactionModal(book, existingTx = null) {
         if (savedTx && typeof syncAdvisorAutoWorkflowTask === 'function') {
           const fyTx = Number(book.fiscal_year) || getDefaultAccountingFiscalYear();
           const txAmtLabel = fmtYen(savedTx.amount || 0);
+          const catMapTx = new Map(cats.map(c => [String(c.id), String(c.name || '')]));
+          const isSavedLecPlanned = isLecturerHonorariumPlannedTx(savedTx, book, catMapTx);
+          const wasLecPlanned = isEdit && isLecturerHonorariumPlannedTx(existingTx, book, catMapTx);
           const jobs = [];
-          if (!isEdit && savedTx.status === 'planned') {
+          if (!isEdit && savedTx.status === 'planned' && !isSavedLecPlanned) {
             jobs.push(syncAdvisorAutoWorkflowTask({
               kind: 'accounting',
               fiscalYear: fyTx,
@@ -2424,7 +2444,7 @@ function openAccountingTransactionModal(book, existingTx = null) {
               phaseLabel: '💳 顧問立替の精算'
             }));
           }
-          if (isEdit && existingTx?.status === 'planned' && savedTx.status === 'confirmed') {
+          if (isEdit && existingTx?.status === 'planned' && savedTx.status === 'confirmed' && !wasLecPlanned) {
             jobs.push(syncAdvisorAutoWorkflowTask({
               kind: 'accounting',
               fiscalYear: fyTx,
@@ -2441,6 +2461,9 @@ function openAccountingTransactionModal(book, existingTx = null) {
               complete: true,
               noteAppend: `✓ ${todayIso} 精算済へ変更`
             }));
+          }
+          if (isSavedLecPlanned || wasLecPlanned || (isEdit && (existingTx?.status === 'planned' || savedTx.status === 'planned'))) {
+            jobs.push(autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: fyTx, force: true, source: 'tx_save' }));
           }
           if (jobs.length) await Promise.all(jobs).catch(() => {});
         }
@@ -2784,6 +2807,8 @@ function openAccountingProposalModal(fiscalYear) {
         if (autoTaskEnabled && savedTx && typeof syncAdvisorAutoWorkflowTask === 'function') {
           const fyTask = Number(selectedBook.fiscal_year) || fy;
           const vLabel = ACCOUNTING_VOUCHER_LABELS[chosenVoucherType || action.voucherType] || action.voucherLabel || '伝票';
+          const propCatMap = new Map([[String(catId), String(catName || '')]]);
+          const isPropLecPlanned = isLecturerHonorariumPlannedTx(savedTx, selectedBook, propCatMap);
           const taskJobs = [];
           if (action.needsVoucher) {
             taskJobs.push(syncAdvisorAutoWorkflowTask({
@@ -2798,16 +2823,20 @@ function openAccountingProposalModal(fiscalYear) {
             }));
           }
           if (action.status === 'planned') {
-            taskJobs.push(syncAdvisorAutoWorkflowTask({
-              kind: 'accounting',
-              fiscalYear: fyTask,
-              itemKey: `acc_planned:${selectedBook.id}:${savedTx.id}`,
-              title: `[支払予定] ${selectedBook.name}：${summary}（${fmtYen(amount)}円）確定`,
-              description: `会計ブック：${selectedBook.name}\n日付：${txDate}${counterparty ? `\n相手先：${counterparty}` : ''}`,
-              dueDate: txDate,
-              phase: 'planned',
-              phaseLabel: '⏳ 支払・入金予定の確定'
-            }));
+            if (isPropLecPlanned) {
+              taskJobs.push(autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: fyTask, force: true, source: 'proposal_save' }));
+            } else {
+              taskJobs.push(syncAdvisorAutoWorkflowTask({
+                kind: 'accounting',
+                fiscalYear: fyTask,
+                itemKey: `acc_planned:${selectedBook.id}:${savedTx.id}`,
+                title: `[支払予定] ${selectedBook.name}：${summary}（${fmtYen(amount)}円）確定`,
+                description: `会計ブック：${selectedBook.name}\n日付：${txDate}${counterparty ? `\n相手先：${counterparty}` : ''}`,
+                dueDate: txDate,
+                phase: 'planned',
+                phaseLabel: '⏳ 支払・入金予定の確定'
+              }));
+            }
           }
           if (action.payment_method === 'advisor_advance' && action.reimbursement_status === 'pending') {
             taskJobs.push(syncAdvisorAutoWorkflowTask({
@@ -2981,10 +3010,6 @@ function renderAccountingView() {
             </select>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="acc-sync-tasks-btn"
-              class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 text-xs font-extrabold whitespace-nowrap">
-              📌 未処理をタスク化
-            </button>
             <button type="button" id="acc-proposal-btn"
               class="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
               🧾 会計起案・処理
@@ -3784,16 +3809,6 @@ function bindAccountingView() {
     });
   });
 
-  document.getElementById('acc-sync-tasks-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
-    const fy = Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
-    const res = await syncAllPendingAccountingTasks(fy);
-    showToast(
-      res.count > 0
-        ? `🔒 顧問のみ事務タスクへ未処理 ${res.count}件 を同期しました`
-        : '同期対象の未処理（支払予定・立替未精算）はありません',
-      res.count > 0 ? 'success' : 'info'
-    );
-  }));
   document.getElementById('acc-proposal-btn')?.addEventListener('click', () => openAccountingProposalModal(Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear()));
   document.getElementById('acc-new-book-btn')?.addEventListener('click', () => openAccountingBookModal(null));
 
@@ -3934,13 +3949,20 @@ function bindAccountingView() {
         if (error) throw error;
         if (updatedTx) upsertLocalAccountingTx(updatedTx);
         if (typeof syncAdvisorAutoWorkflowTask === 'function') {
-          await syncAdvisorAutoWorkflowTask({
-            kind: 'accounting',
-            fiscalYear: Number(book.fiscal_year) || getDefaultAccountingFiscalYear(),
-            itemKey: `acc_planned:${book.id}:${id}`,
-            complete: true,
-            noteAppend: '✓ 会計画面で確定済'
-          }).catch(() => {});
+          const fyConfirm = Number(book.fiscal_year) || getDefaultAccountingFiscalYear();
+          const catMapC = new Map(cats.map(c => [String(c.id), String(c.name || '')]));
+          const wasLecC = isLecturerHonorariumPlannedTx(targetTx, book, catMapC);
+          if (wasLecC) {
+            await autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: fyConfirm, force: true, source: 'tx_confirm' }).catch(() => {});
+          } else {
+            await syncAdvisorAutoWorkflowTask({
+              kind: 'accounting',
+              fiscalYear: fyConfirm,
+              itemKey: `acc_planned:${book.id}:${id}`,
+              complete: true,
+              noteAppend: '✓ 会計画面で確定済'
+            }).catch(() => {});
+          }
         }
         renderView();
         showToast(patch.voucher_no ? `確定済に変更しました（証憑No. ${patch.voucher_no}）` : '確定済に変更しました', 'success');
@@ -4945,46 +4967,696 @@ async function syncAdvisorAutoWorkflowTask({
   }
 }
 
-async function syncAllPendingAccountingTasks(fiscalYear) {
-  if (!ensureAdvisorAccessForAccounting() || !sb) return { count: 0 };
-  const fy = Number(fiscalYear) || Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
-  const books = (ACC_STATE.books || []).filter(b => b && Number(b.fiscal_year) === fy && !b.is_closed);
-  const bookMap = new Map(books.map(b => [String(b.id), b]));
-  let count = 0;
-  for (const tx of (ACC_STATE.transactions || [])) {
-    if (!tx) continue;
-    const bk = bookMap.get(String(tx.book_id));
-    if (!bk) continue;
-    const isPlanned = String(tx.status || 'confirmed') === 'planned';
-    const isPendingAdv = !isPlanned && String(tx.entry_kind || 'normal') === 'normal' && tx.type === 'expense' && tx.payment_method === 'advisor_advance' && tx.reimbursement_status === 'pending';
-    if (isPlanned) {
-      const saved = await syncAdvisorAutoWorkflowTask({
-        kind: 'accounting',
-        fiscalYear: fy,
-        itemKey: `acc_planned:${bk.id}:${tx.id}`,
-        title: `[支払予定] ${bk.name}：${tx.summary}（${fmtYen(tx.amount)}円）確定`,
-        description: `会計ブック：${bk.name}\n日付：${tx.transaction_date}${tx.counterparty ? `\n相手先：${tx.counterparty}` : ''}`,
-        dueDate: tx.transaction_date || '',
-        phase: 'planned',
-        phaseLabel: '⏳ 支払・入金予定の確定'
-      });
-      if (saved) count += 1;
-    }
-    if (isPendingAdv) {
-      const saved = await syncAdvisorAutoWorkflowTask({
-        kind: 'accounting',
-        fiscalYear: fy,
-        itemKey: `acc_reimb:${bk.id}:${tx.id}`,
-        title: `[立替精算] ${bk.name}：${tx.summary}（${fmtYen(tx.amount)}円）精算`,
-        description: `会計ブック：${bk.name}\n日付：${tx.transaction_date}${tx.counterparty ? `\n相手先：${tx.counterparty}` : ''}`,
-        dueDate: tx.transaction_date || '',
-        phase: 'reimb',
-        phaseLabel: '💳 顧問立替の精算'
-      });
-      if (saved) count += 1;
+const ADVISOR_AUTO_MANAGED_PREFIXES = {
+  accounting: ['acc_planned:', 'acc_reimb:'],
+  docs: ['adv_lec_unpaid:', 'adv_col:']
+};
+
+const _advisorAutoSyncCache = {
+  lastByYear: new Map(),
+  inFlightByYear: new Map()
+};
+
+function normalizeLecturerMatchKey(str) {
+  return String(str || '').normalize('NFKC').replace(/[\s\u3000・、,，。()（）]/g, '').toLowerCase();
+}
+
+function isLecturerHonorariumPlannedTx(tx, book = null, categoryMap = null) {
+  if (!tx) return false;
+  if (String(tx.status || 'confirmed') !== 'planned') return false;
+  if (String(tx.entry_kind || 'normal') !== 'normal') return false;
+  if (String(tx.type || '') !== 'expense') return false;
+  if (book && String(book.book_type || '') === 'student_council_lecturer') return true;
+  const catName = typeof categoryMap?.get === 'function'
+    ? String(categoryMap.get(String(tx.category_id || '')) || '')
+    : (categoryMap && typeof categoryMap === 'object' ? String(categoryMap[String(tx.category_id || '')] || '') : '');
+  if (/謝礼/.test(catName)) return true;
+  return /講師|謝礼/.test(String(tx.summary || ''));
+}
+
+function resolveNextLecturerVisitDate({
+  lecturerName = '',
+  plannedDates = [],
+  calendarItems = [],
+  lecturerProfiles = [],
+  todayIso = ''
+} = {}) {
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || '').slice(0, 10))
+    ? String(todayIso).slice(0, 10)
+    : (typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10));
+  const dateSet = new Set();
+  for (const d of (Array.isArray(plannedDates) ? plannedDates : [])) {
+    const iso = String(d || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) dateSet.add(iso);
+  }
+  const cleanName = String(lecturerName || '').trim();
+  const normFull = normalizeLecturerMatchKey(cleanName);
+  const parts = cleanName.split(/[\s\u3000]+/).map(s => s.trim()).filter(Boolean);
+  const normFamily = parts.length >= 1 ? normalizeLecturerMatchKey(parts[0]) : '';
+  const matchedProfile = (Array.isArray(lecturerProfiles) ? lecturerProfiles : []).find(lp => {
+    const lpName = normalizeLecturerMatchKey(lp?.name || lp?.displayName || '');
+    return lpName && (lpName === normFull || (normFamily && lpName.startsWith(normFamily)));
+  }) || null;
+  const calMarks = String(matchedProfile?.calendarMark || '')
+    .split(/[,、，/／|]/)
+    .map(s => normalizeLecturerMatchKey(s))
+    .filter(Boolean);
+
+  if (normFull || normFamily || calMarks.length) {
+    for (const ev of (Array.isArray(calendarItems) ? calendarItems : [])) {
+      if (!ev || !ev.target_date) continue;
+      const syncState = String(ev.sync_state || '');
+      if (syncState === 'calendar_deleted' || syncState === 'ignored') continue;
+      const evIso = String(ev.target_date).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(evIso)) continue;
+      const hay = normalizeLecturerMatchKey(`${ev.summary ?? ev.title ?? ''} ${ev.description || ''}`);
+      if (!hay) continue;
+      const hitFull = normFull && normFull !== '（講師未指定）' && normFull !== '講師' && hay.includes(normFull);
+      const hitFamily = normFamily && normFamily.length >= 2 && normFamily !== '（講師未指定）' && normFamily !== '講師' && hay.includes(normFamily);
+      const hitMark = calMarks.some(mk => mk && hay.includes(mk));
+      if (hitFull || hitFamily || hitMark) dateSet.add(evIso);
     }
   }
-  return { count };
+
+  const allDates = [...dateSet].sort();
+  const upcoming = allDates.filter(d => d >= today);
+  const nextDate = upcoming[0] || '';
+  const past = allDates.filter(d => d < today);
+  const lastPastDate = past.length ? past[past.length - 1] : '';
+  return {
+    nextDate,
+    isFuture: Boolean(nextDate),
+    lastPastDate,
+    upcomingCount: upcoming.length,
+    allDates
+  };
+}
+
+function buildPendingAccountingAutoSubtasks({
+  books = [],
+  categories = [],
+  transactions = [],
+  fiscalYear = null
+} = {}) {
+  const fy = Number(fiscalYear) || getDefaultAccountingFiscalYear();
+  const openBooks = (Array.isArray(books) ? books : []).filter(b => b && Number(b.fiscal_year) === fy && !b.is_closed);
+  const bookMap = new Map(openBooks.map(b => [String(b.id), b]));
+  const catMap = new Map((Array.isArray(categories) ? categories : []).filter(c => c && c.id).map(c => [String(c.id), String(c.name || '')]));
+  const desired = [];
+  const lecturerPlannedTxIds = new Set();
+
+  for (const tx of (Array.isArray(transactions) ? transactions : [])) {
+    if (!tx) continue;
+    const bk = bookMap.get(String(tx.book_id || ''));
+    if (!bk) continue;
+    const isPlanned = String(tx.status || 'confirmed') === 'planned';
+    if (isPlanned) {
+      if (isLecturerHonorariumPlannedTx(tx, bk, catMap)) {
+        lecturerPlannedTxIds.add(String(tx.id));
+        continue;
+      }
+      desired.push({
+        item_key: `acc_planned:${bk.id}:${tx.id}`,
+        title: `[支払予定] ${bk.name}：${tx.summary}（${fmtYen(tx.amount)}円）確定`,
+        description: `会計ブック：${bk.name}\n日付：${tx.transaction_date}${tx.counterparty ? `\n相手先：${tx.counterparty}` : ''}`,
+        due_date: tx.transaction_date ? String(tx.transaction_date).slice(0, 10) : '',
+        phase: 'planned',
+        phase_label: '⏳ 支払・入金予定の確定'
+      });
+      continue;
+    }
+    const isPendingAdv = String(tx.entry_kind || 'normal') === 'normal'
+      && String(tx.type || '') === 'expense'
+      && String(tx.payment_method || '') === 'advisor_advance'
+      && String(tx.reimbursement_status || '') === 'pending';
+    if (isPendingAdv) {
+      desired.push({
+        item_key: `acc_reimb:${bk.id}:${tx.id}`,
+        title: `[立替精算] ${bk.name}：${tx.summary}（${fmtYen(tx.amount)}円）精算`,
+        description: `会計ブック：${bk.name}\n日付：${tx.transaction_date}${tx.counterparty ? `\n相手先：${tx.counterparty}` : ''}`,
+        due_date: tx.transaction_date ? String(tx.transaction_date).slice(0, 10) : '',
+        phase: 'reimb',
+        phase_label: '💳 顧問立替の精算'
+      });
+    }
+  }
+  return { desired, lecturerPlannedTxIds };
+}
+
+function buildPendingDocsAutoSubtasks({
+  plannedLecturerTxs = [],
+  books = [],
+  collections = [],
+  calendarItems = [],
+  lecturerProfiles = [],
+  todayIso = ''
+} = {}) {
+  const bookMap = new Map((Array.isArray(books) ? books : []).filter(b => b && b.id).map(b => [String(b.id), b]));
+  const allPlannedDatesByLecturer = new Map();
+  const groupMap = new Map();
+
+  for (const tx of (Array.isArray(plannedLecturerTxs) ? plannedLecturerTxs : [])) {
+    if (!tx || String(tx.status || 'confirmed') !== 'planned') continue;
+    const name = String(tx.counterparty || '').trim() || '講師';
+    const bookId = tx.book_id ? String(tx.book_id) : '';
+    const txDate = String(tx.transaction_date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+      if (!allPlannedDatesByLecturer.has(name)) allPlannedDatesByLecturer.set(name, []);
+      allPlannedDatesByLecturer.get(name).push(txDate);
+    }
+    const gKey = `${bookId || 'any'}::${name}`;
+    if (!groupMap.has(gKey)) {
+      const bObj = bookId ? (bookMap.get(bookId) || null) : null;
+      groupMap.set(gKey, {
+        bookId: bookId || 'any',
+        bookName: bObj ? String(bObj.name || '') : '',
+        name,
+        count: 0,
+        total: 0,
+        dates: [],
+        minDate: ''
+      });
+    }
+    const g = groupMap.get(gKey);
+    g.count += 1;
+    g.total += Math.max(0, Math.round(Number(tx.amount) || 0));
+    if (/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+      g.dates.push(txDate);
+      if (!g.minDate || txDate < g.minDate) g.minDate = txDate;
+    }
+  }
+
+  const desired = [];
+  for (const g of groupMap.values()) {
+    const visitInfo = resolveNextLecturerVisitDate({
+      lecturerName: g.name,
+      plannedDates: allPlannedDatesByLecturer.get(g.name) || g.dates,
+      calendarItems,
+      lecturerProfiles,
+      todayIso
+    });
+    const dueDate = visitInfo.nextDate || visitInfo.lastPastDate || g.minDate || '';
+    const sortedDates = [...new Set(g.dates)].sort();
+    const headDates = sortedDates.slice(0, 6).map(d => {
+      const parts = d.split('-');
+      return `${Number(parts[1])}/${Number(parts[2])}`;
+    }).join(', ');
+    const moreLabel = sortedDates.length > 6 ? ` 他${sortedDates.length - 6}日` : '';
+    const descLines = [
+      g.bookName ? `会計ブック：${g.bookName}` : '',
+      `未払い：${g.count}件 / 計${fmtYen(g.total)}円`,
+      sortedDates.length ? `対象日：${headDates}${moreLabel}` : '',
+      visitInfo.nextDate
+        ? `次回来校日：${visitInfo.nextDate}`
+        : `次回来校日：未登録${(visitInfo.lastPastDate || g.minDate) ? `（最終予定 ${visitInfo.lastPastDate || g.minDate}）` : ''}`
+    ].filter(Boolean);
+    desired.push({
+      item_key: `adv_lec_unpaid:${g.bookId}:${g.name}`,
+      title: `[講師謝礼精算] ${g.name}（${g.bookName ? `${g.bookName}・` : ''}未払${g.count}件 / 計${fmtYen(g.total)}円）`,
+      description: descLines.join('\n'),
+      due_date: dueDate,
+      phase: 'lecturer',
+      phase_label: '🎓 講師謝礼・領収書',
+      reopen: true
+    });
+  }
+
+  for (const col of (Array.isArray(collections) ? collections : [])) {
+    if (!col || !col.id || col.linked_accounting_tx_id) continue;
+    desired.push({
+      item_key: `adv_col:${col.id}`,
+      title: `[徴収管理] ${col.title || '徴収シート'}（回収＆会計記帳）`,
+      description: col.event_date ? `予定・実施日：${String(col.event_date).slice(0, 10)}` : '',
+      due_date: col.event_date ? String(col.event_date).slice(0, 10) : '',
+      phase: 'collection',
+      phase_label: '💰 徴収管理'
+    });
+  }
+
+  return desired;
+}
+
+function reconcileAdvisorAutoWorkflowTask(existingTask, desiredSubSpecs = [], opts = {}) {
+  const fy = Number(opts.fiscalYear || existingTask?.fiscal_year) || getDefaultAccountingFiscalYear();
+  const kind = opts.kind === 'docs' ? 'docs' : 'accounting';
+  const advisorUid = String(opts.advisorUid || '').trim();
+  const nowIso = String(opts.nowIso || new Date().toISOString());
+  const managedPrefixes = Array.isArray(opts.managedPrefixes) && opts.managedPrefixes.length
+    ? opts.managedPrefixes
+    : (ADVISOR_AUTO_MANAGED_PREFIXES[kind] || []);
+  const autoCompleteMissing = opts.autoCompleteMissing !== false;
+  const specs = (Array.isArray(desiredSubSpecs) ? desiredSubSpecs : []).filter(s => s && String(s.item_key || '').trim());
+
+  const isManagedKey = ik => {
+    const k = String(ik || '').trim();
+    return Boolean(k) && managedPrefixes.some(p => k.startsWith(p));
+  };
+  const shouldRemoveObsolete = sub => {
+    const fn = opts.removeObsoleteKeys;
+    if (typeof fn === 'function') return Boolean(fn(sub));
+    if (fn instanceof Set) return fn.has(String(sub?.item_key || '').trim());
+    return false;
+  };
+  const appendNoteUnique = (cur, add) => {
+    const cleanAdd = String(add || '').trim();
+    if (!cleanAdd) return String(cur || '');
+    const curStr = String(cur || '').trim();
+    if (curStr.includes(cleanAdd)) return curStr;
+    return curStr ? `${curStr}\n${cleanAdd}` : cleanAdd;
+  };
+
+  if (!existingTask && specs.length === 0) {
+    return { task: null, changed: false, isNew: false };
+  }
+
+  const isNew = !existingTask;
+  const meta = buildAdvisorAutoTaskContainerMeta(kind, fy);
+  const baseTask = existingTask
+    ? {
+        ...existingTask,
+        advisor_only: true,
+        subtasks: Array.isArray(existingTask.subtasks)
+          ? existingTask.subtasks.map(s => (s && typeof s === 'object' ? { ...s, advisor_only: true } : s)).filter(Boolean)
+          : []
+      }
+    : {
+        id: String(opts.newTaskId || `atask_auto_${kind}_${fy}_${Math.random().toString(36).slice(2, 8)}`),
+        ...meta,
+        event_id: null,
+        event_ids: [],
+        due_date: null,
+        priority: 'normal',
+        assignee_ids: advisorUid ? [advisorUid] : [],
+        subtasks: [],
+        status: 'open',
+        completed_by: null,
+        completed_at: null,
+        require_submission: false,
+        submission_prompt: '',
+        submission_note: '',
+        submission_url: '',
+        verified_by: null,
+        verified_at: null,
+        advisor_comment: '',
+        advisor_only: true
+      };
+
+  const subs = [...baseTask.subtasks];
+  const desiredMap = new Map(specs.map(s => [String(s.item_key).trim(), s]));
+  let changed = false;
+
+  // 1. 既存サブタスクの更新・旧重複削除・処理済みの自動完了
+  for (let i = subs.length - 1; i >= 0; i--) {
+    const cur = { ...subs[i], advisor_only: true };
+    const ik = String(cur.item_key || '').trim();
+    if (!isManagedKey(ik)) continue;
+
+    if (desiredMap.has(ik)) {
+      const spec = desiredMap.get(ik);
+      const cleanTitle = String(spec.title || '').trim();
+      const cleanDue = spec.due_date ? String(spec.due_date).slice(0, 10) : '';
+      const cleanDesc = String(spec.description ?? '').trim();
+      const cleanPhase = String(spec.phase || '').trim();
+      const cleanPhaseLabel = String(spec.phase_label || '').trim();
+      const wantReopen = Boolean(spec.reopen) && Boolean(cur.done);
+      const nextDone = wantReopen ? false : Boolean(cur.done);
+      const nextTitle = (cur.done && !wantReopen) ? cur.title : (cleanTitle || cur.title);
+      const nextDue = (cur.done && !wantReopen) ? (cur.due_date || cleanDue) : cleanDue;
+      const nextDesc = (cur.done && !wantReopen) ? String(cur.description || '') : (cleanDesc || String(cur.description || ''));
+      if (
+        nextDone !== Boolean(cur.done) ||
+        nextTitle !== String(cur.title || '') ||
+        String(nextDue || '') !== String(cur.due_date || '') ||
+        nextDesc !== String(cur.description || '') ||
+        (cleanPhase && cleanPhase !== String(cur.phase || '')) ||
+        (cleanPhaseLabel && cleanPhaseLabel !== String(cur.phase_label || ''))
+      ) {
+        cur.done = nextDone;
+        if (wantReopen) {
+          cur.done_by = '';
+          cur.done_at = null;
+        }
+        cur.title = nextTitle;
+        cur.due_date = nextDue || null;
+        cur.description = nextDesc;
+        if (cleanPhase) cur.phase = cleanPhase;
+        if (cleanPhaseLabel) cur.phase_label = cleanPhaseLabel;
+        subs[i] = cur;
+        changed = true;
+      }
+      desiredMap.delete(ik);
+    } else if (!cur.done) {
+      if (shouldRemoveObsolete(cur)) {
+        subs.splice(i, 1);
+        changed = true;
+      } else if (autoCompleteMissing) {
+        cur.done = true;
+        if (!cur.done_by) cur.done_by = advisorUid;
+        if (!cur.done_at) cur.done_at = nowIso;
+        cur.description = appendNoteUnique(cur.description, '✓ 自動同期により完了（元データ処理済）');
+        subs[i] = cur;
+        changed = true;
+      }
+    }
+  }
+
+  // 2. 新規サブタスクの追加
+  for (const spec of desiredMap.values()) {
+    const cleanTitle = String(spec.title || '').trim();
+    if (!cleanTitle) continue;
+    const cleanDue = spec.due_date ? String(spec.due_date).slice(0, 10) : '';
+    subs.push({
+      id: String(spec.id || `sub_auto_${Math.random().toString(36).slice(2, 9)}`),
+      item_key: String(spec.item_key).trim(),
+      title: cleanTitle,
+      description: String(spec.description ?? '').trim(),
+      due_date: cleanDue || null,
+      phase: String(spec.phase || '').trim(),
+      phase_label: String(spec.phase_label || '').trim(),
+      done: false,
+      assignee_ids: advisorUid ? [advisorUid] : [],
+      assignee_id: advisorUid || '',
+      done_by: '',
+      done_at: null,
+      require_submission: false,
+      submission_prompt: '',
+      submission_note: '',
+      submission_url: '',
+      verified_by: '',
+      verified_at: null,
+      advisor_comment: '',
+      advisor_only: true
+    });
+    changed = true;
+  }
+
+  if (!changed) {
+    return { task: existingTask, changed: false, isNew: false };
+  }
+
+  baseTask.subtasks = subs.map(s => ({ ...s, advisor_only: true }));
+  const undoneSubs = baseTask.subtasks.filter(s => !s.done);
+  if (undoneSubs.length > 0) {
+    baseTask.status = 'open';
+    baseTask.completed_by = null;
+    baseTask.completed_at = null;
+    const minDue = undoneSubs
+      .map(s => String(s.due_date || '').slice(0, 10))
+      .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()[0];
+    baseTask.due_date = minDue || null;
+  } else if (baseTask.subtasks.length > 0) {
+    baseTask.status = 'done';
+    baseTask.completed_by = baseTask.completed_by || advisorUid || null;
+    baseTask.completed_at = baseTask.completed_at || nowIso;
+  } else {
+    baseTask.status = 'done';
+    baseTask.completed_by = baseTask.completed_by || advisorUid || null;
+    baseTask.completed_at = baseTask.completed_at || nowIso;
+  }
+
+  return { task: baseTask, changed: true, isNew };
+}
+
+async function saveReconciledAdvisorAutoTask(kind, fiscalYear, desiredSubSpecs, opts = {}) {
+  try {
+    if (typeof isAdvisor !== 'function' || !isAdvisor() || !sb) return { saved: null, changed: false };
+    const fy = Number(fiscalYear) || getDefaultAccountingFiscalYear();
+    const tplKey = kind === 'docs' ? ADVISOR_AUTO_TASK_KEYS.docs : ADVISOR_AUTO_TASK_KEYS.accounting;
+    const advisorUid = typeof currentUser !== 'undefined' ? (currentUser?.id || '') : '';
+
+    let existing = Array.isArray(db?.adminTasks)
+      ? db.adminTasks.find(t => t && t.template_key === tplKey && Number(t.fiscal_year) === fy && Boolean(t.advisor_only)) || null
+      : null;
+
+    if (!existing) {
+      const { data: rows } = await sb
+        .from('admin_tasks')
+        .select('*')
+        .eq('template_key', tplKey)
+        .eq('fiscal_year', fy)
+        .eq('advisor_only', true)
+        .order('updated_at', { ascending: false })
+        .limit(1);
+      if (Array.isArray(rows) && rows[0]) existing = rows[0];
+    }
+
+    const attemptSave = async curTask => {
+      const merged = reconcileAdvisorAutoWorkflowTask(curTask, desiredSubSpecs, {
+        ...opts,
+        kind,
+        fiscalYear: fy,
+        advisorUid
+      });
+      if (!merged.changed || !merged.task) return { skipped: true };
+      const rpcPayload = {
+        ...merged.task,
+        advisor_only: true,
+        updated_at: new Date().toISOString()
+      };
+      const rpcRes = await sb.rpc('save_admin_task_atomic', {
+        p_task: rpcPayload,
+        p_is_new: Boolean(merged.isNew),
+        p_expected_updated_at: merged.isNew ? null : (curTask?.updated_at || null)
+      });
+      if (rpcRes.error) throw rpcRes.error;
+      if (rpcRes.data && rpcRes.data.ok === false) {
+        return { conflict: rpcRes.data.code === 'CONFLICT', current: rpcRes.data.current || null, error: rpcRes.data.error };
+      }
+      const saved = rpcRes.data?.task || rpcPayload;
+      if (typeof db !== 'undefined' && typeof upsertByIdInArray === 'function') {
+        db.adminTasks = upsertByIdInArray(db.adminTasks || [], saved, 'id', true);
+      }
+      if (typeof renderDesktopSidebar === 'function') renderDesktopSidebar();
+      if (typeof renderMobileNav === 'function') renderMobileNav();
+      return { saved, isNew: merged.isNew };
+    };
+
+    let res = await attemptSave(existing);
+    if (res.conflict && res.current) {
+      res = await attemptSave(res.current);
+    }
+    if (res.error) throw new Error(res.error);
+    return { saved: res.saved || null, changed: Boolean(!res.skipped && res.saved) };
+  } catch (err) {
+    console.warn('[AdvisorAutoTask] reconcile skipped:', err?.message || err);
+    return { saved: null, changed: false };
+  }
+}
+
+async function autoSyncAdvisorOpsTasksIfNeeded({
+  fiscalYear = null,
+  force = false,
+  source = '',
+  accountingData = null,
+  docsData = null
+} = {}) {
+  if (typeof isAdvisor !== 'function' || !isAdvisor() || !sb) return { synced: false, changed: false };
+  const fy = Number(fiscalYear) || Number(typeof ACC_STATE === 'object' ? ACC_STATE.selectedYear : 0) || getDefaultAccountingFiscalYear();
+  const modeKey = `${fy}:${accountingData ? 'acc' : (docsData ? 'doc' : 'all')}`;
+
+  if (_advisorAutoSyncCache.inFlightByYear.has(modeKey)) {
+    return _advisorAutoSyncCache.inFlightByYear.get(modeKey);
+  }
+  const lastAt = _advisorAutoSyncCache.lastByYear.get(modeKey) || 0;
+  if (!force && lastAt && (Date.now() - lastAt) < 45000) {
+    return { synced: false, changed: false, skippedCooldown: true };
+  }
+
+  const job = (async () => {
+    try {
+      let accChanged = false;
+      let docsChanged = false;
+      const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+      const fyStart = `${fy}-04-01`;
+      const fyEnd = `${fy + 1}-03-31`;
+
+      const parseLecturerProfilesFromSettings = settings => {
+        const out = [];
+        const rawList = Array.isArray(settings?.lecturer_profiles) ? settings.lecturer_profiles : [];
+        rawList.forEach(p => {
+          if (p && p.name) out.push({ name: String(p.name).trim(), calendarMark: String(p.calendarMark || p.calendar_mark || '').trim() });
+        });
+        if (typeof db !== 'undefined' && Array.isArray(db?.members)) {
+          db.members.forEach(m => {
+            if (!m || !['trainer', 'accompanist', 'conductor'].includes(String(m.role || ''))) return;
+            const name = String(m.nickname || m.display_name || '').trim();
+            if (!name) return;
+            if (!out.some(x => x.name === name)) {
+              out.push({ name, calendarMark: String(m.calendar_mark || '').trim() });
+            }
+          });
+        }
+        return out;
+      };
+
+      const isObsoleteOldLecturerKey = sub => /^adv_lec_unpaid:\d{4}-\d{2}:/.test(String(sub?.item_key || '').trim());
+
+      if (accountingData) {
+        const { desired, lecturerPlannedTxIds } = buildPendingAccountingAutoSubtasks({
+          books: accountingData.books || [],
+          categories: accountingData.categories || [],
+          transactions: accountingData.transactions || [],
+          fiscalYear: fy
+        });
+        const accRes = await saveReconciledAdvisorAutoTask('accounting', fy, desired, {
+          managedPrefixes: ADVISOR_AUTO_MANAGED_PREFIXES.accounting,
+          removeObsoleteKeys: sub => {
+            const ik = String(sub?.item_key || '').trim();
+            if (!ik.startsWith('acc_planned:')) return false;
+            const parts = ik.split(':');
+            const txId = parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || '');
+            return lecturerPlannedTxIds.has(txId);
+          }
+        });
+        accChanged = accRes.changed;
+        // 会計のみ読込時でも、講師謝礼予定の更新（確定・新規・削除）があれば docs 側も整合
+        if (lecturerPlannedTxIds.size > 0 || ['tx_save', 'tx_confirm', 'tx_delete', 'proposal_save'].includes(source)) {
+          const openBooks = (accountingData.books || []).filter(b => b && Number(b.fiscal_year) === fy && !b.is_closed);
+          const bookMap = new Map(openBooks.map(b => [String(b.id), b]));
+          const catMap = new Map((accountingData.categories || []).filter(c => c && c.id).map(c => [String(c.id), String(c.name || '')]));
+          const plannedLecTxs = (accountingData.transactions || []).filter(tx => {
+            const bk = bookMap.get(String(tx?.book_id || ''));
+            return bk && isLecturerHonorariumPlannedTx(tx, bk, catMap);
+          });
+          const [colRes, setRes, calRes] = await Promise.all([
+            sb.from('advisor_collections').select('id, title, event_date, linked_accounting_tx_id').eq('fiscal_year', fy).is('linked_accounting_tx_id', null).then(r => r, () => ({ data: [] })),
+            sb.from('advisor_office_settings').select('lecturer_profiles, lecturer_names').eq('fiscal_year', fy).maybeSingle().then(r => r, () => ({ data: null })),
+            sb.from('calendar_sync_items').select('id, target_date, summary, description, sync_state').gte('target_date', fyStart).lte('target_date', fyEnd).limit(1200).then(r => r, () => ({ data: [] }))
+          ]);
+          const lecProfiles = parseLecturerProfilesFromSettings(setRes?.data || null);
+          const desiredDocs = buildPendingDocsAutoSubtasks({
+            plannedLecturerTxs: plannedLecTxs,
+            books: openBooks,
+            collections: Array.isArray(colRes?.data) ? colRes.data : [],
+            calendarItems: Array.isArray(calRes?.data) ? calRes.data : [],
+            lecturerProfiles: lecProfiles,
+            todayIso
+          });
+          const docsRes = await saveReconciledAdvisorAutoTask('docs', fy, desiredDocs, {
+            managedPrefixes: ADVISOR_AUTO_MANAGED_PREFIXES.docs,
+            removeObsoleteKeys: isObsoleteOldLecturerKey
+          });
+          docsChanged = docsRes.changed;
+        }
+      } else if (docsData) {
+        const lecProfiles = parseLecturerProfilesFromSettings(docsData.settings || null);
+        const desiredDocs = buildPendingDocsAutoSubtasks({
+          plannedLecturerTxs: docsData.plannedLecturerTxs || [],
+          books: docsData.books || [],
+          collections: docsData.collections || [],
+          calendarItems: docsData.calendarItems || [],
+          lecturerProfiles: lecProfiles,
+          todayIso
+        });
+        const docsRes = await saveReconciledAdvisorAutoTask('docs', fy, desiredDocs, {
+          managedPrefixes: ADVISOR_AUTO_MANAGED_PREFIXES.docs,
+          removeObsoleteKeys: isObsoleteOldLecturerKey
+        });
+        docsChanged = docsRes.changed;
+      } else {
+        // フル同期（事務タスク画面表示時など）：1ラウンドで最小限の未処理データのみ取得
+        const [booksRes, colRes, setRes, calRes] = await Promise.all([
+          sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('fiscal_year', fy).eq('is_closed', false).then(r => r, () => ({ data: [] })),
+          sb.from('advisor_collections').select('id, title, event_date, linked_accounting_tx_id').eq('fiscal_year', fy).is('linked_accounting_tx_id', null).then(r => r, () => ({ data: [] })),
+          sb.from('advisor_office_settings').select('lecturer_profiles, lecturer_names').eq('fiscal_year', fy).maybeSingle().then(r => r, () => ({ data: null })),
+          sb.from('calendar_sync_items').select('id, target_date, summary, description, sync_state').gte('target_date', fyStart).lte('target_date', fyEnd).limit(1200).then(r => r, () => ({ data: [] }))
+        ]);
+        const openBooks = Array.isArray(booksRes?.data) ? booksRes.data : [];
+        const bookIds = openBooks.map(b => b.id).filter(Boolean);
+        let categories = [];
+        let transactions = [];
+        if (bookIds.length) {
+          const [catRes, txRes] = await Promise.all([
+            sb.from('accounting_categories').select('id, book_id, type, name').in('book_id', bookIds).then(r => r, () => ({ data: [] })),
+            sb.from('accounting_transactions')
+              .select('id, book_id, category_id, transaction_date, type, status, entry_kind, amount, summary, counterparty, payment_method, reimbursement_status')
+              .in('book_id', bookIds)
+              .or('status.eq.planned,reimbursement_status.eq.pending')
+              .limit(2000)
+              .then(r => r, () => ({ data: [] }))
+          ]);
+          categories = Array.isArray(catRes?.data) ? catRes.data : [];
+          transactions = Array.isArray(txRes?.data) ? txRes.data : [];
+        }
+        const { desired: desiredAcc, lecturerPlannedTxIds } = buildPendingAccountingAutoSubtasks({
+          books: openBooks,
+          categories,
+          transactions,
+          fiscalYear: fy
+        });
+        const bookMap = new Map(openBooks.map(b => [String(b.id), b]));
+        const catMap = new Map(categories.filter(c => c && c.id).map(c => [String(c.id), String(c.name || '')]));
+        const plannedLecTxs = transactions.filter(tx => {
+          const bk = bookMap.get(String(tx?.book_id || ''));
+          return bk && isLecturerHonorariumPlannedTx(tx, bk, catMap);
+        });
+        const lecProfiles = parseLecturerProfilesFromSettings(setRes?.data || null);
+        const desiredDocs = buildPendingDocsAutoSubtasks({
+          plannedLecturerTxs: plannedLecTxs,
+          books: openBooks,
+          collections: Array.isArray(colRes?.data) ? colRes.data : [],
+          calendarItems: Array.isArray(calRes?.data) ? calRes.data : [],
+          lecturerProfiles: lecProfiles,
+          todayIso
+        });
+        const [accRes, docsRes] = await Promise.all([
+          saveReconciledAdvisorAutoTask('accounting', fy, desiredAcc, {
+            managedPrefixes: ADVISOR_AUTO_MANAGED_PREFIXES.accounting,
+            removeObsoleteKeys: sub => {
+              const ik = String(sub?.item_key || '').trim();
+              if (!ik.startsWith('acc_planned:')) return false;
+              const parts = ik.split(':');
+              const txId = parts.length >= 3 ? parts.slice(2).join(':') : (parts[1] || '');
+              return lecturerPlannedTxIds.has(txId);
+            }
+          }),
+          saveReconciledAdvisorAutoTask('docs', fy, desiredDocs, {
+            managedPrefixes: ADVISOR_AUTO_MANAGED_PREFIXES.docs,
+            removeObsoleteKeys: isObsoleteOldLecturerKey
+          })
+        ]);
+        accChanged = accRes.changed;
+        docsChanged = docsRes.changed;
+      }
+
+      _advisorAutoSyncCache.lastByYear.set(modeKey, Date.now());
+      if (force) {
+        _advisorAutoSyncCache.lastByYear.set(`${fy}:all`, Date.now());
+      }
+      return { synced: true, changed: Boolean(accChanged || docsChanged), accChanged, docsChanged };
+    } catch (err) {
+      console.warn('[AdvisorAutoSync] failed:', err?.message || err);
+      return { synced: false, changed: false, error: err?.message || String(err) };
+    } finally {
+      _advisorAutoSyncCache.inFlightByYear.delete(modeKey);
+    }
+  })();
+
+  _advisorAutoSyncCache.inFlightByYear.set(modeKey, job);
+  return job;
+}
+
+async function syncAllPendingAccountingTasks(fiscalYear, opts = {}) {
+  if (!ensureAdvisorAccessForAccounting() || !sb) return { count: 0, changed: false };
+  const fy = Number(fiscalYear) || Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
+  const { desired, lecturerPlannedTxIds } = buildPendingAccountingAutoSubtasks({
+    books: ACC_STATE.books || [],
+    categories: ACC_STATE.categories || [],
+    transactions: ACC_STATE.transactions || [],
+    fiscalYear: fy
+  });
+  const res = await autoSyncAdvisorOpsTasksIfNeeded({
+    fiscalYear: fy,
+    force: opts?.force !== false,
+    source: opts?.source || 'sync_all_accounting',
+    accountingData: {
+      books: ACC_STATE.books || [],
+      categories: ACC_STATE.categories || [],
+      transactions: ACC_STATE.transactions || []
+    }
+  });
+  return { count: desired.length + lecturerPlannedTxIds.size, changed: Boolean(res?.changed) };
 }
 
 if (typeof window !== 'undefined') {
@@ -4992,6 +5664,8 @@ if (typeof window !== 'undefined') {
   window.resolveAdvisorAutoTaskLink = resolveAdvisorAutoTaskLink;
   window.syncAdvisorAutoWorkflowTask = syncAdvisorAutoWorkflowTask;
   window.syncAllPendingAccountingTasks = syncAllPendingAccountingTasks;
+  window.autoSyncAdvisorOpsTasksIfNeeded = autoSyncAdvisorOpsTasksIfNeeded;
+  window.isLecturerHonorariumPlannedTx = isLecturerHonorariumPlannedTx;
 }
 
 if (typeof globalThis !== 'undefined') {
@@ -5002,6 +5676,11 @@ if (typeof globalThis !== 'undefined') {
     buildAdvisorAutoTaskContainerMeta,
     mergeAdvisorAutoSubtaskIntoTask,
     resolveAdvisorAutoTaskLink,
+    isLecturerHonorariumPlannedTx,
+    resolveNextLecturerVisitDate,
+    buildPendingAccountingAutoSubtasks,
+    buildPendingDocsAutoSubtasks,
+    reconcileAdvisorAutoWorkflowTask,
     normalizeAccountingTemplateCategory,
     requiresAccountingVoucherDocument,
     resolveAccountingProposalAction,

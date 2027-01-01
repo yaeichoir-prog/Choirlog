@@ -1636,6 +1636,22 @@ async function loadAdvisorDocsData(force = false) {
     }
     ADV_STATE.loaded = true;
     applyAdvisorDocPrefillIfAny();
+    const docsSnapshot = {
+      books: ADV_STATE.accountingBooks.slice(),
+      plannedLecturerTxs: ADV_STATE.plannedLecturerTxs.slice(),
+      collections: ADV_STATE.collections.slice(),
+      calendarItems: ADV_STATE.calendarItems.slice(),
+      settings: ADV_STATE.settings ? { ...ADV_STATE.settings } : null
+    };
+    if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+      Promise.resolve().then(() => {
+        window.autoSyncAdvisorOpsTasksIfNeeded({
+          fiscalYear: fy,
+          source: 'advisor_docs_load',
+          docsData: docsSnapshot
+        }).catch(e => console.warn('[AdvisorAutoSync] advisor_docs_load skipped:', e?.message || e));
+      });
+    }
   } catch (err) {
     ADV_STATE.error = typeof formatErrorJP === 'function' ? formatErrorJP(err) : String(err?.message || err);
   } finally {
@@ -2424,18 +2440,8 @@ function openQuickLecturerVisitModal(s) {
         const fy = typeof getFiscalYearFromISO === 'function' ? (getFiscalYearFromISO(date) || ADV_STATE.selectedYear) : ADV_STATE.selectedYear;
         const selectedBookId = fy === ADV_STATE.selectedYear ? String(root.querySelector('#adv-qv-book')?.value || '').trim() : '';
         await insertLecturerPlannedAccountingTx({ fiscalYear: fy, date, lecturerName, kind, amount, memo, bookId: selectedBookId });
-        if (typeof window.syncAdvisorAutoWorkflowTask === 'function') {
-          const ym = String(date || '').slice(0, 7);
-          await window.syncAdvisorAutoWorkflowTask({
-            kind: 'docs',
-            fiscalYear: fy,
-            itemKey: `adv_lec_unpaid:${ym}:${lecturerName}`,
-            title: `[講師謝礼精算] ${lecturerName}（${ym}分・領収書＆会計確定）`,
-            description: `来校日：${date}${memo ? `\nメモ：${memo}` : ''}`,
-            dueDate: date,
-            phase: 'lecturer',
-            phaseLabel: '🎓 講師謝礼・領収書'
-          }).catch(() => {});
+        if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+          await window.autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: fy, force: true, source: 'lecturer_quick_visit' }).catch(() => {});
         }
 
         let calMsg = '';
@@ -2645,7 +2651,6 @@ function renderAdvisorDocsView() {
             </select>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="adv-sync-tasks-btn" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 text-xs font-extrabold whitespace-nowrap">📌 未処理をタスク化</button>
             <button type="button" id="adv-settings-btn" class="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold">⚙️ 基本設定</button>
           </div>
         </div>
@@ -3409,52 +3414,6 @@ function bindAdvisorDocsView() {
     renderView();
   });
 
-  document.getElementById('adv-sync-tasks-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
-    if (typeof window.syncAdvisorAutoWorkflowTask !== 'function') {
-      showToast('タスク連動モジュールが未読込です', 'warn');
-      return;
-    }
-    const fy = Number(ADV_STATE.selectedYear);
-    let count = 0;
-    const unpaidGroups = new Map();
-    for (const tx of (ADV_STATE.plannedLecturerTxs || [])) {
-      if (!tx || String(tx.status || '') !== 'planned') continue;
-      const ym = String(tx.transaction_date || '').slice(0, 7);
-      const name = String(tx.counterparty || '').trim() || '講師';
-      const k = `${ym}:${name}`;
-      if (!unpaidGroups.has(k)) unpaidGroups.set(k, { ym, name, minDate: tx.transaction_date || '' });
-      else if (tx.transaction_date && tx.transaction_date < unpaidGroups.get(k).minDate) unpaidGroups.get(k).minDate = tx.transaction_date;
-    }
-    for (const g of unpaidGroups.values()) {
-      const saved = await window.syncAdvisorAutoWorkflowTask({
-        kind: 'docs',
-        fiscalYear: fy,
-        itemKey: `adv_lec_unpaid:${g.ym}:${g.name}`,
-        title: `[講師謝礼精算] ${g.name}（${g.ym}分・領収書＆会計確定）`,
-        dueDate: g.minDate || '',
-        phase: 'lecturer',
-        phaseLabel: '🎓 講師謝礼・領収書'
-      }).catch(() => null);
-      if (saved) count += 1;
-    }
-    for (const col of (ADV_STATE.collections || [])) {
-      if (!col || col.linked_accounting_tx_id) continue;
-      const saved = await window.syncAdvisorAutoWorkflowTask({
-        kind: 'docs',
-        fiscalYear: fy,
-        itemKey: `adv_col:${col.id}`,
-        title: `[徴収管理] ${col.title || '徴収シート'}（回収＆会計記帳）`,
-        dueDate: col.event_date || '',
-        phase: 'collection',
-        phaseLabel: '💰 徴収管理'
-      }).catch(() => null);
-      if (saved) count += 1;
-    }
-    showToast(
-      count > 0 ? `🔒 顧問のみ事務タスクへ未処理 ${count}件 を同期しました` : '同期対象の未処理（未払い講師謝礼・未記帳徴収シート）はありません',
-      count > 0 ? 'success' : 'info'
-    );
-  }));
   document.getElementById('adv-settings-btn')?.addEventListener('click', openAdvisorOfficeSettingsModal);
 
   document.querySelectorAll('.adv-sub-tab').forEach(btn => {
@@ -4080,6 +4039,9 @@ function bindAdvisorDocsView() {
             memo: `カレンダー自動検知: ${v.eventTitle}`
           });
           await loadAdvisorDocsData(true);
+          if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+            await window.autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: Number(ADV_STATE.selectedYear), force: true, source: 'lecturer_cal_add' }).catch(() => {});
+          }
           renderView();
           showToast(`${v.date} ${v.lecturerName} を未払い予定へ計上しました`, 'success');
         } catch (err) {
@@ -4122,6 +4084,9 @@ function bindAdvisorDocsView() {
           await window.loadAccountingData(true, { fiscalYear: ADV_STATE.selectedYear }).catch(() => {});
         }
         await loadAdvisorDocsData(true);
+        if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+          await window.autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: Number(ADV_STATE.selectedYear), force: true, source: 'lecturer_cal_bulk_add' }).catch(() => {});
+        }
         renderView();
         showToast(`${detectedNow.length}件 を未払い予定へ計上しました`, 'success');
       } catch (err) {
@@ -4389,34 +4354,18 @@ function bindAdvisorDocsView() {
         } else {
           await loadAdvisorDocsData(true);
         }
-        if (typeof window.syncAdvisorAutoWorkflowTask === 'function') {
-          const lecFy = Number(ADV_STATE.selectedYear);
-          const doneJobs = [];
-          if (ADV_STATE.lecturerDocId) {
-            doneJobs.push(window.syncAdvisorAutoWorkflowTask({
-              kind: 'docs',
-              fiscalYear: lecFy,
-              itemKey: `adv_doc:lecturer_receipt:${ADV_STATE.lecturerDocId}`,
-              complete: true,
-              noteAppend: `✓ 「${book.name}」へ ¥${advFmtYen(calc.total)} 確定記帳済`
-            }));
-          }
-          const yms = [...new Set((d.sessions || []).map(sess => {
-            const iso = String(sess?.date || '');
-            return /^\d{4}-\d{2}/.test(iso) ? iso.slice(0, 7) : '';
-          }).filter(Boolean))];
-          if (d.lecturerName) {
-            yms.forEach(ym => {
-              doneJobs.push(window.syncAdvisorAutoWorkflowTask({
-                kind: 'docs',
-                fiscalYear: lecFy,
-                itemKey: `adv_lec_unpaid:${ym}:${d.lecturerName}`,
-                complete: true,
-                noteAppend: `✓ 領収書・会計確定済`
-              }));
-            });
-          }
-          if (doneJobs.length) await Promise.all(doneJobs).catch(() => {});
+        const lecFy = Number(ADV_STATE.selectedYear);
+        if (ADV_STATE.lecturerDocId && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+          await window.syncAdvisorAutoWorkflowTask({
+            kind: 'docs',
+            fiscalYear: lecFy,
+            itemKey: `adv_doc:lecturer_receipt:${ADV_STATE.lecturerDocId}`,
+            complete: true,
+            noteAppend: `✓ 「${book.name}」へ ¥${advFmtYen(calc.total)} 確定記帳済`
+          }).catch(() => {});
+        }
+        if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+          await window.autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: lecFy, force: true, source: 'lecturer_receipt_settle' }).catch(() => {});
         }
         renderView();
         if (cleanupErr) {

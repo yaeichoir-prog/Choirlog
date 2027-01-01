@@ -6390,7 +6390,8 @@ test('v20.166: 点検修正(CSS/二重送信/伝票ゲート/品名・予算残)
   assert.ok(accJs.includes('if (saveBtn?.disabled) return;'), '会計起案モーダルに二重送信ガードがあること');
   assert.ok(accJs.includes('requiresAccountingVoucherDocument(book)'), '出納帳の伝票ボタンが生徒会系ブック限定であること');
   assert.ok(accJs.includes('id="acc-prop-auto-task"'), '会計起案モーダルに自動タスク登録チェックがあること');
-  assert.ok(accJs.includes('id="acc-sync-tasks-btn"'), '会計管理に未処理一括タスク化ボタンがあること');
+  assert.ok(accJs.includes('function reconcileAdvisorAutoWorkflowTask('), '会計管理に差分一括同期 reconcileAdvisorAutoWorkflowTask があること');
+  assert.ok(accJs.includes('async function autoSyncAdvisorOpsTasksIfNeeded('), '会計管理に自動同期 autoSyncAdvisorOpsTasksIfNeeded があること');
 
   const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-02', getFiscalYearFromISO: () => 2026 };
   accBox.globalThis = accBox;
@@ -6696,4 +6697,201 @@ test('v20.168: 保護者会費シミュレーター・予定込着地見込・�
   assert.ok(!/口座|追徴|監査/.test(`${consultItem.title} ${consultItem.note}`), '公開テンプレに顧問機密語句が混入していないこと');
   assert.ok(yearEnd && yearEnd.items.some(it => /次年度幹部/.test(it.title)), '顧問専用年度末テンプレに次年度幹部相談があること');
   assert.ok(yearEnd && yearEnd.items.some(it => /定演後の今年度収支確定見込を保護者会へ早期提示/.test(it.title)), '顧問専用年度末テンプレに定演後早期提示があること');
+});
+
+test('v20.169: 会計/顧問文書自動タスク同期・講師次回来校日スライド・サブタスク顧問のみ一括仕分け', () => {
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const docsJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const atJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+
+  // 手動一括タスク化ボタンが撤去され、自動同期が組み込まれていること
+  assert.ok(!accJs.includes('id="acc-sync-tasks-btn"'), 'accounting.js から手動ボタンが撤去されていること');
+  assert.ok(!docsJs.includes('id="adv-sync-tasks-btn"'), 'advisor_docs.js から手動ボタンが撤去されていること');
+  assert.ok(accJs.includes("source: 'accounting_load'"), 'accounting読込時に自動同期が走ること');
+  assert.ok(docsJs.includes("source: 'advisor_docs_load'"), 'advisorDocs読込時に自動同期が走ること');
+  assert.ok(atJs.includes("source: 'admin_tasks_view'"), 'adminTasks表示時に自動同期が走ること');
+
+  // UI: サブタスク単体クイック切替 & 一括仕分け導線
+  assert.ok(atJs.includes('at-sub-adv-quick-btn'), 'サブタスク単体クイック鍵ボタンがあること');
+  assert.ok(atJs.includes('atask-bulk-adv-btn'), 'タスク展開部に一括仕分けボタンがあること');
+  assert.ok(atJs.includes('id="atd-sub-adv-bulk-btn"'), '親詳細モーダルに一括仕分けボタンがあること');
+
+  const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-10', getFiscalYearFromISO: () => 2026 };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const A = accBox.ChoirPure;
+
+  // 1. isLecturerHonorariumPlannedTx
+  const bookParents = { id: 'b_par', book_type: 'parents', fiscal_year: 2026, name: '保護者会費', is_closed: false };
+  const bookLec = { id: 'b_lec', book_type: 'student_council_lecturer', fiscal_year: 2026, name: '生徒会費（講師）', is_closed: false };
+  const catMap = new Map([['c_sharei', '謝礼'], ['c_hall', '会場費']]);
+  assert.equal(A.isLecturerHonorariumPlannedTx({ status: 'planned', entry_kind: 'normal', type: 'expense', category_id: 'c_hall', summary: '定演ホール' }, bookParents, catMap), false);
+  assert.equal(A.isLecturerHonorariumPlannedTx({ status: 'planned', entry_kind: 'normal', type: 'expense', category_id: 'c_sharei', summary: '指導' }, bookParents, catMap), true);
+  assert.equal(A.isLecturerHonorariumPlannedTx({ status: 'planned', entry_kind: 'normal', type: 'expense', category_id: 'c_hall', summary: '小林さん' }, bookLec, catMap), true);
+  assert.equal(A.isLecturerHonorariumPlannedTx({ status: 'confirmed', entry_kind: 'normal', type: 'expense', category_id: 'c_sharei', summary: '講師謝礼' }, bookLec, catMap), false);
+
+  // 2. resolveNextLecturerVisitDate（過去＋未来→最短未来、当日採用、カレンダー反映、未来なしフォールバック）
+  const v1 = A.resolveNextLecturerVisitDate({
+    lecturerName: '山田 太郎',
+    plannedDates: ['2027-01-05', '2027-01-18', '2027-01-25'],
+    calendarItems: [
+      { target_date: '2027-01-14', summary: '山田先生レッスン', sync_state: 'synced' },
+      { target_date: '2027-01-12', summary: '山田先生（削除済）', sync_state: 'calendar_deleted' }
+    ],
+    todayIso: '2027-01-10'
+  });
+  assert.equal(v1.nextDate, '2027-01-14', '削除済カレンダーを除外し最短未来日を返す');
+  assert.equal(v1.isFuture, true);
+  assert.equal(v1.lastPastDate, '2027-01-05');
+
+  const vToday = A.resolveNextLecturerVisitDate({
+    lecturerName: '山田 太郎',
+    plannedDates: ['2027-01-10', '2027-01-20'],
+    todayIso: '2027-01-10'
+  });
+  assert.equal(vToday.nextDate, '2027-01-10', '当日来校日はそのまま採用される');
+
+  const vSlid = A.resolveNextLecturerVisitDate({
+    lecturerName: '山田 太郎',
+    plannedDates: ['2027-01-10', '2027-01-20'],
+    todayIso: '2027-01-11'
+  });
+  assert.equal(vSlid.nextDate, '2027-01-20', '来校日経過後は次回来校日へスライドする');
+
+  const vPastOnly = A.resolveNextLecturerVisitDate({
+    lecturerName: '山田 太郎',
+    plannedDates: ['2026-12-20', '2027-01-05'],
+    todayIso: '2027-01-10'
+  });
+  assert.equal(vPastOnly.nextDate, '');
+  assert.equal(vPastOnly.isFuture, false);
+  assert.equal(vPastOnly.lastPastDate, '2027-01-05');
+
+  // 3. buildPendingAccountingAutoSubtasks & buildPendingDocsAutoSubtasks（重複排除・集約）
+  const accBuilt = A.buildPendingAccountingAutoSubtasks({
+    books: [bookParents, bookLec],
+    categories: [
+      { id: 'c_sharei', name: '謝礼' },
+      { id: 'c_hall', name: '会場費' }
+    ],
+    transactions: [
+      { id: 'tx_hall', book_id: 'b_par', category_id: 'c_hall', transaction_date: '2027-01-20', type: 'expense', status: 'planned', entry_kind: 'normal', amount: 50000, summary: 'ホール設備' },
+      { id: 'tx_adv', book_id: 'b_par', category_id: 'c_hall', transaction_date: '2027-01-08', type: 'expense', status: 'confirmed', entry_kind: 'normal', amount: 3000, summary: '消耗品', payment_method: 'advisor_advance', reimbursement_status: 'pending' },
+      { id: 'tx_lec1', book_id: 'b_lec', category_id: 'c_sharei', transaction_date: '2027-01-05', type: 'expense', status: 'planned', entry_kind: 'normal', amount: 4500, summary: '講師謝礼', counterparty: '小林祇龍' },
+      { id: 'tx_lec2', book_id: 'b_lec', category_id: 'c_sharei', transaction_date: '2027-01-15', type: 'expense', status: 'planned', entry_kind: 'normal', amount: 4500, summary: '講師謝礼', counterparty: '小林祇龍' }
+    ],
+    fiscalYear: 2026
+  });
+  assert.equal(accBuilt.desired.length, 2, '講師謝礼予定は acc_planned に重複生成されない');
+  assert.deepEqual([...accBuilt.desired.map(x => x.item_key)].sort(), ['acc_planned:b_par:tx_hall', 'acc_reimb:b_par:tx_adv']);
+  assert.equal(accBuilt.lecturerPlannedTxIds.size, 2);
+
+  const docsBuilt = A.buildPendingDocsAutoSubtasks({
+    plannedLecturerTxs: [
+      { id: 'tx_lec1', book_id: 'b_lec', transaction_date: '2027-01-05', status: 'planned', amount: 4500, counterparty: '小林祇龍' },
+      { id: 'tx_lec2', book_id: 'b_lec', transaction_date: '2027-01-15', status: 'planned', amount: 4500, counterparty: '小林祇龍' }
+    ],
+    books: [bookLec],
+    collections: [{ id: 'col_1', title: '楽譜代徴収', event_date: '2027-01-22', linked_accounting_tx_id: null }],
+    calendarItems: [],
+    todayIso: '2027-01-10'
+  });
+  assert.equal(docsBuilt.length, 2);
+  const lecTask = docsBuilt.find(x => x.item_key === 'adv_lec_unpaid:b_lec:小林祇龍');
+  assert.ok(lecTask, '講師×会計ルート単位で1タスクに集約される');
+  assert.equal(lecTask.due_date, '2027-01-15', '今日以降の最短来校日が期限になる');
+  assert.ok(lecTask.title.includes('未払2件 / 計9,000円'));
+  assert.equal(lecTask.reopen, true);
+
+  // 4. reconcileAdvisorAutoWorkflowTask（空スキップ・新規・差分なし・保護・自動完了・旧重複削除・再オープン）
+  const emptyRec = A.reconcileAdvisorAutoWorkflowTask(null, [], { kind: 'accounting', fiscalYear: 2026 });
+  assert.equal(emptyRec.changed, false);
+  assert.equal(emptyRec.task, null);
+
+  const first = A.reconcileAdvisorAutoWorkflowTask(null, accBuilt.desired, {
+    kind: 'accounting',
+    fiscalYear: 2026,
+    advisorUid: 'adv-1',
+    nowIso: '2027-01-10T00:00:00Z',
+    newTaskId: 'at_acc'
+  });
+  assert.equal(first.isNew, true);
+  assert.equal(first.changed, true);
+  assert.equal(first.task.subtasks.length, 2);
+
+  // 差分なし
+  const noop = A.reconcileAdvisorAutoWorkflowTask(first.task, accBuilt.desired, {
+    kind: 'accounting',
+    fiscalYear: 2026,
+    advisorUid: 'adv-1'
+  });
+  assert.equal(noop.changed, false);
+
+  // 保護対象（acc_voucher:）＆旧重複（acc_planned:b_lec:tx_lec1）の掃除＆処理済の自動完了
+  const mixedExisting = {
+    ...first.task,
+    subtasks: [
+      ...first.task.subtasks,
+      { id: 'sv', item_key: 'acc_voucher:b_lec:v1', title: '[生徒会伝票] 保護対象', done: false, advisor_only: true },
+      { id: 'so', item_key: 'acc_planned:b_lec:tx_lec1', title: '[支払予定] 旧講師重複', done: false, advisor_only: true }
+    ]
+  };
+  const reconciled = A.reconcileAdvisorAutoWorkflowTask(mixedExisting, [accBuilt.desired[0]], {
+    kind: 'accounting',
+    fiscalYear: 2026,
+    advisorUid: 'adv-1',
+    nowIso: '2027-01-11T00:00:00Z',
+    removeObsoleteKeys: sub => String(sub?.item_key || '') === 'acc_planned:b_lec:tx_lec1'
+  });
+  assert.equal(reconciled.changed, true);
+  assert.ok(reconciled.task.subtasks.some(s => s.item_key === 'acc_voucher:b_lec:v1' && !s.done), '管理対象外サブタスクは保持される');
+  assert.ok(!reconciled.task.subtasks.some(s => s.item_key === 'acc_planned:b_lec:tx_lec1'), '旧講師重複は削除される');
+  const completedReimb = reconciled.task.subtasks.find(s => s.item_key === 'acc_reimb:b_par:tx_adv');
+  assert.equal(completedReimb.done, true, '元データが消えた立替精算は自動完了される');
+  assert.ok(completedReimb.description.includes('自動同期により完了'));
+
+  // 完了済の講師タスクが再発生（reopen: true）したら未完了へ戻る
+  const doneDocs = {
+    id: 'at_doc',
+    template_key: 'advisor_auto_docs_ops',
+    fiscal_year: 2026,
+    advisor_only: true,
+    status: 'done',
+    subtasks: [
+      { id: 'sl', item_key: 'adv_lec_unpaid:b_lec:小林祇龍', title: '旧', done: true, done_by: 'adv-1', done_at: '2027-01-01T00:00:00Z', due_date: '2027-01-01', advisor_only: true }
+    ]
+  };
+  const reopened = A.reconcileAdvisorAutoWorkflowTask(doneDocs, [lecTask], {
+    kind: 'docs',
+    fiscalYear: 2026,
+    advisorUid: 'adv-1'
+  });
+  assert.equal(reopened.changed, true);
+  assert.equal(reopened.task.status, 'open');
+  assert.equal(reopened.task.subtasks[0].done, false);
+  assert.equal(reopened.task.subtasks[0].due_date, '2027-01-15');
+
+  // 5. applySubtaskAdvisorOnlySelection
+  const atBox = { window: {}, globalThis: {}, db: { members: [] } };
+  atBox.globalThis = atBox;
+  vm.createContext(atBox);
+  vm.runInContext(atJs, atBox);
+  const sampleTask = {
+    id: 't1',
+    title: '定演準備',
+    advisor_only: false,
+    subtasks: [
+      { id: 's1', title: 'プログラム印刷', assignee_ids: ['u1'], description: '生徒担当', advisor_only: false },
+      { id: 's2', title: '外部業者振込', assignee_ids: ['adv1'], description: '請求書確認', advisor_only: false },
+      { id: 's3', title: 'ホール契約書押印', assignee_ids: [], description: '校長決裁', advisor_only: true }
+    ]
+  };
+  const selRes = atBox.ChoirPure.applySubtaskAdvisorOnlySelection(sampleTask, ['s2', 's3']);
+  assert.equal(selRes.changedCount, 1);
+  assert.equal(selRes.task.advisor_only, false, '親タスクの公開状態は維持される');
+  assert.equal(selRes.task.subtasks[0].advisor_only, false);
+  assert.equal(selRes.task.subtasks[1].advisor_only, true);
+  assert.equal(selRes.task.subtasks[1].description, '請求書確認', '他フィールドが維持される');
+  assert.equal(selRes.task.subtasks[2].advisor_only, true);
 });

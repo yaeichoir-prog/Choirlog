@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.159';
+const CHOIR_APP_VERSION = '20.160';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -3476,9 +3476,6 @@ function isNonSingingStaffProfile(p = profile) {
 function isAdvisorOrExternalStaff(p = profile) {
   return isActiveMemberProfile(p) && isNonSingingStaffProfile(p);
 }
-function isInstructorOrStaff(p = profile) {
-  return isAdvisorOrExternalStaff(p);
-}
 function canPublishDirectly(p = profile) {
   return isAdvisorOrExternalStaff(p);
 }
@@ -3786,43 +3783,6 @@ function formatDur(start, end) {
   return h > 0 ? (m > 0 ? `${h}時間${m}分` : `${h}時間`) : `${m}分`;
 }
 
-function parseMin(val) {
-  const m = String(val || '').match(/(\d+)/);
-  return m ? parseInt(m[1], 10) : 5;
-}
-
-function parseSlotDuration(rangeStr) {
-  let total = 0;
-  for (const m of String(rangeStr || '').matchAll(/(\d{1,2}:\d{2})\s*[〜~\-]\s*(\d{1,2}:\d{2})/g)) {
-    total += Math.max(0, timeToMin(m[2]) - timeToMin(m[1]));
-  }
-  return total;
-}
-
-function buildTimeOptions(selected) {
-  const times = [];
-  for (let m = 6 * 60; m <= 22 * 60; m += 5) {
-    times.push(minToTime(m));
-  }
-  const cleanSel = /^\d{1,2}:\d{2}$/.test(String(selected || '').trim())
-    ? minToTime(timeToMin(String(selected).trim()))
-    : '';
-  if (cleanSel && !times.includes(cleanSel)) {
-    times.push(cleanSel);
-    times.sort((a, b) => timeToMin(a) - timeToMin(b));
-  }
-  const matchTarget = cleanSel || selected;
-  return times.map(t => `<option value="${t}" ${t === matchTarget ? 'selected' : ''}>${t}</option>`).join('');
-}
-
-function buildMinuteOptions(selected) {
-  const mins = [1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30, 40, 45, 60, 90, 120];
-  const target = Number(selected) || 5;
-  if (!mins.includes(target)) mins.push(target);
-  mins.sort((a, b) => a - b);
-  return mins.map(m => `<option value="${m}" ${m === target ? 'selected' : ''}>${m}分</option>`).join('');
-}
-
 // ----------------------------------------------------------------------------
 // 6. 曲・本番・予定・小節パース系ヘルパー
 // ----------------------------------------------------------------------------
@@ -3853,39 +3813,6 @@ function openSongDetailTab(songId) {
   if (typeof renderView === 'function') renderView();
   if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-}
-
-/**
- * 初期ロード枠より過去の本番別大会記録をオンデマンドで取得してマージする
- */
-async function ensureEventMemosLoaded(eventId) {
-  if (!sb || !eventId || db.allMemosLoaded) return false;
-  db.fetchedEventMemoIds = db.fetchedEventMemoIds || {};
-  if (db.fetchedEventMemoIds[eventId]) return false;
-  db.fetchedEventMemoIds[eventId] = true;
-  try {
-    const { data, error } = await sb
-      .from('memos')
-      .select('*')
-      .eq('event_id', eventId)
-      .order('created_at', { ascending: false })
-      .limit(500);
-    if (error) {
-      delete db.fetchedEventMemoIds[eventId];
-      return false;
-    }
-    if (!Array.isArray(data) || !data.length) return false;
-    const known = new Set((db.memos || []).map(m => m.id));
-    const added = data.filter(m => m && !known.has(m.id) && (typeof isMemoVisibleToCurrentUser !== 'function' || isMemoVisibleToCurrentUser(m)));
-    if (!added.length) return false;
-    db.memos = [...(db.memos || []), ...added].sort((a, b) =>
-      String(b.created_at || b.practice_date || '').localeCompare(String(a.created_at || a.practice_date || ''))
-    );
-    return true;
-  } catch (_) {
-    delete db.fetchedEventMemoIds[eventId];
-    return false;
   }
 }
 
@@ -5296,15 +5223,6 @@ function showActionToast(msg, { actionLabel = '実行', onAction = null, type = 
   el.querySelector('[data-toast-act="1"]')?.addEventListener('click', async () => {
     dismiss();
     if (typeof onAction === 'function') await onAction();
-  });
-}
-
-function showUndoToast(msg, onUndo, durationMs = 5500) {
-  return showActionToast(msg, {
-    actionLabel: '元に戻す',
-    onAction: onUndo,
-    type: 'info',
-    durationMs
   });
 }
 

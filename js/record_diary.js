@@ -884,14 +884,6 @@ if (typeof globalThis !== 'undefined') {
 }
 
 /**
- * Googleドライブ・YouTube共有URLを埋め込みプレビュー用URLへ変換する（後方互換用）
- */
-function toDrivePreviewUrl(url) {
-  const info = parseMemoMediaUrl(url);
-  return info.previewUrl || info.openUrl;
-}
-
-/**
  * つぶやき・日誌・曲詳細カード内に表示する音声／動画プレイヤーHTMLを返す
  */
 function renderMediaPlayerHTML(m) {

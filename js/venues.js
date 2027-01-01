@@ -756,88 +756,11 @@ window.ChoirViews.venues = {
           ${renderVenueCardsGridHTML(filtered, selected, all, canEdit, buildAllVenueLinkedStatsMap())}
         </div>
       </div>
-
-      <div id="ven-detail-sheet-wrap"></div>
     `;
   },
 
   bind() {
     document.getElementById('ven-add-btn')?.addEventListener('click', () => openVenueFormModal(null));
-
-    const bindVenueDetailSheetActions = () => {
-      const sheetWrap = document.getElementById('ven-detail-sheet-wrap');
-      if (!sheetWrap) return;
-
-      const closeSheet = () => {
-        ui.selectedVenueId = '';
-        sheetWrap.innerHTML = '';
-        updateVenueListOnly();
-      };
-
-      sheetWrap.querySelector('#ven-close-detail')?.addEventListener('click', closeSheet);
-      sheetWrap.querySelector('#ven-sheet-top-close')?.addEventListener('click', closeSheet);
-      sheetWrap.querySelector('#ven-sheet-backdrop')?.addEventListener('click', e => {
-        if (e.target.id === 'ven-sheet-backdrop') closeSheet();
-      });
-
-      sheetWrap.querySelectorAll('.ven-edit-btn').forEach(b => b.addEventListener('click', () => {
-        const v = getVenueById(b.dataset.venEdit);
-        if (v) openVenueFormModal(v);
-      }));
-
-      sheetWrap.querySelectorAll('.ven-del-btn').forEach(b => b.addEventListener('click', async () => {
-        if (!sb || !canManageVenues()) return;
-        const vid = b.dataset.venDel;
-        const linked = getVenueLinkedStats(vid);
-        const venObj = getVenueById(vid);
-        const totalLinked = linked.events.length + linked.plans.length + linked.memos.length;
-        const parts = [];
-        if (linked.events.length) parts.push(`本番 ${linked.events.length}件`);
-        if (linked.plans.length) parts.push(`練習計画 ${linked.plans.length}件`);
-        if (linked.memos.length) parts.push(`つぶやき ${linked.memos.length}件`);
-        const msg = totalLinked > 0
-          ? `会場「${venObj?.name || ''}」には ${parts.join('・')} が紐づいています。\n\n削除すると紐づけのみ解除され、本番・練習計画・つぶやき本体は残ります。削除しますか？`
-          : `会場「${venObj?.name || ''}」を削除しますか？`;
-        const ok = await openConfirmDialog({ title: '🗑️ 会場の削除', message: msg, confirmLabel: '削除する', tone: 'danger' });
-        if (!ok) return;
-        b.disabled = true;
-        try {
-          if (typeof markLocalWrite === 'function') markLocalWrite();
-          const delRes = await sb.from('venues').delete().eq('id', vid).select('id');
-          if (delRes.error) { showToast(`削除失敗: ${delRes.error.message}`, 'error'); b.disabled = false; return; }
-          assertAffectedRows(delRes, 1, '会場が見つからないか、削除権限がありません');
-          db.venues = (db.venues || []).filter(x => x.id !== vid);
-          purgeDeletedVenueReferences(vid);
-          renderView();
-          showToast('🗑️ 会場を削除しました（関連データの紐づけを解除）', 'info');
-        } catch (err) {
-          b.disabled = false;
-          showToast(`削除エラー: ${err?.message || err}`, 'error');
-        }
-      }));
-
-      sheetWrap.querySelectorAll('.ven-post-btn').forEach(b => b.addEventListener('click', () => {
-        ui.recVenueId = b.dataset.venPost || '';
-        ui.tab = 'record';
-        renderView();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }));
-
-      sheetWrap.querySelectorAll('.ven-jump-ev-btn').forEach(b => b.addEventListener('click', () => {
-        ui.selectedEventId = b.dataset.venJumpEv || '';
-        ui.tab = 'events';
-        renderView();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }));
-
-      sheetWrap.querySelectorAll('.ven-jump-date-btn').forEach(b => b.addEventListener('click', () => {
-        ui.diaryDate = b.dataset.venJumpDate || getTodayISO();
-        ui.diarySubTab = 'diary';
-        ui.tab = 'diary';
-        renderView();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }));
-    };
 
     const bindVenueCardsInScope = (scopeRoot = document) => {
       scopeRoot.querySelectorAll('.ven-card-ext-link, .ven-card-map-link').forEach(a => a.addEventListener('click', e => {

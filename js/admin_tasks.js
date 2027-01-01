@@ -167,10 +167,6 @@ function resolveDayScheduleTargetForTaskItem(task, sub = null) {
   return { linked: false };
 }
 
-function isDayScheduleRelatedTaskItem(task, sub = null) {
-  return resolveDayScheduleTargetForTaskItem(task, sub).linked;
-}
-
 function getDayScheduleButtonMetaForTaskItem(task, sub = null) {
   const canEditDs = typeof canPublishDaySchedule === 'function'
     ? canPublishDaySchedule()
@@ -1142,12 +1138,6 @@ function canToggleAdminSubtask(task, sub, uid = currentUser?.id) {
   return isUserAssignedToSubtask(task, sub, uid);
 }
 
-function getAdminTaskPriorityBadge(p) {
-  if (p === 'high') return { text: '🔥 急ぎ', cls: 'bg-rose-100 text-rose-800 border-rose-200' };
-  if (p === 'low') return { text: '🌿 急がない', cls: 'bg-slate-100 text-slate-600 border-slate-200' };
-  return { text: '通常', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' };
-}
-
 function getEventNameById(eventId) {
   if (!eventId) return '';
   const ev = (typeof getEventsList === 'function' ? getEventsList() : (db.events || [])).find(e => e.id === eventId);
@@ -2083,25 +2073,6 @@ function openAdminTaskSubmitModal(task, sub = null) {
   });
 }
 
-function formatAssigneeSummaryHTML(assigneeIds, myUid) {
-  const ids = Array.isArray(assigneeIds) ? assigneeIds.filter(Boolean) : [];
-  if (!ids.length) {
-    return '<span class="text-[10px] font-bold text-slate-400">担当未割当</span>';
-  }
-  const hasMe = Boolean(myUid && ids.includes(myUid));
-  const others = ids.filter(id => id !== myUid).map(id => resolveMemberDisplayName(id, '部員'));
-  const parts = [];
-  if (hasMe) {
-    parts.push('<span class="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[9px] font-extrabold">🙋 自分</span>');
-  }
-  const showNames = others.slice(0, hasMe ? 1 : 2);
-  if (showNames.length) {
-    const rest = others.length - showNames.length;
-    parts.push(`<span class="text-[10px] font-bold text-slate-600">👤 ${esc(showNames.join('・'))}${rest > 0 ? ` ほか${rest}` : ''}</span>`);
-  }
-  return parts.join(' ');
-}
-
 function cleanSubtaskNoteForDisplay(desc, hasAssignees) {
   let s = String(desc || '').trim();
   if (!s) return '';
@@ -2109,74 +2080,6 @@ function cleanSubtaskNoteForDisplay(desc, hasAssignees) {
     s = s.replace(/^【担当目安：[^】]+】\s*/, '').trim();
   }
   return s;
-}
-
-function formatCompactDueBadgeInfo(dueISO, isDone = false) {
-  const iso = String(dueISO || '').trim().slice(0, 10);
-  if (!iso) {
-    return {
-      text: '期限なし',
-      cls: 'bg-slate-100 text-slate-500 border border-slate-200',
-      bucket: 'nodate',
-      days: null
-    };
-  }
-  const labelDate = formatCompactDueWithDow(iso);
-  if (isDone) {
-    return {
-      text: labelDate,
-      cls: 'bg-slate-100 text-slate-500 border border-slate-200',
-      bucket: 'done',
-      days: null
-    };
-  }
-  const d = daysUntil(iso);
-  if (d < 0) {
-    return {
-      text: `超過 ${labelDate}`,
-      cls: 'bg-rose-600 text-white',
-      bucket: 'overdue',
-      days: d
-    };
-  }
-  if (d === 0) {
-    return {
-      text: `今日 ${labelDate}`,
-      cls: 'bg-rose-500 text-white',
-      bucket: 'soon',
-      days: d
-    };
-  }
-  if (d <= 3) {
-    return {
-      text: `${labelDate} (あと${d}日)`,
-      cls: 'bg-amber-400 text-navy-950',
-      bucket: 'soon',
-      days: d
-    };
-  }
-  if (d <= 7) {
-    return {
-      text: `${labelDate} (あと${d}日)`,
-      cls: 'bg-amber-50 text-amber-900 border border-amber-200',
-      bucket: 'soon',
-      days: d
-    };
-  }
-  if (d <= 31) {
-    return {
-      text: labelDate,
-      cls: 'bg-indigo-50 text-indigo-900 border border-indigo-200',
-      bucket: 'month',
-      days: d
-    };
-  }
-  return {
-    text: labelDate,
-    cls: 'bg-slate-100 text-slate-700 border border-slate-200',
-    bucket: 'later',
-    days: d
-  };
 }
 
 function formatSimpleDueMeta(dueISO, isDone = false) {

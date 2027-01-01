@@ -5954,3 +5954,63 @@ test('v20.159: 点検修正（伝票計算/桁拡張/収-ファイル名/残額0
   const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
   assert.ok(migReadme.includes('20270101020000_v20_158_accounting_vouchers.sql'), 'マイグレーションREADME追記');
 });
+
+test('v20.160: AUDIT_REPORT退避＆A10-02デッドコード23関数・未到達ブロック削除と全JS構文整合', () => {
+  // 1. 監査レポートが公開ルートに残っていないこと
+  assert.equal(fs.existsSync(path.join(ROOT, 'AUDIT_REPORT.md')), false, 'AUDIT_REPORT.md は docs/audit/ へ退避済');
+
+  // 2. 全 js/*.js および sw.js の構文チェック
+  const jsDir = path.join(ROOT, 'js');
+  const jsFiles = fs.readdirSync(jsDir).filter(f => f.endsWith('.js')).sort();
+  const sources = [];
+  for (const f of jsFiles) {
+    const src = fs.readFileSync(path.join(jsDir, f), 'utf8');
+    new vm.Script(src, { filename: `js/${f}` });
+    sources.push({ file: `js/${f}`, src });
+  }
+  const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  new vm.Script(swSrc, { filename: 'sw.js' });
+
+  // 3. 削除済みの未使用関数・到達不能識別子が js/*.js に残っていないこと（単語境界一致で parseMinutes 等の誤検知を防止）
+  const removedSymbols = [
+    'isDayScheduleRelatedTaskItem',
+    'getAdminTaskPriorityBadge',
+    'formatAssigneeSummaryHTML',
+    'formatCompactDueBadgeInfo',
+    'buildDefaultConcertProgramTemplate',
+    'isInstructorOrStaff',
+    'parseMin',
+    'parseSlotDuration',
+    'buildTimeOptions',
+    'buildMinuteOptions',
+    'ensureEventMemosLoaded',
+    'showUndoToast',
+    'COMP_SONG_CATEGORIES',
+    'canEditCompSongs',
+    'computeReverseDayTimes',
+    'buildDayTimeOptions',
+    'markNotifRead',
+    'toDrivePreviewUrl',
+    'findActivePracticeSongForRepertoire',
+    'findArchivedPracticeSongForRepertoire',
+    'tkDigits',
+    'tkFindSimilarMilestone',
+    'getDateShortLabel',
+    'maybeAutoOpenTutorial',
+    'ven-detail-sheet-wrap',
+    'bindVenueDetailSheetActions'
+  ];
+  for (const sym of removedSymbols) {
+    const re = new RegExp(`(?<![A-Za-z0-9_$])${sym.replace(/-/g, '\\-')}(?![A-Za-z0-9_$])`);
+    for (const { file, src } of sources) {
+      assert.equal(re.test(src), false, `${file} に削除済みシンボル ${sym} が残っていないこと`);
+    }
+  }
+
+  // 4. バージョン同期チェック
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  assert.equal(pkg.version, '20.160.0');
+  assert.ok(coreSrc.includes("const CHOIR_APP_VERSION = '20.160';"));
+  assert.ok(swSrc.includes("const ASSET_VERSION = '20.160';"));
+});

@@ -19,8 +19,6 @@ const EVENT_RECORD_TAGS = [
   'その他'
 ];
 
-const COMP_SONG_CATEGORIES = ['課題曲', '自由曲', '単曲', '1ステ', '2ステ', '3ステ', 'アンコール', 'その他'];
-
 const COMP_NOTE_TYPE_META = {
   general: { label: '通常メモ', badge: '🗒️ メモ', cls: 'bg-indigo-600 text-white' },
   critique_pdf: { label: '講評カードPDF', badge: '📄 講評カードPDF', cls: 'bg-violet-600 text-white' },
@@ -72,11 +70,6 @@ function canEditCompRecord(rec = null, eventId = '') {
   if (rec && rec.visibility === 'advisor_only') return false;
   if (!rec && eventId && isEventCompRecordLockedByAdvisor(eventId)) return false;
   return typeof canManageAdminTasks === 'function' && canManageAdminTasks();
-}
-
-function canEditCompSongs() {
-  if (!profile?.is_approved) return false;
-  return isAdvisor() || (typeof canManageAdminTasks === 'function' && canManageAdminTasks());
 }
 
 function canEditCompJudges() {

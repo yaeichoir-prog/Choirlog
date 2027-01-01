@@ -457,3 +457,6 @@
 - 完了(2027-01-01 v20.159): v20.158点検修正一式（GAS/Edgeカテゴリ拒否＆非公開フェイルクローズ、伝票計算/桁拡張/収-/フォーム/seq・assertAffectedRows、pa-doc修正・複数ページPDF分割・余白、プリフィル年度連動、Drive URL DB保存＆バナー、README追記）。
 - 反映・確認済(2027-01-01 v20.159 / `2b3d489`): DB制約11種適用済確認、`drive-upload`再デプロイ（無認証401確認）、`app_secrets.drive_upload_secret`同期＆GAS v6再デプロイ、GitHub Pages配信完了。公開URL（`?v=20.159`・エラー0）で伝票4様式/自動計算/モバイル幅/DB保存削除/Drive非公開PDF保存(`.pa-doc`プレビュー込)を検証済（Drive検証PDF `令和８_支出7号_v20159_verify_temp.pdf` は任意でゴミ箱移動）。
 - 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。
+
+- 完了・反映済(2027-01-01 v20.160): `AUDIT_REPORT.md` を `docs/audit/` へ退避し、A10-02 の未使用関数23本・到達不能コード（`venues.js` 旧シート枠・`event_records.js` `COMP_SONG_CATEGORIES`）を削除、回帰テスト追加・版数 `20.160` 同期・`origin/main` push 反映（`npm test` 82/82 PASS・DB無変更）。
+- 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。

@@ -2069,10 +2069,6 @@ function buildConcertProgramTemplateByKey(tplKey = 'standard_3part', ev = null) 
 window.CONCERT_PROGRAM_TEMPLATE_CATALOG = CONCERT_PROGRAM_TEMPLATE_CATALOG;
 window.buildConcertProgramTemplateByKey = buildConcertProgramTemplateByKey;
 
-function buildDefaultConcertProgramTemplate(ev) {
-  return buildConcertProgramTemplateByKey('standard_3part', ev);
-}
-
 function extractEventSongsForProgram(ev, songPool = null, repPool = null) {
   if (!ev) return [];
   const mkId = p => (typeof genId === 'function' ? genId(p) : `${p}_${Math.random().toString(36).slice(2, 8)}`);

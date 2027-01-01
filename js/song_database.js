@@ -764,24 +764,6 @@ function findPracticeSongFromPool(rep, pool) {
 }
 
 /**
- * 書庫アイテムに対応する「現在練習中の曲（getActiveSongs）」があれば返す
- */
-function findActivePracticeSongForRepertoire(rep) {
-  const active = typeof getActiveSongs === 'function' ? getActiveSongs() : [];
-  return findPracticeSongFromPool(rep, active);
-}
-
-/**
- * 書庫アイテムに対応する「過去に取り組んだ曲（getArchivedSongs）」があれば返す
- */
-function findArchivedPracticeSongForRepertoire(rep) {
-  const archived = typeof getArchivedSongs === 'function'
-    ? getArchivedSongs()
-    : (db.songs || []).filter(s => s.active === false);
-  return findPracticeSongFromPool(rep, archived);
-}
-
-/**
  * 逆に「🎼 曲・マイルストーン」の選択曲に対応するデジタル書庫レコード一覧を返す
  */
 function findRepertoireEntriesForSong(song) {

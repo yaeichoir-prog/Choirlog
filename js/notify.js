@@ -351,10 +351,6 @@ async function markNotificationsReadBatch(targets) {
   }
 }
 
-async function markNotifRead(n) {
-  await markNotificationsReadBatch([n]);
-}
-
 function refreshNotifPanelPreservingScroll() {
   const existingPanel = document.getElementById('notif-panel');
   if (!existingPanel) return;

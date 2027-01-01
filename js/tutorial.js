@@ -286,18 +286,6 @@ function shouldAutoOpenWelcomeTutorial() {
   }
 }
 
-function maybeAutoOpenTutorial() {
-  if (!shouldAutoOpenWelcomeTutorial()) return;
-  if (ui._tutorialAutoChecked) return;
-  ui._tutorialAutoChecked = true;
-  // 初回表示時に他モーダルと被らないよう少し待って開く
-  setTimeout(() => {
-    const overlay = document.getElementById('modal-overlay');
-    if (overlay && !overlay.classList.contains('hidden')) return;
-    openTutorialModal({ autoOpen: true });
-  }, 600);
-}
-
 // ----------------------------------------------------------------------------
 // 2. ページ別 初回ミニチュートリアル（タブ単位で初回表示・既読保存・再表示可）
 // ----------------------------------------------------------------------------

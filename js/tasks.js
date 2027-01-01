@@ -1450,11 +1450,6 @@ function tkDiceSimilarity(x, y) {
   return (2 * inter) / (bx.size + by.size);
 }
 
-function tkDigits(s, songTitle = '') {
-  const r = tkExtractMeasureRange(s, songTitle);
-  return r ? r.nums.join(',') : '';
-}
-
 function tkTitleSimilar(a, b, songTitle = '') {
   const ra = tkExtractMeasureRange(a, songTitle);
   const rb = tkExtractMeasureRange(b, songTitle);
@@ -1487,13 +1482,6 @@ function tkTitleSimilar(a, b, songTitle = '') {
 }
 
 function tkSongTitleOf(songId) { return ((db.songs || []).find(s => s.id === songId) || {}).title || ''; }
-
-function tkFindSimilarMilestone(songId, title) {
-  const st = tkSongTitleOf(songId);
-  const { list } = tkHierarchy(songId);
-  const active = list.filter(m => m.status === 'active');
-  return active.find(m => tkTitleSimilar(m.title, title, st)) || null;
-}
 
 /**
  * 新規マイルストーン（手動・AI提案）の配置先を判定し、親マイルストーンが1曲最大3枠を超えないよう制御する

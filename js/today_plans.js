@@ -52,15 +52,6 @@ function getSelectedPlanDate() {
   return String(ui.selectedPlanDate || getTodayISO()).slice(0, 10);
 }
 
-function getDateShortLabel(dateISO) {
-  const today = getTodayISO();
-  const d = String(dateISO || today).slice(0, 10);
-  if (d === today) return '今日';
-  if (typeof offsetDateISO === 'function' && d === offsetDateISO(1)) return '明日';
-  if (typeof offsetDateISO === 'function' && d === offsetDateISO(2)) return '明後日';
-  return typeof formatJPDate === 'function' ? formatJPDate(d) : d;
-}
-
 function parseSlotMinuteRange(slot) {
   if (!slot) return null;
   let st = slot.startTime || '';

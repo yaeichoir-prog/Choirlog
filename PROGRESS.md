@@ -515,6 +515,8 @@
 - 次: 日程・会場確定後に `ふれあいコンサート（未確定）` を編集すれば、連動GPと紐づく事務タスク期限が一括同期される。
 - 完了(2027-01-02 / 未commit・未push): 本番予定管理の「今後の本番一覧」をタブ分離（本番／一部部員）・年月グループ・検索/種別絞込・コンパクトカード（横潰れ解消・詳細折りたたみ・PC内部スクロール）へ刷新し、`event_type='meeting'` を既存の「👥 一部部員の予定（練習カウント外）」へ統合（`js/core.js`, `js/events.js`, `js/annual_plan.js`, `js/stage_history.js`, `js/app.js`, `css/tailwind.css`, `tests/pure.test.mjs`、`npm test` 100/100 PASS・DB変更なし）。
 - 次: 実機またはローカルで一覧の視認性・高文連会議の一部部員表示を確認後、問題なければ版数同期・`git commit & push` で公開反映する。
+- 完了・反映済(2027-01-02 v20.178 / `c2ced0e`): 休部(`leave`)＋休部日(`leave_date`)＋顧問事前作成をSQL適用・push・テスト103/103 PASSで反映。本番へ未登録12名事前作成（全員40=現役37/休部3）・講師記号(`🍉`/`👨`)紐づけ・GCal「加野さん→`👨`」5件更新＆リロード永続確認済。
+- 次: 事前作成RPCの基本パート日本語値チェック修正（`PARTS` とSQLの `'Soprano'` 等不一致）と、必要に応じ他未登録部員・次期要望対応。
 - 修正(2027-01-02 / 未commit・未push): `js/core.js` の `openModal` で `[data-close-modal="1"]` クリックを `#modal-body` へイベント委譲し、`aria-label="閉じる"` 付与を `onReady(body)` 後へ移動。カレンダー取込履歴など動的描画モーダルの✕ボタン無反応を解消（`tests/pure.test.mjs` 回帰テスト追加、`npm test` 101/101 PASS・DB変更なし）。
 - 次: 実機でカレンダー取込履歴モーダルの✕ボタン動作を確認し、他未commit分と合わせて版数同期・`git commit & push` で公開反映する。
 - 完了(2027-01-02 / 未commit・未push): 会計ブック切替UIをプルダウン（`#acc-book-sel`、`#acc-all-books-tab` 併設）へ変更し、`sortAccountingBooksParentsFirst` 導入と `ACCOUNTING_BOOK_TEMPLATES` 並び替えで「保護者会費」を先頭・初期表示化（`js/accounting.js`, `tests/pure.test.mjs`、`npm test` 102/102 PASS・DB変更なし）。
@@ -524,3 +526,5 @@
 - 完了(2027-01-02 v20.179 / 未commit・未デプロイ): `google-sync` の `hasUserEdits` 2箇所に `day_schedule` 保護を追加、`save_plan_day_schedule` で `updated_by` を編集者名へ脱却（`20270102050000_v20_179_protect_plan_day_schedule.sql`）、企画日の校内会場/練習開始時刻の誤流用防止（`js/core.js`, `js/event_schedule_builder.js`）、`createPlan` 390px幅横はみ出し対策（`js/today_plans.js`, `css/tailwind.css`）、回帰テスト追加（`npm test` 104/104 PASS）。
 - 反映・登録確認済(2027-01-02 v20.179〜v20.180 / `3e1ae15`・`f18cdf3`): SQL適用済・`google-sync`再デプロイ（`--no-verify-jwt`）・`origin/main` push済。ホーム当日予定カード＆しおり印刷の校内会場誤表示を修正（`npm test` 105/105 PASS）し、公開URL（`?v=20.180`・SW更新・エラー0・`createPlan` 390px横はみ出し0）で `2027-01-05`「初詣企画」の本番用予定（9行程・集合`09:30`/開始`11:00 しゃぶ葉 町田店`/解散`17:00 学校`・ルート/交通費/持ち物/注意事項・公開）を登録＆リロード永続確認済。
 - 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。
+- 完了(2027-01-02 v20.181): 事前作成RPC `advisor_create_placeholder_member` の基本パート検証を日本語4パート（`PARTS`準拠）＋英語別名正規化へ修正（`20270102060000_v20_181_fix_placeholder_part_check.sql`, `README.md`, `tests/pure.test.mjs`、`npm test` 106/106 PASS）。
+- 要DB適用・次: MCP権限エラーのためSQL未適用。Supabase SQL Editorで `20270102060000_v20_181_fix_placeholder_part_check.sql` を手動実行し、以降は実機運用での新規要望・フィードバック対応。

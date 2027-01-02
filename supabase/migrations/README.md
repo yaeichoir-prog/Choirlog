@@ -46,6 +46,9 @@
 38. `20270102010000_v20_173_placeholder_members_and_claim.sql`（v20.173：`profiles` に `is_placeholder` / `auth_user_id` 追加・`absences.member_id` FK移行・通知除外・顧問専用事前作成RPC `advisor_create_placeholder_member`・`activate_member_profile` 本人紐づけ確認＆参照統合対応）
 39. `20270102020000_v20_174_lecturer_visit_requests.sql`（v20.174：`lecturer_visit_requests` テーブル＆厳格RLS・外部講師記号保存RPC `save_my_lecturer_calendar_mark`・来校申請/取消RPC・承認時カレンダー/予定/会計(財布選択)/タスク一括反映RPC `review_lecturer_visit_request_atomic`）
 40. `20270102030000_v20_176_linked_event_schedules.sql`（v20.176：`choir_events` に `parent_event_id` / `parent_offset_days` 追加・`event_type='meeting'` 許可・`save_choir_event_atomic` 更新・子予定一括日付同期RPC `sync_child_events_for_parent_date_atomic` 追加）
+41. `20270102040000_v20_178_member_leave_and_advisor_placeholder.sql`（v20.178：休部ステータス `leave`・`leave_date` 追加、顧問事前作成・削除保護・本人紐づけ更新）
+42. `20270102050000_v20_179_protect_plan_day_schedule.sql`（v20.179：`save_plan_day_schedule` の `updated_by` 編集者名設定による `day_schedule` 保護）
+43. `20270102060000_v20_181_fix_placeholder_part_check.sql`（v20.181：`advisor_create_placeholder_member` の基本パート検証を日本語 `PARTS` 準拠＋英語別名正規化へ修正）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

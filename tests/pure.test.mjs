@@ -7762,3 +7762,27 @@ test('v20.180: 企画日のホーム当日予定カード・しおり印刷で�
   assert.ok(esbJs.includes("const startPlace = String((isProj && stageRow?.place) || venueName || '').trim();"));
   assert.ok(esbJs.includes("${startPlace ? `<p class=\"text-[10px] text-slate-500 truncate mt-0.5\">${esc(startPlace)}</p>` : ''}"));
 });
+
+test('v20.181: 事前作成RPCの基本パート検証が日本語PARTS準拠＋英語別名正規化になっている', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270102060000_v20_181_fix_placeholder_part_check.sql'), 'utf8');
+  const readme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+
+  const partsMatch = coreJs.match(/const PARTS = \[([^\]]+)\];/);
+  assert.ok(partsMatch, 'js/core.js に PARTS 配列が定義されていること');
+  const parts = Array.from(partsMatch[1].matchAll(/'([^']+)'/g)).map(m => m[1]);
+  assert.deepEqual(parts, ['ソプラノ', 'アルト', 'テノール', 'バス'], 'PARTS が日本語4パートであること');
+
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.advisor_create_placeholder_member('), '事前作成RPCが CREATE OR REPLACE FUNCTION で定義されていること');
+  for (const pt of parts) {
+    assert.ok(sql.includes(`'${pt}'`), `SQLが日本語パート '${pt}' を許可/正規化先として含むこと`);
+  }
+  for (const en of ['soprano', 'alto', 'tenor', 'bass']) {
+    assert.ok(sql.includes(`WHEN '${en}' THEN`), `SQLが英語別名 '${en}' を正規化すること`);
+  }
+  assert.ok(sql.includes("IF v_part NOT IN ('', 'ソプラノ', 'アルト', 'テノール', 'バス') THEN"), '検証条件が日本語4パート+空文字であること');
+  assert.ok(sql.includes('REVOKE ALL ON FUNCTION public.advisor_create_placeholder_member(text, text, integer, text, integer, integer, boolean, text, date) FROM PUBLIC, anon;'), 'PUBLIC/anon権限が剥奪されていること');
+  assert.ok(sql.includes('GRANT EXECUTE ON FUNCTION public.advisor_create_placeholder_member(text, text, integer, text, integer, integer, boolean, text, date) TO authenticated;'), 'authenticated実行権限が付与されていること');
+  assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"), 'PostgRESTスキーマ再読込を含むこと');
+  assert.ok(readme.includes('20270102060000_v20_181_fix_placeholder_part_check.sql'), 'README.md に新マイグレーションが記載されていること');
+});

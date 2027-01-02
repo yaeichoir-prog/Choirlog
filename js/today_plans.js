@@ -1889,7 +1889,7 @@ function renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet,
           : null;
         return `
           <div data-slot-id="${esc(slot.id)}" data-slot-idx="${idx}"
-            class="cp-slot-card p-2.5 md:p-3 rounded-2xl ${hasBranches ? 'bg-violet-50/60' : 'bg-indigo-50/40'} border ${isSlotTimeInvalid ? 'border-rose-300' : (isSlotOutOfWindow ? 'border-amber-300' : (hasBranches ? 'border-violet-300' : 'border-indigo-200/90'))} space-y-2">
+            class="cp-slot-card min-w-0 overflow-hidden p-2.5 md:p-3 rounded-2xl ${hasBranches ? 'bg-violet-50/60' : 'bg-indigo-50/40'} border ${isSlotTimeInvalid ? 'border-rose-300' : (isSlotOutOfWindow ? 'border-amber-300' : (hasBranches ? 'border-violet-300' : 'border-indigo-200/90'))} space-y-2">
             <div class="flex items-center justify-between gap-1.5 flex-wrap">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="cp-slot-meta text-[10px] font-extrabold ${isSlotTimeInvalid ? 'text-rose-700' : (isSlotOutOfWindow ? 'text-amber-800' : (hasBranches ? 'text-violet-950' : 'text-indigo-950'))}">
@@ -1948,10 +1948,10 @@ function renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet,
                       <input type="text" class="cp-br-place w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px]"
                         value="${esc(br.place || '')}" placeholder="📍 場所（例：音楽室 / 視聴覚室・任意）">
                       <div class="grid grid-cols-2 gap-1.5">
-                        <select class="cp-br-type ${brShowSong ? '' : 'col-span-2 '}w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
+                        <select class="cp-br-type ${brShowSong ? '' : 'col-span-2 '}w-full min-w-0 max-w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
                           ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${br.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
                         </select>
-                        <select class="cp-br-song ${brShowSong ? '' : 'hidden '}w-full min-w-0 px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
+                        <select class="cp-br-song ${brShowSong ? '' : 'hidden '}w-full min-w-0 max-w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-extrabold">
                           ${buildSongSelectInner(br.songId, '曲未指定', brArchSong)}
                         </select>
                       </div>
@@ -1965,10 +1965,10 @@ function renderCreatePlanTimetableInnerHTML(draft, activeSongs, activeSongIdSet,
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 <input type="time" step="60" value="${esc(slot.startTime || '')}" class="cp-slot-start w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
                 <input type="time" step="60" value="${esc(slot.endTime || '')}" class="cp-slot-end w-full min-w-0 px-1.5 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
-                <select class="cp-slot-type ${showSongSelect ? '' : 'col-span-2 '}w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+                <select class="cp-slot-type ${showSongSelect ? '' : 'col-span-2 '}w-full min-w-0 max-w-full px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
                   ${PRACTICE_TYPES.map(t => `<option value="${t.id}" ${slot.typeId === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
                 </select>
-                <select class="cp-slot-song ${showSongSelect ? '' : 'hidden '}w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
+                <select class="cp-slot-song ${showSongSelect ? '' : 'hidden '}w-full min-w-0 max-w-full px-2 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-extrabold">
                   ${buildSongSelectInner(slot.songId, '曲を指定しない', archivedSelectedSong)}
                 </select>
               </div>
@@ -2240,8 +2240,8 @@ function renderCreatePlanView() {
       ${renderPracticeDateSelectorHTML(today, { accent: 'indigo', showPlanDot: true, modeLabel: '予定作成の対象日' })}
       <form id="cplan-form" class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-4 items-start">
         <!-- 左カラム：基本時間・今日のゴール ＋ 補助設定（折りたたみ） -->
-        <div class="lg:col-span-5 space-y-3">
-          <section class="bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-sm">
+        <div class="lg:col-span-5 min-w-0 space-y-3">
+          <section class="min-w-0 overflow-hidden bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-sm">
             <div class="flex items-center justify-between gap-2 flex-wrap">
               <div class="flex items-center gap-1.5">
                 <h2 class="text-sm font-extrabold text-slate-900">📝 ${esc(dateWord)}の練習予定</h2>
@@ -2290,13 +2290,13 @@ function renderCreatePlanView() {
               </div>
               ${!isDraftOffMode ? `
                 <div class="grid grid-cols-2 gap-2">
-                  <div>
+                  <div class="min-w-0">
                     <label class="block text-[10px] font-bold text-slate-500 mb-0.5">開始</label>
-                    <input id="cp-start" type="time" step="60" value="${esc(draft.practice_start || '')}" class="w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
+                    <input id="cp-start" type="time" step="60" value="${esc(draft.practice_start || '')}" class="w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
                   </div>
-                  <div>
+                  <div class="min-w-0">
                     <label class="block text-[10px] font-bold text-slate-500 mb-0.5">終了</label>
-                    <input id="cp-end" type="time" step="60" value="${esc(draft.practice_end || '')}" class="w-full px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
+                    <input id="cp-end" type="time" step="60" value="${esc(draft.practice_end || '')}" class="w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
                   </div>
                 </div>
               ` : ''}
@@ -2316,7 +2316,7 @@ function renderCreatePlanView() {
             </div>
 
             <!-- 折りたたみ①：本番・会場・外部進行 -->
-            <details data-cp-fold="extra" ${(cpFold.extra || extDraftInfo.isExternal) ? 'open' : ''} class="rounded-2xl bg-slate-50 border border-slate-200 p-2.5">
+            <details data-cp-fold="extra" ${(cpFold.extra || extDraftInfo.isExternal) ? 'open' : ''} class="min-w-0 overflow-hidden rounded-2xl bg-slate-50 border border-slate-200 p-2.5">
               <summary class="text-[11px] font-extrabold text-slate-700 cursor-pointer select-none flex items-center justify-between gap-2">
                 <span>⚙️ 本番・会場・外部進行</span>
                 <span class="text-[10px] font-bold text-indigo-700">${extraSetBadges.length ? esc(extraSetBadges.join(' / ')) : '任意 ▾'}</span>
@@ -2325,7 +2325,7 @@ function renderCreatePlanView() {
                 ${typeof buildEventSelectOptionsHTML === 'function' ? `
                   <div>
                     <label for="cp-event-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">🎤 紐付ける本番日程（練習日誌と自動連動）</label>
-                    <select id="cp-event-id" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                    <select id="cp-event-id" class="w-full min-w-0 max-w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
                       ${buildEventSelectOptionsHTML(draft.event_id || '', '紐付けなし（通常の練習）')}
                     </select>
                   </div>
@@ -2333,7 +2333,7 @@ function renderCreatePlanView() {
                 ${typeof buildVenueSelectOptionsHTML === 'function' && getVenuesList('practice').length ? `
                   <div>
                     <label for="cp-venue-id" class="block text-[10px] font-extrabold text-slate-600 mb-1">📍 練習会場（会場DBの地図/設備へ連動）</label>
-                    <select id="cp-venue-id" class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                    <select id="cp-venue-id" class="w-full min-w-0 max-w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
                       ${buildVenueSelectOptionsHTML(draft.venue_id || '', '通常の活動場所（未指定）', 'practice')}
                     </select>
                   </div>
@@ -2379,7 +2379,7 @@ function renderCreatePlanView() {
         </div>
 
         <!-- 右カラム：タイムテーブル編集 ＆ 保存アクション -->
-        <section class="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-sm">
+        <section class="lg:col-span-7 min-w-0 overflow-hidden bg-white rounded-3xl border border-slate-200 p-4 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-slate-100">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span id="cp-slot-count" class="text-xs font-extrabold text-slate-900">⏱️ タイムテーブル（${draft.timetable.length}コマ）</span>

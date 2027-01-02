@@ -299,7 +299,13 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
   const extInfo = typeof getExternalOrHallPracticeInfo === 'function'
     ? getExternalOrHallPracticeInfo(cleanDate, dp)
     : { venueObj: null, venueName: '', calendarItem: null };
-  const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
+  const dpVenueObj = dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null;
+  const dpVenueIsSchoolInternal = Boolean(
+    dpVenueObj &&
+    typeof SCHOOL_INTERNAL_VENUE_RE !== 'undefined' &&
+    SCHOOL_INTERNAL_VENUE_RE.test(String(dpVenueObj.name || ''))
+  );
+  const vObj = extInfo.venueObj || ((!extInfo.isProject || !dpVenueIsSchoolInternal) ? dpVenueObj : null);
   const venueName = String(vObj?.name || extInfo.venueName || '').trim();
   const venueDest = String(vObj?.address ? `${venueName} ${vObj.address}` : venueName).trim();
   const stationHint = extractStationHintFromVenue(vObj, venueName);
@@ -309,8 +315,12 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
 
   const calStart = (!extInfo.calendarItem?.is_all_day && extInfo.calendarItem?.start_time) ? String(extInfo.calendarItem.start_time).trim() : '';
   const calEnd = (!extInfo.calendarItem?.is_all_day && extInfo.calendarItem?.end_time) ? String(extInfo.calendarItem.end_time).trim() : '';
-  const pStart = String(dp?.practice_start || calStart || '').trim();
-  const pEnd = String(dp?.practice_end || calEnd || '').trim();
+  const pStart = extInfo.isProject
+    ? String(calStart || dp?.practice_start || '').trim()
+    : String(dp?.practice_start || calStart || '').trim();
+  const pEnd = extInfo.isProject
+    ? String(calEnd || dp?.practice_end || '').trim()
+    : String(dp?.practice_end || calEnd || '').trim();
   const sMin = parseDayHm(pStart);
   const eMin = parseDayHm(pEnd);
   const defaultPerfMin = (sMin !== null && eMin !== null && eMin > sMin) ? Math.min(600, Math.max(30, eMin - sMin)) : 180;
@@ -1723,8 +1733,14 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     ? getExternalOrHallPracticeInfo(cleanDate, dp)
     : { venueObj: null, venueName: '', isProject: false, label: '外部練習・企画' };
 
+  const dpVenueObj = (isPlanMode && dp?.venue_id && typeof getVenueById === 'function') ? getVenueById(dp.venue_id) : null;
+  const dpVenueIsSchoolInternal = Boolean(
+    dpVenueObj &&
+    typeof SCHOOL_INTERNAL_VENUE_RE !== 'undefined' &&
+    SCHOOL_INTERNAL_VENUE_RE.test(String(dpVenueObj.name || ''))
+  );
   const vObj = isPlanMode
-    ? (extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null))
+    ? (extInfo.venueObj || ((!extInfo.isProject || !dpVenueIsSchoolInternal) ? dpVenueObj : null))
     : (ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null);
   const venueName = String(vObj?.name || (isPlanMode ? extInfo.venueName : ev.venue) || '').trim();
   const targetTitle = isPlanMode

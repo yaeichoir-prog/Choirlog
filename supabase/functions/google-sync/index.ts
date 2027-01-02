@@ -253,6 +253,11 @@ function normalizeOffPlanGoal(rawTitle: string): string {
   return `🌿 練習休み（${clean}）`;
 }
 
+function hasSavedDaySchedule(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  return Object.keys(raw as Record<string, unknown>).length > 0;
+}
+
 function isGenericPracticeTitle(title: string): boolean {
   const clean = String(title || "").replace(/[\u3000\s]+/g, "").trim();
   return /^(部活|部活動|合唱部|合唱練習|練習|通常練習|放課後練習|全体練習|朝練|午前練|午後練|一日練|1日練)$/.test(clean);
@@ -794,6 +799,7 @@ async function applyCalendarEventsDiff(params: {
           String(dp.updated_by || "") !== "Googleカレンダー連携" ||
           (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
           String(dp.actual_log || "").trim() !== "" ||
+          hasSavedDaySchedule(dp.day_schedule) ||
           (dp.part_plans && typeof dp.part_plans === "object" && Object.values(dp.part_plans as Record<string, unknown>).some((v) => String(v || "").trim() !== ""))
         );
         if (dp && !hasUserEdits) {
@@ -1026,6 +1032,7 @@ async function applyCalendarEventsDiff(params: {
         String(dp.updated_by || "") !== "Googleカレンダー連携" ||
         (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
         String(dp.actual_log || "").trim() !== "" ||
+        hasSavedDaySchedule(dp.day_schedule) ||
         (dp.part_plans && typeof dp.part_plans === "object" && Object.values(dp.part_plans as Record<string, unknown>).some((v) => String(v || "").trim() !== ""))
       );
       if (dp && !hasUserEdits) {

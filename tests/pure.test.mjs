@@ -7652,3 +7652,98 @@ test('v20.178: 休部(leave)ステータス追加・各画面除外・顧問事�
   assert.ok(appJs.includes('/is_placeholder|leave_date/i'), 'app.js loadOrPromptProfile が leave_date 未適用フォールバックに対応');
   assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"), 'PostgRESTスキーマ再読込を含む');
 });
+
+test('v20.179: 企画日の校内会場/開始時刻誤流用防止・day_schedule保護・createPlan横はみ出し対策', () => {
+  const P = loadChoirPureContext();
+
+  const projPlan = {
+    date: '2027-01-05',
+    practice_start: '14:00',
+    practice_end: '17:00',
+    venue_id: 'v_school',
+    goal: '',
+    source_note: '[Googleカレンダー連携] 14:00-17:00 部活（成岡後半✖︎）（@合唱室）',
+    timetable: [],
+    day_schedule: {}
+  };
+  const hallPlan = {
+    date: '2027-01-16',
+    practice_start: '14:00',
+    practice_end: '17:00',
+    venue_id: 'v_hall',
+    goal: 'ホール練習',
+    source_note: '',
+    timetable: [],
+    day_schedule: {}
+  };
+
+  // 1. 企画日（初詣企画 09:30-13:00）と校内午後練習（14:00-17:00・合唱室）が同日の場合
+  P.__setTestDb({
+    venues: [
+      { id: 'v_school', name: '相模原弥栄高等学校 合唱室', address: '', access_info: '' },
+      { id: 'v_hall', name: '海老名市文化会館', address: '海老名市めぐみ町', access_info: '海老名駅 徒歩5分' }
+    ],
+    calendarSyncItems: [
+      {
+        id: 'cal_proj',
+        target_date: '2027-01-05',
+        item_kind: 'project',
+        sync_state: 'synced',
+        summary: '初詣企画',
+        start_time: '09:30',
+        end_time: '13:00',
+        is_all_day: false,
+        location: ''
+      },
+      {
+        id: 'cal_prac',
+        target_date: '2027-01-05',
+        item_kind: 'practice',
+        sync_state: 'synced',
+        summary: '部活（成岡後半✖︎）',
+        start_time: '14:00',
+        end_time: '17:00',
+        is_all_day: false,
+        location: '合唱室'
+      }
+    ],
+    dailyPlans: {
+      '2027-01-05': projPlan,
+      '2027-01-16': hallPlan
+    }
+  });
+
+  const projExt = P.getExternalOrHallPracticeInfo('2027-01-05');
+  assert.equal(projExt.isProject, true);
+  assert.equal(projExt.venueObj, null, '企画日に校内練習の会場オブジェクトを誤流用しない');
+  assert.equal(projExt.venueName, '', '企画日に校内練習の会場名を誤流用しない');
+
+  const projDs = P.normalizePlanDaySchedule(projPlan, '2027-01-05');
+  assert.equal(projDs.stageTime, '09:30', '企画日はカレンダー企画開始時刻を優先する');
+  assert.equal(projDs.destinationPlace, '', '企画日の目的地に校内会場が混入しない');
+  assert.equal(projDs.transitToStation, '', '企画日の到着駅に校内会場が混入しない');
+
+  // 2. 外部会場（海老名市文化会館）のホール練習日は従来通り会場・時刻を維持
+  const hallExt = P.getExternalOrHallPracticeInfo('2027-01-16');
+  assert.equal(hallExt.isProject, false);
+  assert.equal(hallExt.venueName, '海老名市文化会館');
+  const hallDs = P.normalizePlanDaySchedule(hallPlan, '2027-01-16');
+  assert.equal(hallDs.stageTime, '14:00');
+  assert.ok(hallDs.destinationPlace.includes('海老名市文化会館'));
+
+  // 3. google-sync の hasUserEdits 2箇所で day_schedule 保護が有効であること
+  const gsync = fs.readFileSync(path.join(ROOT, 'supabase/functions/google-sync/index.ts'), 'utf8');
+  assert.ok(gsync.includes('function hasSavedDaySchedule('), 'hasSavedDaySchedule ヘルパーが存在する');
+  assert.equal((gsync.match(/hasSavedDaySchedule\(dp\.day_schedule\)/g) || []).length, 2, 'hasUserEdits 2箇所とも day_schedule を保護する');
+
+  // 4. save_plan_day_schedule マイグレーションの検証
+  const sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270102050000_v20_179_protect_plan_day_schedule.sql'), 'utf8');
+  assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.save_plan_day_schedule('));
+  assert.ok(sql.includes("IN ('', 'Googleカレンダー連携') THEN v_nick"), '既存行更新時に Googleカレンダー連携 から編集者名へ脱却する');
+  assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"));
+
+  // 5. today_plans.js の createPlan 横はみ出し対策クラスの検証
+  const tpJs = fs.readFileSync(path.join(ROOT, 'js/today_plans.js'), 'utf8');
+  assert.ok(tpJs.includes('id="cp-event-id" class="w-full min-w-0 max-w-full'), '#cp-event-id に min-w-0 max-w-full が付いている');
+  assert.ok(tpJs.includes('id="cp-venue-id" class="w-full min-w-0 max-w-full'), '#cp-venue-id に min-w-0 max-w-full が付いている');
+});

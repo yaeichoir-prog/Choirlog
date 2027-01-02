@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.178';
+const CHOIR_APP_VERSION = '20.179';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4769,8 +4769,14 @@ function getExternalOrHallPracticeInfo(dateISO, dpArg = null) {
     (planText && PROJECT_DAY_KEYWORD_RE.test(planText))
   );
 
+  if (isProject && !isExternalVenueId) {
+    venueObj = null;
+  }
+
   if (!venueObj && Array.isArray(db.venues) && db.venues.length) {
-    const hintHay = `${String(calMatched?.location || '')} ${String(calMatched?.summary || '')} ${planText}`.trim();
+    const hintHay = (isProject && projectCalItem)
+      ? `${String(projectCalItem.location || '')} ${String(projectCalItem.summary || '')}`.trim()
+      : `${String(calMatched?.location || '')} ${String(calMatched?.summary || '')} ${planText}`.trim();
     if (hintHay) {
       venueObj = db.venues.find(v => {
         const vn = String(v?.name || '').trim();
@@ -4779,11 +4785,18 @@ function getExternalOrHallPracticeInfo(dateISO, dpArg = null) {
     }
   }
 
+  const matchedCalLoc = isProject
+    ? String(projectCalItem?.location || '').trim()
+    : String(calMatched?.location || '').trim();
+  const externalCalLoc = (matchedCalLoc && !SCHOOL_INTERNAL_VENUE_RE.test(matchedCalLoc)) ? matchedCalLoc : '';
+  const externalVenueName = (venueObj && !SCHOOL_INTERNAL_VENUE_RE.test(String(venueObj.name || '')))
+    ? String(venueObj.name || '').trim()
+    : '';
   const venueName = String(
-    (isExternalVenueId && venueObj?.name) ||
-    venueObj?.name ||
-    (calMatched?.location && !SCHOOL_INTERNAL_VENUE_RE.test(calMatched.location) ? calMatched.location : '') ||
+    externalVenueName ||
+    externalCalLoc ||
     ds.destinationPlace ||
+    (!isProject && venueObj?.name ? venueObj.name : '') ||
     ''
   ).trim();
 

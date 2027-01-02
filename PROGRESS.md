@@ -522,4 +522,5 @@
 - 反映済(2027-01-02 v20.177): `099f114`（本番予定一覧UI刷新・一部部員予定統合・動的モーダル閉じる委譲・会計ブック切替プルダウン＆保護者会費優先化）の版数を `20.177` へ同期し `npm test` 102/102 PASS 後 `origin/main` へ push 済。
 - 次: 公開URLをハードリロード（SW `v20.177` 更新）し、会計ブックプルダウン・保護者会費初期表示・本番予定一覧・モーダル✕ボタンを実機確認する。
 - 完了(2027-01-02 v20.179 / 未commit・未デプロイ): `google-sync` の `hasUserEdits` 2箇所に `day_schedule` 保護を追加、`save_plan_day_schedule` で `updated_by` を編集者名へ脱却（`20270102050000_v20_179_protect_plan_day_schedule.sql`）、企画日の校内会場/練習開始時刻の誤流用防止（`js/core.js`, `js/event_schedule_builder.js`）、`createPlan` 390px幅横はみ出し対策（`js/today_plans.js`, `css/tailwind.css`）、回帰テスト追加（`npm test` 104/104 PASS）。
-- 次: SQL Editorで `20270102050000_v20_179_protect_plan_day_schedule.sql` 適用、`google-sync` Edge Function 再デプロイ、v20.178未commit分と合わせて版数同期・`git commit & push` 後、公開URLで `2027-01-05`「初詣企画」の本番用予定を登録・確認する。
+- 反映・登録確認済(2027-01-02 v20.179〜v20.180 / `3e1ae15`・`f18cdf3`): SQL適用済・`google-sync`再デプロイ（`--no-verify-jwt`）・`origin/main` push済。ホーム当日予定カード＆しおり印刷の校内会場誤表示を修正（`npm test` 105/105 PASS）し、公開URL（`?v=20.180`・SW更新・エラー0・`createPlan` 390px横はみ出し0）で `2027-01-05`「初詣企画」の本番用予定（9行程・集合`09:30`/開始`11:00 しゃぶ葉 町田店`/解散`17:00 学校`・ルート/交通費/持ち物/注意事項・公開）を登録＆リロード永続確認済。
+- 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。

@@ -517,3 +517,5 @@
 - 次: 実機でカレンダー取込履歴モーダルの✕ボタン動作を確認し、他未commit分と合わせて版数同期・`git commit & push` で公開反映する。
 - 完了(2027-01-02 / 未commit・未push): 会計ブック切替UIをプルダウン（`#acc-book-sel`、`#acc-all-books-tab` 併設）へ変更し、`sortAccountingBooksParentsFirst` 導入と `ACCOUNTING_BOOK_TEMPLATES` 並び替えで「保護者会費」を先頭・初期表示化（`js/accounting.js`, `tests/pure.test.mjs`、`npm test` 102/102 PASS・DB変更なし）。
 - 次: 実機またはローカルで会計ブックプルダウン・保護者会費初期表示を確認し、問題なければ版数同期・`git commit & push` で公開反映する。
+- 反映済(2027-01-02 v20.177): `099f114`（本番予定一覧UI刷新・一部部員予定統合・動的モーダル閉じる委譲・会計ブック切替プルダウン＆保護者会費優先化）の版数を `20.177` へ同期し `npm test` 102/102 PASS 後 `origin/main` へ push 済。
+- 次: 公開URLをハードリロード（SW `v20.177` 更新）し、会計ブックプルダウン・保護者会費初期表示・本番予定一覧・モーダル✕ボタンを実機確認する。

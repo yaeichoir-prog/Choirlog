@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.175';
+const CHOIR_APP_VERSION = '20.176';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -578,14 +578,60 @@ const EVENT_TYPE_META = {
     hasRanking: false,
     hasJudges: false,
     hasJudgeScores: false
+  },
+  meeting: {
+    id: 'meeting',
+    icon: '📋',
+    label: '会議・説明会・関連予定（本番連動可）',
+    shortLabel: '会議・予定',
+    recordTitle: '📋 会議・説明会メモ',
+    noteLabel: '記録',
+    badgeCls: 'bg-teal-50 border-teal-300 text-teal-900',
+    hasRanking: false,
+    hasJudges: false,
+    hasJudgeScores: false,
+    isRelatedSchedule: true
   }
 };
 
 function inferEventTypeFromName(name, seriesKey = '') {
   const src = `${String(name || '')} ${String(seriesKey || '')}`;
+  if (/(生徒委員|会議|打合せ|打ち合わせ|説明会|抽選会|代表者会|運営委)/.test(src)) return 'meeting';
   if (/(コンクール|コンテスト|高文連|県高等学校合唱祭|高等学校合唱祭|高総文祭|派遣選考|Nコン|アンサンブル|大会|予選|本選)/i.test(src)) return 'competition';
   if (/(合唱祭|フェスティバル|フェス|講評|音楽祭|交流会)/i.test(src)) return 'festival';
   return 'concert';
+}
+
+function computeEventDateOffsetDays(parentDateISO, childDateISO) {
+  const p = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(parentDateISO || '').slice(0, 10));
+  const c = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(childDateISO || '').slice(0, 10));
+  if (!p || !c) return null;
+  const pMs = Date.UTC(Number(p[1]), Number(p[2]) - 1, Number(p[3]));
+  const cMs = Date.UTC(Number(c[1]), Number(c[2]) - 1, Number(c[3]));
+  const diff = Math.round((cMs - pMs) / 86400000);
+  return Number.isFinite(diff) ? diff : null;
+}
+
+function shiftEventDateISO(baseDateISO, offsetDays) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(baseDateISO || '').slice(0, 10));
+  if (!m) return '';
+  const n = Number(offsetDays);
+  if (!Number.isFinite(n)) return '';
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Math.trunc(n)));
+  const y = dt.getUTCFullYear();
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${mo}-${d}`;
+}
+
+function formatParentEventOffsetLabel(offsetDays) {
+  if (offsetDays === null || offsetDays === undefined || offsetDays === '') return '連動';
+  const n = Number(offsetDays);
+  if (!Number.isFinite(n)) return '連動';
+  const intN = Math.trunc(n);
+  if (intN === 0) return '当日';
+  if (intN < 0) return `${Math.abs(intN)}日前`;
+  return `${intN}日後`;
 }
 
 function resolveEventType(ev) {
@@ -622,6 +668,10 @@ function mapEventRowToApp(r) {
     daySchedule: (r.day_schedule && typeof r.day_schedule === 'object' && !Array.isArray(r.day_schedule)) ? r.day_schedule : {},
     seriesKey: String(r.series_key || ''),
     eventType: EVENT_TYPE_META[String(r.event_type || '')] ? String(r.event_type) : '',
+    parentEventId: String(r.parent_event_id || '').trim(),
+    parentOffsetDays: (r.parent_offset_days !== null && r.parent_offset_days !== undefined && r.parent_offset_days !== '' && Number.isFinite(Number(r.parent_offset_days)))
+      ? Math.trunc(Number(r.parent_offset_days))
+      : null,
     updatedAt: String(r.updated_at || '')
   };
 }
@@ -630,6 +680,12 @@ function mapEventAppToRow(ev, nowIso) {
   const resolvedType = EVENT_TYPE_META[String(ev.eventType || '')]
     ? String(ev.eventType)
     : inferEventTypeFromName(ev.name, ev.seriesKey);
+  const rawParentId = String(ev.parentEventId ?? ev.parent_event_id ?? '').trim();
+  const safeParentId = (rawParentId && rawParentId !== String(ev.id || '')) ? rawParentId : null;
+  const rawOffset = ev.parentOffsetDays ?? ev.parent_offset_days;
+  const safeOffset = (safeParentId && rawOffset !== null && rawOffset !== undefined && rawOffset !== '' && Number.isFinite(Number(rawOffset)))
+    ? Math.trunc(Number(rawOffset))
+    : null;
   const row = {
     id: String(ev.id || genId('ev')),
     name: String(ev.name || ''),
@@ -649,6 +705,8 @@ function mapEventAppToRow(ev, nowIso) {
     schedule_url: String(ev.scheduleUrl || ''),
     series_key: String(ev.seriesKey || '').trim() || null,
     event_type: resolvedType,
+    parent_event_id: safeParentId,
+    parent_offset_days: safeOffset,
     updated_at: nowIso
   };
   if (ev.daySchedule && typeof ev.daySchedule === 'object' && !Array.isArray(ev.daySchedule) && Object.keys(ev.daySchedule).length > 0) {
@@ -2466,7 +2524,12 @@ async function deleteSingleEventInSupabase(eventId) {
   }
 
   const nowIso = new Date().toISOString();
-  db.events = (db.events || []).filter(ev => String(ev?.id) !== id);
+  db.events = (db.events || [])
+    .filter(ev => String(ev?.id) !== id)
+    .map(ev => String(ev?.parentEventId || '') === id
+      ? { ...ev, parentEventId: '', parentOffsetDays: null }
+      : ev
+    );
   db.calendarSyncItems = (db.calendarSyncItems || []).map(it => {
     if (!it) return it;
     const hitById = it.linked_event_id && String(it.linked_event_id) === id;
@@ -2497,6 +2560,61 @@ async function deleteSingleEventInSupabase(eventId) {
     };
   });
   return true;
+}
+
+/**
+ * 親本番の日付変更に合わせて、連動する子予定（会議・説明会等）の日付を一括同期する
+ */
+async function syncChildEventsForParentDateChange(parentEventId, oldDateISO, newDateISO) {
+  const pid = String(parentEventId || '').trim();
+  const oldIso = String(oldDateISO || '').slice(0, 10);
+  const newIso = String(newDateISO || '').slice(0, 10);
+  if (!sb || !pid || !oldIso || !newIso || oldIso === newIso) {
+    return { updatedCount: 0, changes: [] };
+  }
+
+  markLocalWrite();
+  const { data, error } = await sb.rpc('sync_child_events_for_parent_date_atomic', {
+    p_parent_event_id: pid,
+    p_old_date: oldIso,
+    p_new_date: newIso
+  });
+
+  if (!error && data) {
+    if (data.ok === false) {
+      throw new Error(data.error || '連動予定の日付同期に失敗しました');
+    }
+    const updatedRows = Array.isArray(data.events) ? data.events : [];
+    for (const r of updatedRows) {
+      const appEv = mapEventRowToApp(r);
+      db.events = upsertByIdInArray(db.events || [], appEv, 'id', false);
+    }
+    db.events = (db.events || []).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    return {
+      updatedCount: Number(data.updated_count || updatedRows.length || 0),
+      changes: Array.isArray(data.changes) ? data.changes : []
+    };
+  }
+
+  if (error && !/sync_child_events_for_parent_date_atomic|PGRST202|42883|schema cache/i.test(String(error.message || error.code || ''))) {
+    throw error;
+  }
+
+  // マイグレーション適用前フォールバック（対象子予定を1件ずつ更新）
+  const diffDays = computeEventDateOffsetDays(oldIso, newIso);
+  if (diffDays === null) return { updatedCount: 0, changes: [] };
+  const children = (db.events || []).filter(ev => ev && String(ev.parentEventId || '') === pid);
+  const changes = [];
+  for (const ch of children) {
+    const chOld = String(ch.date || '').slice(0, 10);
+    const nextDate = ch.parentOffsetDays !== null && ch.parentOffsetDays !== undefined
+      ? shiftEventDateISO(newIso, ch.parentOffsetDays)
+      : shiftEventDateISO(chOld, diffDays);
+    if (!nextDate || nextDate === chOld) continue;
+    await saveSingleEventInSupabase({ ...ch, date: nextDate }, { expectedUpdatedAt: ch.updatedAt || null });
+    changes.push({ id: ch.id, name: ch.name, old_date: chOld, new_date: nextDate });
+  }
+  return { updatedCount: changes.length, changes };
 }
 
 /**
@@ -6435,6 +6553,13 @@ if (typeof globalThis !== 'undefined') {
     isAdvisorOrExternalStaff,
     isExternalLecturerProfile,
     needsExternalLecturerSymbolSetup,
+    EVENT_TYPE_META,
+    inferEventTypeFromName,
+    computeEventDateOffsetDays,
+    shiftEventDateISO,
+    formatParentEventOffsetLabel,
+    mapEventRowToApp,
+    mapEventAppToRow,
     filterVisibleAdminTaskRow,
     filterVisibleAdminTasks
   });

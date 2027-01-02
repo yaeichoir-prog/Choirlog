@@ -1505,10 +1505,10 @@ const ADMIN_TASK_EVENT_TEMPLATES = [
         assignee_roles: ['advisor', 'committee'],
         visibility: 'all',
         advisor_only: false,
-        completion_criteria: '説明会出席、本番2週間前送付の「進行表」による集合・出演時間の部員周知（更衣不可、メッセージカード用筆記用具持参、後方指定席2名のみの撮影許可証ルール徹底、ネット公開非許諾がある場合は申出済）',
+        completion_criteria: '説明会出席（生徒委員＋顧問1名の出席必須／前回会場：柏陽高校）、本番2週間前送付の「進行表」による集合・出演時間の部員周知（更衣不可、メッセージカード用筆記用具持参、後方指定席2名のみの撮影許可証ルール徹底、ネット公開非許諾がある場合は申出済）',
         attachment_location: '大会記録 ＞ 資料欄に進行表PDF・出演ブロック表PDFを保存',
         attachment_target: 'event_records',
-        note: '更衣不可・メッセージカード用筆記用具持参・後方指定席2名のみの撮影許可証ルール・ネット公開非許諾申出を徹底周知',
+        note: '生徒委員＋顧問1名の出席必須（前回会場：柏陽高校）。更衣不可・メッセージカード用筆記用具持参・後方指定席2名のみの撮影許可証ルール・ネット公開非許諾申出を徹底周知',
         require_submission: false
       },
       {

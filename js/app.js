@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.175';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.176';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -1947,6 +1947,24 @@ function openMemberRosterModal() {
     const bulkBoxEl = root.querySelector('#roster-bulk-cohort-box');
     const listEl = root.querySelector('#roster-list-wrap');
 
+    let memberEditDirty = false;
+    const hasPrecreateInput = () => Boolean(
+      (root.querySelector('#ros-pre-nick')?.value || '').trim()
+      || (root.querySelector('#ros-pre-class')?.value || '').trim()
+      || (root.querySelector('#ros-pre-seat')?.value || '').trim()
+    );
+    const syncModalDirty = () => {
+      ui._modalAutoDirty = Boolean(memberEditDirty || hasPrecreateInput());
+    };
+    const markListDirty = e => {
+      const el = e?.target;
+      if (!el || !/^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName)) return;
+      memberEditDirty = true;
+      syncModalDirty();
+    };
+    listEl?.addEventListener('input', markListDirty);
+    listEl?.addEventListener('change', markListDirty);
+
     const drawRoster = () => {
       const members = [...(db.members || [])].sort((a, b) => {
         const aStaff = isNonSingingStaffProfile(a) ? 0 : 1;
@@ -2723,6 +2741,9 @@ function openMemberRosterModal() {
           });
         }));
       }
+
+      memberEditDirty = false;
+      syncModalDirty();
     };
 
     let rosterSearchTimer = null;
@@ -2748,6 +2769,8 @@ function openMemberRosterModal() {
     const preToggleBtn = root.querySelector('#ros-precreate-toggle-btn');
     const prePanel = root.querySelector('#ros-precreate-panel');
     const preArrow = root.querySelector('#ros-precreate-arrow');
+    prePanel?.addEventListener('input', syncModalDirty);
+    prePanel?.addEventListener('change', syncModalDirty);
     const preKindSel = root.querySelector('#ros-pre-kind');
     const preStudentFields = root.querySelector('#ros-pre-student-fields');
     preToggleBtn?.addEventListener('click', () => {
@@ -2832,7 +2855,7 @@ function openMemberRosterModal() {
     }, { busyText: '作成中...' }));
 
     drawRoster();
-  }, { wide: true });
+  }, { wide: true, dirtyGuard: false });
 }
 
 // ----------------------------------------------------------------------------

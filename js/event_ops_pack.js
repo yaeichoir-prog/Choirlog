@@ -51,6 +51,7 @@ const DEFAULT_CORAL_FEST_TIERS = [
 ];
 
 function inferEventOpsPackType(eventName, eventType = '') {
+  if (String(eventType || '').trim() === 'meeting') return 'generic';
   const s = String(eventName || '').toLowerCase();
   if (/nコン|nhk|全国学校音楽コンクール/.test(s)) return 'ncon';
   if (/コーラルフェスト|ジュニア合唱祭|ジュニア＆ユース|ジュニアコーラル/.test(s)) return 'coral_fest';

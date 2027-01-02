@@ -7159,3 +7159,95 @@ test('v20.175: 事務タスクUIからフェーズ絞込バー・バッジ・見
   assert.equal(res.mergedTask.subtasks.find(s => s.title === 'A').phase_label, 'フェーズ1：準備');
   assert.equal(res.mergedTask.subtasks.find(s => s.title === 'B').phase_label, 'フェーズ2：本番');
 });
+
+test('部員名簿モーダル: 保存・キャンセル・事前作成後に未保存ガードをリセットする', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const start = appJs.indexOf('function openMemberRosterModal()');
+  assert.ok(start !== -1, 'openMemberRosterModal が存在すること');
+  const end = appJs.indexOf('function hideBootStatus()', start);
+  assert.ok(end !== -1, 'openMemberRosterModal の終端が特定できること');
+  const body = appJs.slice(start, end);
+
+  assert.ok(body.includes('}, { wide: true, dirtyGuard: false });'), 'openModal が dirtyGuard: false で呼ばれていること');
+  assert.ok(body.includes('let memberEditDirty = false;'), 'memberEditDirty が定義されていること');
+  assert.ok(body.includes('const hasPrecreateInput = () =>'), 'hasPrecreateInput が定義されていること');
+  assert.ok(body.includes('ui._modalAutoDirty = Boolean(memberEditDirty || hasPrecreateInput());'), 'syncModalDirty で ui._modalAutoDirty を更新していること');
+  assert.ok(body.includes("listEl?.addEventListener('input', markListDirty);"), 'listEl に input リスナーがあること');
+  assert.ok(body.includes("listEl?.addEventListener('change', markListDirty);"), 'listEl に change リスナーがあること');
+  assert.ok(body.includes("prePanel?.addEventListener('input', syncModalDirty);"), 'prePanel に input リスナーがあること');
+  assert.ok(body.includes("prePanel?.addEventListener('change', syncModalDirty);"), 'prePanel に change リスナーがあること');
+  assert.ok(/memberEditDirty = false;\s*syncModalDirty\(\);/.test(body), 'drawRoster 末尾で memberEditDirty をリセットして syncModalDirty を呼んでいること');
+});
+
+test('v20.176: 本番連動の関連予定（meeting・親子リンク・日付オフセット同期・高文連テンプレ補足）', () => {
+  const P = loadChoirPureContext();
+
+  // 1. EVENT_TYPE_META.meeting & inferEventTypeFromName 優先判定
+  assert.ok(P.EVENT_TYPE_META.meeting, 'EVENT_TYPE_META.meeting が存在すること');
+  assert.equal(P.EVENT_TYPE_META.meeting.isRelatedSchedule, true);
+  assert.equal(P.inferEventTypeFromName('高文連 生徒委員会議・説明会（未確定）'), 'meeting', '会議系が competition より先に meeting 判定されること');
+  assert.equal(P.inferEventTypeFromName('高文連（未確定）'), 'competition', '通常の高文連本番は competition のまま');
+
+  // 2. inferEventOpsPackType が meeting を generic に除外すること
+  const eopJs = fs.readFileSync(path.join(ROOT, 'js/event_ops_pack.js'), 'utf8');
+  const eopBox = { window: {}, globalThis: {} };
+  eopBox.globalThis = eopBox;
+  vm.createContext(eopBox);
+  vm.runInContext(eopJs, eopBox);
+  assert.equal(eopBox.inferEventOpsPackType('高文連 生徒委員会議・説明会（未確定）', 'meeting'), 'generic');
+  assert.equal(eopBox.inferEventOpsPackType('高文連（未確定）', 'competition'), 'kobunren_chorus');
+
+  // 3. 日付オフセット純粋ヘルパー
+  assert.equal(P.computeEventDateOffsetDays('2027-12-18', '2027-12-11'), -7);
+  assert.equal(P.computeEventDateOffsetDays('2027-12-18', '2027-12-18'), 0);
+  assert.equal(P.computeEventDateOffsetDays('invalid', '2027-12-11'), null);
+  assert.equal(P.shiftEventDateISO('2027-12-18', -7), '2027-12-11');
+  assert.equal(P.shiftEventDateISO('2028-01-03', -7), '2027-12-27');
+  assert.equal(P.formatParentEventOffsetLabel(-7), '7日前');
+  assert.equal(P.formatParentEventOffsetLabel(0), '当日');
+  assert.equal(P.formatParentEventOffsetLabel(2), '2日後');
+  assert.equal(P.formatParentEventOffsetLabel(null), '連動');
+
+  // 4. mapEventRowToApp / mapEventAppToRow ラウンドトリップ
+  const appEv = P.mapEventRowToApp({
+    id: 'ev_child',
+    name: '高文連 生徒委員会議・説明会（未確定）',
+    date: '2027-12-11',
+    venue: '柏陽高校',
+    event_type: 'meeting',
+    parent_event_id: 'ev_parent',
+    parent_offset_days: -7
+  });
+  assert.equal(appEv.eventType, 'meeting');
+  assert.equal(appEv.parentEventId, 'ev_parent');
+  assert.equal(appEv.parentOffsetDays, -7);
+
+  const row = P.mapEventAppToRow(appEv, '2027-01-02T00:00:00Z');
+  assert.equal(row.event_type, 'meeting');
+  assert.equal(row.parent_event_id, 'ev_parent');
+  assert.equal(row.parent_offset_days, -7);
+
+  const selfRefRow = P.mapEventAppToRow({ ...appEv, parentEventId: 'ev_child', parentOffsetDays: -7 }, '2027-01-02T00:00:00Z');
+  assert.equal(selfRefRow.parent_event_id, null, '自己参照は null にサニタイズされること');
+  assert.equal(selfRefRow.parent_offset_days, null);
+
+  // 5. SQL マイグレーション & README 契約
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270102030000_v20_176_linked_event_schedules.sql'), 'utf8');
+  for (const sym of [
+    'ADD COLUMN IF NOT EXISTS parent_event_id text',
+    'ADD COLUMN IF NOT EXISTS parent_offset_days integer',
+    'choir_events_no_self_parent_chk',
+    "'meeting'",
+    'save_choir_event_atomic',
+    'sync_child_events_for_parent_date_atomic',
+    "timezone('Asia/Tokyo', now())"
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.176 SQL に ${sym} が含まれること`);
+  }
+  const readme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+  assert.ok(readme.includes('20270102030000_v20_176_linked_event_schedules.sql'), 'README に v20.176 が追記されていること');
+
+  // 6. 高文連テンプレ補足
+  const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
+  assert.ok(tplJs.includes('生徒委員＋顧問1名の出席必須') && tplJs.includes('柏陽高校'), '高文連テンプレに顧問1名必須と柏陽高校が追記されていること');
+});

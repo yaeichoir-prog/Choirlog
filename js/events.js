@@ -261,6 +261,16 @@ function renderEventsView() {
     });
   });
 
+  // 親子連動マップ（親ID -> 子予定配列、ID -> イベント）
+  const eventByIdMap = new Map(events.map(e => [String(e.id), e]));
+  const childEventsByParentId = new Map();
+  events.forEach(e => {
+    const pid = String(e.parentEventId || '').trim();
+    if (!pid) return;
+    if (!childEventsByParentId.has(pid)) childEventsByParentId.set(pid, []);
+    childEventsByParentId.get(pid).push(e);
+  });
+
   // 同日開催の複数本番を束ねるための日付別件数マップ
   const upcomingDateCount = new Map();
   upcoming.forEach(ev => {
@@ -333,6 +343,11 @@ function renderEventsView() {
     const openTasks = taskStat.open;
     const linkedDiaries = typeof getDiaryPlansForEvent === 'function' ? getDiaryPlansForEvent(ev, diaryIndex) : [];
     const evDate = String(ev.date || '').slice(0, 10);
+    const parentEvObj = ev.parentEventId ? (eventByIdMap.get(String(ev.parentEventId)) || null) : null;
+    const parentOffsetLabel = parentEvObj
+      ? (typeof formatParentEventOffsetLabel === 'function' ? formatParentEventOffsetLabel(ev.parentOffsetDays) : '連動')
+      : '';
+    const childEvents = childEventsByParentId.get(String(ev.id)) || [];
 
     const recSummaryParts = [];
     if (evMeta.hasJudges && jCnt > 0) recSummaryParts.push(`${evMeta.hasRanking ? '審査' : '講評'}${jCnt}名`);
@@ -342,6 +357,7 @@ function renderEventsView() {
     const compactMetaParts = [];
     compactMetaParts.push(vName ? `📍 ${vName}` : '📍 会場未定');
     if (evSongs.length > 0) compactMetaParts.push(`🎼 ${evSongs.length}曲`);
+    if (childEvents.length > 0) compactMetaParts.push(`🔗 連動 ${childEvents.length}件`);
     if (ds && ds.status !== 'draft' && ds.gatherTime) compactMetaParts.push(`集合 ${ds.gatherTime}`);
     if (ds && ds.status !== 'draft' && ds.stageTime) compactMetaParts.push(`本番 ${ds.stageTime}`);
     if (openTasks > 0) compactMetaParts.push(`残タスク ${openTasks}`);
@@ -365,6 +381,7 @@ function renderEventsView() {
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="px-1.5 py-0.5 rounded-md border text-[10px] font-extrabold ${evMeta.badgeCls}">${evMeta.icon} ${esc(evMeta.shortLabel)}</span>
+              ${parentEvObj ? `<span class="px-1.5 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-900 text-[10px] font-extrabold">🔗 ${esc(parentEvObj.name)}の${esc(parentOffsetLabel)}</span>` : ''}
               ${sameDayCount > 1 ? '<span class="px-1.5 py-0.5 rounded-md bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">同日</span>' : ''}
               ${isPast ? `<span class="text-[10px] font-bold text-slate-500">${esc(cal.year)}年</span>` : ''}
             </div>
@@ -405,6 +422,33 @@ function renderEventsView() {
 
             ${(ev.note && String(ev.note).trim() !== '[Googleカレンダー連携]') ? `
               <p class="text-xs text-slate-600 whitespace-pre-wrap break-words">📝 ${esc(String(ev.note).replace(/^\[Googleカレンダー連携\]\s*/, ''))}</p>
+            ` : ''}
+
+            ${childEvents.length ? `
+              <div class="p-2.5 rounded-2xl bg-teal-50/60 border border-teal-200 space-y-1.5">
+                <p class="text-[10px] font-extrabold text-teal-900">🔗 連動予定（${childEvents.length}件・本番日変更で一括同期）</p>
+                <div class="space-y-1">
+                  ${childEvents.map(ch => {
+                    const chOff = typeof formatParentEventOffsetLabel === 'function' ? formatParentEventOffsetLabel(ch.parentOffsetDays) : '連動';
+                    const chVenueObj = ch.venueId && typeof getVenueById === 'function' ? getVenueById(ch.venueId) : null;
+                    const chVenue = chVenueObj?.name || ch.venue || '';
+                    return `
+                      <div class="px-2.5 py-1.5 rounded-xl bg-white border border-teal-200 flex items-center justify-between gap-2 flex-wrap">
+                        <div class="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+                          <span class="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold shrink-0">${esc(chOff)}</span>
+                          <span class="text-[11px] font-extrabold text-slate-700 shrink-0">${esc(formatShortDate(ch.date))}</span>
+                          <span class="text-[11px] font-extrabold text-slate-900 break-words">${esc(ch.name)}</span>
+                          ${chVenue ? `<span class="text-[10px] font-bold text-slate-500">📍 ${esc(chVenue)}</span>` : ''}
+                        </div>
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button type="button" data-ev-jump-card="${esc(ch.id)}" class="ev-jump-card-btn px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">表示</button>
+                          ${canManageEvents() ? `<button type="button" data-ev-jump-edit="${esc(ch.id)}" class="ev-jump-edit-btn px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold">編集</button>` : ''}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
             ` : ''}
           </div>
 
@@ -659,6 +703,20 @@ function bindEventsEvents() {
     ui.tab = 'manageEvents';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }));
+
+  document.querySelectorAll('.ev-jump-card-btn').forEach(b => b.addEventListener('click', () => {
+    const eid = b.dataset.evJumpCard;
+    if (!eid) return;
+    ui.selectedEventId = eid;
+    if (!ui.expandedEventIds) ui.expandedEventIds = {};
+    ui.expandedEventIds[eid] = true;
+    const target = getEventsList().find(ev => ev.id === eid);
+    if (target && daysUntil(target.date) < 0) ui.showPastEvents = true;
+    renderView();
+    setTimeout(() => {
+      document.getElementById(`ev-card-${eid}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 30);
   }));
 
   // Private Storage (event-schedules) サムネイルの署名付きURL遅延取得（既存公開URL互換）
@@ -1003,6 +1061,10 @@ function ensureEventDraft() {
         eventType: editingEv
           ? (typeof resolveEventType === 'function' ? resolveEventType(editingEv) : (editingEv.eventType || 'concert'))
           : 'concert',
+        parentEventId: String(editingEv?.parentEventId || '').trim(),
+        parentOffsetDays: (editingEv && editingEv.parentOffsetDays !== null && editingEv.parentOffsetDays !== undefined && Number.isFinite(Number(editingEv.parentOffsetDays)))
+          ? Math.trunc(Number(editingEv.parentOffsetDays))
+          : null,
         scheduleUrl: editingEv?.scheduleUrl || '',
         scheduleFiles: Array.isArray(editingEv?.scheduleFiles) ? editingEv.scheduleFiles.map(f => ({ ...f })) : [],
         result: editingEv?.result || '',
@@ -1044,6 +1106,8 @@ function syncEventDraftInputs() {
   const noteEl = document.getElementById('ev-note');
   const seriesEl = document.getElementById('ev-series-key');
   const typeEl = document.getElementById('ev-event-type');
+  const parentEl = document.getElementById('ev-parent-event-id');
+  const parentOffEl = document.getElementById('ev-parent-offset-days');
   const schUrlEl = document.getElementById('ev-schedule-url');
   if (nameEl) draft.name = nameEl.value;
   if (dateEl) draft.date = dateEl.value;
@@ -1052,6 +1116,14 @@ function syncEventDraftInputs() {
   if (noteEl) draft.note = noteEl.value;
   if (seriesEl) draft.seriesKey = seriesEl.value;
   if (typeEl) draft.eventType = typeEl.value;
+  if (parentEl) {
+    draft.parentEventId = parentEl.value || '';
+    if (!draft.parentEventId) draft.parentOffsetDays = null;
+  }
+  if (parentOffEl && draft.parentEventId) {
+    const rawOff = String(parentOffEl.value || '').trim();
+    draft.parentOffsetDays = (rawOff !== '' && Number.isFinite(Number(rawOff))) ? Math.trunc(Number(rawOff)) : null;
+  }
   if (schUrlEl) draft.scheduleUrl = schUrlEl.value;
 
   if (draft.useStages && Array.isArray(draft.stages)) {
@@ -1168,6 +1240,7 @@ function renderManageEventsView() {
                 <option value="concert" ${(draft.eventType || 'concert') === 'concert' ? 'selected' : ''}>🎤 定期演奏会・コンサート（順位・講評なし）</option>
                 <option value="festival" ${draft.eventType === 'festival' ? 'selected' : ''}>🎶 合唱祭・講評会（順位なし・講評あり）</option>
                 <option value="competition" ${draft.eventType === 'competition' ? 'selected' : ''}>🏆 コンクール（順位・点数・講評あり）</option>
+                <option value="meeting" ${draft.eventType === 'meeting' ? 'selected' : ''}>📋 会議・説明会・関連予定（本番連動可）</option>
               </select>
             </div>
             <div>
@@ -1182,6 +1255,56 @@ function renderManageEventsView() {
               </datalist>
             </div>
           </div>
+          ${(() => {
+            const selfId = String(editingEv?.id || '');
+            const parentCandidates = (events || []).filter(e =>
+              e && String(e.id) !== selfId && (!selfId || String(e.parentEventId || '') !== selfId)
+            );
+            const selParent = draft.parentEventId ? parentCandidates.find(e => String(e.id) === String(draft.parentEventId)) : null;
+            const curOffset = (selParent && draft.parentOffsetDays !== null && draft.parentOffsetDays !== undefined)
+              ? Math.trunc(Number(draft.parentOffsetDays))
+              : (selParent && typeof computeEventDateOffsetDays === 'function' ? computeEventDateOffsetDays(selParent.date, draft.date) : null);
+            const offLabel = (selParent && typeof formatParentEventOffsetLabel === 'function')
+              ? formatParentEventOffsetLabel(curOffset)
+              : '';
+            return `
+              <div class="p-2.5 rounded-2xl bg-teal-50/50 border border-teal-200 space-y-2">
+                <div>
+                  <label for="ev-parent-event-id" class="block text-[10px] font-extrabold text-teal-950 mb-1">🔗 親本番に連動（任意・生徒委員会議や説明会など）</label>
+                  <select id="ev-parent-event-id" class="w-full px-3 py-2 rounded-xl bg-white border border-teal-200 text-xs font-bold text-slate-800">
+                    <option value="">連動しない（単独の本番・予定）</option>
+                    ${parentCandidates.map(e => `
+                      <option value="${esc(e.id)}" ${String(e.id) === String(draft.parentEventId || '') ? 'selected' : ''}>${esc(e.date)} ${esc(e.name)}</option>
+                    `).join('')}
+                  </select>
+                </div>
+                ${selParent ? `
+                  <div class="space-y-1.5">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <label for="ev-parent-offset-days" class="text-[10px] font-extrabold text-teal-900 shrink-0">親本番からの日数差</label>
+                      <input id="ev-parent-offset-days" type="number" step="1" value="${curOffset !== null ? curOffset : -7}"
+                        class="w-24 px-2.5 py-1.5 rounded-xl bg-white border border-teal-200 text-xs font-bold text-slate-900">
+                      <span class="text-[10px] font-bold text-teal-800">日（マイナスで○日前）</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      ${[
+                        { v: -14, l: '-14日（2週間前）' },
+                        { v: -7, l: '-7日（1週間前）' },
+                        { v: -1, l: '-1日（前日）' },
+                        { v: 0, l: '0日（当日）' }
+                      ].map(ch => `
+                        <button type="button" data-ev-parent-offset="${ch.v}"
+                          class="ev-parent-offset-chip px-2 py-1 rounded-lg border text-[10px] font-extrabold transition ${curOffset === ch.v ? 'bg-teal-600 border-teal-700 text-white' : 'bg-white border-teal-200 text-teal-900 hover:bg-teal-100'}">
+                          ${esc(ch.l)}
+                        </button>
+                      `).join('')}
+                    </div>
+                    <p class="text-[10px] font-bold text-teal-900">📅 連動中：「${esc(selParent.name)}（${esc(selParent.date)}）」の <strong>${esc(offLabel)}</strong> → <strong>${esc(draft.date || '未設定')}</strong>（親本番の日付変更時に自動で一括同期します）</p>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          })()}
           ${typeof buildVenueSelectOptionsHTML === 'function' ? (() => {
             const eventVenues = typeof getVenuesList === 'function' ? getVenuesList('event') : [];
             const venueCands = (!draft.venueId && String(draft.venue || '').trim() && typeof suggestVenuesForText === 'function')
@@ -1710,6 +1833,57 @@ function bindManageEventsEvents() {
     }
   });
   document.getElementById('ev-event-type')?.addEventListener('change', syncEventDraftInputs);
+  document.getElementById('ev-parent-event-id')?.addEventListener('change', e => {
+    const draft = syncEventDraftInputs();
+    const pid = e.target.value || '';
+    draft.parentEventId = pid;
+    if (!pid) {
+      draft.parentOffsetDays = null;
+      persistEventDraftToSession(draft);
+      renderView();
+      return;
+    }
+    const parentEv = getEventsList().find(ev => String(ev.id) === String(pid));
+    if (parentEv) {
+      let nextOff = (draft.parentOffsetDays !== null && draft.parentOffsetDays !== undefined)
+        ? Math.trunc(Number(draft.parentOffsetDays))
+        : (typeof computeEventDateOffsetDays === 'function' ? computeEventDateOffsetDays(parentEv.date, draft.date) : null);
+      if (nextOff === null || !Number.isFinite(nextOff)) nextOff = -7;
+      draft.parentOffsetDays = nextOff;
+      const calcDate = typeof shiftEventDateISO === 'function' ? shiftEventDateISO(parentEv.date, nextOff) : '';
+      if (calcDate) draft.date = calcDate;
+    }
+    persistEventDraftToSession(draft);
+    renderView();
+  });
+  document.getElementById('ev-parent-offset-days')?.addEventListener('change', e => {
+    const draft = syncEventDraftInputs();
+    if (!draft.parentEventId) return;
+    const raw = String(e.target.value || '').trim();
+    const nextOff = (raw !== '' && Number.isFinite(Number(raw))) ? Math.trunc(Number(raw)) : -7;
+    draft.parentOffsetDays = nextOff;
+    const parentEv = getEventsList().find(ev => String(ev.id) === String(draft.parentEventId));
+    if (parentEv && typeof shiftEventDateISO === 'function') {
+      const calcDate = shiftEventDateISO(parentEv.date, nextOff);
+      if (calcDate) draft.date = calcDate;
+    }
+    persistEventDraftToSession(draft);
+    renderView();
+  });
+  document.querySelectorAll('.ev-parent-offset-chip').forEach(btn => btn.addEventListener('click', () => {
+    const draft = syncEventDraftInputs();
+    if (!draft.parentEventId) return;
+    const nextOff = Math.trunc(Number(btn.dataset.evParentOffset));
+    if (!Number.isFinite(nextOff)) return;
+    draft.parentOffsetDays = nextOff;
+    const parentEv = getEventsList().find(ev => String(ev.id) === String(draft.parentEventId));
+    if (parentEv && typeof shiftEventDateISO === 'function') {
+      const calcDate = shiftEventDateISO(parentEv.date, nextOff);
+      if (calcDate) draft.date = calcDate;
+    }
+    persistEventDraftToSession(draft);
+    renderView();
+  }));
   document.getElementById('ev-schedule-file-inp')?.addEventListener('change', async e => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -1768,7 +1942,20 @@ function bindManageEventsEvents() {
     persistEventDraftToSession(draft);
     renderView();
   }));
-  document.getElementById('ev-date')?.addEventListener('change', syncEventDraftInputs);
+  document.getElementById('ev-date')?.addEventListener('change', () => {
+    const draft = syncEventDraftInputs();
+    if (draft.parentEventId) {
+      const parentEv = getEventsList().find(ev => String(ev.id) === String(draft.parentEventId));
+      if (parentEv && typeof computeEventDateOffsetDays === 'function') {
+        const diff = computeEventDateOffsetDays(parentEv.date, draft.date);
+        if (diff !== null) {
+          draft.parentOffsetDays = diff;
+          persistEventDraftToSession(draft);
+          renderView();
+        }
+      }
+    }
+  });
   document.querySelectorAll('.ev-stg-title').forEach(inp => inp.addEventListener('input', syncEventDraftInputs));
 
   // ステージ区分名（第1ステージ等）は全体再描画せず該当ラベル・optionのtextContentのみ部分更新（フォーカス維持）
@@ -2127,6 +2314,17 @@ function bindManageEventsEvents() {
     const targetId = isEdit ? ui.editingEventId : genId('ev');
     const prevEventObj = isEdit ? getEventsList().find(ev => ev.id === targetId) : null;
     const prevEventDate = String(prevEventObj?.date || '').slice(0, 10);
+    const cleanParentId = (draft.parentEventId && String(draft.parentEventId) !== String(targetId))
+      ? String(draft.parentEventId).trim()
+      : '';
+    const parentEvForSave = cleanParentId ? getEventsList().find(ev => String(ev.id) === cleanParentId) : null;
+    const cleanParentOffset = cleanParentId
+      ? (draft.parentOffsetDays !== null && draft.parentOffsetDays !== undefined && Number.isFinite(Number(draft.parentOffsetDays))
+          ? Math.trunc(Number(draft.parentOffsetDays))
+          : (parentEvForSave && typeof computeEventDateOffsetDays === 'function'
+              ? computeEventDateOffsetDays(parentEvForSave.date, date)
+              : null))
+      : null;
     const nextItem = {
       id: targetId,
       name,
@@ -2136,6 +2334,8 @@ function bindManageEventsEvents() {
       note,
       seriesKey: String(draft.seriesKey || '').trim(),
       eventType: String(draft.eventType || '').trim() || (typeof inferEventTypeFromName === 'function' ? inferEventTypeFromName(name, draft.seriesKey) : 'concert'),
+      parentEventId: cleanParentId,
+      parentOffsetDays: cleanParentOffset,
       stages: cleanedStages,
       songIds,
       scheduleFiles: Array.isArray(draft.scheduleFiles) ? draft.scheduleFiles : [],
@@ -2171,28 +2371,33 @@ function bindManageEventsEvents() {
       const nextEventDate = String(nextItem.date || '').slice(0, 10);
       let showedFollowupAction = false;
 
-      if (
-        isEdit && prevEventDate && nextEventDate && prevEventDate !== nextEventDate &&
-        typeof canManageAdminTasks === 'function' && canManageAdminTasks() &&
-        typeof syncAdminTasksForEventDateChange === 'function'
-      ) {
-        const linkedOpenCount = (db.adminTasks || []).filter(t =>
-          t && t.status === 'open' && (typeof isAdminTaskLinkedToEvent === 'function'
-            ? isAdminTaskLinkedToEvent(t, targetId)
-            : String(t.event_id || '') === String(targetId))
-        ).length;
-        if (linkedOpenCount > 0) {
+      if (isEdit && prevEventDate && nextEventDate && prevEventDate !== nextEventDate) {
+        const linkedChildEvents = (db.events || []).filter(e =>
+          e && String(e.parentEventId || '') === String(targetId)
+        );
+        const canSyncTasks = typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof syncAdminTasksForEventDateChange === 'function';
+        const linkedOpenCount = canSyncTasks
+          ? (db.adminTasks || []).filter(t =>
+              t && t.status === 'open' && (typeof isAdminTaskLinkedToEvent === 'function'
+                ? isAdminTaskLinkedToEvent(t, targetId)
+                : String(t.event_id || '') === String(targetId))
+            ).length
+          : 0;
+        if (linkedOpenCount > 0 || linkedChildEvents.length > 0) {
           const pA = prevEventDate.split('-').map(Number);
           const pB = nextEventDate.split('-').map(Number);
           const diffDays = (pA.length === 3 && pB.length === 3)
             ? Math.round((Date.UTC(pB[0], pB[1] - 1, pB[2]) - Date.UTC(pA[0], pA[1] - 1, pA[2])) / 86400000)
             : 0;
           const diffLabel = diffDays > 0 ? `+${diffDays}日` : `${diffDays}日`;
+          const targetParts = [];
+          if (linkedChildEvents.length > 0) targetParts.push(`連動予定（${linkedChildEvents.length}件）`);
+          if (linkedOpenCount > 0) targetParts.push(`未完了の事務タスク（${linkedOpenCount}件）`);
           showToast(`✅ 本番「${name}」の構成を更新しました`, 'success');
           showedFollowupAction = true;
           const syncOk = await openConfirmDialog({
-            title: '🔄 紐づく事務タスクの日程同期',
-            message: `本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく未完了の事務タスク（${linkedOpenCount}件）の親期限・サブタスク期限を一括で同期しますか？`,
+            title: '🔄 連動予定・事務タスクの日程同期',
+            message: `本番日が ${formatShortDate(prevEventDate)} → ${formatShortDate(nextEventDate)}（${diffLabel}）に変わりました。\n紐づく${targetParts.join('および')}を一括で同期しますか？`,
             confirmLabel: '一括同期する',
             cancelLabel: 'あとで',
             tone: 'primary',
@@ -2200,19 +2405,38 @@ function bindManageEventsEvents() {
           });
           if (syncOk) {
             try {
-              const updatedCount = await syncAdminTasksForEventDateChange(targetId, prevEventDate, nextEventDate);
-              if (updatedCount > 0) {
+              let childUpdated = 0;
+              let taskUpdated = 0;
+              if (linkedChildEvents.length > 0 && typeof syncChildEventsForParentDateChange === 'function') {
+                const res = await syncChildEventsForParentDateChange(targetId, prevEventDate, nextEventDate);
+                childUpdated = Number(res?.updatedCount || 0);
+                if (canSyncTasks && Array.isArray(res?.changes)) {
+                  for (const ch of res.changes) {
+                    if (ch?.id && ch?.old_date && ch?.new_date && ch.old_date !== ch.new_date) {
+                      taskUpdated += await syncAdminTasksForEventDateChange(ch.id, ch.old_date, ch.new_date);
+                    }
+                  }
+                }
+              }
+              if (linkedOpenCount > 0 && canSyncTasks) {
+                taskUpdated += await syncAdminTasksForEventDateChange(targetId, prevEventDate, nextEventDate);
+              }
+              if (childUpdated > 0 || taskUpdated > 0) {
                 renderView();
-                showToast(`🔄 紐づく事務タスク ${updatedCount}件 の期限を新しい本番日に同期しました`, 'success');
+                const doneParts = [];
+                if (childUpdated > 0) doneParts.push(`連動予定 ${childUpdated}件`);
+                if (taskUpdated > 0) doneParts.push(`事務タスク ${taskUpdated}件`);
+                showToast(`🔄 ${doneParts.join('・')} の日程を新しい本番日に同期しました`, 'success');
               }
             } catch (syncErr) {
-              showToast(`事務タスク同期エラー：${syncErr?.message || syncErr}`, 'error');
+              showToast(`日程同期エラー：${syncErr?.message || syncErr}`, 'error');
             }
           }
         }
       }
 
-      if (!isEdit && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function' && typeof showActionToast === 'function') {
+      const skipAutoTaskToast = nextItem.eventType === 'meeting' && Boolean(nextItem.parentEventId);
+      if (!isEdit && !skipAutoTaskToast && typeof canManageAdminTasks === 'function' && canManageAdminTasks() && typeof openAdminTaskTemplateModal === 'function' && typeof showActionToast === 'function') {
         showedFollowupAction = true;
         showActionToast(`🎤 本番「${name}」を登録しました`, {
           actionLabel: '🧩 準備タスクを作る',

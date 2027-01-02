@@ -30,6 +30,7 @@ const ACC_VOUCHER_STATE = {
   loadedYear: null,
   loading: false,
   docId: '',
+  pendingOpenDocId: '',
   draft: null,
   previewScaler: null
 };
@@ -44,6 +45,7 @@ function resetAccountingVouchersState() {
   ACC_VOUCHER_STATE.loadedYear = null;
   ACC_VOUCHER_STATE.loading = false;
   ACC_VOUCHER_STATE.docId = '';
+  ACC_VOUCHER_STATE.pendingOpenDocId = '';
   ACC_VOUCHER_STATE.draft = null;
 }
 
@@ -897,6 +899,26 @@ function applyAccountingVoucherPrefillIfAny(book, cats, txs) {
   const pf = typeof window !== 'undefined' ? window.__ACC_VOUCHER_PREFILL__ : null;
   if (!pf) return false;
   delete window.__ACC_VOUCHER_PREFILL__;
+  if (pf.docId) {
+    const found = (ACC_VOUCHER_STATE.docs || []).find(x => String(x.id) === String(pf.docId));
+    if (found) {
+      ACC_VOUCHER_STATE.pendingOpenDocId = '';
+      ACC_VOUCHER_STATE.docId = found.id;
+      ACC_VOUCHER_STATE.draft = {
+        ...buildDefaultVoucherDraft({ voucherType: found.doc_type, book, categories: cats, fiscalYear: book?.fiscal_year }),
+        ...(found.payload || {}),
+        voucherType: found.doc_type
+      };
+      return true;
+    }
+    if (ACC_VOUCHER_STATE.loadedYear !== Number(book?.fiscal_year)) {
+      ACC_VOUCHER_STATE.pendingOpenDocId = String(pf.docId);
+      return true;
+    }
+    ACC_VOUCHER_STATE.pendingOpenDocId = '';
+    return false;
+  }
+  ACC_VOUCHER_STATE.pendingOpenDocId = '';
   const tx = pf.txId ? (txs || []).find(t => String(t.id) === String(pf.txId)) : null;
   ACC_VOUCHER_STATE.docId = '';
   ACC_VOUCHER_STATE.draft = buildDefaultVoucherDraft({
@@ -1158,6 +1180,19 @@ function bindAccountingVouchersTab(book, cats, txs) {
   // 初回のみ保存済み伝票を読み込んで再描画
   if (ACC_VOUCHER_STATE.loadedYear !== Number(book.fiscal_year) && !ACC_VOUCHER_STATE.loading) {
     loadAccountingVoucherDocs(book.fiscal_year).then(() => {
+      if (ACC_VOUCHER_STATE.pendingOpenDocId) {
+        const targetId = ACC_VOUCHER_STATE.pendingOpenDocId;
+        ACC_VOUCHER_STATE.pendingOpenDocId = '';
+        const found = (ACC_VOUCHER_STATE.docs || []).find(x => String(x.id) === String(targetId));
+        if (found) {
+          ACC_VOUCHER_STATE.docId = found.id;
+          ACC_VOUCHER_STATE.draft = {
+            ...buildDefaultVoucherDraft({ voucherType: found.doc_type, book, categories: cats, fiscalYear: book.fiscal_year }),
+            ...(found.payload || {}),
+            voucherType: found.doc_type
+          };
+        }
+      }
       if (ui.tab === 'accounting' && ACC_STATE.subTab === 'vouchers') renderView();
     });
   }
@@ -1394,8 +1429,18 @@ function bindAccountingVouchersTab(book, cats, txs) {
     });
     if (!ok) return;
     try {
-      const delRes = await sb.from('advisor_documents').delete().eq('id', ACC_VOUCHER_STATE.docId).select('id');
+      const deletedDocId = ACC_VOUCHER_STATE.docId;
+      const fyDel = Number(book.fiscal_year);
+      const delRes = await sb.from('advisor_documents').delete().eq('id', deletedDocId).select('id');
       assertAffectedRows(delRes, 1, '伝票が見つからないか、削除権限がありません');
+      if (deletedDocId && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+        await window.syncAdvisorAutoWorkflowTask({
+          kind: 'accounting',
+          fiscalYear: fyDel,
+          itemKey: `acc_voucher_doc:${deletedDocId}`,
+          removeIfOpen: true
+        }).catch(() => {});
+      }
       ACC_VOUCHER_STATE.docId = '';
       ACC_VOUCHER_STATE.draft = buildDefaultVoucherDraft({ voucherType: d.voucherType, book, categories: cats, fiscalYear: book.fiscal_year });
       await loadAccountingVoucherDocs(book.fiscal_year, true);

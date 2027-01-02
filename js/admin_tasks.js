@@ -191,7 +191,16 @@ function resolveAdvisorAutoTaskJumpLink(st, t) {
     const dt = parts[1] || '';
     return { tab: 'advisorDocs', subTab: (dt === 'kian' || dt === 'circulation') ? 'kian' : (dt === 'lecturer_receipt' ? 'lecturer' : 'parent'), label: '📄 顧問文書を開く', docType: dt, docId: parts.slice(2).join(':'), fiscalYear: fy };
   }
-  if (prefix === 'adv_lec_unpaid') return { tab: 'advisorDocs', subTab: 'lecturer', label: '🎓 講師出勤簿を開く', fiscalYear: fy };
+  if (prefix === 'adv_lec_unpaid') {
+    const hasBookId = parts.length >= 3 && parts[1] !== 'any' && !/^\d{4}-\d{2}$/.test(parts[1]);
+    return {
+      tab: 'advisorDocs',
+      subTab: 'lecturer',
+      label: '🎓 講師出勤簿を開く',
+      fiscalYear: fy,
+      ...(hasBookId ? { bookId: parts[1], lecturerName: parts.slice(2).join(':') } : {})
+    };
+  }
   if (prefix === 'adv_col') return { tab: 'advisorDocs', subTab: 'collections', label: '📋 徴収シートを開く', colId: parts.slice(1).join(':'), fiscalYear: fy };
   if (prefix === 'adv_assembly') return { tab: 'advisorDocs', subTab: 'assembly', label: '📑 総会資料を開く', fiscalYear: Number(parts[1]) || fy };
   return null;
@@ -199,32 +208,63 @@ function resolveAdvisorAutoTaskJumpLink(st, t) {
 
 async function openAdvisorAutoTaskLink(link) {
   if (!link || typeof isAdvisor !== 'function' || !isAdvisor()) return;
+  const switchTab = async targetTab => {
+    if (typeof handleNavMenuAction === 'function') {
+      await handleNavMenuAction(targetTab, '', '');
+    } else if (typeof navigate === 'function') {
+      navigate(targetTab);
+    } else if (typeof ui !== 'undefined' && typeof renderView === 'function') {
+      ui.tab = targetTab;
+      renderView();
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  };
   if (link.tab === 'accounting') {
     if (typeof ensureScriptsLoaded === 'function' && typeof TAB_SCRIPT_DEPS !== 'undefined' && TAB_SCRIPT_DEPS.accounting) {
       await ensureScriptsLoaded(TAB_SCRIPT_DEPS.accounting).catch(() => {});
     }
     if (typeof ACC_STATE !== 'undefined') {
       if (link.fiscalYear) ACC_STATE.selectedYear = Number(link.fiscalYear);
-      if (link.bookId) ACC_STATE.selectedBookId = link.bookId;
+      if (link.bookId) {
+        ACC_STATE.selectedBookId = link.bookId;
+        ACC_STATE.allBooksView = false;
+      }
       ACC_STATE.subTab = link.subTab || 'ledger';
-      if (link.filterPayment) ACC_STATE.filterPayment = link.filterPayment;
+      ACC_STATE.filterMonth = 'all';
+      ACC_STATE.filterCategoryId = 'all';
+      ACC_STATE.filterKeyword = '';
+      ACC_STATE.filterPayment = link.filterPayment || 'all';
     }
-    if (link.subTab === 'vouchers' && link.txId) {
-      window.__ACC_VOUCHER_PREFILL__ = { txId: link.txId, bookId: link.bookId || '', fiscalYear: link.fiscalYear || null };
+    if (link.subTab === 'vouchers') {
+      if (link.docId) {
+        window.__ACC_VOUCHER_PREFILL__ = { docId: link.docId, bookId: link.bookId || '', fiscalYear: link.fiscalYear || null };
+      } else if (link.txId) {
+        window.__ACC_VOUCHER_PREFILL__ = { txId: link.txId, bookId: link.bookId || '', fiscalYear: link.fiscalYear || null };
+      }
     }
-    if (typeof navigate === 'function') navigate('accounting');
+    await switchTab('accounting');
     return;
   }
   if (link.tab === 'advisorDocs') {
     if (typeof ensureScriptsLoaded === 'function' && typeof TAB_SCRIPT_DEPS !== 'undefined' && TAB_SCRIPT_DEPS.advisorDocs) {
       await ensureScriptsLoaded(TAB_SCRIPT_DEPS.advisorDocs).catch(() => {});
     }
-    if (typeof ADV_STATE !== 'undefined') {
-      if (link.fiscalYear) ADV_STATE.selectedYear = Number(link.fiscalYear);
-      ADV_STATE.subTab = link.subTab || 'collections';
-      if (link.colId) ADV_STATE.selectedCollectionId = link.colId;
+    window.__ADV_DOC_PREFILL__ = {
+      jumpFromTask: true,
+      subTab: link.subTab || 'collections',
+      fiscalYear: link.fiscalYear || null,
+      docType: link.docType || '',
+      docId: link.docId || '',
+      colId: link.colId || '',
+      bookId: link.bookId || '',
+      lecturerName: link.lecturerName || ''
+    };
+    if (typeof ADV_STATE !== 'undefined' && link.subTab) {
+      ADV_STATE.subTab = link.subTab;
     }
-    if (typeof navigate === 'function') navigate('advisorDocs');
+    await switchTab('advisorDocs');
   }
 }
 
@@ -2635,13 +2675,14 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
         </div>
       ` : ''}
 
-      ${(isSub && (st.phase_label || st.due_time || st.submit_method || st.doc_status || st.doc_status_mode || st.ref_url)) ? `
+      ${(isSub && (st.due_time || st.submit_method || st.doc_status || st.doc_status_mode || st.ref_url)) ? `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            ${st.phase_label ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-100 text-indigo-900 text-[10px] font-extrabold">${esc(st.phase_label)}</span>` : ''}
-            ${st.due_time ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-[10px] font-extrabold">🕘 ${esc(st.due_time)}〜</span>` : ''}
-            ${st.submit_method ? `<span class="px-2 py-0.5 rounded-lg bg-sky-100 text-sky-900 text-[10px] font-extrabold">${esc((window.ADMIN_TASK_SUBMIT_METHOD_LABELS || {})[st.submit_method] || st.submit_method)}</span>` : ''}
-          </div>
+          ${(st.due_time || st.submit_method) ? `
+            <div class="flex items-center gap-1.5 flex-wrap">
+              ${st.due_time ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-[10px] font-extrabold">🕘 ${esc(st.due_time)}〜</span>` : ''}
+              ${st.submit_method ? `<span class="px-2 py-0.5 rounded-lg bg-sky-100 text-sky-900 text-[10px] font-extrabold">${esc((window.ADMIN_TASK_SUBMIT_METHOD_LABELS || {})[st.submit_method] || st.submit_method)}</span>` : ''}
+            </div>
+          ` : ''}
           ${(st.submit_method || st.doc_status || st.doc_status_mode) ? `
             <div class="flex items-center gap-2 flex-wrap">
               <label for="atd-doc-status-sel" class="text-[11px] font-extrabold text-slate-600 shrink-0">${st.doc_status_mode === 'pr_workflow' ? '広報制作ステータス' : '提出物ステータス'}</label>
@@ -2813,7 +2854,7 @@ function openAdminTaskDetailModal(taskId, subId = '', { isPastMode = false } = {
     root.querySelector('#atd-adv-link-btn')?.addEventListener('click', () => {
       const advLink = isSub ? resolveAdvisorAutoTaskJumpLink(st, t) : null;
       if (!advLink) return;
-      closeModal();
+      closeModal(true);
       openAdvisorAutoTaskLink(advLink);
     });
 
@@ -3183,9 +3224,6 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
     : '';
   const hasEventDateMismatch = isFirstForParent && !isDone && !isPastMode && Boolean(expectedParentDue) && Boolean(t.due_date) && String(t.due_date).slice(0, 10) !== expectedParentDue && canManage;
 
-  const subPhaseBadge = (isSub && st?.phase_label)
-    ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-bold">${esc(st.phase_label)}</span>`
-    : '';
   const subChecklistBadge = (isSub && Array.isArray(st?.checklist) && st.checklist.length > 0)
     ? `<span class="text-slate-600 font-bold">☑${st.checklist.filter(c => c.done).length}/${st.checklist.length}</span>`
     : '';
@@ -3231,7 +3269,6 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
             <p class="text-sm font-bold leading-snug break-words ${isDone ? 'line-through text-slate-500' : 'text-slate-900'}">${t.priority === 'high' && !isDone ? '<span class="text-rose-600 mr-1">●</span>' : ''}${esc(title)}</p>
             <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11px] leading-snug">
               ${isAdvOnlyItem ? '<span class="px-1.5 py-0.5 rounded-md bg-slate-800 text-white text-[10px] font-extrabold">🔒 顧問のみ</span>' : ''}
-              ${subPhaseBadge}
               <span class="${dueMeta.cls}">${esc(dueMeta.text)}</span>
               ${contextLabel ? `<span class="text-slate-500 min-w-0 break-words">${esc(contextLabel)}</span>` : ''}
               ${formatSimpleAssigneeText(asgIds, myUid)}
@@ -3262,7 +3299,7 @@ function renderAdminTaskDateUnitCardHTML(unit, { isFirstForParent = false, isPas
   `;
 }
 
-function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, visibilityFilter = 'all', phaseFilter = 'all', assigneeFilter = 'all' } = {}) {
+function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, visibilityFilter = 'all', assigneeFilter = 'all' } = {}) {
   const canManage = canManageAdminTasks();
   const canToggle = canToggleAdminTask(t);
   const isDone = t.status === 'done' || t.status === 'archived';
@@ -3280,9 +3317,6 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
       } else if (visibilityFilter === 'public') {
         baseSubs = t.advisor_only ? [] : baseSubs.filter(st => !st.advisor_only);
       }
-    }
-    if (phaseFilter && phaseFilter !== 'all') {
-      baseSubs = baseSubs.filter(st => String(st.phase_label || '') === phaseFilter);
     }
     if (!isPastMode && isMineMode && myUid && !allSubsDone) {
       baseSubs = baseSubs.filter(st => isUserAssignedToSubtask(t, st, myUid));
@@ -3375,7 +3409,6 @@ function renderAdminTaskCardHTML(t, { isPastMode = false, isMineMode = false, vi
             <p class="text-xs font-bold leading-snug break-words ${st.done ? 'line-through text-slate-500' : 'text-slate-900'}">${esc(st.title)}</p>
             <div class="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-[11px] leading-snug">
               ${stAdvBadge}
-              ${st.phase_label ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-bold">${esc(st.phase_label)}</span>` : ''}
               ${st.due_date ? `<span class="${stDue.cls}">${esc(stDue.text)}</span>` : ''}
               ${formatSimpleAssigneeText(stAsgIds, myUid)}
               ${(Array.isArray(st.checklist) && st.checklist.length) ? `<span class="text-slate-600 font-bold">☑${st.checklist.filter(c => c.done).length}/${st.checklist.length}</span>` : ''}
@@ -4807,22 +4840,16 @@ async function openAdminTaskTemplateModal(opts = {}) {
         return;
       }
 
-      let lastPhaseLbl = '';
       const submitLabels = window.ADMIN_TASK_SUBMIT_METHOD_LABELS || {};
       listEl.innerHTML = currentItems.map((it, i) => {
         const matchedSub = matchMap.get(it.idx) || null;
         const isDupExisting = Boolean(matchedSub);
         const matchedDueText = matchedSub ? (matchedSub.due_date || '期限未設定') : '';
-        const phaseHeader = (it.phase_label && it.phase_label !== lastPhaseLbl)
-          ? `<div class="pt-2 pb-0.5 px-1 text-[10px] font-extrabold text-indigo-800 border-b border-indigo-100">${esc(it.phase_label)}</div>`
-          : '';
-        if (it.phase_label) lastPhaseLbl = it.phase_label;
         const offsetText = formatTemplateOffsetLabel(it.offset_days);
         const assigneeNames = (it.assignee_ids || [])
           .map(uid => resolveMemberDisplayName(uid, ''))
           .filter(Boolean);
         return `
-          ${phaseHeader}
           <div class="p-2.5 rounded-2xl border ${(it.checked && !isDupExisting) ? 'bg-white border-slate-200' : 'bg-slate-50 border-slate-200/60 opacity-60'} space-y-1.5 transition" data-tpl-row="${i}">
             <div class="flex flex-col sm:flex-row sm:items-center gap-2">
               <div class="flex items-start gap-2 min-w-0 flex-1">
@@ -6180,7 +6207,6 @@ function computeFilteredAdminTasks(all) {
   const assigneeFilter = ui.adminTaskAssigneeFilter || 'all';
   const fyFilter = ui.adminTaskFyFilter || 'all';
   const visibilityFilter = isAdvUser ? (ui.adminTaskVisibilityFilter || 'all') : 'all';
-  const phaseFilter = ui.adminTaskPhaseFilter || 'all';
   const kw = String(ui.adminTaskKw || '').trim().toLowerCase();
 
   const openTasks = all.filter(t => t.status === 'open');
@@ -6220,10 +6246,6 @@ function computeFilteredAdminTasks(all) {
       if (t.advisor_only) return false;
       if (Array.isArray(t.subtasks) && t.subtasks.length > 0 && t.subtasks.every(s => Boolean(s.advisor_only))) return false;
     }
-    if (phaseFilter !== 'all') {
-      const hasPhase = Array.isArray(t.subtasks) && t.subtasks.some(s => String(s.phase_label || '') === phaseFilter);
-      if (!hasPhase) return false;
-    }
     if (kw) {
       const hay = `${t.title} ${t.description} ${t.category} ${t.subtasks.map(s => `${s.title} ${s.description || ''}`).join(' ')}`.toLowerCase();
       if (!hay.includes(kw)) return false;
@@ -6245,10 +6267,10 @@ function computeFilteredAdminTasks(all) {
     return (pOrd[a.priority] ?? 1) - (pOrd[b.priority] ?? 1);
   });
 
-  return { filtered, tab, myUid, kw, assigneeFilter, includeEventDone, visibilityFilter, phaseFilter };
+  return { filtered, tab, myUid, kw, assigneeFilter, includeEventDone, visibilityFilter };
 }
 
-function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilter, includeEventDone, visibilityFilter = 'all', phaseFilter = 'all' }) {
+function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilter, includeEventDone, visibilityFilter = 'all' }) {
   const activeUnits = [];
   const doneSubUnits = [];
   const pOrd = { high: 0, normal: 1, low: 2 };
@@ -6268,7 +6290,6 @@ function renderDateOrderedFlatListHTML(filtered, { tab, myUid, kw, assigneeFilte
     for (const st of subs) {
       if (visibilityFilter === 'advisor_only' && !t.advisor_only && !st.advisor_only) continue;
       if (visibilityFilter === 'public' && (t.advisor_only || st.advisor_only)) continue;
-      if (phaseFilter !== 'all' && String(st.phase_label || '') !== phaseFilter) continue;
       if (tab === 'mine' && !isUserAssignedToSubtask(t, st, myUid)) continue;
       if (tab === 'all' && assigneeFilter && assigneeFilter !== 'all') {
         const stAsg = getSubtaskAssigneeIds(st);
@@ -6408,7 +6429,7 @@ function renderAdminTasksListRegionHTML(allTasks = null) {
   const all = allTasks || getNormalizedAdminTasks();
   const canManage = canManageAdminTasks();
   const state = computeFilteredAdminTasks(all);
-  const { filtered, tab, visibilityFilter, phaseFilter } = state;
+  const { filtered, tab, visibilityFilter } = state;
   const viewMode = ui.adminTaskViewMode || 'date'; // 'date' | 'group'
 
   if (!filtered.length) {
@@ -6444,7 +6465,7 @@ function renderAdminTasksListRegionHTML(allTasks = null) {
           </button>
         </div>
       ` : ''}
-      ${shownFiltered.map(t => renderAdminTaskCardHTML(t, { isPastMode: tab === 'past', isMineMode: tab === 'mine', visibilityFilter, phaseFilter, assigneeFilter: tab === 'all' ? state.assigneeFilter : 'all' })).join('')}
+      ${shownFiltered.map(t => renderAdminTaskCardHTML(t, { isPastMode: tab === 'past', isMineMode: tab === 'mine', visibilityFilter, assigneeFilter: tab === 'all' ? state.assigneeFilter : 'all' })).join('')}
       ${remainFiltered > 0 ? `
         <div class="pt-1 text-center">
           <button type="button" id="atask-show-more-btn" class="min-h-[44px] px-4 py-2 rounded-2xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-extrabold shadow-sm transition">
@@ -6468,13 +6489,11 @@ function renderAdminTasksView() {
   const assigneeFilter = ui.adminTaskAssigneeFilter || 'all';
   const fyFilter = ui.adminTaskFyFilter || 'all';
   const visibilityFilter = isAdvUser ? (ui.adminTaskVisibilityFilter || 'all') : 'all';
-  const phaseFilter = ui.adminTaskPhaseFilter || 'all';
   const activeFilterCount =
     (catFilter !== 'all' ? 1 : 0) +
     (tab === 'all' && assigneeFilter !== 'all' ? 1 : 0) +
     (tab === 'past' && fyFilter !== 'all' ? 1 : 0) +
     (visibilityFilter !== 'all' ? 1 : 0) +
-    (phaseFilter !== 'all' ? 1 : 0) +
     (String(ui.adminTaskKw || '').trim() ? 1 : 0);
   const showFilterBox = Boolean(ui.adminTaskFilterOpen || activeFilterCount > 0);
 
@@ -6485,15 +6504,6 @@ function renderAdminTasksView() {
     ? getLastYearSeasonalSuggestions(all)
     : [];
 
-  const phaseSourceTasks = tab === 'past'
-    ? all.filter(t => t.status !== 'open')
-    : all.filter(t => t.status === 'open');
-  const availablePhases = [...new Set(
-    phaseSourceTasks.flatMap(t => (Array.isArray(t?.subtasks) ? t.subtasks.map(s => String(s?.phase_label || '').trim()) : [])).filter(Boolean)
-  )];
-  if (phaseFilter !== 'all' && !availablePhases.includes(phaseFilter)) {
-    availablePhases.push(phaseFilter);
-  }
   const kobunrenPromptHtml = renderKobunrenSeasonalPromptCardHTML();
 
   const activeMembers = getActiveAssignableMembers();
@@ -6600,21 +6610,6 @@ function renderAdminTasksView() {
           🔍 検索・絞込${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''} ${showFilterBox ? '▲' : '▼'}
         </button>
       </div>
-
-      ${availablePhases.length ? `
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-          <button type="button" data-atask-phase="all"
-            class="atask-phase-chip min-h-[34px] px-2.5 py-1 rounded-full border text-[11px] font-extrabold whitespace-nowrap shrink-0 transition ${phaseFilter === 'all' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-indigo-50'}">
-            全フェーズ
-          </button>
-          ${availablePhases.map(ph => `
-            <button type="button" data-atask-phase="${esc(ph)}"
-              class="atask-phase-chip min-h-[34px] px-2.5 py-1 rounded-full border text-[11px] font-extrabold whitespace-nowrap shrink-0 transition ${phaseFilter === ph ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-600 hover:bg-indigo-50'}">
-              ${esc(ph)}
-            </button>
-          `).join('')}
-        </div>
-      ` : ''}
 
       <!-- 折りたたみ検索・絞り込みパネル -->
       <section class="${showFilterBox ? '' : 'hidden '}p-3 rounded-2xl bg-white border border-slate-200 space-y-2">
@@ -6935,9 +6930,9 @@ function bindAdminTasksListActions(scopeEl) {
     if (advLinkBtn) {
       const taskId = advLinkBtn.dataset.atAdvLink;
       const subId = advLinkBtn.dataset.atAdvSub || '';
-      const raw = (db.adminTasks || []).find(x => x.id === taskId);
+      const raw = (db.adminTasks || []).find(x => x && String(x.id) === String(taskId));
       const t = normalizeAdminTask(raw);
-      const sub = t && subId ? t.subtasks.find(s => s.id === subId) : null;
+      const sub = t && subId ? t.subtasks.find(s => s && String(s.id) === String(subId)) : null;
       const advLink = sub ? resolveAdvisorAutoTaskJumpLink(sub, t) : null;
       if (advLink) openAdvisorAutoTaskLink(advLink);
       return;
@@ -7146,11 +7141,6 @@ function bindAdminTasksView() {
   }));
   document.querySelectorAll('[data-dismiss-kobunren-prompt]').forEach(btn => btn.addEventListener('click', () => {
     ui.hideKobunrenSeasonalPrompt = true;
-    renderView();
-  }));
-  document.querySelectorAll('.atask-phase-chip').forEach(btn => btn.addEventListener('click', () => {
-    ui.adminTaskPhaseFilter = btn.dataset.ataskPhase || 'all';
-    ui.adminTaskVisibleLimit = 50;
     renderView();
   }));
 
@@ -7919,19 +7909,6 @@ function openMergeAdminTaskModal(targetTask) {
         </select>
       </div>
 
-      <div id="at-merge-handover-wrap" class="hidden p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
-        <label class="flex items-start gap-2 text-xs font-bold text-indigo-950 cursor-pointer">
-          <input id="at-merge-handover-phases" type="checkbox" class="mt-0.5 accent-indigo-600 shrink-0" checked>
-          <span>①〜③ 引継ぎフェーズ（1年生研修→方針/春休み→選曲/新体制）を自動付与し、テンプレート紐づけを「次年度引継ぎ」へ更新する</span>
-        </label>
-      </div>
-
-      <div id="at-merge-phase-custom-wrap" class="space-y-1">
-        <label for="at-merge-src-phase-label" class="block text-[11px] font-bold text-slate-600">取り込み側フェーズ名（任意・未設定項目に付与）</label>
-        <input id="at-merge-src-phase-label" type="text" maxlength="40" placeholder="例：① 事前準備"
-          class="w-full min-w-0 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
-      </div>
-
       <div id="at-merge-preview" class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1"></div>
 
       <label class="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-950 cursor-pointer">
@@ -7946,10 +7923,6 @@ function openMergeAdminTaskModal(targetTask) {
     </form>
   `, root => {
     const srcSel = root.querySelector('#at-merge-src-sel');
-    const handoverWrap = root.querySelector('#at-merge-handover-wrap');
-    const handoverChk = root.querySelector('#at-merge-handover-phases');
-    const customPhaseWrap = root.querySelector('#at-merge-phase-custom-wrap');
-    const customPhaseInp = root.querySelector('#at-merge-src-phase-label');
     const previewEl = root.querySelector('#at-merge-preview');
     const delChk = root.querySelector('#at-merge-del-src');
     const submitBtn = root.querySelector('#at-merge-submit-btn');
@@ -7960,10 +7933,6 @@ function openMergeAdminTaskModal(targetTask) {
     const refreshPreview = () => {
       const src = getSrc();
       if (!src || !previewEl) return;
-      const pairOn = isHandoverPair(src);
-      handoverWrap?.classList.toggle('hidden', !pairOn);
-      customPhaseWrap?.classList.toggle('hidden', pairOn);
-      if (pairOn && handoverChk && handoverChk.dataset.touched !== '1') handoverChk.checked = true;
       const tgtCount = Array.isArray(targetTask.subtasks) ? targetTask.subtasks.length : 0;
       const srcSubs = Array.isArray(src.subtasks) ? src.subtasks : [];
       const addCount = srcSubs.length > 0 ? srcSubs.length : 1;
@@ -7974,7 +7943,6 @@ function openMergeAdminTaskModal(targetTask) {
       `;
     };
 
-    handoverChk?.addEventListener('change', () => { handoverChk.dataset.touched = '1'; });
     srcSel?.addEventListener('change', refreshPreview);
     refreshPreview();
 
@@ -7984,12 +7952,12 @@ function openMergeAdminTaskModal(targetTask) {
       if (!src) return;
       withButtonLock(submitBtn, async () => {
         try {
-          const applyHandover = isHandoverPair(src) && Boolean(handoverChk?.checked);
+          const handoverPair = isHandoverPair(src);
           const { mergedTask, importedSubIds } = buildMergedAdminTaskPayload(targetTask, src, {
-            applyHandoverPhases: applyHandover,
-            sourcePhaseLabel: !applyHandover ? String(customPhaseInp?.value || '').trim() : '',
-            templateKey: applyHandover ? 'next_year_handover' : undefined,
-            category: applyHandover ? '次年度引継ぎ' : undefined
+            applyHandoverPhases: false,
+            sourcePhaseLabel: '',
+            templateKey: handoverPair ? 'next_year_handover' : undefined,
+            category: handoverPair ? '次年度引継ぎ' : undefined
           });
 
           const saved = await saveAdminTaskRow(mergedTask, false, { expectedUpdatedAt: targetTask.updated_at });
@@ -8182,7 +8150,10 @@ function openAdminTaskAdvisorVisibilityModal(taskId) {
         return;
       }
       try {
-        await saveAdminTaskRow(nextTask, false);
+        await saveAdminTaskRow(nextTask, false, {
+          expectedUpdatedAt: t.updated_at,
+          preserveSubExecFields: true
+        });
         closeModal(true);
         const y = window.scrollY;
         renderView();

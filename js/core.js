@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.169';
+const CHOIR_APP_VERSION = '20.175';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -135,6 +135,7 @@ function createInitialDb() {
     advisorMessages: [],
     internalMemos: {},
     absences: [],
+    lecturerVisitRequests: [],
     members: [],
     _memberNameMap: null,
     _memberNameMapRef: null,
@@ -1639,6 +1640,29 @@ async function fetchAdminTasksSecurely(limit = 300) {
 /**
  * アプリ起動時・手動同期・画面復帰時の軽量差分同期を行う
  */
+async function fetchProfilesSafely() {
+  const res = await sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, is_placeholder, birth_month, birth_day, calendar_mark');
+  if (res?.error && /is_placeholder/i.test(String(res.error.message || ''))) {
+    return sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark');
+  }
+  return res;
+}
+
+async function fetchLecturerVisitRequestsSafely() {
+  if (!sb || !(isAdvisor() || isExternalLecturerProfile())) {
+    return { data: [], error: null };
+  }
+  const res = await sb
+    .from('lecturer_visit_requests')
+    .select('*')
+    .order('target_date', { ascending: false })
+    .limit(200);
+  if (res?.error && /42P01|PGRST205|does not exist|lecturer_visit_requests/i.test(`${res.error.code || ''} ${res.error.message || ''}`)) {
+    return { data: [], error: null };
+  }
+  return res;
+}
+
 async function loadAllData(options = {}) {
   if (!sb) return;
   const loadSeq = ++_loadAllSeq;
@@ -1697,7 +1721,8 @@ async function loadAllData(options = {}) {
         msRes,
         tkRes,
         drRes,
-        calSyncRes
+        calSyncRes,
+        lecReqRes
       ] = await Promise.all([
         sb.from('songs').select('*').order('target_date', { ascending: true }),
         sb.from('daily_plans').select('*').gte('date', offsetDateISO(-14)).lte('date', offsetDateISO(45)).order('date', { ascending: true }),
@@ -1705,18 +1730,19 @@ async function loadAllData(options = {}) {
         sb.from('memos').select('*').order('created_at', { ascending: false }).limit(DELTA_MEMO_LIMIT),
         sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(80),
         fetchAbsencesSecurely(DELTA_ABS_LIMIT),
-        sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
+        fetchProfilesSafely(),
         fetchAdminTasksSecurely(300),
         eventsQuery,
         msQuery,
         tkQuery,
         canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null }),
-        sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-14)).lte('target_date', offsetDateISO(45)).order('target_date', { ascending: true })
+        sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-14)).lte('target_date', offsetDateISO(45)).order('target_date', { ascending: true }),
+        fetchLecturerVisitRequestsSafely()
       ]);
 
       const deltaResults = [
         songsRes, plansRes, exRes, memosRes, advRes, absRes, profRes,
-        adminTasksRes, eventsRes, msRes, tkRes, drRes, calSyncRes
+        adminTasksRes, eventsRes, msRes, tkRes, drRes, calSyncRes, lecReqRes
       ];
       const deltaErr = deltaResults.find(r => r && r.error)?.error;
       if (deltaErr) {
@@ -1765,6 +1791,7 @@ async function loadAllData(options = {}) {
         }
       }
       if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
+      if (!lecReqRes?.error && Array.isArray(lecReqRes?.data)) db.lecturerVisitRequests = lecReqRes.data;
       rebuildSongMilestones();
       if (!plansRes?.error && Array.isArray(plansRes?.data)) {
         plansRes.data.forEach(p => { db.dailyPlans[String(p.date).slice(0, 10)] = p; });
@@ -1855,7 +1882,8 @@ async function loadAllData(options = {}) {
       msRes,
       tkRes,
       drRes,
-      calSyncRes
+      calSyncRes,
+      lecReqRes
     ] = await Promise.all([
       sb.from('songs').select('*').order('target_date', { ascending: true }),
       sb.from('daily_plans').select('*').gte('date', offsetDateISO(-30)).lte('date', offsetDateISO(75)).order('date', { ascending: true }),
@@ -1864,7 +1892,7 @@ async function loadAllData(options = {}) {
       sb.from('advisor_messages').select('*').order('created_at', { ascending: false }).limit(120),
       isAdvisor() ? sb.from('advisor_internal_memos').select('*').order('updated_at', { ascending: false }).limit(300) : Promise.resolve({ data: [], error: null }),
       fetchAbsencesSecurely(120),
-      sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark'),
+      fetchProfilesSafely(),
       metaQuery,
       sb.from('choir_events').select('*').order('date', { ascending: true }).limit(500),
       repHeadPromise,
@@ -1874,12 +1902,13 @@ async function loadAllData(options = {}) {
       sb.from('milestones').select('*').order('due_date', { ascending: true }).limit(1000),
       sb.from('tasks').select('*').order('created_at', { ascending: true }).limit(2000),
       canEditPartPlan() ? sb.from('milestone_drafts').select('*').eq('status', 'pending') : Promise.resolve({ data: [], error: null }),
-      sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-30)).lte('target_date', offsetDateISO(75)).order('target_date', { ascending: true })
+      sb.from('calendar_sync_items').select('*').gte('target_date', offsetDateISO(-30)).lte('target_date', offsetDateISO(75)).order('target_date', { ascending: true }),
+      fetchLecturerVisitRequestsSafely()
     ]);
 
     const allFullResults = [
       songsRes, plansRes, exRes, memosRes, advRes, intRes, absRes, profRes, metaRes,
-      eventsTableRes, repHeadRes, songAttrTableRes, adminTasksTableRes, venuesRes, msRes, tkRes, drRes, calSyncRes
+      eventsTableRes, repHeadRes, songAttrTableRes, adminTasksTableRes, venuesRes, msRes, tkRes, drRes, calSyncRes, lecReqRes
     ];
     const firstErr = allFullResults.find(r => r && r.error)?.error;
     if (firstErr) {
@@ -1896,6 +1925,7 @@ async function loadAllData(options = {}) {
     if (!msRes?.error && Array.isArray(msRes?.data)) { db.milestones = msRes.data; db.milestonesLoaded = true; }
     if (!tkRes?.error && Array.isArray(tkRes?.data)) db.tasks = tkRes.data;
     if (!drRes?.error && Array.isArray(drRes?.data)) db.milestoneDrafts = drRes.data;
+    if (!lecReqRes?.error && Array.isArray(lecReqRes?.data)) db.lecturerVisitRequests = lecReqRes.data;
     rebuildSongMilestones();
 
     if (!plansRes?.error && Array.isArray(plansRes?.data)) {
@@ -3201,6 +3231,20 @@ function applyRealtimePayloadToLocalDb(payload) {
       }
       return false;
     }
+    case 'lecturer_visit_requests': {
+      if (!(isAdvisor() || isExternalLecturerProfile())) return false;
+      if (evType === 'DELETE' && oldRow?.id) {
+        db.lecturerVisitRequests = (db.lecturerVisitRequests || []).filter(x => x.id !== oldRow.id);
+        return true;
+      }
+      if (newRow?.id) {
+        if (!isAdvisor() && newRow.lecturer_user_id !== currentUser?.id) return false;
+        db.lecturerVisitRequests = upsertByIdInArray(db.lecturerVisitRequests || [], newRow, 'id', true)
+          .sort((a, b) => String(b.target_date || '').localeCompare(String(a.target_date || '')));
+        return true;
+      }
+      return false;
+    }
     default:
       return false;
   }
@@ -3243,7 +3287,8 @@ const REALTIME_TABLE_RELEVANT_TABS = {
   post_attachments: new Set(['voices', 'diary', 'songs', 'events', 'stageHistory']),
   venues: new Set(['venues', 'events', 'manageEvents', 'stageHistory', 'today', 'createPlan', 'record', 'diary', 'annualPlan']),
   annual_teaching_plans: new Set(['annualPlan']),
-  calendar_sync_items: new Set(['today', 'createPlan', 'diary', 'annualPlan', 'events'])
+  calendar_sync_items: new Set(['today', 'createPlan', 'diary', 'annualPlan', 'events']),
+  lecturer_visit_requests: new Set(['today', 'advisorDocs', 'lecturerRequests'])
 };
 
 const REALTIME_SIDEBAR_BADGE_TABLES = new Set([
@@ -3253,7 +3298,8 @@ const REALTIME_SIDEBAR_BADGE_TABLES = new Set([
   'tasks',
   'calendar_sync_items',
   'choir_events',
-  'profiles'
+  'profiles',
+  'lecturer_visit_requests'
 ]);
 
 function isRealtimeTableRelevantToCurrentTab(tbl) {
@@ -3475,6 +3521,12 @@ function isNonSingingStaffProfile(p = profile) {
 }
 function isAdvisorOrExternalStaff(p = profile) {
   return isActiveMemberProfile(p) && isNonSingingStaffProfile(p);
+}
+function isExternalLecturerProfile(p = profile) {
+  return Boolean(p && !isRetiredMember(p) && (p.role === 'trainer' || (p.role === 'accompanist' && !p.cohort)));
+}
+function needsExternalLecturerSymbolSetup(p = profile) {
+  return Boolean(isExternalLecturerProfile(p) && !String(p?.calendar_mark || '').trim());
 }
 function canPublishDirectly(p = profile) {
   return isAdvisorOrExternalStaff(p);
@@ -5376,7 +5428,17 @@ function initViewportAndHeaderObservers() {
   const syncVvh = () => {
     const vv = window.visualViewport;
     const h = vv ? Math.round(vv.height) : window.innerHeight;
-    document.documentElement.style.setProperty('--vvh', `${h}px`);
+    const w = vv ? Math.round(vv.width) : window.innerWidth;
+    const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+    const left = vv ? Math.max(0, Math.round(vv.offsetLeft)) : 0;
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--vvh', `${h}px`);
+    rootStyle.setProperty('--vvw', `${w}px`);
+    rootStyle.setProperty('--vv-top', `${top}px`);
+    rootStyle.setProperty('--vv-left', `${left}px`);
+    if (document.body?.classList.contains('choir-scroll-locked') && (window.scrollX !== 0 || window.scrollY !== 0)) {
+      window.scrollTo(0, 0);
+    }
     const kbOpen = Boolean(vv && window.innerHeight > 0 && vv.height < window.innerHeight * 0.78);
     document.documentElement.classList.toggle('kb-open', kbOpen);
   };
@@ -5399,6 +5461,7 @@ function initViewportAndHeaderObservers() {
     syncHdr();
   }
 
+  const modalOverlay = document.getElementById('modal-overlay');
   const modalBox = document.getElementById('modal-box');
   if (modalBox) {
     modalBox.addEventListener('focusin', e => {
@@ -5407,11 +5470,75 @@ function initViewportAndHeaderObservers() {
       const isCoarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
       if (!isCoarse && window.innerWidth >= 1024) return;
       setTimeout(() => {
-        if (el.isConnected && modalBox.contains(el)) {
-          try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+        syncVvh();
+        if (!el.isConnected || !modalBox.contains(el)) return;
+        const scroller = el.closest('.modal-fixed-body') || modalBox;
+        if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return;
+        const sRect = scroller.getBoundingClientRect();
+        const eRect = el.getBoundingClientRect();
+        const pad = 20;
+        if (eRect.top < sRect.top + pad || eRect.bottom > sRect.bottom - pad) {
+          const targetTop = scroller.scrollTop + (eRect.top - sRect.top) - Math.max(pad, Math.round((sRect.height - eRect.height) / 2));
+          scroller.scrollTo({ top: Math.max(0, targetTop), behavior: 'auto' });
         }
       }, 180);
     });
+  }
+  if (modalOverlay && modalBox) {
+    let startX = 0;
+    let startY = 0;
+    let lastY = 0;
+    modalOverlay.addEventListener('dragstart', e => {
+      if (modalBox.classList.contains('modal-box-fixed')) {
+        e.preventDefault();
+      }
+    });
+    modalOverlay.addEventListener('touchstart', e => {
+      if (!modalBox.classList.contains('modal-box-fixed') || !e.touches || !e.touches.length) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      lastY = startY;
+    }, { passive: true });
+    modalOverlay.addEventListener('touchmove', e => {
+      if (!modalBox.classList.contains('modal-box-fixed')) return;
+      if (!e.touches || e.touches.length !== 1) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      const target = e.target;
+      if (target && target.tagName === 'INPUT' && target.type === 'range') return;
+      const scroller = target?.closest?.('.modal-fixed-body');
+      if (!scroller) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      const curX = e.touches[0].clientX;
+      const curY = e.touches[0].clientY;
+      const totalDx = curX - startX;
+      const totalDy = curY - startY;
+      const stepDy = curY - lastY;
+      lastY = curY;
+
+      if (Math.abs(totalDx) > Math.abs(totalDy) && Math.abs(totalDx) > 4) {
+        const isHorizText = target && /^(INPUT|TEXTAREA)$/i.test(target.tagName) && target.scrollWidth > target.clientWidth + 1;
+        if (!isHorizText) {
+          if (e.cancelable) e.preventDefault();
+          return;
+        }
+      }
+
+      const ta = target?.closest?.('textarea');
+      if (ta && ta.scrollHeight > ta.clientHeight + 1) {
+        if ((stepDy > 0 && ta.scrollTop > 0) || (stepDy < 0 && ta.scrollTop + ta.clientHeight < ta.scrollHeight - 1)) {
+          return;
+        }
+      }
+
+      const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+      if (maxScroll <= 1 || (stepDy > 0 && scroller.scrollTop <= 0) || (stepDy < 0 && scroller.scrollTop >= maxScroll - 1)) {
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
   }
 }
 
@@ -5730,6 +5857,7 @@ function openModal(html, onReady, options = {}) {
     box.scrollTop = 0;
   }
   overlay.classList.toggle('modal-mobile-full', Boolean(options.mobileFull));
+  overlay.classList.toggle('modal-overlay-fixed', Boolean(options.fixedLayout));
   body.innerHTML = html;
   const heading = body.querySelector('h1, h2, h3');
   if (box) {
@@ -5848,7 +5976,7 @@ function closeModal(force = false, opts = {}) {
   }
 
   overlay.classList.add('hidden');
-  overlay.classList.remove('flex', 'modal-mobile-full');
+  overlay.classList.remove('flex', 'modal-mobile-full', 'modal-overlay-fixed');
   const box = document.getElementById('modal-box');
   if (box) box.classList.remove('modal-box-mobile-full', 'modal-box-fixed');
   unlockBodyScroll('modal');
@@ -6304,6 +6432,9 @@ if (typeof globalThis !== 'undefined') {
     isEffectiveOffDay,
     getPlanByDate,
     getExternalOrHallPracticeInfo,
+    isAdvisorOrExternalStaff,
+    isExternalLecturerProfile,
+    needsExternalLecturerSymbolSetup,
     filterVisibleAdminTaskRow,
     filterVisibleAdminTasks
   });

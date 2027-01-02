@@ -46,6 +46,7 @@ const ADV_STATE = {
   documents: [],
   calendarItems: [],
   accountingBooks: [],
+  allOpenAccountingBooks: [],
   lecturerCalBookId: '',
   lecturerAccTxs: [],
   plannedLecturerTxs: [],
@@ -86,6 +87,7 @@ function resetAdvisorDocsState() {
   ADV_STATE.documents = [];
   ADV_STATE.calendarItems = [];
   ADV_STATE.accountingBooks = [];
+  ADV_STATE.allOpenAccountingBooks = [];
   ADV_STATE.lecturerCalBookId = '';
   ADV_STATE.lecturerAccTxs = [];
   ADV_STATE.plannedLecturerTxs = [];
@@ -468,9 +470,10 @@ function normalizeLecturerProfiles(settings = {}, members = []) {
   if (Array.isArray(members)) {
     for (const m of members) {
       if (!m || !m.nickname) continue;
+      const isExtStaff = m.role === 'trainer' || (m.role === 'accompanist' && !m.cohort);
       const isStaff = m.role === 'trainer' || m.role === 'accompanist';
       const mark = String(m.calendar_mark || '').trim();
-      if (isStaff && mark) {
+      if ((isStaff && mark) || (isExtStaff && !m.is_retired && m.member_status !== 'retired')) {
         upsert({ name: m.nickname, calendarMark: mark, profileId: m.id });
       }
     }
@@ -1564,12 +1567,14 @@ async function loadAdvisorDocsData(force = false) {
 
     const fyStart = `${fy}-04-01`;
     const fyEnd = `${fy + 1}-03-31`;
-    const [setRes, colRes, docRes, calRes, booksRes] = await Promise.all([
+    const [setRes, colRes, docRes, calRes, booksRes, allOpenBooksRes, lecReqRes] = await Promise.all([
       sb.from('advisor_office_settings').select('*').eq('fiscal_year', fy).maybeSingle(),
       sb.from('advisor_collections').select('*').eq('fiscal_year', fy).order('event_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
       sb.from('advisor_documents').select('*').eq('fiscal_year', fy).order('doc_date', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
       sb.from('calendar_sync_items').select('id, target_date, summary, description, sync_state, start_time, end_time').gte('target_date', fyStart).lte('target_date', fyEnd).order('target_date', { ascending: true }).limit(1200).then(r => r, () => ({ data: [], error: null })),
-      sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true }).then(r => r, () => ({ data: [], error: null }))
+      sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('fiscal_year', fy).order('sort_order', { ascending: true }).then(r => r, () => ({ data: [], error: null })),
+      sb.from('accounting_books').select('id, fiscal_year, book_type, name, is_closed').eq('is_closed', false).order('fiscal_year', { ascending: false }).order('sort_order', { ascending: true }).then(r => r, () => ({ data: [], error: null })),
+      sb.from('lecturer_visit_requests').select('*').order('target_date', { ascending: true }).limit(200).then(r => (r?.error && /42P01|PGRST205|does not exist|lecturer_visit_requests/i.test(`${r.error.code || ''} ${r.error.message || ''}`)) ? { data: [], error: null } : r, () => ({ data: [], error: null }))
     ]);
     if (!ensureAdvisorAccessForDocs() || seq !== _advLoadSeq) return;
     if (setRes.error) throw setRes.error;
@@ -1597,11 +1602,20 @@ async function loadAdvisorDocsData(force = false) {
     ADV_STATE.collections = Array.isArray(colRes.data) ? colRes.data : [];
     ADV_STATE.documents = Array.isArray(docRes.data) ? docRes.data : [];
     ADV_STATE.calendarItems = Array.isArray(calRes?.data) ? calRes.data : [];
+    ADV_STATE.allOpenAccountingBooks = Array.isArray(allOpenBooksRes?.data) ? allOpenBooksRes.data : [];
+    if (typeof db !== 'undefined' && db && !lecReqRes?.error && Array.isArray(lecReqRes?.data)) {
+      db.lecturerVisitRequests = lecReqRes.data;
+    }
 
     // 当該年度の全ブックから謝礼関連会計明細（未払い・既計上チェック用）をサーバー側絞り込みで取得
     ADV_STATE.lecturerAccTxs = [];
     ADV_STATE.plannedLecturerTxs = [];
     const books = Array.isArray(booksRes?.data) ? booksRes.data : [];
+    const openBooks = books.filter(b => b && !b.is_closed);
+    const openBookIdSet = new Set(openBooks.map(b => String(b.id || '')));
+    const lecBookIds = [...new Set(books
+      .filter(b => b && String(b.book_type || '') === 'student_council_lecturer' && b.id)
+      .map(b => String(b.id)))];
     ADV_STATE.accountingBooks = books;
     const bookIds = books.map(b => b?.id).filter(Boolean);
     if (bookIds.length) {
@@ -1621,15 +1635,16 @@ async function loadAdvisorDocsData(force = false) {
         .in('book_id', bookIds)
         .eq('type', 'expense')
         .eq('entry_kind', 'normal');
-      const orExpr = shareiIds.length
-        ? `category_id.in.(${shareiIds.join(',')}),summary.ilike.%謝礼%,summary.ilike.%講師%`
-        : 'summary.ilike.%謝礼%,summary.ilike.%講師%';
-      txQuery = txQuery.or(orExpr).order('transaction_date', { ascending: true }).limit(2000);
+      const orParts = [];
+      if (lecBookIds.length) orParts.push(`book_id.in.(${lecBookIds.join(',')})`);
+      if (shareiIds.length) orParts.push(`category_id.in.(${shareiIds.join(',')})`);
+      orParts.push('summary.ilike.%謝礼%', 'summary.ilike.%講師%');
+      txQuery = txQuery.or(orParts.join(',')).order('transaction_date', { ascending: true }).limit(2000);
       const txRes = await txQuery.then(r => r, () => ({ data: [] }));
       if (!ensureAdvisorAccessForDocs() || seq !== _advLoadSeq) return;
       const lecTxs = Array.isArray(txRes?.data) ? txRes.data : [];
       ADV_STATE.lecturerAccTxs = lecTxs;
-      ADV_STATE.plannedLecturerTxs = lecTxs.filter(t => String(t.status || 'confirmed') === 'planned');
+      ADV_STATE.plannedLecturerTxs = lecTxs.filter(t => String(t.status || 'confirmed') === 'planned' && openBookIdSet.has(String(t.book_id || '')));
     }
     if (!ADV_STATE.collections.some(c => c.id === ADV_STATE.selectedCollectionId)) {
       ADV_STATE.selectedCollectionId = ADV_STATE.collections[0]?.id || '';
@@ -1637,7 +1652,7 @@ async function loadAdvisorDocsData(force = false) {
     ADV_STATE.loaded = true;
     applyAdvisorDocPrefillIfAny();
     const docsSnapshot = {
-      books: ADV_STATE.accountingBooks.slice(),
+      books: openBooks.slice(),
       plannedLecturerTxs: ADV_STATE.plannedLecturerTxs.slice(),
       collections: ADV_STATE.collections.slice(),
       calendarItems: ADV_STATE.calendarItems.slice(),
@@ -1664,6 +1679,39 @@ function applyAdvisorDocPrefillIfAny() {
   if (!pf) return false;
   delete window.__ADV_DOC_PREFILL__;
   const s = ADV_STATE.settings || {};
+  if (pf.jumpFromTask) {
+    ADV_STATE.subTab = pf.subTab || 'collections';
+    if (pf.colId) ADV_STATE.selectedCollectionId = String(pf.colId);
+    if (pf.bookId && ADV_STATE.subTab === 'lecturer') ADV_STATE.lecturerCalBookId = String(pf.bookId);
+    if (pf.docId) {
+      const doc = (ADV_STATE.documents || []).find(x => String(x.id) === String(pf.docId));
+      if (ADV_STATE.subTab === 'parent' && doc) {
+        ADV_STATE.parentDocId = doc.id;
+        ADV_STATE.parentDocType = doc.doc_type || pf.docType || 'parent_fee';
+        ADV_STATE.parentDraft = Object.assign(createDefaultParentDraft(s, ADV_STATE.parentDocType), doc.payload || {});
+      } else if (ADV_STATE.subTab === 'lecturer' && doc) {
+        ADV_STATE.lecturerDocId = doc.id;
+        ADV_STATE.lecturerDraft = Object.assign(
+          createDefaultLecturerDraft(s),
+          doc.payload || {},
+          { linkedTxId: doc.linked_accounting_tx_id || doc.payload?.linkedTxId || null }
+        );
+      } else if (ADV_STATE.subTab === 'kian') {
+        const mode = ((doc?.doc_type || pf.docType) === 'circulation') ? 'circulation' : 'kian';
+        ADV_STATE.kianMode = mode;
+        if (doc) {
+          if (mode === 'kian') {
+            ADV_STATE.kianDocId = doc.id;
+            ADV_STATE.kianDraft = Object.assign(createDefaultKianDraft(s), doc.payload || {});
+          } else {
+            ADV_STATE.circDocId = doc.id;
+            ADV_STATE.circDraft = Object.assign(createDefaultCircDraft(s), doc.payload || {});
+          }
+        }
+      }
+    }
+    return true;
+  }
   if (pf.subTab === 'lecturer') {
     ADV_STATE.subTab = 'lecturer';
     ADV_STATE.lecturerDocId = '';
@@ -1902,6 +1950,7 @@ function openAdvisorOfficeSettingsModal() {
         ${allMembers.filter(m => m && m.nickname && (m.role === 'trainer' || m.role === 'accompanist' || m.id === lp.profileId)).map(m => `<option value="${esc(m.id)}" ${String(m.id) === String(lp.profileId || '') ? 'selected' : ''}>${esc(m.nickname)}${m.calendar_mark ? ` (${esc(m.calendar_mark)})` : ''}</option>`).join('')}
       </select>
       <button type="button" aria-label="講師行を削除" class="adv-lp-del col-span-2 sm:col-span-1 justify-self-end sm:ml-auto min-w-[44px] min-h-[44px] px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold flex items-center justify-center">×</button>
+      ${lp.profileId && !String(lp.calendarMark || '').trim() ? '<p class="col-span-2 w-full text-[10px] font-bold text-amber-800">⏳ 本人記号未設定（外部講師本人がログイン時に記号を設定すると自動反映されます）</p>' : ''}
     </div>
   `;
 
@@ -2088,18 +2137,29 @@ function openAdvisorOfficeSettingsModal() {
         const baseC = parseNonNegRate(root.querySelector('#adv-s-crate')?.value, 10000);
         const parsedProfiles = [];
         const seenNames = new Set();
+        let missingManualMarkName = '';
         listEl?.querySelectorAll('.adv-lp-row').forEach(row => {
           const name = String(row.querySelector('.adv-lp-name')?.value || '').trim();
           if (!name || seenNames.has(name)) return;
+          const calendarMark = String(row.querySelector('.adv-lp-mark')?.value || '').trim();
+          const profileId = String(row.querySelector('.adv-lp-pid')?.value || '').trim() || null;
+          if (!profileId && !calendarMark && !missingManualMarkName) {
+            missingManualMarkName = name;
+          }
           seenNames.add(name);
           parsedProfiles.push({
             name,
-            calendarMark: String(row.querySelector('.adv-lp-mark')?.value || '').trim(),
-            profileId: String(row.querySelector('.adv-lp-pid')?.value || '').trim() || null,
+            calendarMark,
+            profileId,
             normalRate: parseNonNegRate(row.querySelector('.adv-lp-nrate')?.value, baseN),
             concertRate: parseNonNegRate(row.querySelector('.adv-lp-crate')?.value, baseC)
           });
         });
+        if (missingManualMarkName) {
+          showToast(`「${missingManualMarkName}」のカレンダー記号を入力するか、本人のアプリアカウントと連携してください`, 'warn');
+          if (btn) btn.disabled = false;
+          return;
+        }
         const payload = {
           fiscal_year: ADV_STATE.selectedYear,
           school_name: String(root.querySelector('#adv-s-school')?.value || '').trim(),
@@ -2660,7 +2720,7 @@ function renderAdvisorDocsView() {
             { id: 'collections', label: `📋 徴収・名簿 (${ADV_STATE.collections.length})` },
             { id: 'parent', label: '✉️ 保護者文書生成' },
             { id: 'assembly', label: '📑 保護者総会資料' },
-            { id: 'lecturer', label: '🎓 講師出勤簿・領収書' },
+            { id: 'lecturer', label: `🎓 講師出勤簿・領収書${(() => { const pc = (typeof db !== 'undefined' && Array.isArray(db?.lecturerVisitRequests) ? db.lecturerVisitRequests : []).filter(r => r && r.status === 'pending').length; return pc ? ` (申請${pc})` : ''; })()}` },
             { id: 'kian', label: '🏛️ 起案・回覧表' }
           ].map(t => `
             <button type="button" data-adv-sub="${t.id}"
@@ -3034,8 +3094,105 @@ function renderLecturerSubTab(s) {
   const activeDraftBookId = (d.targetBookId && walletBooks.some(b => b.id === d.targetBookId))
     ? d.targetBookId
     : (walletBooks[0]?.id || '');
+  const allLecReqs = (typeof db !== 'undefined' && Array.isArray(db?.lecturerVisitRequests)) ? db.lecturerVisitRequests : [];
+  const pendingLecReqs = allLecReqs.filter(r => r && r.status === 'pending').sort((a, b) => String(a.target_date || '').localeCompare(String(b.target_date || '')));
+  const reviewedLecReqs = allLecReqs.filter(r => r && r.status !== 'pending').sort((a, b) => String(b.reviewed_at || b.target_date || '').localeCompare(String(a.reviewed_at || a.target_date || ''))).slice(0, 15);
+  const allOpenBooksPool = (Array.isArray(ADV_STATE.allOpenAccountingBooks) && ADV_STATE.allOpenAccountingBooks.length) ? ADV_STATE.allOpenAccountingBooks : ADV_STATE.accountingBooks;
 
   return `
+    ${(pendingLecReqs.length || reviewedLecReqs.length) ? `
+      <section class="p-3.5 rounded-3xl bg-white border ${pendingLecReqs.length ? 'border-amber-300' : 'border-slate-200'} shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-sm font-extrabold text-slate-900">📩 特別講師からの来校申請${pendingLecReqs.length ? ` <span class="ml-1 px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-950 text-[11px]">承認待ち ${pendingLecReqs.length}件</span>` : ''}</div>
+            <div class="text-[11px] text-slate-500">承認前はカレンダー・予定・会計・タスクに表示されません。承認時に選んだ財布（会計ブック）へ未払謝礼が計上され、4箇所へ一括反映されます。</div>
+          </div>
+        </div>
+        ${pendingLecReqs.length ? `
+          <div class="space-y-2.5">
+            ${pendingLecReqs.map(req => {
+              const reqFy = typeof getFiscalYearFromISO === 'function' ? (getFiscalYearFromISO(req.target_date) || ADV_STATE.selectedYear) : ADV_STATE.selectedYear;
+              const reqBooksSameFy = getLecturerWalletBookOptions((allOpenBooksPool || []).filter(b => Number(b.fiscal_year) === Number(reqFy)));
+              const reqWalletBooks = reqBooksSameFy.length ? reqBooksSameFy : walletBooks;
+              const matchedLp = lecturerProfiles.find(lp => String(lp.profileId || '') === String(req.lecturer_user_id || '')) || findLecturerProfileByName(lecturerProfiles, req.lecturer_name);
+              const defN = parseNonNegRate(matchedLp?.normalRate, parseNonNegRate(s?.default_lecturer_rate, 4500));
+              const defC = parseNonNegRate(matchedLp?.concertRate, parseNonNegRate(s?.default_concert_rate, 10000));
+              const initAmt = req.visit_kind === 'concert' ? defC : defN;
+              return `
+                <div class="adv-lvr-card p-3 rounded-2xl bg-amber-50/60 border border-amber-300 space-y-2.5" data-lvr-id="${esc(req.id)}" data-lvr-fy="${esc(String(reqFy))}" data-nrate="${defN}" data-crate="${defC}">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-sm font-extrabold text-slate-900">${esc(req.target_date)}</span>
+                      <span class="px-2 py-0.5 rounded-lg bg-white border border-amber-200 text-indigo-900 text-xs font-extrabold">${req.calendar_mark ? `${esc(req.calendar_mark)} ` : ''}${esc(req.lecturer_name)}</span>
+                      <span class="text-[11px] font-bold text-slate-600">${req.start_time && req.end_time ? `${esc(req.start_time)}〜${esc(req.end_time)}` : '終日・時間未定'}</span>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">⏳ 承認待ち（${esc(String(reqFy))}年度）</span>
+                  </div>
+                  ${req.request_note ? `<p class="text-xs text-slate-700 bg-white/80 rounded-xl px-2.5 py-1.5 border border-amber-200/80 whitespace-pre-wrap break-words">📝 講師メモ：${esc(req.request_note)}</p>` : ''}
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">👛 支払元の財布（会計ブック）*</label>
+                      <select class="adv-lvr-book w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-bold">
+                        ${reqWalletBooks.length
+                          ? reqWalletBooks.map(b => `<option value="${esc(b.id)}">[${esc(getLecturerBookTypeShortLabel(b.book_type))}] ${esc(b.name)}</option>`).join('')
+                          : `<option value="">（${esc(String(reqFy))}年度の未締めブックがありません）</option>`}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">区分</label>
+                      <select class="adv-lvr-kind w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                        <option value="normal" ${req.visit_kind !== 'concert' && req.visit_kind !== 'custom' ? 'selected' : ''}>通常指導（¥${advFmtYen(defN)}）</option>
+                        <option value="concert" ${req.visit_kind === 'concert' ? 'selected' : ''}>本番・伴奏（¥${advFmtYen(defC)}）</option>
+                        <option value="custom" ${req.visit_kind === 'custom' ? 'selected' : ''}>特別金額（手動）</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">予定謝礼額（円）*</label>
+                      <input type="number" min="0" value="${initAmt}" class="adv-lvr-amt w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-right">
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">開始</label>
+                        <input type="time" value="${esc(req.start_time || '')}" class="adv-lvr-start w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                      </div>
+                      <div>
+                        <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">終了</label>
+                        <input type="time" value="${esc(req.end_time || '')}" class="adv-lvr-end w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold">
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <input type="text" maxlength="300" placeholder="顧問コメント（任意・講師へ通知されます）" class="adv-lvr-comment flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs">
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" class="adv-lvr-reject min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-extrabold">↩️ 見送り</button>
+                      <button type="button" class="adv-lvr-approve min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm">✅ 承認して反映</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : '<p class="text-xs text-slate-500">現在、承認待ちの来校申請はありません。</p>'}
+        ${reviewedLecReqs.length ? `
+          <details class="rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden">
+            <summary class="px-3 py-2 text-[11px] font-extrabold text-slate-700 cursor-pointer select-none">最近の処理済申請（${reviewedLecReqs.length}件）</summary>
+            <div class="p-2.5 pt-1 space-y-1.5 border-t border-slate-200">
+              ${reviewedLecReqs.map(r => `
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs">
+                  <div class="min-w-0">
+                    <span class="font-extrabold text-slate-900">${esc(r.target_date)}</span>
+                    <span class="ml-1.5 font-bold text-indigo-800">${r.calendar_mark ? `${esc(r.calendar_mark)} ` : ''}${esc(r.lecturer_name)}</span>
+                    ${r.approved_amount != null && r.status === 'approved' ? `<span class="ml-1.5 text-[11px] text-slate-600">¥${advFmtYen(r.approved_amount)}</span>` : ''}
+                  </div>
+                  <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${r.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">${r.status === 'approved' ? '✅ 承認済' : '↩️ 見送り'}</span>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        ` : ''}
+      </section>
+    ` : ''}
+
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -3538,8 +3695,18 @@ function bindAdvisorDocsView() {
       if (!ok) return;
       btn.disabled = true;
       try {
-        const delRes = await sb.from('advisor_collections').delete().eq('id', curCol.id).select('id');
+        const delColId = curCol.id;
+        const fyDel = Number(ADV_STATE.selectedYear);
+        const delRes = await sb.from('advisor_collections').delete().eq('id', delColId).select('id');
         assertAffectedRows(delRes, 1, '集金シートが見つからないか、削除権限がありません');
+        if (delColId && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+          await window.syncAdvisorAutoWorkflowTask({
+            kind: 'docs',
+            fiscalYear: fyDel,
+            itemKey: `adv_col:${delColId}`,
+            removeIfOpen: true
+          }).catch(() => {});
+        }
         await loadAdvisorDocsData(true);
         if (ui.tab === 'advisorDocs') renderView();
         showToast('シートを削除しました', 'success');
@@ -3867,7 +4034,10 @@ function bindAdvisorDocsView() {
       renderView();
     });
     document.getElementById('adv-pdoc-del')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
-      if (!ADV_STATE.parentDocId) return;
+      const delId = ADV_STATE.parentDocId;
+      const delType = ADV_STATE.parentDocType;
+      const fyDel = Number(ADV_STATE.selectedYear);
+      if (!delId) return;
       const ok = await openConfirmDialog({
         title: '保護者文書を削除',
         message: '選択中の保存済み保護者文書を削除しますか？',
@@ -3877,11 +4047,19 @@ function bindAdvisorDocsView() {
       });
       if (!ok) return;
       try {
-        const delRes = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.parentDocId).select('id');
+        const delRes = await sb.from('advisor_documents').delete().eq('id', delId).select('id');
         assertAffectedRows(delRes, 1, '文書が見つからないか、削除権限がありません');
       } catch (err) {
         showToast(`削除失敗：${err?.message || err}`, 'error');
         return;
+      }
+      if (delId && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+        await window.syncAdvisorAutoWorkflowTask({
+          kind: 'docs',
+          fiscalYear: fyDel,
+          itemKey: `adv_doc:${delType}:${delId}`,
+          removeIfOpen: true
+        }).catch(() => {});
       }
       ADV_STATE.parentDocId = '';
       ADV_STATE.parentDraft = null;
@@ -4009,6 +4187,107 @@ function bindAdvisorDocsView() {
       syncLec();
     });
     document.getElementById('adv-lec-quick-visit')?.addEventListener('click', () => openQuickLecturerVisitModal(s));
+
+    document.querySelectorAll('.adv-lvr-card').forEach(card => {
+      const reqId = card.dataset.lvrId || '';
+      const reqFy = Number(card.dataset.lvrFy) || ADV_STATE.selectedYear;
+      const nRate = parseNonNegRate(card.dataset.nrate, 4500);
+      const cRate = parseNonNegRate(card.dataset.crate, 10000);
+      const kindSel = card.querySelector('.adv-lvr-kind');
+      const amtIn = card.querySelector('.adv-lvr-amt');
+      kindSel?.addEventListener('change', () => {
+        if (!amtIn) return;
+        if (kindSel.value === 'concert') amtIn.value = String(cRate);
+        else if (kindSel.value === 'normal') amtIn.value = String(nRate);
+      });
+
+      card.querySelector('.adv-lvr-approve')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+        if (!sb || !reqId) return;
+        const bookId = String(card.querySelector('.adv-lvr-book')?.value || '').trim();
+        const kind = String(kindSel?.value || 'normal');
+        const amount = Math.max(0, parseInt(amtIn?.value || '0', 10) || 0);
+        const startTime = String(card.querySelector('.adv-lvr-start')?.value || '').trim();
+        const endTime = String(card.querySelector('.adv-lvr-end')?.value || '').trim();
+        const comment = String(card.querySelector('.adv-lvr-comment')?.value || '').trim();
+        if (!bookId) {
+          showToast('支払元の財布（会計ブック）を選択してください', 'warn');
+          return;
+        }
+        if ((startTime && !endTime) || (!startTime && endTime)) {
+          showToast('開始時刻と終了時刻は両方入力してください（終日の場合は両方空欄）', 'warn');
+          return;
+        }
+        if (startTime && endTime && endTime <= startTime) {
+          showToast('終了時刻は開始時刻より後の時刻を入力してください', 'warn');
+          return;
+        }
+        const { data, error } = await sb.rpc('review_lecturer_visit_request_atomic', {
+          p_request_id: reqId,
+          p_decision: 'approved',
+          p_book_id: bookId,
+          p_amount: amount,
+          p_visit_kind: kind,
+          p_start_time: startTime,
+          p_end_time: endTime,
+          p_advisor_comment: comment
+        });
+        if (error || !data?.ok) {
+          showToast(`承認エラー：${error?.message || data?.error || '処理に失敗しました'}`, 'error');
+          return;
+        }
+        if (typeof db !== 'undefined' && db) {
+          if (data.request) {
+            db.lecturerVisitRequests = (db.lecturerVisitRequests || []).map(x => String(x?.id) === String(reqId) ? data.request : x);
+          }
+          if (data.daily_plan?.date) {
+            db.dailyPlans = db.dailyPlans || {};
+            db.dailyPlans[String(data.daily_plan.date).slice(0, 10)] = data.daily_plan;
+          }
+          if (data.admin_task?.id && typeof upsertByIdInArray === 'function') {
+            db.adminTasks = upsertByIdInArray(db.adminTasks || [], data.admin_task, 'id', true);
+          }
+        }
+        await loadAdvisorDocsData(true);
+        if (typeof window.loadAccountingData === 'function') {
+          window.loadAccountingData(true, { fiscalYear: reqFy }).catch(() => {});
+        }
+        if (typeof window.autoSyncAdvisorOpsTasksIfNeeded === 'function') {
+          window.autoSyncAdvisorOpsTasksIfNeeded({ fiscalYear: reqFy, force: true, source: 'lecturer_request_approved' }).catch(() => {});
+        }
+        if (typeof maybeAutoCheckGoogleCalendarSync === 'function') {
+          setTimeout(() => { maybeAutoCheckGoogleCalendarSync(); }, 300);
+        }
+        renderView();
+        showToast('✅ 来校申請を承認し、カレンダー・予定・会計・事務タスクへ一括反映しました！', 'success');
+      }, { busyText: '承認反映中...' }));
+
+      card.querySelector('.adv-lvr-reject')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+        if (!sb || !reqId) return;
+        const ok = await openConfirmDialog({
+          title: '来校申請を見送りますか？',
+          message: 'カレンダー・予定・会計・タスクへは反映されず、講師へ見送り（日程確認）の通知が送られます。',
+          confirmLabel: '見送りとして回答',
+          cancelLabel: 'キャンセル',
+          tone: 'danger'
+        });
+        if (!ok) return;
+        const comment = String(card.querySelector('.adv-lvr-comment')?.value || '').trim();
+        const { data, error } = await sb.rpc('review_lecturer_visit_request_atomic', {
+          p_request_id: reqId,
+          p_decision: 'rejected',
+          p_advisor_comment: comment
+        });
+        if (error || !data?.ok) {
+          showToast(`処理エラー：${error?.message || data?.error || '処理に失敗しました'}`, 'error');
+          return;
+        }
+        if (typeof db !== 'undefined' && db && data.request) {
+          db.lecturerVisitRequests = (db.lecturerVisitRequests || []).map(x => String(x?.id) === String(reqId) ? data.request : x);
+        }
+        renderView();
+        showToast('↩️ 来校申請を見送りとして回答しました', 'success');
+      }, { busyText: '送信中...' }));
+    });
 
     const allMembersNow = typeof db !== 'undefined' && Array.isArray(db?.members) ? db.members : [];
     const lecProfilesNow = normalizeLecturerProfiles(s, allMembersNow);
@@ -4203,7 +4482,9 @@ function bindAdvisorDocsView() {
       renderView();
     });
     document.getElementById('adv-lec-del')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
-      if (!ADV_STATE.lecturerDocId) return;
+      const delId = ADV_STATE.lecturerDocId;
+      const fyDel = Number(ADV_STATE.selectedYear);
+      if (!delId) return;
       const ok = await openConfirmDialog({
         title: '領収書を削除',
         message: '選択中の保存済み領収書を削除しますか？',
@@ -4213,11 +4494,19 @@ function bindAdvisorDocsView() {
       });
       if (!ok) return;
       try {
-        const delRes = await sb.from('advisor_documents').delete().eq('id', ADV_STATE.lecturerDocId).select('id');
+        const delRes = await sb.from('advisor_documents').delete().eq('id', delId).select('id');
         assertAffectedRows(delRes, 1, '領収書が見つからないか、削除権限がありません');
       } catch (err) {
         showToast(`削除失敗：${err?.message || err}`, 'error');
         return;
+      }
+      if (delId && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+        await window.syncAdvisorAutoWorkflowTask({
+          kind: 'docs',
+          fiscalYear: fyDel,
+          itemKey: `adv_doc:lecturer_receipt:${delId}`,
+          removeIfOpen: true
+        }).catch(() => {});
       }
       ADV_STATE.lecturerDocId = '';
       ADV_STATE.lecturerDraft = null;
@@ -4509,6 +4798,8 @@ function bindAdvisorDocsView() {
     document.getElementById('adv-kc-del')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       const isKian = ADV_STATE.kianMode === 'kian';
       const targetId = isKian ? ADV_STATE.kianDocId : ADV_STATE.circDocId;
+      const docType = isKian ? 'kian' : 'circulation';
+      const fyDel = Number(ADV_STATE.selectedYear);
       if (!targetId) return;
       const ok = await openConfirmDialog({
         title: '保存済み文書を削除',
@@ -4524,6 +4815,14 @@ function bindAdvisorDocsView() {
       } catch (err) {
         showToast(`削除失敗：${err?.message || err}`, 'error');
         return;
+      }
+      if (targetId && typeof window.syncAdvisorAutoWorkflowTask === 'function') {
+        await window.syncAdvisorAutoWorkflowTask({
+          kind: 'docs',
+          fiscalYear: fyDel,
+          itemKey: `adv_doc:${docType}:${targetId}`,
+          removeIfOpen: true
+        }).catch(() => {});
       }
       if (isKian) {
         ADV_STATE.kianDocId = '';

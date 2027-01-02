@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.169';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.175';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -35,7 +35,8 @@ const TAB_SCRIPT_DEPS = {
   advisorBox: ['js/absence_advisor.js'],
   muse: ['js/tasks.js', 'js/muse.js'],
   accounting: ['js/events.js', 'js/accounting.js', 'js/accounting_vouchers.js'],
-  advisorDocs: ['js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js']
+  advisorDocs: ['js/accounting.js', 'js/advisor_docs.js', 'js/parent_assembly.js'],
+  lecturerRequests: []
 };
 
 const TODAY_ENHANCEMENT_SCRIPTS = [
@@ -392,9 +393,16 @@ function renderView() {
     (ui.tab === 'annualPlan' && !isAdvisor()) ||
     (ui.tab === 'muse' && !isAdvisor()) ||
     (ui.tab === 'accounting' && !isAdvisor()) ||
-    (ui.tab === 'advisorDocs' && !isAdvisor())
+    (ui.tab === 'advisorDocs' && !isAdvisor()) ||
+    (ui.tab === 'lecturerRequests' && !(isExternalLecturerProfile() || isAdvisor()))
   ) {
     ui.tab = 'today';
+  }
+
+  if (currentUser && profile?.is_approved && typeof needsExternalLecturerSymbolSetup === 'function' && needsExternalLecturerSymbolSetup(profile)) {
+    setTimeout(() => {
+      if (typeof openMandatoryLecturerSymbolGateModal === 'function') openMandatoryLecturerSymbolGateModal();
+    }, 0);
   }
 
   if (_historyInitialized && !_isRestoringHistory) {
@@ -569,6 +577,10 @@ function getNavMenuGroups() {
   const pendingAiTaskCount = isAdvisor()
     ? (db.tasks || []).filter(t => t && t.review_status === 'pending_review').length
     : 0;
+  const pendingLecReqCount = isAdvisor()
+    ? (db.lecturerVisitRequests || []).filter(r => r && r.status === 'pending').length
+    : 0;
+  const isExtLec = typeof isExternalLecturerProfile === 'function' && isExternalLecturerProfile();
   const gcalAttentionCount = isAdvisor()
     ? (db.calendarSyncItems || []).filter(
         it => it && (it.sync_state === 'updated' || it.sync_state === 'calendar_deleted')
@@ -579,7 +591,7 @@ function getNavMenuGroups() {
 
   const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
   const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan());
-  const canAnySettings = Boolean(canManageMemberRoles() || canEditIg || isAdvisor() || canEditAnnual);
+  const canAnyAppSettings = Boolean(canEditIg || isAdvisor() || canEditAnnual);
 
   return [
     {
@@ -587,6 +599,7 @@ function getNavMenuGroups() {
       label: '🎵 練習・本番',
       defaultCollapsed: false,
       items: [
+        ...(isExtLec ? [{ tab: 'lecturerRequests', label: '🎓 来校日の申請・履歴' }] : []),
         { tab: 'today', label: '🏠 今日の練習計画' },
         { tab: 'record', label: '✏️ つぶやく・録音' },
         { tab: 'voices', label: '💭 みんなのつぶやき' },
@@ -629,19 +642,35 @@ function getNavMenuGroups() {
       ]
     },
     {
-      id: 'settings',
-      label: '⚙️ 部活管理・設定',
+      id: 'members',
+      label: '👥 部員管理',
       defaultCollapsed: true,
-      hidden: !canAnySettings,
       items: [
-        ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 名簿・役職・引退' }] : []),
-        ...(canEditAnnual ? [{ action: 'googleSync', label: '📅 Classroom・カレンダー連携', badge: gcalConfigured ? 'ON' : '未設定', badgeTone: gcalConfigured ? 'indigo' : 'amber' }] : []),
+        ...(canManageMemberRoles() ? [{ action: 'roster', label: '👥 部員名簿・役職・引退' }] : []),
+        { action: 'profile', label: '👤 自分のプロフィール' }
+      ]
+    },
+    {
+      id: 'advisorOps',
+      label: '💼 会計・顧問事務',
+      defaultCollapsed: true,
+      hidden: !isAdvisor(),
+      items: [
         ...(isAdvisor() ? [{ tab: 'accounting', label: '🔒 会計管理' }] : []),
-        ...(isAdvisor() ? [{ tab: 'advisorDocs', label: '🔒 顧問事務・文書' }] : []),
-        ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : []),
-        ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
+        ...(isAdvisor() ? [{ tab: 'advisorDocs', label: '🔒 顧問事務・文書', badge: pendingLecReqCount ? `申請${pendingLecReqCount}` : '', badgeTone: 'amber' }] : [])
+      ]
+    },
+    {
+      id: 'settings',
+      label: '⚙️ アプリ設定',
+      defaultCollapsed: true,
+      hidden: !canAnyAppSettings,
+      items: [
         ...(isAdvisor() ? [{ action: 'passcodes', label: '🔑 合言葉・パスコード' }] : []),
-        ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先設定' }] : [])
+        ...(canEditAnnual ? [{ action: 'googleSync', label: '📅 Classroom・カレンダー連携', badge: gcalConfigured ? 'ON' : '未設定', badgeTone: gcalConfigured ? 'indigo' : 'amber' }] : []),
+        ...(isAdvisor() ? [{ action: 'drive', label: '📁 Drive保存先設定' }] : []),
+        ...(canEditIg ? [{ action: 'instagramSetting', label: '📷 Instagramリンク設定', badge: db.instagramUrl ? '設定済' : '未設定', badgeTone: db.instagramUrl ? 'indigo' : 'amber' }] : []),
+        ...(isAdvisor() ? [{ tab: 'muse', label: '🤖 Muse 連携・レビュー' }] : [])
       ]
     }
   ].filter(g => !g.hidden && g.items.length > 0);
@@ -680,6 +709,8 @@ async function handleNavMenuAction(tab, subTab, action) {
     openPasscodeSettingModal();
   } else if (action === 'roster') {
     openMemberRosterModal();
+  } else if (action === 'profile') {
+    openProfileModal();
   } else if (action === 'tutorial') {
     if (typeof openTutorialModal === 'function') openTutorialModal();
   } else if (action === 'instagram') {
@@ -702,6 +733,13 @@ async function handleNavMenuAction(tab, subTab, action) {
       if (typeof openGoogleSyncSettingModal === 'function') openGoogleSyncSettingModal();
     }).catch(err => showToast(err?.message || '連携画面の読み込みに失敗しました', 'error'));
   }
+}
+
+function navigate(tab, subTab = '') {
+  return handleNavMenuAction(tab, subTab, '');
+}
+if (typeof window !== 'undefined') {
+  window.navigate = navigate;
 }
 
 function renderDesktopSidebar() {
@@ -939,7 +977,7 @@ function openProfileModal() {
   const emailText = currentUser?.email || '未取得';
   const cohortList = [...new Set([...(db.cohorts || [7, 8, 9, 10]), ...(profile?.cohort ? [Number(profile.cohort)] : [])])].sort((a, b) => a - b);
   const resettableMembers = [...(db.members || [])]
-    .filter(m => m.role !== 'advisor')
+    .filter(m => m.role !== 'advisor' && !m.is_placeholder)
     .sort((a, b) => ((Number(a.cohort) || 999) - (Number(b.cohort) || 999)) || String(a.nickname || '').localeCompare(String(b.nickname || ''), 'ja'));
   const isFixedStaffRole = profile?.role === 'advisor' || profile?.role === 'trainer';
 
@@ -1170,7 +1208,12 @@ function openProfileModal() {
       };
       const calMarkEl = root.querySelector('#pe-cal-mark');
       if (calMarkEl) {
-        patch.calendar_mark = calMarkEl.value.trim() || null;
+        const markVal = calMarkEl.value.trim();
+        if (typeof isExternalLecturerProfile === 'function' && isExternalLecturerProfile(profile) && !markVal) {
+          showToast('外部講師の方はカレンダー表示記号が必須です', 'warn');
+          return;
+        }
+        patch.calendar_mark = markVal || null;
       }
       if (!isFixedStaffRole) {
         patch.part = root.querySelector('#pe-part')?.value || '';
@@ -1208,6 +1251,9 @@ function openProfileModal() {
         if (error || !updatedRows?.length) {
           showToast(`保存エラー：${error?.message || '権限がないため変更を反映できませんでした'}`, 'error');
           return;
+        }
+        if (calMarkEl && typeof isExternalLecturerProfile === 'function' && isExternalLecturerProfile(profile) && patch.calendar_mark) {
+          await sb.rpc('save_my_lecturer_calendar_mark', { p_calendar_mark: patch.calendar_mark }).catch(() => {});
         }
         profile = { ...(profile || {}), ...patch };
         if (typeof writeCachedApprovedProfile === 'function') writeCachedApprovedProfile(profile);
@@ -1795,6 +1841,9 @@ function openMemberRosterModal() {
   let expandedMemberId = '';
   let rosterSearchQuery = '';
   let summaryExpanded = false;
+  let precreateOpen = false;
+  const precreateCohorts = [...new Set([...(db.cohorts || [7, 8, 9, 10])].map(Number).filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
+  const defaultPrecreateCohort = precreateCohorts[precreateCohorts.length - 1] || 10;
 
   openModal(`
     <div class="space-y-2.5">
@@ -1809,6 +1858,76 @@ function openMemberRosterModal() {
         </div>
         <button type="button" data-close-modal="1" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 font-bold shrink-0">×</button>
       </div>
+
+      ${isAdvisor() ? `
+        <div class="rounded-2xl border border-amber-200 bg-amber-50/70 overflow-hidden">
+          <button type="button" id="ros-precreate-toggle-btn"
+            class="w-full min-h-[44px] px-3 py-2 flex items-center justify-between gap-2 text-left text-xs font-extrabold text-amber-950 hover:bg-amber-50 transition">
+            <span>➕ 未登録メンバーを事前作成（タスク等の先行割当）</span>
+            <span id="ros-precreate-arrow" class="text-[10px] text-amber-700 shrink-0">▼</span>
+          </button>
+          <div id="ros-precreate-panel" class="hidden p-3 bg-white border-t border-amber-200 space-y-2.5">
+            <p class="text-[10px] text-slate-600 leading-relaxed">
+              まだ初回登録していない部員・外部講師の枠を先に作っておけます。タスク等を先に割り当てておくと、本人が初回登録したときに「これあなたですか？」から紐づけてそのまま引き継げます。
+            </p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label for="ros-pre-kind" class="block text-[10px] font-extrabold text-slate-600 mb-1">区分</label>
+                <select id="ros-pre-kind" class="w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800">
+                  <option value="student">🎤 部員（生徒）</option>
+                  <option value="trainer">🗣️ ボイストレーナー（外部講師）</option>
+                  <option value="accompanist_ext">🎹 伴奏者（外部スタッフ）</option>
+                </select>
+              </div>
+              <div>
+                <label for="ros-pre-nick" class="block text-[10px] font-extrabold text-slate-600 mb-1">氏名（実名フルネーム）*</label>
+                <input id="ros-pre-nick" type="text" maxlength="24" placeholder="例：山田 花子"
+                  class="w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-indigo-200 text-xs font-extrabold text-slate-900">
+              </div>
+            </div>
+            <div id="ros-pre-student-fields" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <label for="ros-pre-cohort" class="block text-[10px] font-extrabold text-slate-600 mb-1">期生 *</label>
+                <select id="ros-pre-cohort" class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                  ${precreateCohorts.map(c => `<option value="${esc(String(c))}" ${c === defaultPrecreateCohort ? 'selected' : ''}>${esc(String(c))}期生</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label for="ros-pre-part" class="block text-[10px] font-extrabold text-slate-600 mb-1">基本パート</label>
+                <select id="ros-pre-part" class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                  <option value="">未設定</option>
+                  ${PARTS.map(pt => `<option value="${esc(pt)}">${esc(pt)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label for="ros-pre-role" class="block text-[10px] font-extrabold text-slate-600 mb-1">役職・係</label>
+                <select id="ros-pre-role" class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                  <option value="member">🎤 一般部員</option>
+                  <option value="conductor">🎼 学生指揮者</option>
+                  <option value="partLeader">🎵 パーリー</option>
+                  <option value="exercise">🤸 発声・体操担当</option>
+                  <option value="accompanist">🎹 伴奏者</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[10px] font-extrabold text-slate-600 mb-1">組・番号（任意）</label>
+                <div class="grid grid-cols-2 gap-1">
+                  <input id="ros-pre-class" type="number" inputmode="numeric" min="1" max="20" placeholder="組" aria-label="組"
+                    class="w-full min-h-[44px] px-1.5 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs font-bold">
+                  <input id="ros-pre-seat" type="number" inputmode="numeric" min="1" max="60" placeholder="番号" aria-label="出席番号"
+                    class="w-full min-h-[44px] px-1.5 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs font-bold">
+                </div>
+              </div>
+            </div>
+            <div class="flex justify-end">
+              <button type="button" id="ros-pre-submit-btn"
+                class="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm transition">
+                ➕ 事前作成する
+              </button>
+            </div>
+          </div>
+        </div>
+      ` : ''}
 
       <div id="roster-officers-summary" class="rounded-2xl bg-indigo-50/70 border border-indigo-200 overflow-hidden text-[11px]"></div>
       <div id="roster-status-bar" class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl"></div>
@@ -1943,12 +2062,14 @@ function openMemberRosterModal() {
         };
       };
       const dupMembersInPool = statusFilteredPool.filter(isDuplicateMember);
+      const placeholderMembersInPool = statusFilteredPool.filter(m => Boolean(m.is_placeholder));
 
       const cohortsInDb = [...new Set(members.map(m => Number(m.cohort)).filter(n => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);
       const curF = ui.rosterCohortFilter || 'all';
       const staffCountInPool = statusFilteredPool.filter(m => isNonSingingStaffProfile(m) || m.role === 'accompanist').length;
       const filterTabs = [
         { id: 'all', label: `すべて (${statusFilteredPool.length})` },
+        ...(placeholderMembersInPool.length ? [{ id: 'placeholders', label: `⏳ 本人未登録 (${placeholderMembersInPool.length})` }] : []),
         ...(dupMembersInPool.length ? [{ id: 'duplicates', label: `⚠️ 重複候補 (${dupMembersInPool.length})` }] : []),
         { id: 'staff', label: `🏫 指導・伴奏 (${staffCountInPool})` },
         ...cohortsInDb.map(c => ({ id: String(c), label: `${c}期 (${statusFilteredPool.filter(m => Number(m.cohort) === c).length})` }))
@@ -2122,9 +2243,10 @@ function openMemberRosterModal() {
 
       const normQuery = normRosterName(rosterSearchQuery);
       const filtered = statusFilteredPool.filter(m => {
+        if (curF === 'placeholders' && !m.is_placeholder) return false;
         if (curF === 'duplicates' && !isDuplicateMember(m)) return false;
         if (curF === 'staff' && !(isNonSingingStaffProfile(m) || m.role === 'accompanist')) return false;
-        if (curF !== 'all' && curF !== 'duplicates' && curF !== 'staff' && String(m.cohort || '') !== curF) return false;
+        if (curF !== 'all' && curF !== 'placeholders' && curF !== 'duplicates' && curF !== 'staff' && String(m.cohort || '') !== curF) return false;
         if (normQuery) {
           const hay = normRosterName(`${m.nickname || ''} ${m.part || ''} ${getRoleLabel(m.role)} ${getSubRoleLabels(m).join(' ')} ${m.cohort ? `${m.cohort}期` : ''} ${m.class_no ? `${m.class_no}組` : ''} ${m.seat_no ? `${m.seat_no}番` : ''}`);
           if (!hay.includes(normQuery)) return false;
@@ -2163,8 +2285,9 @@ function openMemberRosterModal() {
         const canEditThisRow = advisorMode ? true : !isFixedStaff;
         const roleOpts = advisorMode ? advisorRoleOptions : studentRoleOptions;
         const isDup = isDuplicateMember(m);
+        const isPlaceholder = Boolean(m.is_placeholder);
         const isExpanded = expandedMemberId === m.id && canEditThisRow;
-        const actStat = (advisorMode && (isDup || curF === 'duplicates')) ? countMemberActivity(m.id) : null;
+        const actStat = (advisorMode && (isDup || curF === 'duplicates' || isPlaceholder)) ? countMemberActivity(m.id) : null;
         const canDeleteThisRow = Boolean(advisorMode && !isMe && m.role !== 'advisor');
         const songPartCount = (m.song_parts && typeof m.song_parts === 'object') ? Object.keys(m.song_parts).length : 0;
         const bdayStr = (typeof formatBirthdayMD === 'function') ? formatBirthdayMD(m) : '';
@@ -2174,7 +2297,9 @@ function openMemberRosterModal() {
           ? 'bg-white border-indigo-300 shadow-sm'
           : (isDup
             ? 'bg-amber-50/70 border-amber-300'
-            : (retired ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200 hover:border-slate-300'));
+            : (isPlaceholder
+              ? 'bg-amber-50/50 border-amber-300 border-dashed'
+              : (retired ? 'bg-slate-50 border-slate-200' : 'bg-white border-slate-200 hover:border-slate-300')));
 
         return `
           <div data-ros-row="${esc(m.id)}" class="p-2.5 sm:px-3 rounded-2xl border transition ${cardCls}">
@@ -2183,6 +2308,7 @@ function openMemberRosterModal() {
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="text-sm font-extrabold ${retired ? 'text-slate-600' : 'text-slate-900'} break-words">${esc(m.nickname || '未設定')}</span>
                   ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[9px] font-extrabold">あなた</span>' : ''}
+                  ${isPlaceholder ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[9px] font-extrabold">⏳ 本人未登録（事前作成）</span>' : ''}
                   ${retired ? '<span class="px-1.5 py-0.5 rounded bg-slate-600 text-white text-[9px] font-extrabold">🎓 引退・OB</span>' : ''}
                   ${isDup ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-extrabold">⚠️ 重複候補</span>' : ''}
                 </div>
@@ -2192,7 +2318,7 @@ function openMemberRosterModal() {
                   ${subLabels.map(lb => `<span class="px-1.5 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[10px] font-extrabold">${esc(lb)}</span>`).join('')}
                   ${(m.class_no || m.seat_no) ? `<span class="px-1.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-bold">🏫 ${m.class_no ? `${esc(m.class_no)}組` : '?組'} ${m.seat_no ? `${esc(m.seat_no)}番` : '?番'}</span>` : ''}
                   ${bdayStr ? `<span class="px-1.5 py-0.5 rounded-lg bg-pink-50 border border-pink-200 text-pink-800 text-[10px] font-bold">🎂 ${esc(bdayStr)}</span>` : ''}
-                  ${actStat ? `<span class="px-1.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[9px] font-bold">曲${songPartCount} / 投稿${actStat.memos} / タスク${actStat.tasks}</span>` : ''}
+                  ${actStat && (isDup || curF === 'duplicates') ? `<span class="px-1.5 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-[9px] font-bold">曲${songPartCount} / 投稿${actStat.memos} / タスク${actStat.tasks}</span>` : (isPlaceholder && actStat && actStat.tasks > 0 ? `<span class="px-1.5 py-0.5 rounded-lg bg-amber-100 border border-amber-200 text-amber-900 text-[9px] font-bold">📋 割当タスク${actStat.tasks}件</span>` : '')}
                 </div>
               </div>
               ${canEditThisRow ? `
@@ -2222,6 +2348,24 @@ function openMemberRosterModal() {
                     </select>
                   </div>
                   ${!isFixedStaff ? `
+                    <div>
+                      <label class="block text-[10px] font-extrabold text-slate-500 mb-1">基本パート</label>
+                      <select data-ros-part="${esc(m.id)}"
+                        class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800">
+                        <option value="" ${!m.part ? 'selected' : ''}>未設定</option>
+                        ${PARTS.map(pt => `<option value="${esc(pt)}" ${m.part === pt ? 'selected' : ''}>${esc(pt)}</option>`).join('')}
+                      </select>
+                    </div>
+                    ${advisorMode ? `
+                      <div>
+                        <label class="block text-[10px] font-extrabold text-slate-500 mb-1">期生</label>
+                        <select data-ros-cohort="${esc(m.id)}"
+                          class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800">
+                          <option value="" ${!m.cohort ? 'selected' : ''}>外部・期生なし</option>
+                          ${[...new Set([...precreateCohorts, ...(m.cohort ? [Number(m.cohort)] : [])])].sort((a, b) => a - b).map(c => `<option value="${esc(String(c))}" ${Number(m.cohort) === c ? 'selected' : ''}>${esc(String(c))}期生</option>`).join('')}
+                        </select>
+                      </div>
+                    ` : ''}
                     <div>
                       <label class="block text-[10px] font-extrabold text-slate-500 mb-1">在籍ステータス</label>
                       <select data-ros-status="${esc(m.id)}"
@@ -2340,6 +2484,8 @@ function openMemberRosterModal() {
             ? CSS.escape(String(targetId))
             : String(targetId).replace(/["\\]/g, '\\$&');
           const roleSel = listEl.querySelector(`[data-ros-role="${escId}"]`);
+          const partSel = listEl.querySelector(`[data-ros-part="${escId}"]`);
+          const cohortSel = listEl.querySelector(`[data-ros-cohort="${escId}"]`);
           const statusSel = listEl.querySelector(`[data-ros-status="${escId}"]`);
           const nickIn = listEl.querySelector(`[data-ros-nick="${escId}"]`);
           const bmSel = listEl.querySelector(`[data-ros-bm="${escId}"]`);
@@ -2421,6 +2567,10 @@ function openMemberRosterModal() {
             patch.class_no = nextClassNo;
             patch.seat_no = nextSeatNo;
           }
+          if (partSel) patch.part = partSel.value || '';
+          if (advisorMode && cohortSel) {
+            patch.cohort = cohortSel.value ? (Number(cohortSel.value) || null) : null;
+          }
           if (advisorMode) patch.nickname = nextNick;
 
           btn.disabled = true;
@@ -2479,7 +2629,7 @@ function openMemberRosterModal() {
               <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-1 text-xs">
                 <p class="font-extrabold text-slate-900">削除対象：${esc(targetMem.nickname || '未設定')}${targetMem.cohort ? `（${esc(targetMem.cohort)}期生）` : ''}${targetMem.part ? ` / ${esc(targetMem.part)}` : ''}</p>
                 <p class="text-[11px] text-slate-600">紐づくデータ：曲パート選択 ${tSongCnt}曲 ／ つぶやき投稿 ${tStat.memos}件 ／ 事務タスク担当 ${tStat.tasks}件</p>
-                <p class="text-[10px] font-bold text-rose-700 pt-0.5">※削除するとログインアカウント自体も消去され元に戻せません。普段使っていない方の重複アカウントかご確認ください。</p>
+                <p class="text-[10px] font-bold text-rose-700 pt-0.5">${targetMem.is_placeholder ? '※本人未登録の事前作成アカウント枠を削除します。割り当て済みのタスクがある場合は引き継ぎ先を選択できます。' : '※削除するとログインアカウント自体も消去され元に戻せません。普段使っていない方の重複アカウントかご確認ください。'}</p>
               </div>
               <div class="space-y-1">
                 <label for="ros-del-merge-sel" class="block text-[11px] font-extrabold text-slate-800">🔄 投稿・欠席連絡・タスク担当の引き継ぎ先（任意・重複統合時に推奨）</label>
@@ -2595,6 +2745,92 @@ function openMemberRosterModal() {
       rosterSearchTimer = setTimeout(flushRosterSearch, 180);
     });
 
+    const preToggleBtn = root.querySelector('#ros-precreate-toggle-btn');
+    const prePanel = root.querySelector('#ros-precreate-panel');
+    const preArrow = root.querySelector('#ros-precreate-arrow');
+    const preKindSel = root.querySelector('#ros-pre-kind');
+    const preStudentFields = root.querySelector('#ros-pre-student-fields');
+    preToggleBtn?.addEventListener('click', () => {
+      precreateOpen = !precreateOpen;
+      prePanel?.classList.toggle('hidden', !precreateOpen);
+      if (preArrow) preArrow.textContent = precreateOpen ? '▲' : '▼';
+    });
+    preKindSel?.addEventListener('change', () => {
+      const isStudent = (preKindSel.value || 'student') === 'student';
+      preStudentFields?.classList.toggle('hidden', !isStudent);
+    });
+    root.querySelector('#ros-pre-submit-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
+      if (!sb || !isAdvisor()) return;
+      const kind = preKindSel?.value || 'student';
+      const isExtStaff = (kind === 'trainer' || kind === 'accompanist_ext');
+      const nick = (root.querySelector('#ros-pre-nick')?.value || '').trim();
+      if (!nick) {
+        showToast('氏名（フルネーム）を入力してください', 'warn');
+        return;
+      }
+      const preRole = kind === 'trainer'
+        ? 'trainer'
+        : (kind === 'accompanist_ext' ? 'accompanist' : (root.querySelector('#ros-pre-role')?.value || 'member'));
+      const preCohort = isExtStaff ? null : (Number(root.querySelector('#ros-pre-cohort')?.value) || null);
+      const prePart = isExtStaff ? '' : (root.querySelector('#ros-pre-part')?.value || '');
+      let preClass = null;
+      let preSeat = null;
+      if (!isExtStaff) {
+        const rawC = String(root.querySelector('#ros-pre-class')?.value ?? '').trim();
+        const rawS = String(root.querySelector('#ros-pre-seat')?.value ?? '').trim();
+        if ((rawC && !rawS) || (!rawC && rawS)) {
+          showToast('組と出席番号は両方入力してください（未設定の場合は両方空にしてください）', 'warn');
+          return;
+        }
+        if (rawC && rawS) {
+          preClass = Number(rawC);
+          preSeat = Number(rawS);
+          if (!Number.isInteger(preClass) || preClass < 1 || preClass > 20 || !Number.isInteger(preSeat) || preSeat < 1 || preSeat > 60) {
+            showToast('組（1〜20）と出席番号（1〜60）を正しく入力してください', 'warn');
+            return;
+          }
+        }
+      }
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        const { data, error } = await sb.rpc('advisor_create_placeholder_member', {
+          p_nickname: nick,
+          p_role: preRole,
+          p_cohort: preCohort,
+          p_part: prePart,
+          p_class_no: preClass,
+          p_seat_no: preSeat,
+          p_is_external_staff: isExtStaff
+        });
+        if (error) {
+          const msg = String(error.message || '');
+          if (/advisor_create_placeholder_member|does not exist|schema cache/i.test(msg)) {
+            showToast('先に Supabase SQL Editor で v20.173 マイグレーションを実行してください', 'error');
+          } else {
+            showToast(`事前作成エラー：${msg}`, 'error');
+          }
+          return;
+        }
+        if (!data?.ok || !data?.profile) {
+          showToast(data?.error || '事前作成に失敗しました', 'error');
+          return;
+        }
+        db.members = [...(db.members || []), data.profile];
+        db._memberNameMap = null;
+        const nickEl = root.querySelector('#ros-pre-nick');
+        const clsEl = root.querySelector('#ros-pre-class');
+        const seatEl = root.querySelector('#ros-pre-seat');
+        if (nickEl) nickEl.value = '';
+        if (clsEl) clsEl.value = '';
+        if (seatEl) seatEl.value = '';
+        drawRoster();
+        renderView();
+        showToast(`✅ 未登録アカウント「${nick}」を事前作成しました（タスク等を割り当てられます）`, 'success');
+      } catch (err) {
+        showToast(`通信エラー：${err?.message || err}`, 'error');
+      }
+    }, { busyText: '作成中...' }));
+
     drawRoster();
   }, { wide: true });
 }
@@ -2667,7 +2903,8 @@ function writeCachedApprovedProfile(prof) {
       song_parts: (prof.song_parts && typeof prof.song_parts === 'object') ? prof.song_parts : {},
       is_approved: true,
       birth_month: prof.birth_month ?? null,
-      birth_day: prof.birth_day ?? null
+      birth_day: prof.birth_day ?? null,
+      calendar_mark: prof.calendar_mark ?? null
     };
     localStorage.setItem(`${PROFILE_CACHE_PREFIX}${prof.id}`, JSON.stringify(safeProf));
   } catch (_) {}
@@ -2734,6 +2971,8 @@ function closeAllOverlaysOnSignOut() {
     if (typeof confirmEl._confirmCancel === 'function') confirmEl._confirmCancel();
     else confirmEl.remove();
   }
+  document.getElementById('confirm-sheet-overlay')?.remove();
+  document.getElementById('claim-confirm-overlay')?.remove();
   document.getElementById('memo-editor-overlay')?.remove();
   document.getElementById('ven-sheet-backdrop')?.remove();
   if (typeof ui === 'object' && ui) ui.modalStack = [];
@@ -2912,19 +3151,348 @@ async function enterAppShell() {
       scrollToNotificationTarget(pendingNotifTarget);
     });
   }
-  scheduleStartupPopupSequence({ skipAutoPopups: Boolean(pendingNotifTarget) });
+  const mustSetLecSymbol = typeof needsExternalLecturerSymbolSetup === 'function' && needsExternalLecturerSymbolSetup(profile);
+  scheduleStartupPopupSequence({ skipAutoPopups: Boolean(pendingNotifTarget || mustSetLecSymbol) });
+  if (mustSetLecSymbol && typeof openMandatoryLecturerSymbolGateModal === 'function') {
+    openMandatoryLecturerSymbolGateModal();
+  }
   if (typeof maybeAutoCheckGoogleCalendarSync === 'function') {
     setTimeout(() => { maybeAutoCheckGoogleCalendarSync(); }, 1500);
   }
 }
 
+function openMandatoryLecturerSymbolGateModal() {
+  if (!currentUser || !profile?.is_approved) return;
+  if (typeof needsExternalLecturerSymbolSetup !== 'function' || !needsExternalLecturerSymbolSetup(profile)) return;
+  if (ui._lecSymbolGateOpen) return;
+  ui._lecSymbolGateOpen = true;
+  const presets = ['☘', '🎵', '🎹', '🌸', '⭐', '🗣️', '🎶', '🔔'];
+  openModal(`
+    <form id="lec-symbol-gate-form" class="space-y-3.5">
+      <div class="space-y-1">
+        <h2 class="text-base font-extrabold text-slate-900">🎓 カレンダー表示記号の設定（必須）</h2>
+        <p class="text-xs text-slate-600 leading-relaxed">
+          外部講師の方は、ご自身の<strong>カレンダー表示記号</strong>を設定しないと先に進めません。ここで設定した記号は、顧問の承認後にGoogleカレンダー・練習予定・出勤簿へ自動連携されます。
+        </p>
+      </div>
+      <div class="space-y-2">
+        <span class="block text-[11px] font-extrabold text-slate-700">おすすめ記号（タップで選択）</span>
+        <div class="flex flex-wrap gap-1.5">
+          ${presets.map(sym => `
+            <button type="button" data-lec-sym-preset="${esc(sym)}"
+              class="lec-sym-preset-btn min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 hover:bg-indigo-50 border border-slate-200 text-base font-bold transition">
+              ${esc(sym)}
+            </button>
+          `).join('')}
+        </div>
+      </div>
+      <div>
+        <label for="lec-gate-mark" class="block text-[11px] font-extrabold text-slate-700 mb-1">あなたの記号（絵文字・1〜16文字）*</label>
+        <input id="lec-gate-mark" type="text" required maxlength="16" placeholder="例：☘ / 🎵 / 🐉"
+          class="w-full min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-indigo-300 text-sm font-extrabold text-slate-900">
+        <p id="lec-gate-err" class="hidden mt-1.5 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 p-2 rounded-xl"></p>
+      </div>
+      <div class="space-y-2 pt-1">
+        <button type="submit" id="lec-gate-save-btn"
+          class="w-full min-h-[44px] py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+          ✅ この記号を設定してはじめる
+        </button>
+        <button type="button" id="lec-gate-logout-btn"
+          class="w-full min-h-[44px] py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold">
+          別のアカウントで入り直す（ログアウト）
+        </button>
+      </div>
+    </form>
+  `, root => {
+    const markIn = root.querySelector('#lec-gate-mark');
+    const errEl = root.querySelector('#lec-gate-err');
+    root.querySelectorAll('.lec-sym-preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (markIn) markIn.value = btn.dataset.lecSymPreset || '';
+        errEl?.classList.add('hidden');
+      });
+    });
+    root.querySelector('#lec-gate-logout-btn')?.addEventListener('click', async () => {
+      ui._lecSymbolGateOpen = false;
+      ui.modalLockClose = false;
+      await performAppLogout();
+    });
+    root.querySelector('#lec-symbol-gate-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      errEl?.classList.add('hidden');
+      const mark = String(markIn?.value || '').trim();
+      if (!mark) {
+        if (errEl) {
+          errEl.textContent = 'カレンダー表示記号を入力してください';
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+      const btn = root.querySelector('#lec-gate-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = '保存中...'; }
+      try {
+        if (typeof markLocalWrite === 'function') markLocalWrite();
+        let savedOk = false;
+        const { data, error } = await sb.rpc('save_my_lecturer_calendar_mark', { p_calendar_mark: mark });
+        if (!error && data?.ok) {
+          savedOk = true;
+        } else if (error && /save_my_lecturer_calendar_mark|does not exist|schema cache/i.test(String(error.message || ''))) {
+          const fb = await sb.from('profiles').update({ calendar_mark: mark, updated_at: new Date().toISOString() }).eq('id', currentUser.id).select('id');
+          if (fb.error || !fb.data?.length) throw (fb.error || new Error('記号の保存に失敗しました'));
+          savedOk = true;
+        } else {
+          throw new Error(error?.message || data?.error || '記号の保存に失敗しました');
+        }
+        if (savedOk) {
+          profile = { ...(profile || {}), calendar_mark: mark };
+          const meInMembers = (db.members || []).find(m => m.id === currentUser.id);
+          if (meInMembers) meInMembers.calendar_mark = mark;
+          writeCachedApprovedProfile(profile);
+          ui._lecSymbolGateOpen = false;
+          ui.modalLockClose = false;
+          closeModal(true);
+          ui.tab = 'lecturerRequests';
+          renderView();
+          showToast(`✅ カレンダー記号「${mark}」を設定しました！来校日の申請が行えます`, 'success');
+        }
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err?.message || String(err);
+          errEl.classList.remove('hidden');
+        }
+      } finally {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = '✅ この記号を設定してはじめる'; }
+      }
+    });
+  }, { lockClose: true, fixedLayout: true });
+}
+
+function renderLecturerRequestsView() {
+  const isAdv = isAdvisor();
+  const isExt = typeof isExternalLecturerProfile === 'function' && isExternalLecturerProfile();
+  if (!isAdv && !isExt) {
+    return '<div class="p-6 rounded-3xl bg-white border border-slate-200 text-center text-xs text-slate-500">外部講師・顧問専用画面です。</div>';
+  }
+  const todayIso = typeof getTodayISO === 'function' ? getTodayISO() : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const myMark = String(profile?.calendar_mark || '').trim();
+  const list = [...(db.lecturerVisitRequests || [])]
+    .filter(r => r && (isAdv || r.lecturer_user_id === currentUser?.id))
+    .sort((a, b) => String(b.target_date || '').localeCompare(String(a.target_date || '')) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  const pendingCount = list.filter(r => r.status === 'pending').length;
+  const approvedCount = list.filter(r => r.status === 'approved').length;
+
+  const stBadge = st => {
+    if (st === 'approved') return '<span class="px-2 py-0.5 rounded-lg bg-emerald-100 border border-emerald-200 text-emerald-800 text-[10px] font-extrabold">✅ 承認済（予定・カレンダー反映済）</span>';
+    if (st === 'rejected') return '<span class="px-2 py-0.5 rounded-lg bg-rose-100 border border-rose-200 text-rose-800 text-[10px] font-extrabold">↩️ 見送り・日程調整</span>';
+    return '<span class="px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-extrabold">⏳ 承認待ち（申請中）</span>';
+  };
+
+  return `
+    <div class="space-y-3 animate-fade">
+      <section class="p-4 rounded-3xl bg-gradient-to-br from-navy-900 to-indigo-950 text-white shadow-sm flex flex-wrap items-center justify-between gap-2.5">
+        <div class="space-y-0.5 min-w-0">
+          <h2 class="text-base font-extrabold">🎓 特別講師 来校日の申請・履歴</h2>
+          <p class="text-[11px] text-indigo-100">
+            ${isExt ? `カレンダー記号：<strong class="text-amber-300">${esc(myMark || '未設定')}</strong> ／ ` : ''}申請中 ${pendingCount}件・承認済 ${approvedCount}件
+          </p>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          ${isExt ? '<button type="button" id="lvr-edit-mark-btn" class="min-h-[44px] px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-extrabold">記号を変更</button>' : ''}
+          ${isAdv ? '<button type="button" id="lvr-jump-advdocs-btn" class="min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold">顧問事務で承認・管理 ›</button>' : ''}
+        </div>
+      </section>
+
+      ${isExt ? `
+        <form id="lec-visit-req-form" class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
+          <h3 class="text-sm font-extrabold text-slate-900">📩 新しい来校日を申請する</h3>
+          <p class="text-[11px] text-slate-600 bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
+            ※申請中は顧問の先生にのみ届き、<strong>カレンダー・予定・会計・タスクには正式な予定として表示されません</strong>。顧問が承認すると自動で反映されます。
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label for="lvr-date" class="block text-xs font-extrabold text-slate-700 mb-1">来校希望日 *</label>
+              <input id="lvr-date" type="date" required value="${esc(todayIso)}" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+            <div>
+              <label for="lvr-kind" class="block text-xs font-extrabold text-slate-700 mb-1">区分</label>
+              <select id="lvr-kind" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                <option value="normal">通常指導</option>
+                <option value="concert">本番・ホール合わせ</option>
+              </select>
+            </div>
+          </div>
+          <div class="space-y-1.5">
+            <span class="block text-xs font-extrabold text-slate-700">時間帯（任意・空欄で終日／時間未定）</span>
+            <div class="flex flex-wrap gap-1.5">
+              ${[
+                { l: '6限後 15:35〜17:00', s: '15:35', e: '17:00' },
+                { l: '7限後 16:35〜18:00', s: '16:35', e: '18:00' },
+                { l: '休日午前 09:30〜12:30', s: '09:30', e: '12:30' },
+                { l: '休日午後 13:00〜16:00', s: '13:00', e: '16:00' },
+                { l: '終日・未定', s: '', e: '' }
+              ].map(p => `<button type="button" class="lvr-time-preset px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-[11px] font-bold text-slate-700" data-start="${p.s}" data-end="${p.e}">${esc(p.l)}</button>`).join('')}
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="lvr-start" type="time" aria-label="開始時刻" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <input id="lvr-end" type="time" aria-label="終了時刻" class="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+            </div>
+          </div>
+          <div>
+            <label for="lvr-note" class="block text-xs font-extrabold text-slate-700 mb-1">メモ・連絡事項（任意）</label>
+            <textarea id="lvr-note" rows="2" maxlength="300" placeholder="例：発声中心で1時間半希望 / 定演曲合わせ" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs"></textarea>
+          </div>
+          <button type="submit" id="lvr-submit-btn" class="w-full min-h-[44px] py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+            📩 この日程で来校を申請する
+          </button>
+        </form>
+      ` : ''}
+
+      <section class="p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
+        <h3 class="text-sm font-extrabold text-slate-900">📋 申請履歴（${list.length}件）</h3>
+        ${list.length === 0
+          ? '<p class="text-xs text-slate-500 text-center py-6">まだ来校申請はありません</p>'
+          : `<div class="space-y-2">
+              ${list.map(r => `
+                <div class="p-3 rounded-2xl border ${r.status === 'pending' ? 'bg-amber-50/50 border-amber-200' : (r.status === 'approved' ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200')} space-y-1.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="text-sm font-extrabold text-slate-900">${esc(typeof formatJPDate === 'function' ? formatJPDate(r.target_date) : r.target_date)}</span>
+                      <span class="text-xs font-bold text-slate-700">${r.start_time && r.end_time ? `${esc(r.start_time)}〜${esc(r.end_time)}` : '終日・時間未定'}</span>
+                      <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">${r.visit_kind === 'concert' ? '本番' : (r.visit_kind === 'custom' ? '特別' : '通常')}</span>
+                    </div>
+                    ${stBadge(r.status)}
+                  </div>
+                  ${r.request_note ? `<p class="text-xs text-slate-700 whitespace-pre-wrap break-words">${esc(r.request_note)}</p>` : ''}
+                  ${r.advisor_comment ? `<p class="text-[11px] font-bold text-indigo-900 bg-indigo-50/80 border border-indigo-200 rounded-xl px-2.5 py-1.5">🏫 顧問コメント：${esc(r.advisor_comment)}</p>` : ''}
+                  ${r.status === 'pending' && (isAdv || r.lecturer_user_id === currentUser?.id) ? `
+                    <div class="flex justify-end">
+                      <button type="button" data-lvr-cancel="${esc(r.id)}" class="lvr-cancel-btn min-h-[44px] px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-700 text-xs font-extrabold">取り消す</button>
+                    </div>
+                  ` : ''}
+                </div>
+              `).join('')}
+            </div>`
+        }
+      </section>
+    </div>
+  `;
+}
+
+function bindLecturerRequestsView() {
+  document.getElementById('lvr-edit-mark-btn')?.addEventListener('click', () => openProfileModal());
+  document.getElementById('lvr-jump-advdocs-btn')?.addEventListener('click', () => {
+    window.__ADV_DOC_PREFILL__ = { jumpFromTask: true, subTab: 'lecturer' };
+    navigate('advisorDocs');
+  });
+  document.querySelectorAll('.lvr-time-preset').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const s = document.getElementById('lvr-start');
+      const e = document.getElementById('lvr-end');
+      if (s) s.value = btn.dataset.start || '';
+      if (e) e.value = btn.dataset.end || '';
+    });
+  });
+  document.getElementById('lec-visit-req-form')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!sb) return;
+    const btn = document.getElementById('lvr-submit-btn');
+    if (btn?.disabled) return;
+    const targetDate = String(document.getElementById('lvr-date')?.value || '').trim();
+    const visitKind = String(document.getElementById('lvr-kind')?.value || 'normal');
+    const startTime = String(document.getElementById('lvr-start')?.value || '').trim();
+    const endTime = String(document.getElementById('lvr-end')?.value || '').trim();
+    const requestNote = String(document.getElementById('lvr-note')?.value || '').trim();
+    if (!targetDate) { showToast('来校希望日を選択してください', 'warn'); return; }
+    if ((startTime && !endTime) || (!startTime && endTime)) {
+      showToast('開始時刻と終了時刻は両方入力してください（終日の場合は両方空欄）', 'warn');
+      return;
+    }
+    if (startTime && endTime && endTime <= startTime) {
+      showToast('終了時刻は開始時刻より後の時刻を入力してください', 'warn');
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = '申請送信中...'; }
+    try {
+      if (typeof markLocalWrite === 'function') markLocalWrite();
+      const { data, error } = await sb.rpc('submit_lecturer_visit_request', {
+        p_target_date: targetDate,
+        p_start_time: startTime,
+        p_end_time: endTime,
+        p_visit_kind: visitKind,
+        p_request_note: requestNote
+      });
+      if (error) {
+        const msg = String(error.message || '');
+        if (/submit_lecturer_visit_request|does not exist|schema cache/i.test(msg)) {
+          showToast('先に Supabase SQL Editor で v20.174 マイグレーションを実行してください', 'error');
+        } else {
+          showToast(`申請エラー：${msg}`, 'error');
+        }
+        return;
+      }
+      if (!data?.ok || !data?.request) {
+        showToast(data?.error || '申請に失敗しました', 'error');
+        return;
+      }
+      db.lecturerVisitRequests = [data.request, ...(db.lecturerVisitRequests || []).filter(x => x?.id !== data.request.id)];
+      renderView();
+      showToast('📩 来校申請を送信しました（顧問の承認後に予定・カレンダーへ反映されます）', 'success');
+    } catch (err) {
+      showToast(`通信エラー：${err?.message || err}`, 'error');
+    } finally {
+      if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = '📩 この日程で来校を申請する'; }
+    }
+  });
+  document.querySelectorAll('.lvr-cancel-btn').forEach(btn => {
+    btn.addEventListener('click', () => withButtonLock(btn, async () => {
+      const reqId = btn.dataset.lvrCancel || '';
+      if (!reqId || !sb) return;
+      const ok = await openConfirmDialog({
+        title: '来校申請を取り消しますか？',
+        message: '承認待ちの来校申請を取り消して削除します。',
+        confirmLabel: '取り消す',
+        cancelLabel: '戻る',
+        tone: 'danger'
+      });
+      if (!ok) return;
+      const { data, error } = await sb.rpc('cancel_my_lecturer_visit_request', { p_request_id: reqId });
+      if (error || !data?.ok) {
+        showToast(error?.message || data?.error || '取り消しに失敗しました', 'error');
+        return;
+      }
+      db.lecturerVisitRequests = (db.lecturerVisitRequests || []).filter(x => String(x?.id) !== String(reqId));
+      renderView();
+      showToast('来校申請を取り消しました', 'success');
+    }, { busyText: '取消中...' }));
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.openMandatoryLecturerSymbolGateModal = openMandatoryLecturerSymbolGateModal;
+  window.ChoirViews = window.ChoirViews || {};
+  window.ChoirViews.lecturerRequests = {
+    title: '🎓 特別講師 来校日の申請',
+    render: renderLecturerRequestsView,
+    bind: bindLecturerRequestsView
+  };
+}
+
 async function loadOrPromptProfile(user) {
   currentUser = user;
-  const { data, error } = await sb
+  let { data, error } = await sb
     .from('profiles')
-    .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark, updated_at')
+    .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, is_placeholder, birth_month, birth_day, calendar_mark, updated_at')
     .eq('id', user.id)
     .maybeSingle();
+  if (error && /is_placeholder/i.test(String(error.message || ''))) {
+    const retry = await sb
+      .from('profiles')
+      .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark, updated_at')
+      .eq('id', user.id)
+      .maybeSingle();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error) {
     console.warn('[ChoirLog profile fetch warning]', error);
     const errText = `${error.code || ''} ${error.message || ''}`;
@@ -2998,6 +3566,95 @@ function translateAuthError(rawMsg) {
     return 'メールアドレスの形式が正しくありません';
   }
   return m || '認証エラーが発生しました';
+}
+
+function promptPlaceholderClaimDecision(candidates) {
+  return new Promise(resolve => {
+    document.getElementById('claim-confirm-overlay')?.remove();
+    const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
+    if (!list.length) { resolve({ action: 'skip', placeholderId: null }); return; }
+
+    const overlay = document.createElement('div');
+    overlay.id = 'claim-confirm-overlay';
+    overlay.className = 'fixed inset-0 bg-slate-950/70 flex items-center justify-center p-4 overflow-y-auto';
+    overlay.style.zIndex = 'var(--z-confirm, 60)';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+
+    overlay.innerHTML = `
+      <div class="w-full max-w-sm bg-white rounded-3xl shadow-2xl p-5 space-y-3 my-auto">
+        <div class="space-y-1">
+          <h2 class="text-sm font-extrabold text-slate-900">🙋 これあなたですか？（事前作成アカウントの確認）</h2>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            顧問の先生が先に作成したアカウントが見つかりました。あなた本人の場合は選択して紐づけると、すでに割り当てられているタスクや記録がそのまま引き継がれます。
+          </p>
+        </div>
+        <div class="space-y-2">
+          ${list.map((c, idx) => {
+            const subInfo = [
+              c.cohort ? `${c.cohort}期生` : '指導・伴奏スタッフ',
+              (c.class_no || c.seat_no) ? `${c.class_no ? `${c.class_no}組` : '?組'}${c.seat_no ? `${c.seat_no}番` : '?番'}` : '',
+              c.part || '',
+              getRoleLabel(c.role)
+            ].filter(Boolean).join(' ／ ');
+            const taskCnt = Number(c.task_count) || 0;
+            return `
+              <label class="flex items-start gap-2.5 p-3 rounded-2xl border ${idx === 0 ? 'border-indigo-400 bg-indigo-50/70' : 'border-slate-200 bg-slate-50'} cursor-pointer">
+                <input type="radio" name="claim-ph-choice" value="${esc(c.id)}" ${idx === 0 ? 'checked' : ''} class="mt-1 shrink-0">
+                <div class="min-w-0 flex-1 space-y-0.5">
+                  <p class="text-sm font-extrabold text-slate-900 break-words">${esc(c.nickname || '未設定')}</p>
+                  <p class="text-[10px] font-bold text-slate-600">${esc(subInfo)}</p>
+                  <p class="text-[10px] font-extrabold ${taskCnt > 0 ? 'text-amber-800' : 'text-slate-500'}">📋 割当済タスク ${taskCnt}件</p>
+                </div>
+              </label>
+            `;
+          }).join('')}
+        </div>
+        <div class="space-y-2 pt-1">
+          <button type="button" id="claim-confirm-yes-btn"
+            class="w-full min-h-[44px] py-2.5 px-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+            🔗 はい、私です（タスク・記録を引き継いで登録）
+          </button>
+          <button type="button" id="claim-confirm-new-btn"
+            class="w-full min-h-[44px] py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold">
+            ➕ いいえ、別人として新しく登録する
+          </button>
+          <button type="button" id="claim-confirm-cancel-btn"
+            class="w-full min-h-[44px] py-2 px-3 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 text-xs font-bold">
+            キャンセル（入力内容を修正する）
+          </button>
+        </div>
+      </div>
+    `;
+
+    const finish = result => {
+      overlay.remove();
+      resolve(result);
+    };
+    overlay.querySelectorAll('input[name="claim-ph-choice"]').forEach(r => {
+      r.addEventListener('change', () => {
+        overlay.querySelectorAll('input[name="claim-ph-choice"]').forEach(inp => {
+          const lbl = inp.closest('label');
+          if (!lbl) return;
+          lbl.className = inp.checked
+            ? 'flex items-start gap-2.5 p-3 rounded-2xl border border-indigo-400 bg-indigo-50/70 cursor-pointer'
+            : 'flex items-start gap-2.5 p-3 rounded-2xl border border-slate-200 bg-slate-50 cursor-pointer';
+        });
+      });
+    });
+    overlay.querySelector('#claim-confirm-yes-btn')?.addEventListener('click', () => {
+      const picked = overlay.querySelector('input[name="claim-ph-choice"]:checked')?.value || list[0]?.id || null;
+      finish(picked ? { action: 'claim', placeholderId: picked } : { action: 'cancel', placeholderId: null });
+    });
+    overlay.querySelector('#claim-confirm-new-btn')?.addEventListener('click', () => {
+      finish({ action: 'skip', placeholderId: null });
+    });
+    overlay.querySelector('#claim-confirm-cancel-btn')?.addEventListener('click', () => {
+      finish({ action: 'cancel', placeholderId: null });
+    });
+
+    document.body.appendChild(overlay);
+  });
 }
 
 function bindAuthEvents() {
@@ -3203,7 +3860,7 @@ function bindAuthEvents() {
         }
       }
 
-      const { data: rpcData, error: rpcErr } = await sb.rpc('activate_member_profile', {
+      const baseRpcArgs = {
         p_passcode: passcode,
         p_nickname: nickname,
         p_part: '',
@@ -3211,7 +3868,22 @@ function bindAuthEvents() {
         p_role: role,
         p_class_no: isStaffMode ? null : classNo,
         p_seat_no: isStaffMode ? null : seatNo
-      });
+      };
+      let { data: rpcData, error: rpcErr } = await sb.rpc('activate_member_profile', baseRpcArgs);
+      if (!rpcErr && rpcData?.ok && rpcData?.needs_claim_confirm && Array.isArray(rpcData.candidates) && rpcData.candidates.length) {
+        const decision = await promptPlaceholderClaimDecision(rpcData.candidates);
+        if (decision.action === 'cancel') return;
+        const retry = await sb.rpc('activate_member_profile', {
+          ...baseRpcArgs,
+          p_claim_placeholder_id: decision.action === 'claim' ? decision.placeholderId : null,
+          p_skip_claim: decision.action === 'skip'
+        });
+        rpcData = retry.data;
+        rpcErr = retry.error;
+        if (!rpcErr && rpcData?.ok && decision.action === 'claim') {
+          showToast('🎉 事前作成アカウントと紐づけました！割り当て済みのタスク・記録を引き継ぎました', 'success');
+        }
+      }
       if (rpcErr || !rpcData?.ok) {
         errEl.textContent = rpcErr?.message || rpcData?.error || '合言葉が一致しません';
         errEl.classList.remove('hidden');
@@ -3301,7 +3973,7 @@ function bindAuthEvents() {
     }
     if (btn) { btn.disabled = true; btn.textContent = '有効化中...'; }
     try {
-      const { data: rpcData, error: rpcErr } = await sb.rpc('activate_member_profile', {
+      const baseActArgs = {
         p_passcode: passcode,
         p_nickname: nickname,
         p_part: isStaffMode ? '' : (profile?.part || ''),
@@ -3309,7 +3981,22 @@ function bindAuthEvents() {
         p_role: actRole,
         p_class_no: isStaffMode ? null : actClassNo,
         p_seat_no: isStaffMode ? null : actSeatNo
-      });
+      };
+      let { data: rpcData, error: rpcErr } = await sb.rpc('activate_member_profile', baseActArgs);
+      if (!rpcErr && rpcData?.ok && rpcData?.needs_claim_confirm && Array.isArray(rpcData.candidates) && rpcData.candidates.length) {
+        const decision = await promptPlaceholderClaimDecision(rpcData.candidates);
+        if (decision.action === 'cancel') return;
+        const retry = await sb.rpc('activate_member_profile', {
+          ...baseActArgs,
+          p_claim_placeholder_id: decision.action === 'claim' ? decision.placeholderId : null,
+          p_skip_claim: decision.action === 'skip'
+        });
+        rpcData = retry.data;
+        rpcErr = retry.error;
+        if (!rpcErr && rpcData?.ok && decision.action === 'claim') {
+          showToast('🎉 事前作成アカウントと紐づけました！割り当て済みのタスク・記録を引き継ぎました', 'success');
+        }
+      }
       if (rpcErr || !rpcData?.ok) {
         errEl.textContent = rpcErr?.message || rpcData?.error || '合言葉が一致しません';
         errEl.classList.remove('hidden');

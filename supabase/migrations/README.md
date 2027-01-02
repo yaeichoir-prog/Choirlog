@@ -43,6 +43,8 @@
 35. `20270101040000_v20_163_parent_club_fee_doc.sql`（v20.163：`advisor_office_settings` に `parent_assoc_chair` / `parent_assoc_bank` 追加、`advisor_documents.doc_type` CHECK制約へ `parent_club_fee` を追加）
 36. `20270101050000_v20_164_student_council_prefectural.sql`（v20.164：`accounting_books.book_type` CHECK制約に `student_council_prefectural`（生徒会費（県費支出））を追加）
 37. `20270101060000_v20_165_student_council_competition.sql`（v20.165：`accounting_books.book_type` CHECK制約に `student_council_competition`（生徒会費（大会登録補助費））を追加）
+38. `20270102010000_v20_173_placeholder_members_and_claim.sql`（v20.173：`profiles` に `is_placeholder` / `auth_user_id` 追加・`absences.member_id` FK移行・通知除外・顧問専用事前作成RPC `advisor_create_placeholder_member`・`activate_member_profile` 本人紐づけ確認＆参照統合対応）
+39. `20270102020000_v20_174_lecturer_visit_requests.sql`（v20.174：`lecturer_visit_requests` テーブル＆厳格RLS・外部講師記号保存RPC `save_my_lecturer_calendar_mark`・来校申請/取消RPC・承認時カレンダー/予定/会計(財布選択)/タスク一括反映RPC `review_lecturer_visit_request_atomic`）
 
 ## 構成メモ
 - `20261211000000_baseline_setup.sql`: 初期構築ベースライン（`docs/supabase_setup.sql` と同一。平文初期合言葉は除去済）。

@@ -690,6 +690,40 @@ function renderTodayView() {
       <!-- Googleカレンダー連携：お知らせ・外部演奏会（練習カウント外） -->
       ${typeof renderDateCalendarNoticesHTML === 'function' ? renderDateCalendarNoticesHTML(today) : ''}
 
+      <!-- 外部講師向け：来校日の申請クイック入口 -->
+      ${(typeof isExternalLecturerProfile === 'function' && isExternalLecturerProfile()) ? (() => {
+        const myReqs = (db.lecturerVisitRequests || []).filter(r => r && r.lecturer_user_id === currentUser?.id);
+        const myPending = myReqs.filter(r => r.status === 'pending').length;
+        const myUpcomingApproved = myReqs.filter(r => r.status === 'approved' && String(r.target_date || '') >= today).length;
+        return `
+          <section class="p-3.5 rounded-3xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 flex-wrap shadow-sm">
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-xs font-extrabold text-indigo-950">🎓 特別講師メニュー（記号：${esc(profile?.calendar_mark || '未設定')}）</p>
+              <p class="text-[11px] font-bold text-indigo-800">申請中 ${myPending}件 ／ 今後の承認済来校 ${myUpcomingApproved}件</p>
+            </div>
+            <button type="button" id="today-open-lec-req-btn" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm shrink-0">
+              🎓 来校日を申請する ›
+            </button>
+          </section>
+        `;
+      })() : ''}
+
+      <!-- 顧問向け：特別講師からの来校申請アラート（承認前は非公開・未反映） -->
+      ${(isAdvisor() && (db.lecturerVisitRequests || []).some(r => r && r.status === 'pending')) ? (() => {
+        const pendingLecReqs = (db.lecturerVisitRequests || []).filter(r => r && r.status === 'pending');
+        return `
+          <section class="p-3.5 rounded-3xl bg-amber-50 border border-amber-300 flex items-center justify-between gap-2 flex-wrap shadow-sm">
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-xs font-extrabold text-amber-950">🎓 特別講師から来校申請が ${pendingLecReqs.length}件 届いています</p>
+              <p class="text-[11px] font-bold text-amber-900">承認前はカレンダー・予定・会計・タスクに反映されません</p>
+            </div>
+            <button type="button" id="today-jump-lec-approval-btn" class="min-h-[44px] px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-xs font-extrabold shadow-sm shrink-0">
+              確認・承認へ ›
+            </button>
+          </section>
+        `;
+      })() : ''}
+
       <!-- 顧問・指導者用：申請中メニューのワンタップ承認＆コメント送信ボックス -->
       ${(canPublishDirectly() && (dp.status === 'pending' || ex.status === 'pending')) ? `
         <section class="p-3.5 md:p-4 rounded-3xl bg-amber-50 border border-amber-300 space-y-2.5 shadow-sm">
@@ -1300,6 +1334,16 @@ function bindTodayEvents() {
     ui.todayFold = (ui.todayFold && typeof ui.todayFold === 'object') ? ui.todayFold : {};
     ui.todayFold[k] = det.open;
   }));
+
+  document.getElementById('today-open-lec-req-btn')?.addEventListener('click', () => {
+    if (typeof navigate === 'function') navigate('lecturerRequests');
+    else { ui.tab = 'lecturerRequests'; renderView(); }
+  });
+  document.getElementById('today-jump-lec-approval-btn')?.addEventListener('click', () => {
+    window.__ADV_DOC_PREFILL__ = { jumpFromTask: true, subTab: 'lecturer' };
+    if (typeof navigate === 'function') navigate('advisorDocs');
+    else { ui.tab = 'advisorDocs'; renderView(); }
+  });
 
   document.querySelectorAll('.open-today-diary-btn').forEach(b => b.addEventListener('click', () => {
     const d = b.dataset.openTodayDiary || getSelectedPlanDate();

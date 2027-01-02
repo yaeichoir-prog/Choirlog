@@ -6895,3 +6895,267 @@ test('v20.169: 会計/顧問文書自動タスク同期・講師次回来校日�
   assert.equal(selRes.task.subtasks[1].description, '請求書確認', '他フィールドが維持される');
   assert.equal(selRes.task.subtasks[2].advisor_only, true);
 });
+
+test('v20.170: 自動タスク永続化・ジャンプ整合・抽出条件統一・削除掃除・部費シミュレーター部分更新・顧問のみ一括保護', async () => {
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const avJs = fs.readFileSync(path.join(ROOT, 'js/accounting_vouchers.js'), 'utf8');
+  const advJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const atJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+
+  const accBox = { window: {}, globalThis: {}, db: { members: [] }, console };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const A = accBox.ChoirPure;
+
+  // 1. mergeAdvisorAutoSubtaskIntoTask: 最後の未完了を complete / removeIfOpen で親 status='done' かつ due_date=null
+  const baseOpen = {
+    id: 'at_acc_1',
+    template_key: 'advisor_auto_accounting_ops',
+    fiscal_year: 2026,
+    advisor_only: true,
+    status: 'open',
+    due_date: '2027-01-15',
+    subtasks: [
+      { id: 's1', item_key: 'acc_planned:b1:t1', title: '支払予定', due_date: '2027-01-15', done: false, advisor_only: true }
+    ]
+  };
+  const compRes = A.mergeAdvisorAutoSubtaskIntoTask(baseOpen, {}, {
+    kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1', itemKey: 'acc_planned:b1:t1', complete: true, nowIso: '2027-01-16T00:00:00Z'
+  });
+  assert.equal(compRes.changed, true);
+  assert.equal(compRes.task.status, 'done');
+  assert.equal(compRes.task.due_date, null);
+  assert.equal(compRes.task.subtasks[0].done, true);
+
+  const remRes = A.mergeAdvisorAutoSubtaskIntoTask(baseOpen, {}, {
+    kind: 'accounting', fiscalYear: 2026, advisorUid: 'adv-1', itemKey: 'acc_planned:b1:t1', removeIfOpen: true, nowIso: '2027-01-16T00:00:00Z'
+  });
+  assert.equal(remRes.changed, true);
+  assert.equal(remRes.task.status, 'done');
+  assert.equal(remRes.task.due_date, null);
+  assert.equal(remRes.task.subtasks.length, 0);
+
+  // 2. resolveAdvisorAutoTaskLink: adv_lec_unpaid の bookId/lecturerName 抽出、adv_doc / acc_voucher_doc の docId
+  const lecLink = A.resolveAdvisorAutoTaskLink({ item_key: 'adv_lec_unpaid:b_lec:小林祇龍' }, { fiscal_year: 2026 }, { isAdvisorUser: true });
+  assert.equal(lecLink.bookId, 'b_lec');
+  assert.equal(lecLink.lecturerName, '小林祇龍');
+  const legacyLecLink = A.resolveAdvisorAutoTaskLink({ item_key: 'adv_lec_unpaid:2027-01:小林祇龍' }, { fiscal_year: 2026 }, { isAdvisorUser: true });
+  assert.equal('bookId' in legacyLecLink, false);
+  const docLink = A.resolveAdvisorAutoTaskLink({ item_key: 'adv_doc:circulation:doc_9' }, { fiscal_year: 2026 }, { isAdvisorUser: true });
+  assert.equal(docLink.subTab, 'kian');
+  assert.equal(docLink.docType, 'circulation');
+  assert.equal(docLink.docId, 'doc_9');
+  const vDocLink = A.resolveAdvisorAutoTaskLink({ item_key: 'acc_voucher_doc:vd_3' }, { fiscal_year: 2026 }, { isAdvisorUser: true });
+  assert.equal(vDocLink.docId, 'vd_3');
+
+  // 3. persistAdvisorAutoTaskRow 契約: 既存行更新は updated_at 条件付き直接UPDATEで done/status/reopen を永続化
+  assert.ok(accJs.includes('async function persistAdvisorAutoTaskRow('), 'persistAdvisorAutoTaskRow が定義されている');
+  assert.ok(accJs.includes("sb.from('admin_tasks').update(updateCols).eq('id', curTask.id).eq('advisor_only', true).eq('updated_at', curTask.updated_at).select('*')"), '楽観ロック条件 updated_at と .select(*) が付与されている');
+  assert.ok(accJs.includes('if (bothSynced) {'), '両側同期完了時のみ :all クールダウンを更新する');
+
+  // 4. モック検証: 既存行UPDATEが done=true / status='done' を送信し save_admin_task_atomic を呼ばないこと
+  let rpcCalled = 0;
+  let updatedPayload = null;
+  let eqArgs = [];
+  const mockBox = {
+    window: {}, globalThis: {}, console,
+    db: { members: [], adminTasks: [] },
+    markLocalWrite: () => {},
+    upsertByIdInArray: (arr, item) => [item],
+    renderDesktopSidebar: () => {},
+    renderMobileNav: () => {},
+    sb: {
+      rpc: async () => { rpcCalled += 1; return { data: { ok: true } }; },
+      from: () => ({
+        update: (cols) => {
+          updatedPayload = cols;
+          const chain = {
+            eq: (k, v) => { eqArgs.push([k, v]); return chain; },
+            select: async () => ({ data: [{ id: 'at_acc_1', ...cols }], error: null })
+          };
+          return chain;
+        }
+      })
+    }
+  };
+  mockBox.globalThis = mockBox;
+  vm.createContext(mockBox);
+  vm.runInContext(accJs, mockBox);
+  const persistRes = await vm.runInContext(
+    `persistAdvisorAutoTaskRow(${JSON.stringify(compRes)}, ${JSON.stringify({ ...baseOpen, updated_at: '2027-01-15T00:00:00Z' })}, 'adv-1')`,
+    mockBox
+  );
+  assert.equal(rpcCalled, 0, '既存自動タスク更新では save_admin_task_atomic を呼ばない');
+  assert.equal(updatedPayload.status, 'done');
+  assert.equal(updatedPayload.due_date, null);
+  assert.equal(updatedPayload.subtasks[0].done, true);
+  assert.deepEqual(eqArgs, [['id', 'at_acc_1'], ['advisor_only', true], ['updated_at', '2027-01-15T00:00:00Z']]);
+  assert.equal(persistRes.saved.status, 'done');
+
+  // 5. ジャンプ・抽出条件・削除連動・一括保存保護・部費シミュレーター部分更新の契約検査
+  assert.ok(atJs.includes('ACC_STATE.filterMonth = \'all\';') && atJs.includes('ACC_STATE.filterKeyword = \'\';'), '会計ジャンプ時に旧フィルタをリセット');
+  assert.ok(atJs.includes('jumpFromTask: true'), '顧問文書ジャンプは __ADV_DOC_PREFILL__ 経由で異年度再読込を通す');
+  assert.ok(atJs.includes('expectedUpdatedAt: t.updated_at') && atJs.includes('preserveSubExecFields: true'), 'サブタスク顧問のみ一括保存に楽観ロック＋実行値保護');
+  assert.ok(avJs.includes('pendingOpenDocId') && avJs.includes('itemKey: `acc_voucher_doc:${deletedDocId}`'), '伝票ジャンプ待機と削除時自動サブタスク除去');
+  assert.ok(advJs.includes('openBookIdSet.has(String(t.book_id') && advJs.includes('book_id.in.(${lecBookIds.join(\',\')})'), '講師予定抽出条件が未締め＋student_council_lecturer込みで一致');
+  assert.ok(advJs.includes('if (pf.jumpFromTask)'), 'applyAdvisorDocPrefillIfAny が jumpFromTask を処理');
+  assert.equal((advJs.match(/removeIfOpen:\s*true/g) || []).length, 4, '顧問文書/徴収シート削除4箇所で removeIfOpen: true を呼ぶ');
+  assert.ok(accJs.includes('function renderParentFeeSimResultsHTML(') && accJs.includes('id="acc-fsim-results-area"'), '部費シミュレーター結果領域が部分更新化されている');
+  const bindFeeSimMatch = accJs.match(/const bindFeeSimInput = [\s\S]*?\n  \};/);
+  assert.ok(bindFeeSimMatch && !bindFeeSimMatch[0].includes('renderView()'), 'bindFeeSimInput は input/change で全体 renderView() を呼ばない');
+});
+
+test('v20.171: サイドメニュー3枠分離（部員管理・会計/顧問事務・アプリ設定）、自動タスク遷移フォールバック、固定ポップアップ移動防止', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const atJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+
+  // 1. サイドメニュー分離
+  assert.ok(appJs.includes("id: 'members'") && appJs.includes("label: '👥 部員管理'"), '部員管理グループが存在する');
+  assert.ok(appJs.includes("id: 'advisorOps'") && appJs.includes("label: '💼 会計・顧問事務'"), '会計・顧問事務グループが分離されている');
+  assert.ok(appJs.includes("id: 'settings'") && appJs.includes("label: '⚙️ アプリ設定'"), 'アプリ設定グループが分離されている');
+  assert.ok(!appJs.includes("label: '⚙️ 部活管理・設定'"), '旧混合グループ名が解消されている');
+  assert.ok(indexHtml.includes('id="drawer-profile-btn"') && indexHtml.includes('>👤 プロフィール</button>'), 'モバイルドロワー下部表記がプロフィールへ整理されている');
+
+  // 2. 事務タスク自動リンク遷移
+  assert.ok(atJs.includes('const switchTab = async targetTab =>') && atJs.includes("handleNavMenuAction(targetTab, '', '')"), '自動タスクジャンプが handleNavMenuAction / renderView へ確実に遷移する');
+
+  // 3. 固定ポップアップ（会計追加等）のドラッグ・画面ずれ抑止
+  assert.ok(indexHtml.includes('#modal-overlay.modal-overlay-fixed') && indexHtml.includes('top: var(--vv-top, 0px) !important;'), '固定モーダルが visualViewport 座標へロックされている');
+  assert.ok(coreJs.includes("rootStyle.setProperty('--vv-top'") && coreJs.includes("modal-overlay-fixed"), 'visualViewport 座標同期と modal-overlay-fixed 切替が実装されている');
+  assert.ok(!coreJs.includes("el.scrollIntoView({ block: 'center', behavior: 'smooth' })"), '画面全体のズレを起こす scrollIntoView が撤去されている');
+  assert.ok(coreJs.includes("modalOverlay.addEventListener('touchmove'") && coreJs.includes("modalOverlay.addEventListener('dragstart'"), 'ドラッグ・横揺れ・端ゴムバンド抑止リスナーが実装されている');
+});
+
+test('v20.172: 会計明細の財布（会計ブック）選択・5候補名標準化・全会計一覧＆表形式出納帳', () => {
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const atJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+
+  const accBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-02' };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const defaultNames = accBox.ChoirPure.ACCOUNTING_BOOK_TEMPLATES.map(t => t.defaultName);
+  for (const name of ['生徒会費', '生徒会費（講師用）', '生徒会費（定期演奏会補助費）', '文化祭で使えるお金', '保護者会費']) {
+    assert.ok(defaultNames.includes(name), `ACCOUNTING_BOOK_TEMPLATES に defaultName「${name}」がある`);
+  }
+
+  assert.ok(accJs.includes('id="acc-tx-book"'), '明細追加・編集モーダルに財布（会計ブック）選択がある');
+  assert.ok(accJs.includes('id="acc-tx-manage-cats"'), '明細モーダルに科目追加・変更導線がある');
+  assert.ok(accJs.includes('id="acc-all-books-tab"') && accJs.includes('📚 全会計一覧'), '全会計一覧タブが存在する');
+  assert.ok(accJs.includes('財布（会計ブック）') && accJs.includes('acc-jump-book-btn'), '表形式出納帳に財布列と帳簿ジャンプ導線がある');
+  assert.ok(atJs.includes('ACC_STATE.allBooksView = false;'), '自動タスクからの会計ジャンプ時に単一ブック表示へ切り替える');
+});
+
+test('v20.173: 未登録アカウントの事前作成＆初回登録時の本人紐づけ確認（これあなたですか？）', () => {
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270102010000_v20_173_placeholder_members_and_claim.sql'), 'utf8');
+  const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+
+  // 1. SQLマイグレーション契約
+  for (const sym of [
+    'is_placeholder',
+    'auth_user_id',
+    'absences_member_id_profiles_fkey',
+    'app.choirlog_claim_merge',
+    'advisor_create_placeholder_member',
+    'needs_claim_confirm',
+    'p_claim_placeholder_id',
+    'p_skip_claim',
+    'claim_placeholder_profile'
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.173 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(migReadme.includes('20270102010000_v20_173_placeholder_members_and_claim.sql'), 'README.md に v20.173 マイグレーションが記載されていること');
+
+  // 2. フロントエンド契約
+  assert.ok(coreJs.includes('is_placeholder'), 'js/core.js が profiles.is_placeholder を取得すること');
+  assert.ok(appJs.includes('advisor_create_placeholder_member'), 'js/app.js が事前作成RPCを呼び出すこと');
+  assert.ok(appJs.includes('⏳ 本人未登録'), 'js/app.js に本人未登録バッジ・フィルタがあること');
+  assert.ok(appJs.includes('!m.is_placeholder'), 'パスワード再設定候補から事前作成アカウントを除外すること');
+  assert.ok(appJs.includes('function promptPlaceholderClaimDecision(') && appJs.includes('これあなたですか？'), '本人紐づけ確認ダイアログが存在すること');
+  assert.equal((appJs.match(/promptPlaceholderClaimDecision\(/g) || []).length, 3, '定義1箇所＋signup/activate両フォームの計3箇所で promptPlaceholderClaimDecision が使われていること');
+});
+
+test('v20.174: 特別講師の記号必須ゲート・来校申請・承認時4箇所一括反映（カレンダー/予定/会計財布/タスク）', () => {
+  const P = loadChoirPureContext();
+  const migSql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270102020000_v20_174_lecturer_visit_requests.sql'), 'utf8');
+  const migReadme = fs.readFileSync(path.join(ROOT, 'supabase/migrations/README.md'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const advJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  const todayJs = fs.readFileSync(path.join(ROOT, 'js/today_plans.js'), 'utf8');
+
+  // 1. 純粋判定ロジック（外部講師判定・記号必須ゲート判定）
+  assert.equal(P.isExternalLecturerProfile({ role: 'trainer', cohort: null, member_status: 'active' }), true);
+  assert.equal(P.needsExternalLecturerSymbolSetup({ role: 'trainer', cohort: null, calendar_mark: '', member_status: 'active' }), true);
+  assert.equal(P.needsExternalLecturerSymbolSetup({ role: 'trainer', cohort: null, calendar_mark: '☘', member_status: 'active' }), false);
+  assert.equal(P.isExternalLecturerProfile({ role: 'accompanist', cohort: null, member_status: 'active' }), true);
+  assert.equal(P.needsExternalLecturerSymbolSetup({ role: 'accompanist', cohort: null, calendar_mark: '', member_status: 'active' }), true);
+  assert.equal(P.isExternalLecturerProfile({ role: 'accompanist', cohort: 10, member_status: 'active' }), false);
+  assert.equal(P.needsExternalLecturerSymbolSetup({ role: 'accompanist', cohort: 10, calendar_mark: '', member_status: 'active' }), false);
+  assert.equal(P.needsExternalLecturerSymbolSetup({ role: 'advisor', cohort: null, calendar_mark: '', member_status: 'active' }), false);
+  assert.equal(P.needsExternalLecturerSymbolSetup({ role: 'member', cohort: 10, calendar_mark: '', member_status: 'active' }), false);
+
+  // 2. SQLマイグレーション契約
+  for (const sym of [
+    'lecturer_visit_requests',
+    'save_my_lecturer_calendar_mark',
+    'submit_lecturer_visit_request',
+    'cancel_my_lecturer_visit_request',
+    'review_lecturer_visit_request_atomic',
+    'calendar_outbox',
+    'daily_plans',
+    'accounting_transactions',
+    'admin_tasks'
+  ]) {
+    assert.ok(migSql.includes(sym), `v20.174 SQL に ${sym} が含まれること`);
+  }
+  assert.ok(migReadme.includes('20270102020000_v20_174_lecturer_visit_requests.sql'), 'README.md に v20.174 が記載されていること');
+
+  // 3. submit RPC が承認前に 4テーブルへ書き込まないこと
+  const submitFn = migSql.match(/CREATE OR REPLACE FUNCTION public\.submit_lecturer_visit_request[\s\S]*?\$function\$;/);
+  assert.ok(submitFn, 'submit_lecturer_visit_request 定義があること');
+  for (const forbidden of ['INSERT INTO public.calendar_outbox', 'INSERT INTO public.daily_plans', 'INSERT INTO public.accounting_transactions', 'INSERT INTO public.admin_tasks']) {
+    assert.ok(!submitFn[0].includes(forbidden), `submit_lecturer_visit_request は承認前に ${forbidden} を実行しないこと`);
+  }
+
+  // 4. フロントエンド契約
+  assert.ok(appJs.includes('function openMandatoryLecturerSymbolGateModal(') && appJs.includes('lockClose: true'), '記号未設定時の必須モーダルが存在すること');
+  assert.ok(appJs.includes('calendar_mark: prof.calendar_mark ?? null'), 'キャッシュに calendar_mark が保持されること');
+  assert.ok(appJs.includes('window.ChoirViews.lecturerRequests'), '講師来校申請画面が登録されていること');
+  assert.ok(advJs.includes('adv-lvr-book') && advJs.includes('review_lecturer_visit_request_atomic'), '顧問承認パネルに財布選択と4箇所一括反映RPCがあること');
+  assert.ok(todayJs.includes('today-jump-lec-approval-btn') && todayJs.includes('today-open-lec-req-btn'), 'ホームに顧問向け承認アラートと講師向け申請導線があること');
+});
+
+test('v20.175: 事務タスクUIからフェーズ絞込バー・バッジ・見出し/入力欄を全削除し既存DBフィールドを保持', () => {
+  const atJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+
+  // 1. UI要素がすべて削除されていること
+  for (const removed of [
+    '.atask-phase-chip',
+    '全フェーズ',
+    'id="at-merge-handover-phases"',
+    'id="at-merge-src-phase-label"',
+    'const subPhaseBadge',
+    'const phaseHeader'
+  ]) {
+    assert.ok(!atJs.includes(removed), `admin_tasks.js から ${removed} が削除されていること`);
+  }
+  assert.ok(atJs.includes('applyHandoverPhases: false'), 'タスク統合モーダルが新規フェーズを付与しないこと');
+
+  // 2. 既存DBフィールド（phase / phase_label）が保持されること
+  const atBox = { window: {}, globalThis: {}, db: { members: [] } };
+  atBox.globalThis = atBox;
+  vm.createContext(atBox);
+  vm.runInContext(atJs, atBox);
+  const res = atBox.ChoirPure.buildMergedAdminTaskPayload(
+    { id: 't1', title: '既存', subtasks: [{ id: 's1', title: 'A', phase_label: 'フェーズ1：準備' }] },
+    { id: 't2', title: '取込', subtasks: [{ id: 's2', title: 'B', phase_label: 'フェーズ2：本番' }] },
+    { applyHandoverPhases: false, sourcePhaseLabel: '' }
+  );
+  assert.equal(res.mergedTask.subtasks.find(s => s.title === 'A').phase_label, 'フェーズ1：準備');
+  assert.equal(res.mergedTask.subtasks.find(s => s.title === 'B').phase_label, 'フェーズ2：本番');
+});

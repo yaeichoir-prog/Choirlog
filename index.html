@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- ChoirLog Web Application v20.169 -->
+<!-- ChoirLog Web Application v20.175 -->
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
@@ -47,7 +47,7 @@
 
   <link rel="preconnect" href="https://hcqthvfcmbhyrhqacqwx.supabase.co" crossorigin>
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="css/tailwind.css?v=20.169">
+  <link rel="stylesheet" href="css/tailwind.css?v=20.175">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js"
     integrity="sha384-tuevtT+97g9yLeuT/m52ejUJbc0hzsN6MPLiQEccySreiGjrcgk2tMBJR7/l6HGM"
     crossorigin="anonymous"></script>
@@ -101,12 +101,17 @@
     html, body, button, a, input, select, textarea, label, summary, [role="button"], [role="tab"] {
       touch-action: manipulation;
     }
+    html:has(body.choir-scroll-locked) {
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
     body.choir-scroll-locked {
       position: fixed;
       left: 0;
       right: 0;
       width: 100%;
       overflow: hidden;
+      overscroll-behavior: none;
     }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -294,6 +299,22 @@
       touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
     }
+    #modal-overlay.modal-overlay-fixed {
+      position: fixed !important;
+      top: var(--vv-top, 0px) !important;
+      left: var(--vv-left, 0px) !important;
+      right: auto !important;
+      bottom: auto !important;
+      width: var(--vvw, 100%) !important;
+      height: var(--vvh, 100dvh) !important;
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
+      touch-action: none !important;
+    }
+    #modal-box.modal-box-fixed,
+    #modal-box.modal-box-fixed * {
+      -webkit-user-drag: none;
+    }
     #modal-box.modal-box-fixed {
       display: flex;
       flex-direction: column;
@@ -307,6 +328,10 @@
       min-height: 0;
       overflow: hidden;
     }
+    #modal-box.modal-box-fixed > #modal-body > form > :not(.modal-fixed-body),
+    #modal-box.modal-box-fixed > #modal-body > div > :not(.modal-fixed-body) {
+      touch-action: none;
+    }
     #modal-box.modal-box-fixed .modal-fixed-body {
       flex: 1 1 auto;
       min-height: 0;
@@ -315,6 +340,19 @@
       overscroll-behavior: none;
       touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
+    }
+    #modal-box.modal-box-fixed .modal-fixed-body label,
+    #modal-box.modal-box-fixed .modal-fixed-body button,
+    #modal-box.modal-box-fixed .modal-fixed-body input,
+    #modal-box.modal-box-fixed .modal-fixed-body select,
+    #modal-box.modal-box-fixed .modal-fixed-body textarea {
+      touch-action: pan-y;
+    }
+    #modal-box.modal-box-fixed .modal-fixed-body input,
+    #modal-box.modal-box-fixed .modal-fixed-body select,
+    #modal-box.modal-box-fixed .modal-fixed-body textarea {
+      max-width: 100%;
+      box-sizing: border-box;
     }
     @media (max-width: 639px) {
       #modal-overlay.modal-mobile-full {
@@ -1125,7 +1163,7 @@
       </div>
       <div id="drawer-body" class="flex-1 overflow-y-auto overscroll-contain p-3 space-y-2"></div>
       <div class="p-3 pb-safe-drawer border-t border-slate-100 bg-slate-50 grid grid-cols-2 gap-2">
-        <button type="button" id="drawer-profile-btn" class="min-h-[44px] py-2 px-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700 leading-tight">👤 設定</button>
+        <button type="button" id="drawer-profile-btn" class="min-h-[44px] py-2 px-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700 leading-tight">👤 プロフィール</button>
         <button type="button" id="drawer-logout-btn" class="min-h-[44px] py-2 px-1.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-extrabold text-rose-700 leading-tight">🚪 ログアウト</button>
       </div>
     </aside>
@@ -1256,11 +1294,11 @@
   </script>
 
   <!-- ==================== JavaScript コアモジュール（他タブは js/app.js から遅延・アイドル読込） ==================== -->
-  <script src="js/core.js?v=20.169"></script>
-  <script src="js/memo_tags.js?v=20.169"></script>
-  <script src="js/today_plans.js?v=20.169"></script>
-  <script src="js/notify.js?v=20.169"></script>
-  <script src="js/tutorial.js?v=20.169"></script>
-  <script src="js/app.js?v=20.169"></script>
+  <script src="js/core.js?v=20.175"></script>
+  <script src="js/memo_tags.js?v=20.175"></script>
+  <script src="js/today_plans.js?v=20.175"></script>
+  <script src="js/notify.js?v=20.175"></script>
+  <script src="js/tutorial.js?v=20.175"></script>
+  <script src="js/app.js?v=20.175"></script>
 </body>
 </html>

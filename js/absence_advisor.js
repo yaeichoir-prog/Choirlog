@@ -142,7 +142,7 @@ function renderAbsenceView() {
   const isProxyMode = canProxy && (absDraft ? Boolean(absDraft.isProxy) : Boolean(isStaffUser));
   const proxyQuery = absDraft ? String(absDraft.proxyQuery || '') : '';
   const activeMembers = (db.members || [])
-    .filter(m => m && m.is_approved !== false && !(typeof isRetiredMember === 'function' && isRetiredMember(m)) && !(typeof isNonSingingStaffProfile === 'function' && isNonSingingStaffProfile(m)))
+    .filter(m => m && m.is_approved !== false && !(typeof isRetiredMember === 'function' && isRetiredMember(m)) && !(typeof isOnLeaveMember === 'function' ? isOnLeaveMember(m) : m.member_status === 'leave') && !(typeof isNonSingingStaffProfile === 'function' && isNonSingingStaffProfile(m)))
     .sort((a, b) => {
       const ca = Number(a.cohort) || 999;
       const cb = Number(b.cohort) || 999;
@@ -536,7 +536,7 @@ function bindAbsenceEvents() {
       syncAbsDraftFromDOM(undefined, { proxyQuery: qRaw });
       const wrap = document.getElementById('abs-proxy-candidates');
       if (!wrap) return;
-      const pool = (db.members || []).filter(m => m && m.is_approved !== false && (typeof isRetiredMember !== 'function' || !isRetiredMember(m)) && (!currentUser?.id || m.id !== currentUser.id));
+      const pool = (db.members || []).filter(m => m && m.is_approved !== false && (typeof isRetiredMember !== 'function' || !isRetiredMember(m)) && !(typeof isOnLeaveMember === 'function' ? isOnLeaveMember(m) : m.member_status === 'leave') && (!currentUser?.id || m.id !== currentUser.id));
       const matched = pool.filter(m => {
         if (!q) return true;
         const hay = `${m.nickname || ''} ${m.part || ''} ${m.cohort ? `${m.cohort}期` : ''}`.toLowerCase();

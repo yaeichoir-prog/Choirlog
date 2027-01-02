@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.177';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.178';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -1895,6 +1895,7 @@ function openMemberRosterModal() {
                   <option value="student">🎤 部員（生徒）</option>
                   <option value="trainer">🗣️ ボイストレーナー（外部講師）</option>
                   <option value="accompanist_ext">🎹 伴奏者（外部スタッフ）</option>
+                  <option value="advisor">🏫 顧問（未登録）</option>
                 </select>
               </div>
               <div>
@@ -1903,12 +1904,24 @@ function openMemberRosterModal() {
                   class="w-full min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-50 border border-indigo-200 text-xs font-extrabold text-slate-900">
               </div>
             </div>
-            <div id="ros-pre-student-fields" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div id="ros-pre-student-fields" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <div>
                 <label for="ros-pre-cohort" class="block text-[10px] font-extrabold text-slate-600 mb-1">期生 *</label>
                 <select id="ros-pre-cohort" class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
                   ${precreateCohorts.map(c => `<option value="${esc(String(c))}" ${c === defaultPrecreateCohort ? 'selected' : ''}>${esc(String(c))}期生</option>`).join('')}
                 </select>
+              </div>
+              <div>
+                <label for="ros-pre-status" class="block text-[10px] font-extrabold text-slate-600 mb-1">在籍状態</label>
+                <select id="ros-pre-status" class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+                  <option value="active">🔥 現役</option>
+                  <option value="leave">⏸ 休部（助っ人等）</option>
+                </select>
+              </div>
+              <div id="ros-pre-leave-date-wrap" class="hidden">
+                <label for="ros-pre-leave-date" class="block text-[10px] font-extrabold text-amber-800 mb-1">休部日（任意）</label>
+                <input id="ros-pre-leave-date" type="date"
+                  class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs font-bold text-slate-800">
               </div>
               <div>
                 <label for="ros-pre-part" class="block text-[10px] font-extrabold text-slate-600 mb-1">基本パート</label>
@@ -1927,13 +1940,13 @@ function openMemberRosterModal() {
                   <option value="accompanist">🎹 伴奏者</option>
                 </select>
               </div>
-              <div>
+              <div class="col-span-2 sm:col-span-2">
                 <label class="block text-[10px] font-extrabold text-slate-600 mb-1">組・番号（任意）</label>
-                <div class="grid grid-cols-2 gap-1">
+                <div class="grid grid-cols-2 gap-1.5">
                   <input id="ros-pre-class" type="number" inputmode="numeric" min="1" max="20" placeholder="組" aria-label="組"
-                    class="w-full min-h-[44px] px-1.5 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs font-bold">
+                    class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs font-bold">
                   <input id="ros-pre-seat" type="number" inputmode="numeric" min="1" max="60" placeholder="番号" aria-label="出席番号"
-                    class="w-full min-h-[44px] px-1.5 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs font-bold">
+                    class="w-full min-h-[44px] px-2 py-1.5 rounded-xl bg-sky-50/70 border border-sky-200 text-xs font-bold">
                 </div>
               </div>
             </div>
@@ -1948,7 +1961,7 @@ function openMemberRosterModal() {
       ` : ''}
 
       <div id="roster-officers-summary" class="rounded-2xl bg-indigo-50/70 border border-indigo-200 overflow-hidden text-[11px]"></div>
-      <div id="roster-status-bar" class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-2xl"></div>
+      <div id="roster-status-bar" class="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded-2xl"></div>
       <div class="flex items-center gap-1.5">
         <input type="search" id="roster-search-input" placeholder="🔍 氏名・パート・役職で検索..."
           class="w-full px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
@@ -1970,6 +1983,7 @@ function openMemberRosterModal() {
       (root.querySelector('#ros-pre-nick')?.value || '').trim()
       || (root.querySelector('#ros-pre-class')?.value || '').trim()
       || (root.querySelector('#ros-pre-seat')?.value || '').trim()
+      || (root.querySelector('#ros-pre-leave-date')?.value || '').trim()
     );
     const syncModalDirty = () => {
       ui._modalAutoDirty = Boolean(memberEditDirty || hasPrecreateInput());
@@ -1995,7 +2009,9 @@ function openMemberRosterModal() {
       });
 
       const isRet = m => (typeof isRetiredMember === 'function' ? isRetiredMember(m) : m.member_status === 'retired');
-      const activeMembers = members.filter(m => !isRet(m));
+      const isLeave = m => (typeof isOnLeaveMember === 'function' ? isOnLeaveMember(m) : m.member_status === 'leave');
+      const activeMembers = members.filter(m => !isRet(m) && !isLeave(m));
+      const leaveMembers = members.filter(m => isLeave(m));
       const retiredMembers = members.filter(m => isRet(m));
       const statusF = ui.rosterStatusFilter || 'active';
 
@@ -2011,7 +2027,7 @@ function openMemberRosterModal() {
       if (summaryEl) {
         summaryEl.innerHTML = `
           <button type="button" id="ros-summary-toggle" class="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-indigo-50 transition">
-            <span class="text-[11px] font-extrabold text-indigo-900 truncate">📌 現役役職・指導体制（現役 ${activeMembers.length}名${retiredMembers.length ? ` ／ 引退 ${retiredMembers.length}名` : ''}）</span>
+            <span class="text-[11px] font-extrabold text-indigo-900 truncate">📌 現役役職・指導体制（現役 ${activeMembers.length}名${leaveMembers.length ? ` ／ 休部 ${leaveMembers.length}名` : ''}${retiredMembers.length ? ` ／ 引退 ${retiredMembers.length}名` : ''}）</span>
             <span class="text-[10px] font-extrabold text-indigo-700 shrink-0 whitespace-nowrap">${summaryExpanded ? '閉じる ▲' : '表示 ▼'}</span>
           </button>
           ${summaryExpanded ? `
@@ -2035,6 +2051,7 @@ function openMemberRosterModal() {
       if (statusBarEl) {
         const stTabs = [
           { id: 'active', label: `現役(${activeMembers.length})` },
+          { id: 'leave', label: `休部(${leaveMembers.length})` },
           { id: 'retired', label: `引退(${retiredMembers.length})` },
           { id: 'all', label: `全員(${members.length})` }
         ];
@@ -2054,7 +2071,7 @@ function openMemberRosterModal() {
 
       const statusFilteredPool = statusF === 'retired'
         ? retiredMembers
-        : (statusF === 'all' ? members : activeMembers);
+        : (statusF === 'leave' ? leaveMembers : (statusF === 'all' ? members : activeMembers));
 
       const normRosterName = s => String(s || '').normalize('NFKC').replace(/[\s　]+/g, '').trim().toLowerCase();
       const nameBuckets = new Map();
@@ -2132,13 +2149,14 @@ function openMemberRosterModal() {
         const cohortStudents = pickedCohortNum
           ? members.filter(m => Number(m.cohort) === pickedCohortNum && !isNonSingingStaffProfile(m))
           : [];
-        const cohortActive = cohortStudents.filter(m => !isRet(m));
+        const cohortActive = cohortStudents.filter(m => !isRet(m) && !isLeave(m));
+        const cohortLeave = cohortStudents.filter(m => isLeave(m));
         const cohortRetired = cohortStudents.filter(m => isRet(m));
 
         if (pickedCohortNum && cohortStudents.length > 0) {
           bulkBoxEl.innerHTML = `
             <div class="p-2.5 rounded-2xl bg-amber-50/80 border border-amber-200 flex items-center justify-between gap-2 flex-wrap text-[11px]">
-              <span class="font-extrabold text-amber-950">🎓 ${pickedCohortNum}期生の一括切替（現役${cohortActive.length}・引退${cohortRetired.length}）</span>
+              <span class="font-extrabold text-amber-950">🎓 ${pickedCohortNum}期生の一括切替（現役${cohortActive.length}${cohortLeave.length ? `・休部${cohortLeave.length}` : ''}・引退${cohortRetired.length}）</span>
               <div class="flex items-center gap-2 flex-wrap">
                 ${cohortActive.length > 0 ? `
                   <button type="button" id="ros-bulk-retire-btn"
@@ -2317,6 +2335,7 @@ function openMemberRosterModal() {
       const renderMemberCard = m => {
         const isMe = Boolean(currentUser?.id && m.id === currentUser.id);
         const retired = isRet(m);
+        const onLeave = isLeave(m);
         const isFixedStaff = isNonSingingStaffProfile(m);
         const canEditThisRow = advisorMode ? true : !isFixedStaff;
         const roleOpts = advisorMode ? advisorRoleOptions : studentRoleOptions;
@@ -2324,7 +2343,7 @@ function openMemberRosterModal() {
         const isPlaceholder = Boolean(m.is_placeholder);
         const isExpanded = expandedMemberId === m.id && canEditThisRow;
         const actStat = (advisorMode && (isDup || curF === 'duplicates' || isPlaceholder)) ? countMemberActivity(m.id) : null;
-        const canDeleteThisRow = Boolean(advisorMode && !isMe && m.role !== 'advisor');
+        const canDeleteThisRow = Boolean(advisorMode && !isMe && (m.role !== 'advisor' || isPlaceholder));
         const songPartCount = (m.song_parts && typeof m.song_parts === 'object') ? Object.keys(m.song_parts).length : 0;
         const bdayStr = (typeof formatBirthdayMD === 'function') ? formatBirthdayMD(m) : '';
         const subLabels = getSubRoleLabels(m);
@@ -2345,6 +2364,7 @@ function openMemberRosterModal() {
                   <span class="text-sm font-extrabold ${retired ? 'text-slate-600' : 'text-slate-900'} break-words">${esc(m.nickname || '未設定')}</span>
                   ${isMe ? '<span class="px-1.5 py-0.5 rounded bg-navy-900 text-white text-[9px] font-extrabold">あなた</span>' : ''}
                   ${isPlaceholder ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[9px] font-extrabold">⏳ 本人未登録（事前作成）</span>' : ''}
+                  ${onLeave ? `<span class="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[9px] font-extrabold">⏸ 休部${m.leave_date ? `（${esc(formatLeaveDateLabel(m.leave_date) || String(m.leave_date).replace(/-/g, '/'))}〜）` : ''}</span>` : ''}
                   ${retired ? '<span class="px-1.5 py-0.5 rounded bg-slate-600 text-white text-[9px] font-extrabold">🎓 引退・OB</span>' : ''}
                   ${isDup ? '<span class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-extrabold">⚠️ 重複候補</span>' : ''}
                 </div>
@@ -2406,9 +2426,15 @@ function openMemberRosterModal() {
                       <label class="block text-[10px] font-extrabold text-slate-500 mb-1">在籍ステータス</label>
                       <select data-ros-status="${esc(m.id)}"
                         class="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800">
-                        <option value="active" ${!retired ? 'selected' : ''}>🔥 現役</option>
+                        <option value="active" ${!retired && !onLeave ? 'selected' : ''}>🔥 現役</option>
+                        <option value="leave" ${onLeave ? 'selected' : ''}>⏸ 休部（助っ人等）</option>
                         <option value="retired" ${retired ? 'selected' : ''}>🎓 引退・OB</option>
                       </select>
+                    </div>
+                    <div data-ros-leave-wrap="${esc(m.id)}" class="${onLeave ? '' : 'hidden'}">
+                      <label class="block text-[10px] font-extrabold text-amber-800 mb-1">⏸ 休部日（任意）</label>
+                      <input type="date" data-ros-leave-date="${esc(m.id)}" value="${esc(m.leave_date || '')}"
+                        class="w-full px-2.5 py-1.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs font-bold text-slate-800">
                     </div>
                     <div>
                       <label class="block text-[10px] font-extrabold text-slate-500 mb-1">🏫 組・出席番号</label>
@@ -2511,6 +2537,16 @@ function openMemberRosterModal() {
           drawRoster();
         }));
 
+        listEl.querySelectorAll('[data-ros-status]').forEach(sel => sel.addEventListener('change', () => {
+          const targetId = sel.dataset.rosStatus || '';
+          const escId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+            ? CSS.escape(String(targetId))
+            : String(targetId).replace(/["\\]/g, '\\$&');
+          const wrap = listEl.querySelector(`[data-ros-leave-wrap="${escId}"]`);
+          const isLv = sel.value === 'leave';
+          wrap?.classList.toggle('hidden', !isLv);
+        }));
+
         listEl.querySelectorAll('.ros-save-btn').forEach(btn => btn.addEventListener('click', async () => {
           if (!sb) return;
           const targetId = btn.dataset.rosSave;
@@ -2523,6 +2559,7 @@ function openMemberRosterModal() {
           const partSel = listEl.querySelector(`[data-ros-part="${escId}"]`);
           const cohortSel = listEl.querySelector(`[data-ros-cohort="${escId}"]`);
           const statusSel = listEl.querySelector(`[data-ros-status="${escId}"]`);
+          const leaveDateIn = listEl.querySelector(`[data-ros-leave-date="${escId}"]`);
           const nickIn = listEl.querySelector(`[data-ros-nick="${escId}"]`);
           const bmSel = listEl.querySelector(`[data-ros-bm="${escId}"]`);
           const bdSel = listEl.querySelector(`[data-ros-bd="${escId}"]`);
@@ -2568,9 +2605,10 @@ function openMemberRosterModal() {
             }
           }
           const nextStatus = statusSel ? statusSel.value : (targetMem.member_status || 'active');
-          const nextRole = nextStatus === 'retired' ? 'member' : (roleSel ? roleSel.value : targetMem.role);
+          const isNonActiveStatus = (nextStatus === 'retired' || nextStatus === 'leave');
+          const nextRole = isNonActiveStatus ? 'member' : (roleSel ? roleSel.value : targetMem.role);
           const isMe = Boolean(currentUser?.id && currentUser.id === targetId);
-          if (isMe && profile?.role === 'advisor' && (nextRole !== 'advisor' || nextStatus === 'retired')) {
+          if (isMe && profile?.role === 'advisor' && (nextRole !== 'advisor' || isNonActiveStatus)) {
             const okDemote = await openConfirmDialog({
               title: '顧問権限の解除確認',
               message: 'ご自身の顧問権限を外すと、顧問専用機能へアクセスできなくなります。よろしいですか？',
@@ -2581,7 +2619,7 @@ function openMemberRosterModal() {
             });
             if (!okDemote) return;
           }
-          const nextSubRoles = nextStatus === 'retired'
+          const nextSubRoles = isNonActiveStatus
             ? []
             : (subChecks.length ? subChecks.filter(c => c.checked).map(c => c.value) : getSubRoles(targetMem));
           const nextNick = (advisorMode && nickIn) ? (nickIn.value.trim() || targetMem.nickname) : targetMem.nickname;
@@ -2599,6 +2637,9 @@ function openMemberRosterModal() {
             birth_day: rawBd ? Number(rawBd) : null,
             updated_at: new Date().toISOString()
           };
+          if (nextStatus === 'leave' || targetMem.leave_date) {
+            patch.leave_date = nextStatus === 'leave' ? ((leaveDateIn?.value || '').trim() || null) : null;
+          }
           if (classIn || seatIn) {
             patch.class_no = nextClassNo;
             patch.seat_no = nextSeatNo;
@@ -2637,7 +2678,7 @@ function openMemberRosterModal() {
             expandedMemberId = '';
             drawRoster();
             renderView();
-            showToast(`✅ ${nextNick} さんの設定（${nextStatus === 'retired' ? '🎓引退・OB / ' : ''}${getRoleLabel(nextRole)}）を保存しました`, 'success');
+            showToast(`✅ ${nextNick} さんの設定（${nextStatus === 'retired' ? '🎓引退・OB / ' : (nextStatus === 'leave' ? '⏸休部 / ' : '')}${getRoleLabel(nextRole)}）を保存しました`, 'success');
           } catch (err) {
             btn.disabled = false;
             btn.textContent = '💾 保存';
@@ -2791,6 +2832,9 @@ function openMemberRosterModal() {
     prePanel?.addEventListener('change', syncModalDirty);
     const preKindSel = root.querySelector('#ros-pre-kind');
     const preStudentFields = root.querySelector('#ros-pre-student-fields');
+    const preStatusSel = root.querySelector('#ros-pre-status');
+    const preLeaveDateWrap = root.querySelector('#ros-pre-leave-date-wrap');
+    const preLeaveDateIn = root.querySelector('#ros-pre-leave-date');
     preToggleBtn?.addEventListener('click', () => {
       precreateOpen = !precreateOpen;
       prePanel?.classList.toggle('hidden', !precreateOpen);
@@ -2800,23 +2844,39 @@ function openMemberRosterModal() {
       const isStudent = (preKindSel.value || 'student') === 'student';
       preStudentFields?.classList.toggle('hidden', !isStudent);
     });
+    preStatusSel?.addEventListener('change', () => {
+      const isLv = preStatusSel.value === 'leave';
+      preLeaveDateWrap?.classList.toggle('hidden', !isLv);
+      if (!isLv && preLeaveDateIn) {
+        preLeaveDateIn.value = '';
+        syncModalDirty();
+      }
+    });
     root.querySelector('#ros-pre-submit-btn')?.addEventListener('click', e => withButtonLock(e.currentTarget, async () => {
       if (!sb || !isAdvisor()) return;
       const kind = preKindSel?.value || 'student';
+      const isAdvisorPre = kind === 'advisor';
       const isExtStaff = (kind === 'trainer' || kind === 'accompanist_ext');
+      const isNonStudent = isExtStaff || isAdvisorPre;
       const nick = (root.querySelector('#ros-pre-nick')?.value || '').trim();
       if (!nick) {
         showToast('氏名（フルネーム）を入力してください', 'warn');
         return;
       }
-      const preRole = kind === 'trainer'
-        ? 'trainer'
-        : (kind === 'accompanist_ext' ? 'accompanist' : (root.querySelector('#ros-pre-role')?.value || 'member'));
-      const preCohort = isExtStaff ? null : (Number(root.querySelector('#ros-pre-cohort')?.value) || null);
-      const prePart = isExtStaff ? '' : (root.querySelector('#ros-pre-part')?.value || '');
+      const preRole = isAdvisorPre
+        ? 'advisor'
+        : (kind === 'trainer'
+          ? 'trainer'
+          : (kind === 'accompanist_ext' ? 'accompanist' : (root.querySelector('#ros-pre-role')?.value || 'member')));
+      const preStatus = isNonStudent ? 'active' : (root.querySelector('#ros-pre-status')?.value === 'leave' ? 'leave' : 'active');
+      const preLeaveDate = (!isNonStudent && preStatus === 'leave')
+        ? ((root.querySelector('#ros-pre-leave-date')?.value || '').trim() || null)
+        : null;
+      const preCohort = isNonStudent ? null : (Number(root.querySelector('#ros-pre-cohort')?.value) || null);
+      const prePart = isNonStudent ? '' : (root.querySelector('#ros-pre-part')?.value || '');
       let preClass = null;
       let preSeat = null;
-      if (!isExtStaff) {
+      if (!isNonStudent) {
         const rawC = String(root.querySelector('#ros-pre-class')?.value ?? '').trim();
         const rawS = String(root.querySelector('#ros-pre-seat')?.value ?? '').trim();
         if ((rawC && !rawS) || (!rawC && rawS)) {
@@ -2841,12 +2901,14 @@ function openMemberRosterModal() {
           p_part: prePart,
           p_class_no: preClass,
           p_seat_no: preSeat,
-          p_is_external_staff: isExtStaff
+          p_is_external_staff: isExtStaff,
+          p_member_status: preStatus,
+          p_leave_date: preLeaveDate
         });
         if (error) {
           const msg = String(error.message || '');
           if (/advisor_create_placeholder_member|does not exist|schema cache/i.test(msg)) {
-            showToast('先に Supabase SQL Editor で v20.173 マイグレーションを実行してください', 'error');
+            showToast('先に Supabase SQL Editor で v20.178 マイグレーションを実行してください', 'error');
           } else {
             showToast(`事前作成エラー：${msg}`, 'error');
           }
@@ -2861,12 +2923,17 @@ function openMemberRosterModal() {
         const nickEl = root.querySelector('#ros-pre-nick');
         const clsEl = root.querySelector('#ros-pre-class');
         const seatEl = root.querySelector('#ros-pre-seat');
+        const statusEl = root.querySelector('#ros-pre-status');
         if (nickEl) nickEl.value = '';
         if (clsEl) clsEl.value = '';
         if (seatEl) seatEl.value = '';
+        if (statusEl) statusEl.value = 'active';
+        if (preLeaveDateIn) preLeaveDateIn.value = '';
+        preLeaveDateWrap?.classList.add('hidden');
+        syncModalDirty();
         drawRoster();
         renderView();
-        showToast(`✅ 未登録アカウント「${nick}」を事前作成しました（タスク等を割り当てられます）`, 'success');
+        showToast(`✅ 未登録アカウント「${nick}」を${preStatus === 'leave' ? '休部で' : ''}事前作成しました（タスク等を割り当てられます）`, 'success');
       } catch (err) {
         showToast(`通信エラー：${err?.message || err}`, 'error');
       }
@@ -2941,6 +3008,7 @@ function writeCachedApprovedProfile(prof) {
       role: prof.role || 'member',
       sub_roles: Array.isArray(prof.sub_roles) ? prof.sub_roles : [],
       member_status: prof.member_status || 'active',
+      leave_date: prof.leave_date ?? null,
       song_parts: (prof.song_parts && typeof prof.song_parts === 'object') ? prof.song_parts : {},
       is_approved: true,
       birth_month: prof.birth_month ?? null,
@@ -3522,10 +3590,10 @@ async function loadOrPromptProfile(user) {
   currentUser = user;
   let { data, error } = await sb
     .from('profiles')
-    .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, is_placeholder, birth_month, birth_day, calendar_mark, updated_at')
+    .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, leave_date, song_parts, is_approved, is_placeholder, birth_month, birth_day, calendar_mark, updated_at')
     .eq('id', user.id)
     .maybeSingle();
-  if (error && /is_placeholder/i.test(String(error.message || ''))) {
+  if (error && /is_placeholder|leave_date/i.test(String(error.message || ''))) {
     const retry = await sb
       .from('profiles')
       .select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark, updated_at')

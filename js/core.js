@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.177';
+const CHOIR_APP_VERSION = '20.178';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -1705,8 +1705,8 @@ async function fetchAdminTasksSecurely(limit = 300) {
  * アプリ起動時・手動同期・画面復帰時の軽量差分同期を行う
  */
 async function fetchProfilesSafely() {
-  const res = await sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, is_placeholder, birth_month, birth_day, calendar_mark');
-  if (res?.error && /is_placeholder/i.test(String(res.error.message || ''))) {
+  const res = await sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, leave_date, song_parts, is_approved, is_placeholder, birth_month, birth_day, calendar_mark');
+  if (res?.error && /is_placeholder|leave_date/i.test(String(res.error.message || ''))) {
     return sb.from('profiles').select('id, nickname, part, cohort, class_no, seat_no, role, sub_roles, member_status, song_parts, is_approved, birth_month, birth_day, calendar_mark');
   }
   return res;
@@ -3632,6 +3632,14 @@ function isPresidentOrVice(p = profile) {
 }
 function isRetiredMember(m) {
   return m?.member_status === 'retired';
+}
+function isOnLeaveMember(m) {
+  return m?.member_status === 'leave';
+}
+function formatLeaveDateLabel(d) {
+  const s = String(d || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[1]}/${m[2]}/${m[3]}` : '';
 }
 function isActiveMemberProfile(p = profile) {
   return Boolean(p && !isRetiredMember(p));

@@ -694,7 +694,7 @@ function computeNextYearGradeCountsFromMembers(fiscalYear) {
   for (const m of members) {
     if (!m) continue;
     const status = String(m.member_status || m.memberStatus || 'active');
-    if (status === 'retired' || status === 'inactive') continue;
+    if (status === 'retired' || status === 'inactive' || status === 'leave') continue;
     const role = String(m.role || '');
     if (role === 'advisor' || role === 'trainer' || role === 'accompanist') continue;
     const cohort = Number(m.cohort);

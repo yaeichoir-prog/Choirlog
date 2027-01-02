@@ -7565,3 +7565,90 @@ test('会計ブック切替プルダウン＆保護者会費優先ソート', ()
   assert.ok(!accJs.includes('class="acc-book-tab'), '旧横並びブックタブが残っていない');
   assert.ok(accJs.includes('id="acc-all-books-tab"'), '全会計一覧ボタンが維持されている');
 });
+
+test('v20.178: 休部(leave)ステータス追加・各画面除外・顧問事前作成＆紐づけ対応', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const tasksJs = fs.readFileSync(path.join(ROOT, 'js/admin_tasks.js'), 'utf8');
+  const absJs = fs.readFileSync(path.join(ROOT, 'js/absence_advisor.js'), 'utf8');
+  const songsJs = fs.readFileSync(path.join(ROOT, 'js/songs_events.js'), 'utf8');
+  const sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20270102040000_v20_178_member_leave_and_advisor_placeholder.sql'), 'utf8');
+
+  // 1. core.js isOnLeaveMember 判定
+  const coreBox = { globalThis: {} };
+  coreBox.globalThis = coreBox;
+  vm.createContext(coreBox);
+  const fnMatch = coreJs.match(/function isOnLeaveMember\(m\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(fnMatch, 'isOnLeaveMember が js/core.js に定義されていること');
+  vm.runInContext(fnMatch[0], coreBox);
+  assert.equal(coreBox.isOnLeaveMember({ member_status: 'leave' }), true);
+  assert.equal(coreBox.isOnLeaveMember({ member_status: 'active' }), false);
+  assert.equal(coreBox.isOnLeaveMember({ member_status: 'retired' }), false);
+
+  // 2. accounting.js 部費人数算出で leave が除外されること
+  const accBox = {
+    globalThis: {},
+    esc: s => String(s ?? ''),
+    getTodayISO: () => '2027-01-02',
+    db: {
+      members: [
+        { id: 'm1', role: 'member', cohort: 9, member_status: 'active', is_approved: true },
+        { id: 'm2', role: 'member', cohort: 9, member_status: 'leave', is_approved: true },
+        { id: 'm3', role: 'member', cohort: 8, member_status: 'active', is_approved: true },
+        { id: 'm4', role: 'member', cohort: 7, member_status: 'leave', is_approved: true }
+      ]
+    }
+  };
+  accBox.globalThis = accBox;
+  vm.createContext(accBox);
+  vm.runInContext(accJs, accBox);
+  const cntMatch = accJs.match(/function computeNextYearGradeCountsFromMembers\([\s\S]*?\n\}/);
+  assert.ok(cntMatch && cntMatch[0].includes("'leave'"), 'computeNextYearGradeCountsFromMembers が leave を除外すること');
+  const counts = accBox.computeNextYearGradeCountsFromMembers(2026);
+  assert.deepEqual({ ...counts.currentCounts }, { 1: 1, 2: 1, 3: 0 });
+
+  // 3. advisor_docs.js buildAdvisorRosterFromMembers で leave が is_active: false になること
+  const linked = Pure.buildAdvisorRosterFromMembers([
+    { id: 'a1', nickname: '現役生', role: 'member', is_approved: true, member_status: 'active', cohort: 9, class_no: 1, seat_no: 1 },
+    { id: 'l1', nickname: '休部生', role: 'member', is_approved: true, member_status: 'leave', cohort: 9, class_no: 1, seat_no: 2 }
+  ], 2026);
+  assert.equal(linked.find(x => x.id === 'a1').is_active, true);
+  assert.equal(linked.find(x => x.id === 'l1').is_active, false);
+
+  // 4. concert_sheet.js getConcertSelectableMembers で leave が除外されること
+  const P = loadChoirPureContext();
+  P.__setTestDb({
+    members: [
+      { id: 'm9', nickname: '九期現役', part: 'S', cohort: 9, is_approved: true, member_status: 'active' },
+      { id: 'm9l', nickname: '九期休部', part: 'A', cohort: 9, is_approved: true, member_status: 'leave' }
+    ]
+  });
+  assert.deepEqual([...P.getConcertSelectableMembers().map(m => m.id)], ['m9']);
+
+  // 5. 各画面コード検証（app.js 事前作成フォーム＆4タブ / admin_tasks / absence_advisor / songs_events）
+  assert.ok(appJs.includes('id="ros-pre-status"'), '事前作成に在籍状態セレクトが存在する');
+  assert.ok(appJs.includes('<option value="leave">⏸ 休部（助っ人等）</option>'), '事前作成に休部選択肢が存在する');
+  assert.ok(appJs.includes('<option value="advisor">🏫 顧問（未登録）</option>'), '事前作成に顧問選択肢が存在する');
+  assert.ok(appJs.includes('id="roster-status-bar" class="grid grid-cols-4'), '名簿ステータスバーが4タブ化されている');
+  assert.ok(appJs.includes('p_member_status: preStatus'), '事前作成RPCに p_member_status が渡される');
+  assert.ok(tasksJs.includes('isOnLeaveMember') && tasksJs.includes('!isLeave(m)'), '事務タスク担当候補から休部を除外');
+  assert.ok(absJs.includes('isOnLeaveMember'), '欠席候補・代理欠席候補から休部を除外');
+  assert.ok(songsJs.includes('excludedLeaveCount') && songsJs.includes("'休'"), 'パート割で休部の除外・休バッジ表記に対応');
+
+  // 6. SQLマイグレーション検証
+  assert.ok(sql.includes("ARRAY['active'::text, 'leave'::text, 'retired'::text]"), 'CHECK制約に leave が含まれる');
+  assert.ok(sql.includes('p_member_status text DEFAULT'), 'advisor_create_placeholder_member が8引数版で p_member_status を受ける');
+  assert.ok(sql.includes("v_role = 'advisor'"), '顧問の事前作成を許可');
+  assert.ok(sql.includes("COALESCE(p.is_placeholder, false) = false"), '最後の現役顧問チェックで事前作成顧問枠を除外');
+  assert.ok(sql.includes("v_target.role = 'advisor' AND NOT COALESCE(v_target.is_placeholder, false)"), '事前作成顧問のみ誤作成削除を許可');
+  assert.ok(sql.includes("v_final_role = 'advisor'"), 'activate_member_profile Step B で顧問区分一致を厳格検証');
+  assert.ok(sql.includes("COALESCE(NULLIF(v_ph.member_status, ''), 'active')"), '本人紐づけ後も生徒の休部ステータスを引き継ぐ');
+  assert.ok(sql.includes('ADD COLUMN IF NOT EXISTS leave_date date'), 'leave_date カラムを追加する');
+  assert.ok(sql.includes('p_leave_date date DEFAULT'), 'advisor_create_placeholder_member が9引数版で p_leave_date を受ける');
+  assert.ok(sql.includes('v_ph.leave_date'), '本人紐づけ後も生徒の休部日を引き継ぐ');
+  assert.ok(coreJs.includes('leave_date') && coreJs.includes('/is_placeholder|leave_date/i'), 'core.js が leave_date の select と未適用フォールバックに対応');
+  assert.ok(appJs.includes('id="ros-pre-leave-date"') && appJs.includes('data-ros-leave-date=') && appJs.includes('p_leave_date: preLeaveDate'), 'app.js が事前作成・個別編集の休部日入力とRPC送信に対応');
+  assert.ok(appJs.includes('/is_placeholder|leave_date/i'), 'app.js loadOrPromptProfile が leave_date 未適用フォールバックに対応');
+  assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"), 'PostgRESTスキーマ再読込を含む');
+});

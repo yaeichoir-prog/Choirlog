@@ -144,7 +144,7 @@ function buildAdvisorRosterFromMembers(members = [], fiscalYear = null) {
   const rows = [];
   for (const m of (Array.isArray(members) ? members : [])) {
     if (!m || m.is_approved === false || m.role === 'advisor' || m.role === 'trainer') continue;
-    const retired = m.member_status === 'retired' || m.member_status === 'withdrawn';
+    const retired = m.member_status === 'retired' || m.member_status === 'withdrawn' || m.member_status === 'leave';
     const rawCohort = Number(m.cohort);
     const cohortNum = (m.cohort !== null && m.cohort !== undefined && String(m.cohort).trim() !== '' && Number.isInteger(rawCohort) && rawCohort > 0)
       ? rawCohort

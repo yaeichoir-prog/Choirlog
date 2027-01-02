@@ -2452,7 +2452,7 @@ function buildDefaultConcertPackingTemplate() {
 function getConcertSelectableMembers() {
   const list = (typeof db !== 'undefined' && Array.isArray(db?.members)) ? db.members : [];
   return list
-    .filter(m => m && m.is_approved !== false && m.member_status !== 'retired' && m.member_status !== 'withdrawn')
+    .filter(m => m && m.is_approved !== false && m.member_status !== 'retired' && m.member_status !== 'withdrawn' && m.member_status !== 'leave')
     .map(m => {
       const rawGen = String(m.cohort ?? m.generation ?? '').trim();
       const gen = rawGen ? (/期$/.test(rawGen) ? rawGen : `${rawGen}期`) : '';

@@ -23,8 +23,9 @@ const ADMIN_TASK_CATEGORY_PRESETS = [
 
 function getActiveAssignableMembers() {
   const isRet = m => (typeof isRetiredMember === 'function' ? isRetiredMember(m) : m?.member_status === 'retired');
+  const isLeave = m => (typeof isOnLeaveMember === 'function' ? isOnLeaveMember(m) : m?.member_status === 'leave');
   return [...(db.members || [])]
-    .filter(m => m && m.is_approved && !isRet(m))
+    .filter(m => m && m.is_approved && !isRet(m) && !isLeave(m))
     .sort((a, b) => {
       const aStaff = isNonSingingStaffProfile(a) ? 0 : 1;
       const bStaff = isNonSingingStaffProfile(b) ? 0 : 1;

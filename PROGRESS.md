@@ -528,3 +528,7 @@
 - 次: 実機運用での新規要望・フィードバック対応（未対応バックログなし）。
 - 完了(2027-01-02 v20.181): 事前作成RPC `advisor_create_placeholder_member` の基本パート検証を日本語4パート（`PARTS`準拠）＋英語別名正規化へ修正（`20270102060000_v20_181_fix_placeholder_part_check.sql`, `README.md`, `tests/pure.test.mjs`、`npm test` 106/106 PASS）。
 - 要DB適用・次: MCP権限エラーのためSQL未適用。Supabase SQL Editorで `20270102060000_v20_181_fix_placeholder_part_check.sql` を手動実行し、以降は実機運用での新規要望・フィードバック対応。
+- 適用・確認済(2027-01-02 v20.181): 本番Supabase（`hcqthvfcmbhyrhqacqwx`）SQL Editorで `20270102060000_v20_181_fix_placeholder_part_check.sql` を適用・検証済（1行：`auth_exec=true` / `anon_exec=false` / `has_jp_parts=true` / `has_en_alias=true`）。
+- 次: 未対応バックログなし（実機運用での新規要望・フィードバック対応待ち）。
+- 完了(2027-01-02 v20.182 / push済): 多区間ルート(`routeSegments`・旧`routeMemo`自動分割・印刷共通化・企画日初期展開)、練習予定と当日予定の二重入力整理・企画のみ日誘導、Googleカレンダー時刻連動(`extractTimeWindowFromCalendarText`/`resolveCalendarPracticeWindow`・合わせるボタン)、会計/顧問事務ボタン整理、課題整理/メニュー/送信先確認/チュートリアル統一を実施（CSS再ビルド・版数`20.182`同期・`npm test` 107/107 PASS・DB変更なし）。
+- 次: 公開URL（`?v=20.182`）で初詣企画の経路表示・予定作成カレンダー時刻連動・会計/顧問事務/チュートリアルを実機確認。

@@ -3162,9 +3162,9 @@ function renderAccountingView() {
             </select>
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="acc-proposal-btn"
+            <button type="button" id="acc-proposal-btn" title="生徒会費の伝票作成・財源選択を伴う起案フロー"
               class="px-3 py-1.5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
-              🧾 会計起案・処理
+              🧾 起案・伝票作成
             </button>
             <button type="button" id="acc-new-book-btn"
               class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-navy-950 text-xs font-extrabold whitespace-nowrap shadow-sm">
@@ -3180,14 +3180,12 @@ function renderAccountingView() {
               <label for="acc-book-sel" class="sr-only">会計ブックを切り替え</label>
               <select id="acc-book-sel" aria-label="会計ブックを切り替え"
                 class="flex-1 min-w-0 max-w-md px-3 py-1.5 rounded-xl text-xs font-extrabold border border-white/20 shadow-sm ${isAllBooksView ? 'bg-white/15 text-white' : 'bg-white text-navy-900'}">
+                ${isAllBooksView ? '<option value="" class="text-slate-900" selected disabled>帳簿を選ぶ…</option>' : ''}
                 ${booksInYear.map(b => `
                   <option value="${esc(b.id)}" class="text-slate-900" ${!isAllBooksView && b.id === ACC_STATE.selectedBookId ? 'selected' : ''}>
                     ${b.is_closed ? '🔒 ' : ''}${esc(b.name)}
                   </option>
                 `).join('')}
-                <option value="__all__" class="text-slate-900" ${isAllBooksView ? 'selected' : ''}>
-                  📚 全会計一覧 (${yearTxs.length})
-                </option>
               </select>
               <button type="button" id="acc-all-books-tab"
                 class="px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${isAllBooksView ? 'bg-amber-400 text-navy-950 shadow-sm' : 'bg-white/15 text-white hover:bg-white/20'}">
@@ -3277,7 +3275,6 @@ function renderAccountingView() {
             ${book.is_closed ? '<span class="px-2.5 py-1 rounded-xl bg-slate-800 text-white text-xs font-extrabold">🔒 年度締め済</span>' : ''}
           </div>
           <div class="flex items-center gap-1.5 flex-wrap">
-            <button type="button" id="acc-cats-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">📂 科目ポップアップ</button>
             <button type="button" id="acc-carry-btn" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold">⏭️ 次年度繰越</button>
             <button type="button" id="acc-book-edit-btn" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">✏️ 名前変更・削除・設定</button>
           </div>
@@ -3466,9 +3463,9 @@ function renderAccountingView() {
           <section class="p-3 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 flex-wrap">
-                <button type="button" id="acc-add-tx-btn" ${canAddAnyTx ? '' : 'disabled'}
+                <button type="button" id="acc-add-tx-btn" ${canAddAnyTx ? '' : 'disabled'} title="通常記帳・立替・予定明細の素早い追加"
                   class="px-3.5 py-2 rounded-xl ${canAddAnyTx ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-slate-200 text-slate-400 cursor-not-allowed'} text-xs font-extrabold shadow-sm">
-                  ＋ 明細を追加
+                  ＋ かんたん記帳（明細追加）
                 </button>
                 ${isAllBooksView ? '' : `
                   <button type="button" id="acc-renumber-btn" ${book.is_closed || !txs.length ? 'disabled' : ''}
@@ -4039,7 +4036,6 @@ function bindAccountingView() {
 
   document.getElementById('acc-book-edit-btn')?.addEventListener('click', () => openAccountingBookModal(book));
   document.getElementById('acc-carry-btn')?.addEventListener('click', () => openAccountingBookModal(null, { carryoverFrom: book }));
-  document.getElementById('acc-cats-btn')?.addEventListener('click', () => openAccountingCategoriesModal(book));
   document.getElementById('acc-add-tx-btn')?.addEventListener('click', () => openAccountingTransactionModal(resolveOpenBookForAdd(), null));
 
   document.getElementById('acc-filter-pending-btn')?.addEventListener('click', () => {

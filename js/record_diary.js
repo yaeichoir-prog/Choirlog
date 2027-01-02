@@ -1866,6 +1866,10 @@ function renderRecordView() {
             </div>
           </div>
 
+          <div class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700 flex items-center justify-between gap-2 flex-wrap">
+            <span>送信先：<strong class="text-slate-900">${isAuto ? '⚡ 自動仕分け' : (isOnlyEvent ? '🏆 大会記録専用' : (isOnlyEx ? '🤸 体操・発声' : `🎼 ${esc(pickedSongObj?.title || '1曲選択中')}`))}</strong></span>
+            <span>公開範囲：<strong class="text-slate-900">${esc(scopeOptions.find(o => o.id === draftScope)?.label || draftScope)}</strong></span>
+          </div>
           <button type="submit" id="rec-submit-btn" ${(ui.isRecording || ui.isSubmittingRec) ? 'disabled' : ''}
             class="w-full py-3.5 rounded-2xl ${(ui.isRecording || ui.isSubmittingRec) ? 'bg-slate-300 text-slate-500 cursor-not-allowed' : (isOnlyEx ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : (isOnlyEvent ? 'bg-amber-600 hover:bg-amber-700 text-white' : 'bg-indigo-600 hover:bg-indigo-700 text-white'))} text-sm font-extrabold shadow-md transition">
             ${ui.isRecording ? '🎙️ 録音中（先に停止を押してください）' : (ui.isSubmittingRec ? '⏳ 送信中...' : (isOnlyEvent ? '🏆 大会記録メモを保存する' : '✨ つぶやきを記録する'))}

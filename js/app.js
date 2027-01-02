@@ -8,7 +8,7 @@
 // ----------------------------------------------------------------------------
 // 0. 遅延スクリプトローダー ＆ 共通スケルトンUI（初回起動のパース負荷を大幅削減）
 // ----------------------------------------------------------------------------
-const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.180';
+const CHOIR_SCRIPT_VERSION = (typeof CHOIR_APP_VERSION === 'string' && CHOIR_APP_VERSION) ? CHOIR_APP_VERSION : '20.182';
 const _loadedScriptPromises = new Map();
 let _backgroundPrefetchScheduled = false;
 
@@ -608,7 +608,7 @@ function getNavMenuGroups() {
   const canEditAnnual = isAdvisor();
 
   const canEditIg = typeof canEditInstagramLink === 'function' && canEditInstagramLink();
-  const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan());
+  const canAnyCreate = Boolean(canEditPlan() || canEditExercise() || canEditPartPlan() || canManageEvents());
   const canAnyAppSettings = Boolean(canEditIg || isAdvisor() || canEditAnnual);
 
   return [
@@ -656,7 +656,8 @@ function getNavMenuGroups() {
       items: [
         ...(canEditPlan() ? [{ tab: 'createPlan', label: '📝 練習予定を作る' }] : []),
         ...(canEditExercise() ? [{ tab: 'createExercise', label: '🤸 発声メニューを作る' }] : []),
-        ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : [])
+        ...(canEditPartPlan() ? [{ tab: 'createPart', label: '🎵 パート練習を作る' }] : []),
+        ...(canManageEvents() ? [{ tab: 'manageEvents', label: '🎤 本番予定を作る・編集' }] : [])
       ]
     },
     {

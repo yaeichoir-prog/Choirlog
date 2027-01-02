@@ -2717,7 +2717,7 @@ function renderAdvisorDocsView() {
 
         <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
           ${[
-            { id: 'collections', label: `📋 徴収・名簿 (${ADV_STATE.collections.length})` },
+            { id: 'collections', label: `📋 徴収・出欠シート (${ADV_STATE.collections.length})` },
             { id: 'parent', label: '✉️ 保護者文書生成' },
             { id: 'assembly', label: '📑 保護者総会資料' },
             { id: 'lecturer', label: `🎓 講師出勤簿・領収書${(() => { const pc = (typeof db !== 'undefined' && Array.isArray(db?.lecturerVisitRequests) ? db.lecturerVisitRequests : []).filter(r => r && r.status === 'pending').length; return pc ? ` (申請${pc})` : ''; })()}` },
@@ -2759,8 +2759,8 @@ function renderCollectionsSubTab() {
       </div>
 
       ${!cur ? `<div class="p-6 text-center space-y-2.5">
-        <p class="text-xs font-extrabold text-slate-700">まだ徴収・名簿シートがありません</p>
-        <p class="text-[11px] text-slate-500">アプリ登録部員（期生・組・番号）と自動連携して、「＋ 新規シート」から集金・懇談会・公欠届の名簿を作成できます。</p>
+        <p class="text-xs font-extrabold text-slate-700">まだ徴収・出欠シートがありません</p>
+        <p class="text-[11px] text-slate-500">アプリ登録部員（期生・組・番号）と自動連携して、「＋ 新規シート」から集金・懇談会・公欠届のシートを作成できます。</p>
       </div>` : `
         <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <div class="space-y-0.5 text-xs">
@@ -2839,23 +2839,32 @@ function renderParentDocsSubTab(s) {
   const bankDraft = normalizeParentAssocBank(d.bank, d.parentAssocChair || s.parent_assoc_chair);
   return `
     <section class="p-3.5 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-1.5 flex-wrap">
-          ${[
-            { id: 'parent_club_fee', label: '🏦 部費・保護者会費徴収案内（振込）' },
-            { id: 'parent_fee', label: '🧾 個別集金案内（原符・領収書付）' },
-            { id: 'parent_notice', label: '📢 行事・練習案内' },
-            { id: 'parent_budget', label: '📊 保護者会費・予算決算案内' }
-          ].map(t => `
-            <button type="button" data-pdoc-type="${t.id}" class="adv-pdoc-type px-3 py-1.5 rounded-xl text-xs font-extrabold ${ADV_STATE.parentDocType === t.id ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">${t.label}</button>
-          `).join('')}
+      <div class="space-y-2.5">
+        <div class="space-y-1">
+          <p class="text-[10px] font-extrabold text-slate-500">① 文書の種類を選ぶ</p>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${[
+              { id: 'parent_club_fee', label: '🏦 部費・保護者会費徴収案内（振込）' },
+              { id: 'parent_fee', label: '🧾 個別集金案内（原符・領収書付）' },
+              { id: 'parent_notice', label: '📢 行事・練習案内' },
+              { id: 'parent_budget', label: '📊 保護者会費・予算決算案内' }
+            ].map(t => `
+              <button type="button" data-pdoc-type="${t.id}" class="adv-pdoc-type px-3 py-1.5 rounded-xl text-xs font-extrabold ${ADV_STATE.parentDocType === t.id ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700'}">${t.label}</button>
+            `).join('')}
+          </div>
         </div>
-        <div class="flex items-center gap-1.5 flex-wrap">
-          ${ADV_STATE.parentDocType === 'parent_budget' ? '<button type="button" id="adv-pdoc-load-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold">📥 会計データを差込</button><button type="button" id="adv-pdoc-load-acc-projected" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">📊 予定込で着地見込を差込</button>' : ''}
-          ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-new" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">＋ 新規</button>' : ''}
-          <button type="button" id="adv-pdoc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.parentDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
-          <button type="button" id="adv-pdoc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
-          <button type="button" id="adv-pdoc-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
+        <div class="p-2 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">② 差込・操作：</span>
+            ${ADV_STATE.parentDocType === 'parent_budget' ? '<button type="button" id="adv-pdoc-load-acc" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-extrabold">📥 会計データを差込</button><button type="button" id="adv-pdoc-load-acc-projected" class="px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold">📊 予定込で着地見込を差込</button>' : ''}
+            ${ADV_STATE.parentDocId ? '<button type="button" id="adv-pdoc-new" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold">＋ 新規</button>' : '<span class="text-[11px] font-bold text-slate-500">下の内容を編集 → 保存・出力</span>'}
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] font-extrabold text-slate-500 mr-0.5">③ 保存・出力：</span>
+            <button type="button" id="adv-pdoc-save" class="px-3 py-1.5 rounded-xl bg-slate-800 text-white text-xs font-extrabold">${ADV_STATE.parentDocId ? '💾 上書き保存' : '💾 履歴保存'}</button>
+            <button type="button" id="adv-pdoc-print" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold">🖨️ A4印刷 / PDF</button>
+            <button type="button" id="adv-pdoc-drive" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">☁️ DriveにPDF保存</button>
+          </div>
         </div>
       </div>
       ${renderAdvisorDriveSavedBanner(d.drivePdfUrl, d.driveFileName)}

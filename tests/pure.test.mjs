@@ -7786,3 +7786,92 @@ test('v20.181: 事前作成RPCの基本パート検証が日本語PARTS準拠＋
   assert.ok(sql.includes("NOTIFY pgrst, 'reload schema';"), 'PostgRESTスキーマ再読込を含むこと');
   assert.ok(readme.includes('20270102060000_v20_181_fix_placeholder_part_check.sql'), 'README.md に新マイグレーションが記載されていること');
 });
+
+test('v20.182: 多区間ルート・経路表示・Googleカレンダー時刻連動・全画面の導線整理', () => {
+  const P = loadChoirPureContext();
+
+  // 1. 多区間ルート正規化 & 互換要約生成
+  const segs = P.normalizeRouteSegments([
+    { id: 's1', label: '行き', from: '海老名駅', to: '町田駅', depTime: '09:40', arrTime: '09:55', transit: '小田急急行', fare: '260円', url: 'javascript:alert(1)' },
+    { id: 's2', label: '', from: '', to: '', transit: '', fare: '', note: '', url: '' },
+    { id: 's3', label: '帰り', from: '町田駅', to: '海老名駅', depTime: '16:10', arrTime: '16:25', transit: '小田急急行', fare: '260円', url: 'https://maps.google.com/?q=machida' }
+  ]);
+  assert.equal(segs.length, 2, '空区間は除外される');
+  assert.equal(segs[0].url, '', '危険なURLスキームは除去される');
+  assert.equal(segs[1].url, 'https://maps.google.com/?q=machida', '安全なhttps URLは保持される');
+
+  const formatted = P.formatRouteSegmentsSummary(segs);
+  assert.ok(formatted.summary.includes('【行き】海老名駅 → 町田駅'), '要約に行き区間が入る');
+  assert.ok(formatted.summary.includes('【帰り】町田駅 → 海老名駅'), '要約に帰り区間が入る');
+  assert.equal(formatted.fare, '計 520円', '全区間の数値運賃から合計目安を生成する');
+
+  // 2. 既存単一行 routeMemo の自動分割
+  const legacyLines = P.parseLegacyRouteSummaryLines('【行き】海老名→町田(260円) ／ 【帰り】町田→海老名(260円)');
+  assert.equal(legacyLines.length, 2, '【ラベル】区切りで自動分割される');
+  assert.equal(legacyLines[0].label, '行き');
+  assert.equal(legacyLines[1].label, '帰り');
+
+  const legacyColon = P.parseLegacyRouteSummaryLines('行き：学校→駅 / 帰り：駅→学校');
+  assert.equal(legacyColon.length, 2, 'コロン表記の行き/帰りも自動分割される');
+
+  // 3. Googleカレンダー時刻抽出 & getPlanByDate 連動（手動タイムテーブルは保護）
+  const tw1 = P.extractTimeWindowFromCalendarText('ホール練習 9:30-12:30');
+  assert.equal(tw1?.start, '09:30');
+  assert.equal(tw1?.end, '12:30');
+  const tw2 = P.extractTimeWindowFromCalendarText('放課後練 15:35〜17:15（音楽室）');
+  assert.equal(tw2?.start, '15:35');
+  assert.equal(tw2?.end, '17:15');
+  assert.equal(P.extractTimeWindowFromCalendarText('17:00-15:00'), null);
+
+  P.__setTestDb({
+    calendarSyncItems: [
+      { id: 'c1', target_date: '2027-02-01', item_kind: 'practice', sync_state: 'synced', is_all_day: false, start_time: '16:00', end_time: '18:00', summary: '通常練習' },
+      { id: 'c2', target_date: '2027-02-02', item_kind: 'practice', sync_state: 'synced', is_all_day: false, start_time: '16:00', end_time: '18:00', summary: '通常練習' },
+      { id: 'c3', target_date: '2027-02-03', item_kind: 'project', sync_state: 'synced', is_all_day: false, start_time: '09:30', end_time: '17:00', summary: '新歓企画' }
+    ],
+    dailyPlans: {
+      '2027-02-01': { date: '2027-02-01', status: 'draft', updated_by: 'Googleカレンダー連携', practice_start: '15:35', practice_end: '17:00', timetable: [] },
+      '2027-02-02': { date: '2027-02-02', status: 'approved', updated_by: '山田', practice_start: '15:35', practice_end: '17:00', timetable: [{ id: 't1', startTime: '15:35', endTime: '17:00', title: '全体' }] }
+    }
+  });
+  const syncedAuto = P.getPlanByDate('2027-02-01');
+  assert.equal(syncedAuto.practice_start, '16:00', 'カレンダー自動生成枠は最新カレンダー開始時刻へ連動');
+  assert.equal(syncedAuto.practice_end, '18:00', 'カレンダー自動生成枠は最新カレンダー終了時刻へ連動');
+  const preservedManual = P.getPlanByDate('2027-02-02');
+  assert.equal(preservedManual.practice_start, '15:35', '手動タイムテーブル保存済の日は勝手に上書きしない');
+  const projWin = P.resolveCalendarPracticeWindow('2027-02-03');
+  assert.equal(projWin.hasProject, true);
+  assert.equal(projWin.hasPractice, false);
+  assert.equal(projWin.projectWindow?.start, '09:30');
+
+  // 4. UI文言・導線整理の静的検証
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  assert.ok(accJs.includes('🧾 起案・伝票作成'), '会計起案ボタンが役割明示ラベルになっている');
+  assert.ok(accJs.includes('＋ かんたん記帳（明細追加）'), '明細追加ボタンが役割明示ラベルになっている');
+  assert.ok(!accJs.includes('id="acc-cats-btn"'), '重複する科目ポップアップボタンが削除されている');
+  assert.ok(!accJs.includes('<option value="__all__"'), 'プルダウン内の全会計一覧重複オプションが削除されている');
+
+  const advJs = fs.readFileSync(path.join(ROOT, 'js/advisor_docs.js'), 'utf8');
+  assert.ok(advJs.includes('📋 徴収・出欠シート'), '顧問事務タブ名が実態に合わせられている');
+  assert.ok(!advJs.includes('📋 徴収・名簿'), '旧タブ名「徴収・名簿」が残っていない');
+  assert.ok(advJs.includes('① 文書の種類を選ぶ') && advJs.includes('③ 保存・出力：'), '保護者文書バーが作業順の2段構成になっている');
+
+  const tkJs = fs.readFileSync(path.join(ROOT, 'js/tasks.js'), 'utf8');
+  assert.ok(tkJs.includes('✨ つぶやきをAI課題化'), 'Muse用語が分かりやすい日本語になっている');
+  assert.ok(tkJs.includes('🚩 マイルストーン案を作成'), 'MS略称が日本語表記になっている');
+  assert.ok(!tkJs.includes('Museに整理依頼'), '旧ボタン文言が残っていない');
+
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
+  assert.ok(appJs.includes("label: '🎤 本番予定を作る・編集'"), '予定・メニュー作成グループに本番作成導線が追加されている');
+
+  const recJs = fs.readFileSync(path.join(ROOT, 'js/record_diary.js'), 'utf8');
+  assert.ok(recJs.includes('<span>送信先：'), '送信ボタン直上に送信先確認バーがある');
+
+  const tutJs = fs.readFileSync(path.join(ROOT, 'js/tutorial.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(tutJs.includes('lecturerRequests:'), '外部講師向けミニガイドが定義されている');
+  assert.ok(tutJs.includes('右上のプロフィールから「基本パート」、各曲画面（🎼 曲・マイルストーン）から「曲別パート」を設定できます'), 'チュートリアルのパート案内が統一されている');
+  assert.ok(html.includes('右上のプロフィールから「基本パート」、各曲画面（🎼 曲・マイルストーン）から「曲別パート」を設定できます'), '初回登録のパート案内が統一されている');
+  assert.ok(!tutJs.includes('運営・作成メニュー'), '旧メニュー表記が残っていない');
+  assert.ok(!tutJs.includes('集金・名簿管理'), '旧名簿表記が残っていない');
+});

@@ -359,6 +359,7 @@ function normalizePlanDaySchedule(dp, dateIso = '') {
       fare: String(rm.fare || '').trim(),
       routeUrl: typeof safeHttpUrl === 'function' ? safeHttpUrl(rm.routeUrl || '') : ''
     },
+    routeSegments: normalizeRouteSegments(raw.routeSegments),
     timeline: Array.isArray(raw.timeline)
       ? raw.timeline.map((row, idx) => ({
           id: String(row?.id || `dst_${idx + 1}`),
@@ -457,6 +458,7 @@ function normalizeEventDaySchedule(ev) {
       fare: String(rm.fare || '').trim(),
       routeUrl: typeof safeHttpUrl === 'function' ? safeHttpUrl(rm.routeUrl || '') : ''
     },
+    routeSegments: normalizeRouteSegments(raw.routeSegments),
     timeline: Array.isArray(raw.timeline)
       ? raw.timeline.map((row, idx) => ({
           id: String(row?.id || `dst_${idx + 1}`),
@@ -523,6 +525,236 @@ function parseDayHm(hm) {
   const mi = Number(m[2]);
   if (h < 0 || h > 23 || mi < 0 || mi > 59) return null;
   return h * 60 + mi;
+}
+
+function normalizeRouteSegments(rawSegments) {
+  if (!Array.isArray(rawSegments)) return [];
+  return rawSegments
+    .filter(seg => seg && typeof seg === 'object')
+    .map((seg, idx) => ({
+      id: String(seg.id || `rseg_${idx + 1}`),
+      label: String(seg.label || '').trim(),
+      from: String(seg.from || '').trim(),
+      to: String(seg.to || '').trim(),
+      transit: String(seg.transit || '').trim(),
+      depTime: String(seg.depTime || '').trim(),
+      arrTime: String(seg.arrTime || '').trim(),
+      fare: String(seg.fare || '').trim(),
+      note: String(seg.note || '').trim(),
+      url: typeof safeHttpUrl === 'function' ? safeHttpUrl(seg.url || '') : (/^https?:\/\//i.test(String(seg.url || '').trim()) ? String(seg.url).trim() : '')
+    }))
+    .filter(seg => Boolean(seg.label || seg.from || seg.to || seg.transit || seg.depTime || seg.arrTime || seg.fare || seg.note || seg.url));
+}
+if (typeof window !== 'undefined') window.normalizeRouteSegments = normalizeRouteSegments;
+
+function parseLegacyRouteSummaryLines(summary, fare = '') {
+  const raw = String(summary || '').trim();
+  const fareRaw = String(fare || '').trim();
+  if (!raw && !fareRaw) return [];
+  const normalizeText = s => String(s || '').replace(/\r\n?/g, '\n').trim();
+  const base = normalizeText(raw);
+  let chunks = [];
+  if (base) {
+    if (base.includes('\n')) {
+      chunks = base.split('\n');
+    } else if (/【[^】]{1,12}】/.test(base)) {
+      chunks = base.split(/(?=\s*[／/|｜・;；]?\s*【[^】]{1,12}】)/).map(s => s.replace(/^\s*[／/|｜・;；]+\s*/, ''));
+    } else if (/(?:^|[／/|｜;；]\s*)(?:行き|往路|帰り|復路|移動|途中|帰路)\s*[:：]/.test(base)) {
+      chunks = base.split(/\s*[／/|｜;；]\s*(?=(?:行き|往路|帰り|復路|移動|途中|帰路)\s*[:：])/);
+    } else if (base.includes(' ／ ')) {
+      chunks = base.split(/\s+／\s+/);
+    } else {
+      chunks = [base];
+    }
+  }
+  const lines = chunks.map(c => c.trim()).filter(Boolean).map(line => {
+    let label = '';
+    let body = line;
+    const bracketMatch = body.match(/^【([^】]{1,16})】\s*(.*)$/);
+    if (bracketMatch) {
+      label = bracketMatch[1].trim();
+      body = bracketMatch[2].trim();
+    } else {
+      const colonMatch = body.match(/^(行き|往路|帰り|復路|帰路|途中移動|途中|移動\d*|乗り換え|乗換|区間\d*)\s*[:：]\s*(.*)$/);
+      if (colonMatch) {
+        label = colonMatch[1].trim();
+        body = colonMatch[2].trim();
+      }
+    }
+    return { label, text: body || line };
+  });
+  return lines;
+}
+if (typeof window !== 'undefined') window.parseLegacyRouteSummaryLines = parseLegacyRouteSummaryLines;
+
+function parseFareNumber(fareStr) {
+  const s = String(fareStr || '').replace(/,/g, '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+  const m = s.match(/(\d+)\s*円?/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 0 && n <= 200000 ? n : null;
+}
+
+function formatRouteSegmentsSummary(segments) {
+  const list = normalizeRouteSegments(segments);
+  if (!list.length) return { summary: '', fare: '' };
+  const summaryParts = list.map(seg => {
+    const prefix = seg.label ? `【${seg.label}】` : '';
+    const path = [seg.from, seg.to].filter(Boolean).join(' → ');
+    const time = (seg.depTime || seg.arrTime) ? `${seg.depTime || ''}${seg.arrTime ? `〜${seg.arrTime}` : ''}` : '';
+    const details = [path, time, seg.transit, seg.note].filter(Boolean).join(' ');
+    return `${prefix}${details}`.trim();
+  }).filter(Boolean);
+
+  let fareText = '';
+  const fareNums = list.map(s => parseFareNumber(s.fare));
+  const hasAnyFare = list.some(s => String(s.fare || '').trim());
+  if (hasAnyFare) {
+    if (list.length === 1) {
+      fareText = String(list[0].fare || '').trim();
+    } else if (fareNums.every(n => n !== null)) {
+      const total = fareNums.reduce((a, b) => a + b, 0);
+      fareText = `計 ${total.toLocaleString('ja-JP')}円`;
+    } else {
+      fareText = list.map(s => s.fare ? `${s.label ? `${s.label}:` : ''}${s.fare}` : '').filter(Boolean).join(' / ');
+    }
+  }
+  return { summary: summaryParts.join(' ／ '), fare: fareText };
+}
+if (typeof window !== 'undefined') window.formatRouteSegmentsSummary = formatRouteSegmentsSummary;
+
+function computeRouteSegmentsFareSummary(segments) {
+  const list = normalizeRouteSegments(segments);
+  if (list.length < 2) return '';
+  const nums = list.map(s => parseFareNumber(s.fare));
+  if (!nums.some(n => n !== null)) return '';
+  if (nums.every(n => n !== null)) {
+    const sum = nums.reduce((a, b) => a + b, 0);
+    return `運賃合計目安：${sum.toLocaleString('ja-JP')}円`;
+  }
+  return '';
+}
+
+function renderDayScheduleRouteBoxHTML(ds, { links = {}, arriveTargetHm = '', venueName = '', dateIso = '' } = {}) {
+  const segs = normalizeRouteSegments(ds?.routeSegments);
+  const legacyLines = !segs.length ? parseLegacyRouteSummaryLines(ds?.routeMemo?.summary, ds?.routeMemo?.fare) : [];
+  const hasLegacyFare = !segs.length && Boolean(ds?.routeMemo?.fare);
+  const hasRouteUrl = Boolean(ds?.routeMemo?.routeUrl);
+  const hasGoogle = Boolean(links?.googleUrl);
+  const hasYahoo = Boolean(ds?.originPlace && (ds?.transitToStation || venueName) && links?.yahooUrl);
+  if (!segs.length && !legacyLines.length && !hasLegacyFare && !hasRouteUrl && !hasGoogle && !hasYahoo) return '';
+
+  const totalFareNote = segs.length ? computeRouteSegmentsFareSummary(segs) : '';
+  const segLabelCls = lbl => {
+    if (/行き|往路/.test(lbl)) return 'bg-indigo-600 text-white';
+    if (/帰り|復路|帰路/.test(lbl)) return 'bg-emerald-700 text-white';
+    if (/途中|移動|乗換/.test(lbl)) return 'bg-sky-600 text-white';
+    return 'bg-slate-700 text-white';
+  };
+
+  return `
+    <div class="px-2.5 py-2.5 rounded-xl bg-white border border-sky-200 space-y-2">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <span class="text-[11px] font-extrabold text-sky-950">🚃 移動経路・運賃${segs.length > 1 ? `（${segs.length}区間）` : ''}</span>
+        ${totalFareNote
+          ? `<span class="px-2 py-0.5 rounded-lg bg-sky-100 text-sky-950 text-[10px] font-extrabold">💰 ${esc(totalFareNote)}</span>`
+          : (hasLegacyFare ? `<span class="px-2 py-0.5 rounded-lg bg-sky-100 text-sky-950 text-[10px] font-extrabold">💰 ${esc(ds.routeMemo.fare)}</span>` : '')}
+      </div>
+
+      ${segs.length ? `
+        <ol class="space-y-1.5">
+          ${segs.map((seg, idx) => {
+            const segLinks = (seg.from || seg.to)
+              ? buildTransitSearchLinks({ origin: seg.from, destination: seg.to, stationDest: seg.to, dateIso, arriveTimeHm: seg.arrTime || arriveTargetHm })
+              : null;
+            const segMapUrl = seg.url || (segLinks?.googleUrl || '');
+            const routeTitle = (seg.from && seg.to) ? `${seg.from} → ${seg.to}` : (seg.from || seg.to || seg.transit || `区間 ${idx + 1}`);
+            return `
+              <li class="p-2 rounded-xl bg-sky-50/60 border border-sky-200/80 space-y-1">
+                <div class="flex items-start justify-between gap-2 flex-wrap">
+                  <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                    ${seg.label ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 ${segLabelCls(seg.label)}">${esc(seg.label)}</span>` : `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-slate-200 text-slate-700 shrink-0">${idx + 1}</span>`}
+                    <span class="text-xs font-extrabold text-slate-900 break-words">${esc(routeTitle)}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+                    ${(seg.depTime || seg.arrTime) ? `<span class="px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-extrabold text-slate-800">${esc(seg.depTime || '--:--')}${seg.arrTime ? `〜${esc(seg.arrTime)}` : ''}</span>` : ''}
+                    ${seg.fare ? `<span class="px-1.5 py-0.5 rounded bg-white border border-sky-200 text-[10px] font-extrabold text-sky-900">💰 ${esc(seg.fare)}</span>` : ''}
+                  </div>
+                </div>
+                ${(seg.transit || seg.note || segMapUrl) ? `
+                  <div class="flex items-center justify-between gap-2 flex-wrap text-[11px] text-slate-700">
+                    <p class="break-words leading-snug min-w-0 flex-1">${[seg.transit, seg.note].filter(Boolean).map(esc).join(' ／ ')}</p>
+                    ${segMapUrl ? `<a href="${esc(segMapUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded-lg bg-white hover:bg-emerald-50 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold shrink-0">${seg.url ? '🔗 ルート ↗' : '🗺️ 地図 ↗'}</a>` : ''}
+                  </div>
+                ` : ''}
+              </li>
+            `;
+          }).join('')}
+        </ol>
+      ` : (legacyLines.length ? `
+        <div class="space-y-1.5">
+          ${legacyLines.map(ln => `
+            <div class="px-2.5 py-1.5 rounded-xl bg-sky-50/60 border border-sky-200/80 flex items-start gap-2">
+              ${ln.label ? `<span class="px-1.5 py-0.5 rounded-md text-[10px] font-extrabold shrink-0 mt-0.5 ${segLabelCls(ln.label)}">${esc(ln.label)}</span>` : '<span class="text-sky-600 font-extrabold shrink-0 mt-0.5">•</span>'}
+              <p class="text-xs font-bold text-slate-800 break-words leading-relaxed min-w-0 flex-1">${esc(ln.text)}</p>
+            </div>
+          `).join('')}
+        </div>
+      ` : '')}
+
+      ${(hasRouteUrl || hasGoogle || hasYahoo) ? `
+        <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+          ${hasRouteUrl ? `
+            <a href="${esc(ds.routeMemo.routeUrl)}" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
+              🔗 指定ルート ↗
+            </a>
+          ` : ''}
+          ${hasGoogle ? `
+            <a href="${esc(links.googleUrl)}" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
+              🗺️ マップ経路 ↗
+            </a>
+          ` : ''}
+          ${hasYahoo ? `
+            <a href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10px] font-extrabold">
+              🚃 Yahoo!乗換(${esc(arriveTargetHm)}着) ↗
+            </a>
+          ` : ''}
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderDayScheduleRoutePrintHTML(ds) {
+  const segs = normalizeRouteSegments(ds?.routeSegments);
+  if (segs.length) {
+    const totalNote = computeRouteSegmentsFareSummary(segs);
+    const rowsHtml = segs.map((seg, idx) => {
+      const path = (seg.from && seg.to) ? `${seg.from} → ${seg.to}` : (seg.from || seg.to || '');
+      const time = (seg.depTime || seg.arrTime) ? `${seg.depTime || ''}${seg.arrTime ? `〜${seg.arrTime}` : ''}` : '';
+      return `<div style="margin-top:${idx === 0 ? 0 : 3}px;"><strong>${esc(seg.label || `区間${idx + 1}`)}</strong>：${esc([path, time, seg.transit, seg.note].filter(Boolean).join(' ／ '))}${seg.fare ? `［${esc(seg.fare)}］` : ''}</div>`;
+    }).join('');
+    return `
+      <tr>
+        <th class="ap-th">移動経路・運賃</th>
+        <td class="ap-td" colspan="3">${rowsHtml}${totalNote ? `<div class="ap-subtext" style="margin-top:2px;">${esc(totalNote)}</div>` : ''}</td>
+      </tr>
+    `;
+  }
+  const legacyLines = parseLegacyRouteSummaryLines(ds?.routeMemo?.summary, ds?.routeMemo?.fare);
+  if (!legacyLines.length && !ds?.routeMemo?.fare) return '';
+  const bodyHtml = legacyLines.map((ln, idx) =>
+    `<div style="margin-top:${idx === 0 ? 0 : 2}px;">${ln.label ? `<strong>【${esc(ln.label)}】</strong>` : ''}${esc(ln.text)}</div>`
+  ).join('');
+  return `
+    <tr>
+      <th class="ap-th">移動経路・運賃</th>
+      <td class="ap-td" colspan="3">${bodyHtml}${ds.routeMemo?.fare ? `<div class="ap-subtext" style="margin-top:2px;">交通費：${esc(ds.routeMemo.fare)}</div>` : ''}</td>
+    </tr>
+  `;
 }
 
 /**
@@ -618,12 +850,7 @@ function printEventDayScheduleSheet(ev) {
             <th class="ap-th">解散予定</th>
             <td class="ap-td">${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
           </tr>
-          ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
-            <tr>
-              <th class="ap-th">移動経路・運賃</th>
-              <td class="ap-td" colspan="3">${esc(ds.routeMemo.summary)}${ds.routeMemo.fare ? `　［交通費: ${esc(ds.routeMemo.fare)}］` : ''}</td>
-            </tr>
-          ` : ''}
+          ${(ds.routeMemo?.summary || ds.routeMemo?.fare || (Array.isArray(ds.routeSegments) && ds.routeSegments.length)) ? renderDayScheduleRoutePrintHTML(ds) : ''}
         </tbody>
       </table>
 
@@ -819,35 +1046,7 @@ function renderRichEventDayScheduleHTML(ev, isPast = false, opts = {}) {
           </div>
 
           <!-- 経路メモ ＆ 1タップGoogleマップ/乗換案内 -->
-          ${(ds.routeMemo?.summary || ds.routeMemo?.fare || ds.routeMemo?.routeUrl || links.googleUrl) ? `
-            <div class="px-2.5 py-2 rounded-xl bg-white border border-sky-200 space-y-1.5">
-              ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
-                <p class="text-xs font-bold text-slate-800 break-words leading-snug">
-                  🚃 ${esc(ds.routeMemo.summary || '移動ルート')}${ds.routeMemo.fare ? ` <span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[10px] font-extrabold">💰 ${esc(ds.routeMemo.fare)}</span>` : ''}
-                </p>
-              ` : ''}
-              <div class="flex items-center gap-1.5 flex-wrap">
-                ${ds.routeMemo?.routeUrl ? `
-                  <a href="${esc(ds.routeMemo.routeUrl)}" target="_blank" rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
-                    🔗 指定ルート ↗
-                  </a>
-                ` : ''}
-                ${links.googleUrl ? `
-                  <a href="${esc(links.googleUrl)}" target="_blank" rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
-                    🗺️ マップ経路 ↗
-                  </a>
-                ` : ''}
-                ${(ds.originPlace && (ds.transitToStation || venueName)) ? `
-                  <a href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10px] font-extrabold">
-                    🚃 Yahoo!乗換(${esc(arriveTargetHm)}着) ↗
-                  </a>
-                ` : ''}
-              </div>
-            </div>
-          ` : ''}
+          ${renderDayScheduleRouteBoxHTML(ds, { links, arriveTargetHm, venueName, dateIso: ev.date })}
 
           <!-- 時系列タイムライン＆持ち物（初期折りたたみで視認性向上、当日タスクあり時は進捗バー＆1タップ展開） -->
           ${renderDayTimelineCheckProgressHTML(ds.timeline)}
@@ -1106,12 +1305,7 @@ function printPlanDayScheduleSheet(dateIso) {
             <th class="ap-th">解散予定</th>
             <td class="ap-td">${esc(ds.dismissTime || '—')} ${esc(ds.dismissPlace ? `(${ds.dismissPlace})` : '')}</td>
           </tr>
-          ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
-            <tr>
-              <th class="ap-th">移動経路・運賃</th>
-              <td class="ap-td" colspan="3">${esc(ds.routeMemo.summary)}${ds.routeMemo.fare ? `　［交通費: ${esc(ds.routeMemo.fare)}］` : ''}</td>
-            </tr>
-          ` : ''}
+          ${(ds.routeMemo?.summary || ds.routeMemo?.fare || (Array.isArray(ds.routeSegments) && ds.routeSegments.length)) ? renderDayScheduleRoutePrintHTML(ds) : ''}
         </tbody>
       </table>
 
@@ -1282,7 +1476,7 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   const isNearPlanDay = typeof daysUntil === 'function' && Math.abs(daysUntil(cleanDate)) <= 1;
   const isTlOpen = ui.openPlanTimelineDates[cleanDate] !== undefined
     ? Boolean(ui.openPlanTimelineDates[cleanDate])
-    : Boolean(planChkStat.total > 0 && isNearPlanDay);
+    : Boolean(isProj || (planChkStat.total > 0 && isNearPlanDay));
 
   const kindBadgeCls = k => {
     if (k === 'stage') return 'bg-amber-400 text-navy-950';
@@ -1336,35 +1530,7 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
         </div>
       </div>
 
-      ${(ds.routeMemo?.summary || ds.routeMemo?.fare || ds.routeMemo?.routeUrl || links.googleUrl) ? `
-        <div class="px-2.5 py-2 rounded-xl bg-white border border-sky-200 space-y-1.5">
-          ${(ds.routeMemo?.summary || ds.routeMemo?.fare) ? `
-            <p class="text-xs font-bold text-slate-800 break-words leading-snug">
-              🚃 ${esc(ds.routeMemo.summary || '移動ルート')}${ds.routeMemo.fare ? ` <span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-900 text-[10px] font-extrabold">💰 ${esc(ds.routeMemo.fare)}</span>` : ''}
-            </p>
-          ` : ''}
-          <div class="flex items-center gap-1.5 flex-wrap">
-            ${ds.routeMemo?.routeUrl ? `
-              <a href="${esc(ds.routeMemo.routeUrl)}" target="_blank" rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">
-                🔗 指定ルート ↗
-              </a>
-            ` : ''}
-            ${links.googleUrl ? `
-              <a href="${esc(links.googleUrl)}" target="_blank" rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[10px] font-extrabold">
-                🗺️ マップ経路 ↗
-              </a>
-            ` : ''}
-            ${(ds.originPlace && (ds.transitToStation || venueName)) ? `
-              <a href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[10px] font-extrabold">
-                🚃 Yahoo!乗換(${esc(arriveTargetHm)}着) ↗
-              </a>
-            ` : ''}
-          </div>
-        </div>
-      ` : ''}
+      ${renderDayScheduleRouteBoxHTML(ds, { links, arriveTargetHm, venueName, dateIso: cleanDate })}
 
       ${renderDayTimelineCheckProgressHTML(ds.timeline)}
       ${(ds.timeline.length || ds.belongings || ds.attire || ds.precautions) ? `
@@ -1861,6 +2027,23 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       draft.routeMemo.fare = val('#dsb-route-fare');
       draft.routeMemo.routeUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(val('#dsb-route-url')) : '';
     }
+    const rsegCards = root.querySelectorAll('.dsb-rseg-card');
+    if (rsegCards.length) {
+      draft.routeSegments = Array.from(rsegCards).map((card, idx) => ({
+        id: String(card.dataset.rsegId || `rseg_${idx + 1}`),
+        label: (card.querySelector('.dsb-rseg-label')?.value || '').trim(),
+        from: (card.querySelector('.dsb-rseg-from')?.value || '').trim(),
+        to: (card.querySelector('.dsb-rseg-to')?.value || '').trim(),
+        depTime: (card.querySelector('.dsb-rseg-dep')?.value || '').trim(),
+        arrTime: (card.querySelector('.dsb-rseg-arr')?.value || '').trim(),
+        transit: (card.querySelector('.dsb-rseg-transit')?.value || '').trim(),
+        fare: (card.querySelector('.dsb-rseg-fare')?.value || '').trim(),
+        note: (card.querySelector('.dsb-rseg-note')?.value || '').trim(),
+        url: typeof safeHttpUrl === 'function'
+          ? safeHttpUrl((card.querySelector('.dsb-rseg-url')?.value || '').trim())
+          : ''
+      }));
+    }
 
     if (root.querySelector('#dsb-belongings')) {
       draft.belongings = (root.querySelector('#dsb-belongings')?.value || '').trim();
@@ -2266,6 +2449,57 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     `;
   };
 
+  const renderRouteSegmentsEditorHTML = () => {
+    const segs = Array.isArray(draft.routeSegments) ? draft.routeSegments : [];
+    if (!segs.length) {
+      return '<p class="text-[11px] font-bold text-slate-500">まだ区間リストは登録されていません。下のボタンで「行き」「途中移動」「帰り」ごとに追加すると、初詣企画などの多地点移動も見やすく表示されます。</p>';
+    }
+    return segs.map((seg, idx) => `
+      <div class="dsb-rseg-card p-2.5 rounded-xl bg-white border border-sky-200 space-y-2" data-rseg-id="${esc(seg.id || `rseg_${idx + 1}`)}" data-rseg-idx="${idx}">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 min-w-0 flex-1">
+            <span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-extrabold shrink-0">区間 ${idx + 1}</span>
+            <input type="text" class="dsb-rseg-label dsb-rseg-in min-w-0 flex-1 px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs font-extrabold" value="${esc(seg.label || '')}" placeholder="例：行き / 途中移動 / 帰り">
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" data-dsb-mv-rseg="${idx}" data-dsb-rseg-dir="-1" ${idx === 0 ? 'disabled' : ''} class="dsb-mv-rseg-btn px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-[10px] font-extrabold">↑</button>
+            <button type="button" data-dsb-mv-rseg="${idx}" data-dsb-rseg-dir="1" ${idx === segs.length - 1 ? 'disabled' : ''} class="dsb-mv-rseg-btn px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-40 text-[10px] font-extrabold">↓</button>
+            <button type="button" data-dsb-rm-rseg="${idx}" class="dsb-rm-rseg-btn px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">削除</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">出発</label>
+            <input type="text" class="dsb-rseg-from dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" value="${esc(seg.from || '')}" placeholder="例：海老名駅">
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">到着</label>
+            <input type="text" class="dsb-rseg-to dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" value="${esc(seg.to || '')}" placeholder="例：町田駅">
+          </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">発時刻</label>
+            <input type="time" class="dsb-rseg-dep dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" value="${esc(seg.depTime || '')}">
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">着時刻</label>
+            <input type="time" class="dsb-rseg-arr dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-bold" value="${esc(seg.arrTime || '')}">
+          </div>
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block text-[10px] font-bold text-slate-600 mb-0.5">運賃（任意）</label>
+            <input type="text" class="dsb-rseg-fare dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs" value="${esc(seg.fare || '')}" placeholder="例：310円(IC)">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <input type="text" class="dsb-rseg-transit dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs" value="${esc(seg.transit || '')}" placeholder="路線・手段（例：小田急線 急行）">
+          <input type="text" class="dsb-rseg-note dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs" value="${esc(seg.note || '')}" placeholder="メモ（例：北口改札前で待機）">
+        </div>
+        <input type="url" class="dsb-rseg-url dsb-rseg-in w-full px-2 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs" value="${esc(seg.url || '')}" placeholder="この区間の乗換・マップ共有URL（任意）">
+      </div>
+    `).join('');
+  };
+
   const renderTimelineTabHTML = () => {
     const curEv = getCurrentEvent();
     const files = (!isPlanMode && Array.isArray(curEv?.scheduleFiles)) ? curEv.scheduleFiles : [];
@@ -2280,6 +2514,11 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       arriveTimeHm: searchArriveHm
     });
     const presets = getDayRowPresets(isPlanMode, draft, venueName, isProjectMode);
+    const linkedPracticeSlots = (isPlanMode && Array.isArray(dp?.timetable)) ? dp.timetable : [];
+    const rsegCount = Array.isArray(draft.routeSegments) ? draft.routeSegments.length : 0;
+    const routePreviewText = rsegCount
+      ? `✅ ${rsegCount}区間登録済`
+      : (draft.routeMemo.summary ? `✅ ${draft.routeMemo.summary}` : 'タップで開く');
     const genPanelInner = `
       <div class="flex items-end gap-2 flex-wrap">
         <div>
@@ -2290,9 +2529,27 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
           class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-navy-950 text-[11px] font-extrabold shadow-sm">⚡ この時刻から標準の行程を作る</button>
       </div>
       <p class="text-[10px] font-bold text-slate-500">集合〜移動〜受付〜${isPlanMode ? (isProjectMode ? '企画本編' : '練習・企画') : 'リハ〜本番'}〜解散のたたき台を作ります。あとは各行の時刻を自由に直してください（他の行は勝手に動きません）。</p>
+      <p class="text-[10px] font-bold text-indigo-800">※細かい練習メニュー（発声・曲・パート練）は「練習予定」で管理します。ここでは集合・移動・本番/企画の全体行程のみ記入してください。</p>
     `;
 
     return `
+      ${linkedPracticeSlots.length ? `
+        <section class="p-3 rounded-2xl bg-indigo-50/80 border border-indigo-200 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <p class="text-xs font-extrabold text-indigo-950">📋 この日の練習予定（練習予定作成で設定済・ここへの二重入力は不要）</p>
+            ${(typeof canEditPlan === 'function' && canEditPlan()) ? `
+              <button type="button" id="dsb-jump-create-plan-btn" class="px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-900 text-[10px] font-extrabold shrink-0">📝 練習予定を編集 ›</button>
+            ` : ''}
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${linkedPracticeSlots.map(s => `
+              <span class="px-2 py-1 rounded-lg bg-white border border-indigo-200 text-[10px] font-bold text-slate-800">
+                ${esc(s.time || `${s.startTime || ''}〜${s.endTime || ''}`)} ${esc(s.title || '練習コマ')}
+              </span>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
       <!-- Step 1: 当日タイムテーブル -->
       <section class="p-3 sm:p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5 sm:space-y-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -2342,67 +2599,85 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       </section>
 
       <!-- Step 2: ルート・乗換案内 -->
-      <details class="p-3 sm:p-4 rounded-2xl bg-sky-50/70 border border-sky-200">
+      <details class="p-3 sm:p-4 rounded-2xl bg-sky-50/70 border border-sky-200" ${rsegCount > 0 ? 'open' : ''}>
         <summary class="cursor-pointer select-none flex items-center justify-between gap-2 flex-wrap text-xs font-extrabold text-slate-900">
-          <span>② 🗺️ 電車・ルート検索（<span id="dsb-route-arrive-label">${esc(searchArriveHm)}</span> 着）</span>
-          <span id="dsb-route-summary-preview" class="text-[10px] font-bold text-sky-900 truncate max-w-[220px]">${draft.routeMemo.summary ? `✅ ${esc(draft.routeMemo.summary)}` : 'タップで開く'}</span>
+          <span>② 🗺️ 移動経路・乗換案内（<span id="dsb-route-arrive-label">${esc(searchArriveHm)}</span> 着）</span>
+          <span id="dsb-route-summary-preview" class="text-[10px] font-bold text-sky-900 truncate max-w-[220px]">${esc(routePreviewText)}</span>
         </summary>
-        <div class="mt-2.5 space-y-2.5">
-          ${vObj?.access_info ? `<p class="text-[10px] font-bold text-sky-900">会場DB: ${esc(vObj.access_info)}</p>` : ''}
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">出発駅・学校（次回も記憶）</label>
-              <input id="dsb-origin" type="text" value="${esc(draft.originPlace)}" placeholder="例: 海老名駅"
-                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+        <div class="mt-2.5 space-y-3">
+          <!-- 多区間ルートリスト（行き・途中移動・帰り） -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="text-[11px] font-extrabold text-sky-950">🚃 移動区間リスト（行き・途中移動・帰り）</p>
+              <div class="flex items-center gap-1 flex-wrap">
+                <button type="button" data-dsb-add-rseg="行き" class="dsb-add-rseg-btn px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold">＋ 行き</button>
+                <button type="button" data-dsb-add-rseg="途中移動" class="dsb-add-rseg-btn px-2 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[10px] font-extrabold">＋ 途中移動</button>
+                <button type="button" data-dsb-add-rseg="帰り" class="dsb-add-rseg-btn px-2 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-extrabold">＋ 帰り</button>
+              </div>
             </div>
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">到着駅（乗換案内用・会場DB補完）</label>
-              <input id="dsb-station" type="text" value="${esc(draft.transitToStation)}" placeholder="例: 日本大通り駅"
-                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-            </div>
-            <div>
-              <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">目的地・会場（Googleマップ用）</label>
-              <input id="dsb-dest" type="text" value="${esc(draft.destinationPlace)}" placeholder="例: 神奈川県民ホール"
-                class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
-            </div>
+            <div id="dsb-rseg-list" class="space-y-2">${renderRouteSegmentsEditorHTML()}</div>
           </div>
 
-          <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
-            <a id="dsb-link-yahoo" href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
-              class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
-              🚃 Yahoo!乗換案内（<span class="dsb-arrive-hm">${esc(searchArriveHm)}</span>駅着）↗
-            </a>
-            <a id="dsb-link-jorudan" href="${esc(links.jorudanUrl)}" target="_blank" rel="noopener noreferrer"
-              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-sky-300 text-sky-900 text-[11px] font-extrabold">
-              🚆 ジョルダン（<span class="dsb-arrive-hm">${esc(searchArriveHm)}</span>着）↗
-            </a>
-            <a id="dsb-link-gmap" href="${esc(links.googleUrl || 'https://www.google.com/maps')}" target="_blank" rel="noopener noreferrer"
-              class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
-              🗺️ Googleマップ ↗
-            </a>
-          </div>
-          <p class="text-[10px] font-bold text-sky-900">💡 検索の到着時刻は①の「🚃 移動」行の終了時刻（なければ受付時刻）です。調べた列車に合わせて①の時刻を直してください。</p>
+          <details class="p-2.5 rounded-xl bg-white/80 border border-sky-200">
+            <summary class="cursor-pointer select-none text-[11px] font-extrabold text-slate-800">🔎 乗換・マップ検索ツール＆単一行メモ（従来形式）</summary>
+            <div class="mt-2 space-y-2.5">
+              ${vObj?.access_info ? `<p class="text-[10px] font-bold text-sky-900">会場DB: ${esc(vObj.access_info)}</p>` : ''}
 
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-            <div class="sm:col-span-2">
-              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">調べた利用列車・ルートメモ（しおりに表示）</label>
-              <input id="dsb-route-summary" type="text" value="${esc(draft.routeMemo.summary)}"
-                placeholder="例: 08:38 海老名発 小田急急行 → 横浜乗換 → 09:26 日本大通り着"
-                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">出発駅・学校（次回も記憶）</label>
+                  <input id="dsb-origin" type="text" value="${esc(draft.originPlace)}" placeholder="例: 海老名駅"
+                    class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">到着駅（乗換案内用・会場DB補完）</label>
+                  <input id="dsb-station" type="text" value="${esc(draft.transitToStation)}" placeholder="例: 日本大通り駅"
+                    class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-extrabold text-slate-700 mb-0.5">目的地・会場（Googleマップ用）</label>
+                  <input id="dsb-dest" type="text" value="${esc(draft.destinationPlace)}" placeholder="例: 神奈川県民ホール"
+                    class="dsb-live-in w-full px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-xs font-bold text-slate-900">
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+                <a id="dsb-link-yahoo" href="${esc(links.yahooUrl)}" target="_blank" rel="noopener noreferrer"
+                  class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-extrabold shadow-sm">
+                  🚃 Yahoo!乗換案内（<span class="dsb-arrive-hm">${esc(searchArriveHm)}</span>駅着）↗
+                </a>
+                <a id="dsb-link-jorudan" href="${esc(links.jorudanUrl)}" target="_blank" rel="noopener noreferrer"
+                  class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-sky-300 text-sky-900 text-[11px] font-extrabold">
+                  🚆 ジョルダン（<span class="dsb-arrive-hm">${esc(searchArriveHm)}</span>着）↗
+                </a>
+                <a id="dsb-link-gmap" href="${esc(links.googleUrl || 'https://www.google.com/maps')}" target="_blank" rel="noopener noreferrer"
+                  class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-emerald-300 text-emerald-800 text-[11px] font-extrabold">
+                  🗺️ Googleマップ ↗
+                </a>
+              </div>
+              <p class="text-[10px] font-bold text-sky-900">💡 検索の到着時刻は①の「🚃 移動」行の終了時刻（なければ受付時刻）です。調べた列車に合わせて①の時刻を直してください。</p>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <div class="sm:col-span-2">
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">調べた利用列車・ルートメモ（しおりに表示）</label>
+                  <input id="dsb-route-summary" type="text" value="${esc(draft.routeMemo.summary)}"
+                    placeholder="例: 08:38 海老名発 小田急急行 → 横浜乗換 → 09:26 日本大通り着"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+                </div>
+                <div>
+                  <label class="block text-[10px] font-bold text-slate-600 mb-0.5">交通費メモ（任意）</label>
+                  <input id="dsb-route-fare" type="text" value="${esc(draft.routeMemo.fare)}"
+                    placeholder="例: 片道680円(IC)"
+                    class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+                </div>
+              </div>
+              <div>
+                <input id="dsb-route-url" type="url" value="${esc(draft.routeMemo.routeUrl)}"
+                  placeholder="乗換案内・Googleマップの検索結果共有URLを貼り付けると部員が1タップで開けます（任意）"
+                  class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
+              </div>
             </div>
-            <div>
-              <label class="block text-[10px] font-bold text-slate-600 mb-0.5">交通費メモ（任意）</label>
-              <input id="dsb-route-fare" type="text" value="${esc(draft.routeMemo.fare)}"
-                placeholder="例: 片道680円(IC)"
-                class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-            </div>
-          </div>
-          <div>
-            <input id="dsb-route-url" type="url" value="${esc(draft.routeMemo.routeUrl)}"
-              placeholder="乗換案内・Googleマップの検索結果共有URLを貼り付けると部員が1タップで開けます（任意）"
-              class="w-full px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs">
-          </div>
+          </details>
         </div>
       </details>
 
@@ -2619,6 +2894,12 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
     const canPublish = typeof canPublishDaySchedule === 'function' ? canPublishDaySchedule() : canManageEvents();
     const mode = btn.dataset.dsbSave || (canPublish ? 'published' : 'draft');
     const wantPublish = canPublish && mode !== 'draft';
+    draft.routeSegments = normalizeRouteSegments(draft.routeSegments);
+    if (draft.routeSegments.length > 0) {
+      const segSum = formatRouteSegmentsSummary(draft.routeSegments);
+      if (!String(draft.routeMemo?.summary || '').trim() && segSum.summary) draft.routeMemo.summary = segSum.summary;
+      if (!String(draft.routeMemo?.fare || '').trim() && segSum.fare) draft.routeMemo.fare = segSum.fare;
+    }
     if (wantPublish) {
       const hasAnyExplicitTime = Boolean(
         draft.gatherTime ||
@@ -2772,11 +3053,32 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
       if (id === 'dsb-route-summary') {
         draft.routeMemo.summary = t.value.trim();
         const pv = root.querySelector('#dsb-route-summary-preview');
-        if (pv) pv.textContent = draft.routeMemo.summary ? `✅ ${draft.routeMemo.summary}` : 'タップで開く';
+        if (pv && !(Array.isArray(draft.routeSegments) && draft.routeSegments.length)) {
+          pv.textContent = draft.routeMemo.summary ? `✅ ${draft.routeMemo.summary}` : 'タップで開く';
+        }
         return;
       }
       if (id === 'dsb-route-fare') { draft.routeMemo.fare = t.value.trim(); return; }
       if (id === 'dsb-route-url') { draft.routeMemo.routeUrl = typeof safeHttpUrl === 'function' ? safeHttpUrl(t.value.trim()) : ''; return; }
+      if (t.classList.contains('dsb-rseg-in')) {
+        const card = t.closest('.dsb-rseg-card');
+        if (card) {
+          const idx = Number(card.dataset.rsegIdx);
+          if (Array.isArray(draft.routeSegments) && draft.routeSegments[idx]) {
+            const seg = draft.routeSegments[idx];
+            if (t.classList.contains('dsb-rseg-label')) seg.label = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-from')) seg.from = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-to')) seg.to = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-dep')) seg.depTime = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-arr')) seg.arrTime = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-transit')) seg.transit = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-fare')) seg.fare = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-note')) seg.note = t.value.trim();
+            else if (t.classList.contains('dsb-rseg-url')) seg.url = typeof safeHttpUrl === 'function' ? safeHttpUrl(t.value.trim()) : '';
+          }
+        }
+        return;
+      }
       if (id === 'dsb-belongings') { draft.belongings = t.value.trim(); return; }
       if (id === 'dsb-attire') { draft.attire = t.value.trim(); return; }
       if (id === 'dsb-precautions') { draft.precautions = t.value.trim(); return; }
@@ -2881,6 +3183,63 @@ function createDayScheduleBuilderSession({ targetType = 'event', eventId = '', d
 
       if (btn.id === 'dsb-back-btn') {
         leaveToReturnTab(false);
+        return;
+      }
+      if (btn.id === 'dsb-jump-create-plan-btn') {
+        if (await confirmLeaveDayScheduleBuilderAsync()) {
+          ui.selectedPlanDate = cleanDate;
+          ui.selectedPlanDateManual = true;
+          ui.tab = 'createPlan';
+          renderView();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+        return;
+      }
+      if (btn.classList.contains('dsb-add-rseg-btn')) {
+        syncDomToDraft(root);
+        if (!Array.isArray(draft.routeSegments)) draft.routeSegments = [];
+        const label = String(btn.dataset.dsbAddRseg || '').trim();
+        const prev = draft.routeSegments[draft.routeSegments.length - 1] || null;
+        draft.routeSegments.push({
+          id: genId('rseg'),
+          label,
+          from: label === '行き' ? (draft.originPlace || '') : (prev?.to || ''),
+          to: label === '行き' ? (draft.transitToStation || draft.destinationPlace || '') : (label === '帰り' ? (draft.originPlace || '') : ''),
+          depTime: '',
+          arrTime: '',
+          transit: '',
+          fare: '',
+          note: '',
+          url: ''
+        });
+        const listEl = root.querySelector('#dsb-rseg-list');
+        if (listEl) listEl.innerHTML = renderRouteSegmentsEditorHTML();
+        const pv = root.querySelector('#dsb-route-summary-preview');
+        if (pv) pv.textContent = `✅ ${draft.routeSegments.length}区間登録済`;
+        return;
+      }
+      if (btn.classList.contains('dsb-rm-rseg-btn')) {
+        syncDomToDraft(root);
+        const idx = Number(btn.dataset.dsbRmRseg);
+        if (Array.isArray(draft.routeSegments) && idx >= 0 && idx < draft.routeSegments.length) {
+          draft.routeSegments.splice(idx, 1);
+          const listEl = root.querySelector('#dsb-rseg-list');
+          if (listEl) listEl.innerHTML = renderRouteSegmentsEditorHTML();
+          const pv = root.querySelector('#dsb-route-summary-preview');
+          if (pv) pv.textContent = draft.routeSegments.length ? `✅ ${draft.routeSegments.length}区間登録済` : (draft.routeMemo.summary ? `✅ ${draft.routeMemo.summary}` : 'タップで開く');
+        }
+        return;
+      }
+      if (btn.classList.contains('dsb-mv-rseg-btn')) {
+        syncDomToDraft(root);
+        const idx = Number(btn.dataset.dsbMvRseg);
+        const to = idx + (Number(btn.dataset.dsbRsegDir) || 0);
+        if (Array.isArray(draft.routeSegments) && idx >= 0 && to >= 0 && to < draft.routeSegments.length) {
+          const [moved] = draft.routeSegments.splice(idx, 1);
+          draft.routeSegments.splice(to, 0, moved);
+          const listEl = root.querySelector('#dsb-rseg-list');
+          if (listEl) listEl.innerHTML = renderRouteSegmentsEditorHTML();
+        }
         return;
       }
       if (btn.id === 'dsb-open-concert-print') {
@@ -3449,6 +3808,9 @@ if (typeof globalThis !== 'undefined') {
   globalThis.ChoirPure = Object.assign(globalThis.ChoirPure || {}, {
     normalizeDayTimelineChecks,
     summarizeDayTimelineChecks,
+    normalizeRouteSegments,
+    parseLegacyRouteSummaryLines,
+    formatRouteSegmentsSummary,
     normalizeEventDaySchedule,
     normalizePlanDaySchedule,
     resolveBuilderReturnTab,

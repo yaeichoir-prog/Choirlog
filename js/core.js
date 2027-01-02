@@ -68,7 +68,7 @@ const EXERCISE_CUE_REGEX = /体操|発声|ストレッチ|ブレス|腹式|ユ�
 // ----------------------------------------------------------------------------
 // 2. アプリ共有状態（全モジュールから参照：#18 ファクトリ関数一元管理）
 // ----------------------------------------------------------------------------
-const CHOIR_APP_VERSION = '20.180';
+const CHOIR_APP_VERSION = '20.182';
 const MAX_PARENT_MILESTONES_PER_SONG = 3;
 if (typeof window !== 'undefined') {
   window.CHOIR_APP_VERSION = CHOIR_APP_VERSION;
@@ -4676,22 +4676,85 @@ function getNextPracticeDateISO(fromIso = getTodayISO()) {
   return baseClean;
 }
 
+function extractTimeWindowFromCalendarText(text) {
+  const s = String(text || '').trim();
+  if (!s) return null;
+  const m = s.match(/([01]?\d|2[0-3]):([0-5]\d)\s*[〜~\-–—－]\s*([01]?\d|2[0-3]):([0-5]\d)/);
+  if (!m) return null;
+  const sh = String(Number(m[1])).padStart(2, '0');
+  const sm = m[2];
+  const eh = String(Number(m[3])).padStart(2, '0');
+  const em = m[4];
+  const start = `${sh}:${sm}`;
+  const end = `${eh}:${em}`;
+  if (end <= start) return null;
+  return { start, end };
+}
+if (typeof window !== 'undefined') window.extractTimeWindowFromCalendarText = extractTimeWindowFromCalendarText;
+
+function resolveCalendarPracticeWindow(dateISO, syncItems = null) {
+  const d = String(dateISO || '').slice(0, 10);
+  const srcList = Array.isArray(syncItems)
+    ? syncItems
+    : (typeof db !== 'undefined' && Array.isArray(db?.calendarSyncItems) ? db.calendarSyncItems : []);
+  const activeItems = srcList.filter(it =>
+    it &&
+    String(it.target_date || '').slice(0, 10) === d &&
+    it.sync_state !== 'ignored' &&
+    it.sync_state !== 'calendar_deleted'
+  );
+  const pickWindow = items => {
+    const timed = items.filter(it => !it.is_all_day && it.start_time && it.end_time && String(it.end_time) > String(it.start_time));
+    if (timed.length > 0) {
+      const start = timed.map(it => String(it.start_time).slice(0, 5)).sort()[0];
+      const end = timed.map(it => String(it.end_time).slice(0, 5)).sort().slice(-1)[0];
+      if (start && end && end > start) return { start, end, items: timed };
+    }
+    for (const it of items) {
+      const ext = extractTimeWindowFromCalendarText(it.summary || '');
+      if (ext) return { start: ext.start, end: ext.end, items: [it] };
+    }
+    return null;
+  };
+  const practiceItems = activeItems.filter(it => it.item_kind === 'practice');
+  const projectItems = activeItems.filter(it => it.item_kind === 'project');
+  const pWin = pickWindow(practiceItems);
+  const projWin = pickWindow(projectItems);
+  return {
+    hasPractice: practiceItems.length > 0,
+    hasProject: projectItems.length > 0,
+    start: pWin?.start || '',
+    end: pWin?.end || '',
+    sourceLabel: pWin ? practiceItems.map(it => String(it.summary || '練習')).filter(Boolean).join(' ／ ') : '',
+    projectWindow: projWin ? { start: projWin.start, end: projWin.end, label: projectItems.map(it => String(it.summary || '企画')).filter(Boolean).join(' ／ ') } : null
+  };
+}
+if (typeof window !== 'undefined') window.resolveCalendarPracticeWindow = resolveCalendarPracticeWindow;
+
 function getPlanByDate(dateISO) {
   const d = String(dateISO || getTodayISO()).slice(0, 10);
-  if (db.dailyPlans[d] && !isOrphanGcalAutoDailyPlan(d, db.dailyPlans[d])) return db.dailyPlans[d];
+  const calWin = resolveCalendarPracticeWindow(d);
+  const existing = db.dailyPlans[d];
+  if (existing && !isOrphanGcalAutoDailyPlan(d, existing)) {
+    const isAutoGcal = String(existing.updated_by || '') === 'Googleカレンダー連携';
+    const isEmptyDraft = (!Array.isArray(existing.timetable) || existing.timetable.length === 0) && String(existing.status || 'draft') === 'draft';
+    if (calWin.start && calWin.end && (isAutoGcal || isEmptyDraft)) {
+      const curStart = String(existing.practice_start || '');
+      const curEnd = String(existing.practice_end || '');
+      if (curStart !== calWin.start || curEnd !== calWin.end) {
+        return { ...existing, practice_start: calWin.start, practice_end: calWin.end };
+      }
+    }
+    return existing;
+  }
   const defWin = getDefaultPracticeWindow(d);
   const calPractices = typeof getCalendarSyncActivitiesOnDate === 'function'
     ? getCalendarSyncActivitiesOnDate(d, ['practice'])
     : [];
-  let pStart = defWin.start;
-  let pEnd = defWin.end;
+  let pStart = calWin.start || defWin.start;
+  let pEnd = calWin.end || defWin.end;
   let sourceNote = '';
   if (calPractices.length > 0) {
-    const timed = calPractices.filter(it => !it.is_all_day && it.start_time && it.end_time);
-    if (timed.length > 0) {
-      pStart = timed.map(it => String(it.start_time)).sort()[0];
-      pEnd = timed.map(it => String(it.end_time)).sort().slice(-1)[0];
-    }
     const notes = calPractices.map(it => {
       const t = (!it.is_all_day && it.start_time && it.end_time) ? `${it.start_time}-${it.end_time} ` : '';
       const loc = it.location ? `（@${it.location}）` : '';
@@ -5045,7 +5108,7 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
                 <div class="pt-0.5">
                   <button type="button" data-plan-open-day-builder="${esc(d)}"
                     class="plan-open-day-builder-btn px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shadow-sm">
-                    ${hasDsOnDate ? '✏️ 企画の当日進行・予定を編集' : '🗓️ 企画の当日進行・予定をつくる'}
+                    ${hasDsOnDate ? '✏️ 企画の当日予定・経路を編集' : '🗓️ 企画の当日予定・経路をつくる'}
                   </button>
                 </div>
               ` : ''}
@@ -6638,6 +6701,8 @@ if (typeof globalThis !== 'undefined') {
     hasActivePracticePlan,
     isCalendarManagedEmptyOffDay,
     isEffectiveOffDay,
+    extractTimeWindowFromCalendarText,
+    resolveCalendarPracticeWindow,
     getPlanByDate,
     getExternalOrHallPracticeInfo,
     isAdvisorOrExternalStaff,

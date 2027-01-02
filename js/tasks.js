@@ -387,10 +387,16 @@ function tkSongSelectHtml() {
 function tkHeaderHtml() {
   const pendCnt = isAdvisor() ? tkPendingReviewTasks().length : 0;
   return `
-    <div class="flex items-center gap-2 flex-wrap">
-      ${tkSegBtn('view', 'tasks', TK.view, '✅ 課題')}
-      ${tkSegBtn('view', 'milestones', TK.view, '🚩 マイルストーン')}
-      ${isAdvisor() ? tkSegBtn('view', 'review', TK.view, `🤖 顧問承認待ち${pendCnt ? ` (${pendCnt})` : ''}`) : ''}
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 flex-wrap">
+          ${tkSegBtn('view', 'tasks', TK.view, '✅ 課題')}
+          ${tkSegBtn('view', 'milestones', TK.view, '🚩 マイルストーン')}
+          ${isAdvisor() ? tkSegBtn('view', 'review', TK.view, `🤖 顧問承認待ち${pendCnt ? ` (${pendCnt})` : ''}`) : ''}
+        </div>
+        <button type="button" data-jump-tab="songs" class="jump-tab-btn px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 border border-slate-200 text-slate-700 text-[11px] font-extrabold shrink-0">🎼 曲画面で見る ›</button>
+      </div>
+      <p class="text-[11px] font-bold text-slate-500">つぶやきを課題・マイルストーンに整理する画面です（曲ごとの練習中は「🎼 曲画面」でも確認できます）。</p>
     </div>`;
 }
 
@@ -464,9 +470,9 @@ function renderTasksList() {
         <div class="flex items-center justify-between gap-1.5 flex-wrap pt-1 border-t border-slate-100">
           <div class="flex items-center gap-1.5 flex-wrap">
             <button type="button" id="tk-badge" class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">${TK.unprocessed == null ? '…' : (TK.unprocessed < 0 ? '取得失敗（再試行）' : `未整理 ${TK.unprocessed}件`)}</button>
-            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.unprocessed < 0 || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '📨 Museに整理依頼'}</button>` : '<span class="text-[10px] font-bold text-emerald-700">✓ 自パート・全体の課題を完了チェックできます</span>'}
+            ${edit ? `<button type="button" id="tk-consolidate-btn" ${(!TK.unprocessed || TK.unprocessed < 0 || TK.running) ? 'disabled' : ''} class="px-2.5 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${TK.running ? '⏳ 送信中…' : '✨ つぶやきをAI課題化'}</button>` : '<span class="text-[10px] font-bold text-emerald-700">✓ 自パート・全体の課題を完了チェックできます</span>'}
           </div>
-          ${edit ? `<button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${hasDraft ? '🌙 MS提案を確認' : `🚩 MS案を作成 (${openTasks.length})`}</button>` : ''}
+          ${edit ? `<button type="button" id="tk-ai-btn" ${(openTasks.length >= 1 || hasDraft) ? '' : 'disabled'} class="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[10px] font-extrabold">${hasDraft ? '🚩 マイルストーン案を確認' : `🚩 マイルストーン案を作成 (${openTasks.length})`}</button>` : ''}
         </div>
         ${tkNightlyStatusHtml()}
       </div>

@@ -896,7 +896,7 @@ function renderSongsView() {
         <section class="bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-3 shadow-sm">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <h3 class="text-xs font-extrabold text-slate-900">✅ この曲の課題（未完了 ${openSongTasksCount}件 / 全${songTasks.length}件）</h3>
-            <button type="button" id="jump-song-tasks-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">🧹 課題整理・AI提案を開く ›</button>
+            <button type="button" id="jump-song-tasks-btn" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold shrink-0">✅ 課題整理画面でまとめる ›</button>
           </div>
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="inline-flex bg-slate-100 p-0.5 rounded-xl">

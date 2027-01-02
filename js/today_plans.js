@@ -1048,7 +1048,7 @@ function renderTodayView() {
                   <p class="text-[11px] text-emerald-800/90 leading-relaxed">
                     ${(dayProjects.length || dayPartials.length)
                       ? '企画予定・一部部員の予定の詳細は上のカードで確認できます（全体練習も追加する場合は下のボタンから作成できます）。'
-                      : (isCalEmptyOff ? 'Googleカレンダーの部活予定に合わせてお休み表示になっています（臨時練習を入れる場合は下のボタンから作成するとカレンダー側にも自動反映されます）。' : '木曜・日曜は原則お休みです（大会前などの例外練習がある日は、予定が公開されるとここにタイムテーブルが表示されます）。')}
+                      : (isCalEmptyOff ? 'Googleカレンダーの部活予定に合わせてお休み表示になっています（臨時練習はアプリ内の予定として公開されます。カレンダー同期は年間指導計画から実行できます）。' : '木曜・日曜は原則お休みです（大会前などの例外練習がある日は、予定が公開されるとここにタイムテーブルが表示されます）。')}
                   </p>
                 `}
                 ${canEditPlan() ? `
@@ -1662,6 +1662,10 @@ function fitExistingSlotsToWindow(slots, newStartStr, newEndStr) {
 function ensurePlanDraft() {
   const today = getSelectedPlanDate();
   ui.planDraftsByDate = ui.planDraftsByDate || {};
+  const calWin = typeof resolveCalendarPracticeWindow === 'function'
+    ? resolveCalendarPracticeWindow(today)
+    : { hasPractice: false, hasProject: false, start: '', end: '', projectWindow: null };
+  const isProjectOnlyCalDay = Boolean(calWin.hasProject && !calWin.hasPractice);
   if (!ui.planDraft || ui.planDraft.date !== today) {
     if (ui.planDraftsByDate[today]) {
       ui.planDraft = ui.planDraftsByDate[today];
@@ -1674,7 +1678,12 @@ function ensurePlanDraft() {
         const parsed = JSON.parse(savedRaw);
         if (parsed && parsed.date === today && Array.isArray(parsed.timetable)) {
           const dbUpd = String(dp?.updated_at || '');
-          if (!parsed.baseUpdatedAt || !dbUpd || parsed.baseUpdatedAt === dbUpd) {
+          const calTimeDrifted = Boolean(
+            calWin.start && calWin.end &&
+            (parsed.practice_start !== calWin.start || parsed.practice_end !== calWin.end) &&
+            isUntouchedDefaultTimetable(parsed.timetable)
+          );
+          if (!calTimeDrifted && (!parsed.baseUpdatedAt || !dbUpd || parsed.baseUpdatedAt === dbUpd)) {
             ui.planDraft = { ...parsed, _dirty: true };
             ui.planDraftsByDate[today] = ui.planDraft;
             return ui.planDraft;
@@ -1685,11 +1694,19 @@ function ensurePlanDraft() {
     const defWin = typeof getDefaultPracticeWindow === 'function'
       ? getDefaultPracticeWindow(today)
       : { start: '15:35', end: '17:00' };
-    const pStart = dp.practice_start || defWin.start;
-    const pEnd = dp.practice_end || defWin.end;
+    const pStart = dp.practice_start || calWin.start || defWin.start;
+    const pEnd = dp.practice_end || calWin.end || defWin.end;
     const defaultSongId = getActiveSongs()[0]?.id || '';
     const explicitOff = typeof isExplicitOffPlan === 'function' && isExplicitOffPlan(dp);
-    const rawTt = explicitOff
+    const effGoal = (!explicitOff && typeof getEffectivePracticeGoal === 'function')
+      ? getEffectivePracticeGoal(today, dp)
+      : String(dp.goal || '');
+    const hasExistingManualPlan = Boolean(
+      (Array.isArray(dp.timetable) && dp.timetable.length > 0) ||
+      effGoal.trim()
+    );
+    const shouldInitProjectOnly = isProjectOnlyCalDay && !hasExistingManualPlan;
+    const rawTt = (explicitOff || shouldInitProjectOnly)
       ? []
       : (Array.isArray(dp.timetable) && dp.timetable.length
           ? dp.timetable.map(s => ({
@@ -1708,12 +1725,11 @@ function ensurePlanDraft() {
       date: today,
       baseUpdatedAt: String(dp.updated_at || ''),
       _dirty: false,
-      isOffMode: Boolean(explicitOff),
+      isOffMode: Boolean(explicitOff || shouldInitProjectOnly),
+      isProjectOnlyDay: Boolean(shouldInitProjectOnly),
       practice_start: pStart,
       practice_end: pEnd,
-      goal: (!explicitOff && typeof getEffectivePracticeGoal === 'function')
-        ? getEffectivePracticeGoal(today, dp)
-        : (dp.goal || ''),
+      goal: effGoal,
       source_note: dp.source_note || '',
       event_id: defaultEventId,
       venue_id: String(dp.venue_id || ''),
@@ -2197,6 +2213,32 @@ function updateCreatePlanOverallTimeDOM(draft) {
     const slot = draft.timetable[idx];
     if (slot) updateCreatePlanSlotMetaDOM(card, slot, idx, draft);
   });
+  const hasOutOfWindow = !draft.isOffMode && !isInvalid && Array.isArray(draft.timetable) && draft.timetable.some(sl =>
+    sl && timeToMin(sl.endTime) > timeToMin(sl.startTime) && (
+      timeToMin(sl.startTime) < timeToMin(draft.practice_start) ||
+      timeToMin(sl.endTime) > timeToMin(draft.practice_end)
+    )
+  );
+  const fitBtn = document.getElementById('cp-fit-slots-btn');
+  if (fitBtn) {
+    fitBtn.classList.toggle('bg-amber-400', hasOutOfWindow);
+    fitBtn.classList.toggle('border-amber-500', hasOutOfWindow);
+    fitBtn.classList.toggle('text-navy-950', hasOutOfWindow);
+    fitBtn.classList.toggle('bg-indigo-50', !hasOutOfWindow);
+    fitBtn.classList.toggle('border-indigo-200', !hasOutOfWindow);
+    fitBtn.classList.toggle('text-indigo-800', !hasOutOfWindow);
+  }
+  const calWin = typeof resolveCalendarPracticeWindow === 'function'
+    ? resolveCalendarPracticeWindow(draft.date || getSelectedPlanDate())
+    : { start: '', end: '' };
+  const calBar = document.getElementById('cp-cal-sync-bar');
+  if (calBar && calWin.start && calWin.end) {
+    const matched = !draft.isOffMode && draft.practice_start === calWin.start && draft.practice_end === calWin.end;
+    calBar.className = `px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold flex items-center justify-between gap-2 flex-wrap ${matched ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-300 text-amber-950'}`;
+    calBar.innerHTML = matched
+      ? `<span>📅 Googleカレンダー（${esc(calWin.start)}〜${esc(calWin.end)}）と連動中</span>`
+      : `<span>⚠️ Googleカレンダーは ${esc(calWin.start)}〜${esc(calWin.end)} です</span><button type="button" id="cp-sync-cal-time-btn" class="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shrink-0">📅 カレンダー時刻に合わせる</button>`;
+  }
 }
 
 function renderCreatePlanView() {
@@ -2235,9 +2277,41 @@ function renderCreatePlanView() {
     hasDs ? '🗓️当日進行済' : (extDraftInfo.isExternal ? '🏛️外部会場' : '')
   ].filter(Boolean);
 
+  const calWin = typeof resolveCalendarPracticeWindow === 'function'
+    ? resolveCalendarPracticeWindow(today)
+    : { hasPractice: false, hasProject: false, start: '', end: '', projectWindow: null };
+  const isCalWindowMatched = Boolean(calWin.start && calWin.end && !isDraftOffMode && draft.practice_start === calWin.start && draft.practice_end === calWin.end);
+  const showProjectOnlyBanner = Boolean(draft.isProjectOnlyDay && isDraftOffMode);
+  const hasOutOfWinInitial = !isDraftOffMode && !isOverallTimeInvalid && Array.isArray(draft.timetable) && draft.timetable.some(sl =>
+    sl && timeToMin(sl.endTime) > timeToMin(sl.startTime) && (
+      timeToMin(sl.startTime) < timeToMin(draft.practice_start) ||
+      timeToMin(sl.endTime) > timeToMin(draft.practice_end)
+    )
+  );
+  const showNextExercise = typeof canEditExercise === 'function' && canEditExercise();
+  const showNextPart = typeof canEditPartPlan === 'function' && canEditPartPlan();
+
   return `
     <div class="space-y-3 animate-fade">
       ${renderPracticeDateSelectorHTML(today, { accent: 'indigo', showPlanDot: true, modeLabel: '予定作成の対象日' })}
+      ${showProjectOnlyBanner ? `
+        <section class="p-3.5 rounded-3xl bg-pink-50 border border-pink-300 space-y-2 shadow-sm">
+          <p class="text-xs sm:text-sm font-extrabold text-pink-950">🎉 この日は企画予定の日です（通常練習なし）</p>
+          <p class="text-[11px] font-bold text-pink-900 leading-relaxed">
+            移動経路・集合時刻・持ち物・当日の行程は「企画の当日予定」で管理します（練習予定側への二重入力は不要です）。
+          </p>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" data-plan-open-day-builder="${esc(today)}"
+              class="plan-open-day-builder-btn min-h-[40px] px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold shadow-sm">
+              ${hasDs ? '✏️ 企画の当日予定・経路を編集' : '🗓️ 企画の当日予定・経路をつくる'}
+            </button>
+            <button type="button" id="cp-add-practice-on-project-btn"
+              class="min-h-[40px] px-3 py-2 rounded-xl bg-white hover:bg-pink-100 border border-pink-300 text-pink-950 text-xs font-extrabold">
+              ＋ この日に練習予定も追加する
+            </button>
+          </div>
+        </section>
+      ` : ''}
       <form id="cplan-form" class="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-4 items-start">
         <!-- 左カラム：基本時間・今日のゴール ＋ 補助設定（折りたたみ） -->
         <div class="lg:col-span-5 min-w-0 space-y-3">
@@ -2298,6 +2372,13 @@ function renderCreatePlanView() {
                     <label class="block text-[10px] font-bold text-slate-500 mb-0.5">終了</label>
                     <input id="cp-end" type="time" step="60" value="${esc(draft.practice_end || '')}" class="w-full min-w-0 px-2 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-extrabold">
                   </div>
+                </div>
+              ` : ''}
+              ${(calWin.start && calWin.end) ? `
+                <div id="cp-cal-sync-bar" class="px-2.5 py-1.5 rounded-xl border text-[10px] font-extrabold flex items-center justify-between gap-2 flex-wrap ${isCalWindowMatched ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-amber-50 border-amber-300 text-amber-950'}">
+                  ${isCalWindowMatched
+                    ? `<span>📅 Googleカレンダー（${esc(calWin.start)}〜${esc(calWin.end)}）と連動中</span>`
+                    : `<span>⚠️ Googleカレンダーは ${esc(calWin.start)}〜${esc(calWin.end)} です</span><button type="button" id="cp-sync-cal-time-btn" class="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-navy-950 text-[10px] font-extrabold shrink-0">📅 カレンダー時刻に合わせる</button>`}
                 </div>
               ` : ''}
             </div>
@@ -2385,7 +2466,7 @@ function renderCreatePlanView() {
               <span id="cp-slot-count" class="text-xs font-extrabold text-slate-900">⏱️ タイムテーブル（${draft.timetable.length}コマ）</span>
               ${!isDraftOffMode ? `
                 <button type="button" id="cp-pack-slots-btn" class="${draft.timetable.length > 1 ? '' : 'hidden '}px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">🔗 隙間なく詰める</button>
-                <button type="button" id="cp-fit-slots-btn" class="${draft.timetable.length ? '' : 'hidden '}px-2 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[10px] font-extrabold">⏱️ 枠に自動配分</button>
+                <button type="button" id="cp-fit-slots-btn" class="${draft.timetable.length ? '' : 'hidden '}px-2 py-1 rounded-xl border text-[10px] font-extrabold ${hasOutOfWinInitial ? 'bg-amber-400 border-amber-500 text-navy-950' : 'bg-indigo-50 hover:bg-indigo-100 border-indigo-200 text-indigo-800'}">⏱️ 枠に自動配分</button>
               ` : ''}
             </div>
             <div class="hidden sm:flex items-center gap-1.5 shrink-0">
@@ -2406,6 +2487,13 @@ function renderCreatePlanView() {
               ${canPublishDirectly() ? '✅ 承認・公開する' : '📨 顧問へ申請する'}
             </button>
           </div>
+          ${(showNextExercise || showNextPart) ? `
+            <div class="pt-2 border-t border-slate-100 flex items-center gap-2 flex-wrap">
+              <span class="text-[10px] font-bold text-slate-500">続けて作成：</span>
+              ${showNextExercise ? '<button type="button" data-cp-next-tab="createExercise" class="cp-next-tab-btn px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-[11px] font-extrabold">🤸 この日の発声を作る ›</button>' : ''}
+              ${showNextPart ? '<button type="button" data-cp-next-tab="createPart" class="cp-next-tab-btn px-2.5 py-1.5 rounded-xl bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[11px] font-extrabold">🎵 パート練を作る ›</button>' : ''}
+            </div>
+          ` : ''}
         </section>
       </form>
     </div>
@@ -2582,6 +2670,56 @@ function bindCreatePlanEvents() {
   document.querySelectorAll('.cp-preset-btn').forEach(b => b.addEventListener('click', () => {
     switchDraftToPracticeWindow(b.dataset.cpPresetS, b.dataset.cpPresetE);
   }));
+
+  document.getElementById('cp-add-practice-on-project-btn')?.addEventListener('click', () => {
+    const draft = ensurePlanDraft();
+    const defWin = typeof getDefaultPracticeWindow === 'function' ? getDefaultPracticeWindow(draft.date) : { start: '15:35', end: '17:00' };
+    draft.isProjectOnlyDay = false;
+    draft.isOffMode = false;
+    draft.practice_start = draft.practice_start || defWin.start;
+    draft.practice_end = draft.practice_end || defWin.end;
+    if (!Array.isArray(draft.timetable) || !draft.timetable.length) {
+      draft.timetable = buildDefaultTimetableForWindow(draft.practice_start, draft.practice_end, getActiveSongsSorted()[0]?.id || '');
+    }
+    renderView();
+  });
+
+  document.querySelectorAll('.cp-next-tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      ui.selectedPlanDate = getSelectedPlanDate();
+      ui.selectedPlanDateManual = true;
+      ui.tab = btn.dataset.cpNextTab || 'createExercise';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  document.getElementById('cp-time-box')?.addEventListener('click', e => {
+    const syncBtn = e.target?.closest?.('#cp-sync-cal-time-btn');
+    if (!syncBtn) return;
+    const draft = ensurePlanDraft();
+    const calWin = typeof resolveCalendarPracticeWindow === 'function'
+      ? resolveCalendarPracticeWindow(draft.date || getSelectedPlanDate())
+      : { start: '', end: '' };
+    if (!calWin.start || !calWin.end) return;
+    draft.isOffMode = false;
+    draft.isProjectOnlyDay = false;
+    draft.practice_start = calWin.start;
+    draft.practice_end = calWin.end;
+    const stEl = document.getElementById('cp-start');
+    const edEl = document.getElementById('cp-end');
+    if (stEl) stEl.value = calWin.start;
+    if (edEl) edEl.value = calWin.end;
+    if (Array.isArray(draft.timetable) && draft.timetable.length) {
+      const totalWindow = timeToMin(calWin.end) - timeToMin(calWin.start);
+      if (totalWindow >= Math.max(15, draft.timetable.length * 5)) {
+        draft.timetable = fitExistingSlotsToWindow(draft.timetable, calWin.start, calWin.end);
+      }
+      rerenderTimetableOnly();
+    }
+    updateCreatePlanOverallTimeDOM(draft);
+    showToast(`📅 カレンダー時刻（${calWin.start}〜${calWin.end}）に合わせました`, 'success');
+  });
 
   document.getElementById('cp-off-preset-btn')?.addEventListener('click', async () => {
     const draft = ensurePlanDraft();
@@ -3199,14 +3337,30 @@ function bindCreatePlanEvents() {
       try { localStorage.removeItem(`choirlog_draft_plan_${today}`); } catch (_) {}
       renderView();
       const finalStatus = String(effectiveSaved.status || mode);
-      showToast(
-        finalStatus === 'approved'
-          ? `✅ ${formatJPDate(today)}の予定を公開しました！`
-          : (finalStatus === 'pending'
-              ? (mode === 'draft' ? `📨 公開済みの予定を更新したため顧問確認待ちとして保存しました` : `📨 顧問へ${formatJPDate(today)}の予定を申請しました！`)
-              : `💾 ${formatJPDate(today)}の下書きを保存しました`),
-        'success'
-      );
+      const savedMsg = finalStatus === 'approved'
+        ? `✅ ${formatJPDate(today)}の予定を公開しました！`
+        : (finalStatus === 'pending'
+            ? (mode === 'draft' ? `📨 公開済みの予定を更新したため顧問確認待ちとして保存しました` : `📨 顧問へ${formatJPDate(today)}の予定を申請しました！`)
+            : `💾 ${formatJPDate(today)}の下書きを保存しました`);
+      const nextStepTab = (typeof canEditExercise === 'function' && canEditExercise())
+        ? 'createExercise'
+        : ((typeof canEditPartPlan === 'function' && canEditPartPlan()) ? 'createPart' : '');
+      if (nextStepTab && typeof showActionToast === 'function' && !isOffSave) {
+        showActionToast(savedMsg, {
+          actionLabel: nextStepTab === 'createExercise' ? '🤸 発声を作る' : '🎵 パート練を作る',
+          type: 'success',
+          durationMs: 7000,
+          onAction: () => {
+            ui.selectedPlanDate = today;
+            ui.selectedPlanDateManual = true;
+            ui.tab = nextStepTab;
+            renderView();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        });
+      } else {
+        showToast(savedMsg, 'success');
+      }
     } catch (err) {
       showToast(`保存エラー：${err?.message || err}`, 'error');
     } finally {

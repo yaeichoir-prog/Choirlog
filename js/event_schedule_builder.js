@@ -1071,7 +1071,13 @@ function printPlanDayScheduleSheet(dateIso) {
     ? getExternalOrHallPracticeInfo(cleanDate, dp)
     : { venueObj: null, venueName: '', isProject: false, label: '外部練習・企画' };
   const isProj = Boolean(extInfo.isProject);
-  const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
+  const dpVenueObj = (dp?.venue_id && typeof getVenueById === 'function') ? getVenueById(dp.venue_id) : null;
+  const dpVenueIsSchoolInternal = Boolean(
+    dpVenueObj &&
+    typeof SCHOOL_INTERNAL_VENUE_RE !== 'undefined' &&
+    SCHOOL_INTERNAL_VENUE_RE.test(String(dpVenueObj.name || ''))
+  );
+  const vObj = extInfo.venueObj || ((!isProj || !dpVenueIsSchoolInternal) ? dpVenueObj : null);
   const venueName = String(vObj?.name || extInfo.venueName || ds.destinationPlace || '未定');
   const titleLabel = String(extInfo.label || (isProj ? '企画・行事' : '外部練習・企画'));
   const startWord = isProj ? '開始時刻' : '練習・企画開始';
@@ -1248,8 +1254,16 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
   const isDraftOnly = ds.status === 'draft';
   if (isDraftOnly && !canEditSchedule) return '';
 
-  const vObj = extInfo.venueObj || (dp?.venue_id && typeof getVenueById === 'function' ? getVenueById(dp.venue_id) : null);
+  const dpVenueObj = (dp?.venue_id && typeof getVenueById === 'function') ? getVenueById(dp.venue_id) : null;
+  const dpVenueIsSchoolInternal = Boolean(
+    dpVenueObj &&
+    typeof SCHOOL_INTERNAL_VENUE_RE !== 'undefined' &&
+    SCHOOL_INTERNAL_VENUE_RE.test(String(dpVenueObj.name || ''))
+  );
+  const vObj = extInfo.venueObj || ((!isProj || !dpVenueIsSchoolInternal) ? dpVenueObj : null);
   const venueName = String(vObj?.name || extInfo.venueName || ds.destinationPlace || '').trim();
+  const stageRow = Array.isArray(ds.timeline) ? ds.timeline.find(r => r && r.kind === 'stage') : null;
+  const startPlace = String((isProj && stageRow?.place) || venueName || '').trim();
   const arriveTargetHm = ds.mustArriveTime || (() => {
     const m = parseDayHm(ds.stageTime);
     return m !== null ? fmtDayHm(m - 15) : '09:15';
@@ -1313,7 +1327,7 @@ function renderRichPlanDayScheduleHTML(dp, dateIso, { isDiary = false } = {}) {
         <div class="px-2.5 py-2 rounded-xl bg-white border border-amber-300 min-w-0">
           <p class="text-[10px] font-extrabold text-amber-900">${isProj ? '🎉 開始' : '🏛️ 開始'}</p>
           <p class="text-sm font-extrabold text-slate-900 leading-tight">${esc(ds.stageTime || '—')}</p>
-          ${venueName ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(venueName)}</p>` : ''}
+          ${startPlace ? `<p class="text-[10px] text-slate-500 truncate mt-0.5">${esc(startPlace)}</p>` : ''}
         </div>
         <div class="px-2.5 py-2 rounded-xl bg-white border border-slate-200 min-w-0">
           <p class="text-[10px] font-extrabold text-slate-600">🏠 解散</p>

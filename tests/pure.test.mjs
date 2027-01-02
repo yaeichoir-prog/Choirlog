@@ -7747,3 +7747,18 @@ test('v20.179: 企画日の校内会場/開始時刻誤流用防止・day_schedu
   assert.ok(tpJs.includes('id="cp-event-id" class="w-full min-w-0 max-w-full'), '#cp-event-id に min-w-0 max-w-full が付いている');
   assert.ok(tpJs.includes('id="cp-venue-id" class="w-full min-w-0 max-w-full'), '#cp-venue-id に min-w-0 max-w-full が付いている');
 });
+
+test('v20.180: 企画日のホーム当日予定カード・しおり印刷で校内会場を誤表示せず開始場所を優先表示する', () => {
+  const esbJs = fs.readFileSync(path.join(ROOT, 'js/event_schedule_builder.js'), 'utf8');
+  // 校内会場フォールバックの無条件参照が完全に解消されていること
+  const rawFallbackMatches = esbJs.match(/const vObj = extInfo\.venueObj \|\| \(dp\?\.venue_id/g) || [];
+  assert.equal(rawFallbackMatches.length, 0, 'extInfo.venueObj || dp.venue_id の無ガードフォールバックが残っていないこと');
+
+  // printPlanDayScheduleSheet とホームカード描画の両方に dpVenueIsSchoolInternal ガードがあること
+  const guardMatches = esbJs.match(/const vObj = extInfo\.venueObj \|\| \(\(!isProj \|\| !dpVenueIsSchoolInternal\) \? dpVenueObj : null\);/g) || [];
+  assert.equal(guardMatches.length, 2, 'しおり印刷とホームカードの両方に企画日の校内会場除外ガードがあること');
+
+  // ホームカードの開始枠に stageRow.place 優先の startPlace が使われていること
+  assert.ok(esbJs.includes("const startPlace = String((isProj && stageRow?.place) || venueName || '').trim();"));
+  assert.ok(esbJs.includes("${startPlace ? `<p class=\"text-[10px] text-slate-500 truncate mt-0.5\">${esc(startPlace)}</p>` : ''}"));
+});

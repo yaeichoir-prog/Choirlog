@@ -522,6 +522,24 @@ function bindViewEvents() {
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
+  document.querySelectorAll('.ev-jump-edit-btn').forEach(btn => {
+    if (btn.dataset.evJumpEditBound === '1') return;
+    btn.dataset.evJumpEditBound = '1';
+    btn.addEventListener('click', async () => {
+      const eid = btn.dataset.evJumpEdit;
+      if (!eid || !(await canLeaveCurrentView('manageEvents'))) return;
+      ui.editingEventId = eid;
+      ui.evDraft = null;
+      const target = typeof getEventsList === 'function' ? getEventsList().find(ev => ev.id === eid) : null;
+      if (target) {
+        if (daysUntil(target.date) < 0) ui.showManagePastEvents = true;
+        ui.manageEvListTab = (typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(target)) ? 'partial' : 'stage';
+      }
+      ui.tab = 'manageEvents';
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
 }
 
 // ----------------------------------------------------------------------------
@@ -572,7 +590,7 @@ function getNavMenuGroups() {
         return (assignees.includes(myUid) && isDueSoon(t.due_date)) ? acc + 1 : acc;
       }, 0);
   const pastStageCount = (typeof getEventsList === 'function')
-    ? getEventsList().filter(ev => ev?.date && daysUntil(ev.date) < 0).length
+    ? getEventsList().filter(ev => ev?.date && !(typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev)) && daysUntil(ev.date) < 0).length
     : 0;
   const pendingAiTaskCount = isAdvisor()
     ? (db.tasks || []).filter(t => t && t.review_status === 'pending_review').length

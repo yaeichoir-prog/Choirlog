@@ -225,7 +225,9 @@ function renderEventScheduleSectionHTML(ev, isPast = false) {
 }
 
 function renderEventsView() {
-  const events = getEventsList();
+  const allEvents = getEventsList();
+  const isPartialEv = ev => typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev);
+  const events = allEvents.filter(ev => !isPartialEv(ev));
   const upcoming = events.filter(ev => daysUntil(ev.date) >= 0);
   const past = events.filter(ev => daysUntil(ev.date) < 0).reverse();
 
@@ -261,10 +263,10 @@ function renderEventsView() {
     });
   });
 
-  // 親子連動マップ（親ID -> 子予定配列、ID -> イベント）
-  const eventByIdMap = new Map(events.map(e => [String(e.id), e]));
+  // 親子連動マップ（親ID -> 子予定配列、ID -> イベント：一部部員の予定 meeting も含む）
+  const eventByIdMap = new Map(allEvents.map(e => [String(e.id), e]));
   const childEventsByParentId = new Map();
-  events.forEach(e => {
+  allEvents.forEach(e => {
     const pid = String(e.parentEventId || '').trim();
     if (!pid) return;
     if (!childEventsByParentId.has(pid)) childEventsByParentId.set(pid, []);
@@ -425,23 +427,27 @@ function renderEventsView() {
             ` : ''}
 
             ${childEvents.length ? `
-              <div class="p-2.5 rounded-2xl bg-teal-50/60 border border-teal-200 space-y-1.5">
-                <p class="text-[10px] font-extrabold text-teal-900">🔗 連動予定（${childEvents.length}件・本番日変更で一括同期）</p>
+              <div class="p-2.5 rounded-2xl bg-violet-50/50 border border-violet-200 space-y-1.5">
+                <p class="text-[10px] font-extrabold text-violet-950">🔗 連動予定（${childEvents.length}件・本番日変更で一括同期）</p>
                 <div class="space-y-1">
                   ${childEvents.map(ch => {
+                    const chIsPartial = isPartialEv(ch);
                     const chOff = typeof formatParentEventOffsetLabel === 'function' ? formatParentEventOffsetLabel(ch.parentOffsetDays) : '連動';
                     const chVenueObj = ch.venueId && typeof getVenueById === 'function' ? getVenueById(ch.venueId) : null;
                     const chVenue = chVenueObj?.name || ch.venue || '';
                     return `
-                      <div class="px-2.5 py-1.5 rounded-xl bg-white border border-teal-200 flex items-center justify-between gap-2 flex-wrap">
+                      <div class="px-2.5 py-1.5 rounded-xl bg-white border ${chIsPartial ? 'border-violet-200' : 'border-teal-200'} flex items-center justify-between gap-2 flex-wrap">
                         <div class="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
-                          <span class="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 text-[9px] font-extrabold shrink-0">${esc(chOff)}</span>
+                          ${chIsPartial ? '<span class="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9px] font-extrabold shrink-0">👥 一部部員</span>' : ''}
+                          <span class="px-1.5 py-0.5 rounded ${chIsPartial ? 'bg-violet-50 text-violet-800 border border-violet-200' : 'bg-teal-100 text-teal-900'} text-[9px] font-extrabold shrink-0">${esc(chOff)}</span>
                           <span class="text-[11px] font-extrabold text-slate-700 shrink-0">${esc(formatShortDate(ch.date))}</span>
                           <span class="text-[11px] font-extrabold text-slate-900 break-words">${esc(ch.name)}</span>
                           ${chVenue ? `<span class="text-[10px] font-bold text-slate-500">📍 ${esc(chVenue)}</span>` : ''}
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
-                          <button type="button" data-ev-jump-card="${esc(ch.id)}" class="ev-jump-card-btn px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">表示</button>
+                          ${chIsPartial
+                            ? `<button type="button" data-ev-jump-date="${esc(String(ch.date || '').slice(0, 10))}" class="ev-jump-date-btn px-2 py-0.5 rounded-lg bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-900 text-[10px] font-extrabold">📅 その日を見る</button>`
+                            : `<button type="button" data-ev-jump-card="${esc(ch.id)}" class="ev-jump-card-btn px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold">表示</button>`}
                           ${canManageEvents() ? `<button type="button" data-ev-jump-edit="${esc(ch.id)}" class="ev-jump-edit-btn px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[10px] font-extrabold">編集</button>` : ''}
                         </div>
                       </div>
@@ -694,13 +700,11 @@ function bindEventsEvents() {
     }
   }));
 
-  document.querySelectorAll('.ev-jump-edit-btn').forEach(b => b.addEventListener('click', () => {
-    const eid = b.dataset.evJumpEdit;
-    ui.editingEventId = eid;
-    ui.evDraft = null;
-    const target = getEventsList().find(ev => ev.id === eid);
-    if (target && daysUntil(target.date) < 0) ui.showManagePastEvents = true;
-    ui.tab = 'manageEvents';
+  document.querySelectorAll('.ev-jump-date-btn').forEach(b => b.addEventListener('click', () => {
+    const d = String(b.dataset.evJumpDate || '').slice(0, 10);
+    if (!d) return;
+    ui.practiceDate = d;
+    ui.tab = 'today';
     renderView();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }));
@@ -1240,7 +1244,7 @@ function renderManageEventsView() {
                 <option value="concert" ${(draft.eventType || 'concert') === 'concert' ? 'selected' : ''}>🎤 定期演奏会・コンサート（順位・講評なし）</option>
                 <option value="festival" ${draft.eventType === 'festival' ? 'selected' : ''}>🎶 合唱祭・講評会（順位なし・講評あり）</option>
                 <option value="competition" ${draft.eventType === 'competition' ? 'selected' : ''}>🏆 コンクール（順位・点数・講評あり）</option>
-                <option value="meeting" ${draft.eventType === 'meeting' ? 'selected' : ''}>📋 会議・説明会・関連予定（本番連動可）</option>
+                <option value="meeting" ${draft.eventType === 'meeting' ? 'selected' : ''}>👥 一部部員の予定（会議・説明会・本番連動可）</option>
               </select>
             </div>
             <div>
@@ -1637,104 +1641,248 @@ function renderManageEventsView() {
         </form>
       </section>
 
-      <!-- 登録済みの本番一覧（今後の本番を初期表示・過去分は初期折りたたみ） -->
+      <!-- 登録済みの本番・一部部員予定一覧（タブ分離・検索・年月グループ・コンパクトカード） -->
       ${(() => {
-        const upcomingEvents = events.filter(ev => daysUntil(ev.date) >= 0);
-        const pastEvents = events.filter(ev => daysUntil(ev.date) < 0).reverse();
-        const editingIsPast = Boolean(editingEv && pastEvents.some(ev => ev.id === editingEv.id));
-        const isManagePastOpen = ui.showManagePastEvents === undefined ? editingIsPast : Boolean(ui.showManagePastEvents);
-        const songsById = typeof getSongByIdMap === 'function'
-          ? getSongByIdMap()
-          : new Map((db.songs || []).map(s => [String(s.id), s]));
-        const renderManageEventCard = (ev, isPast = false) => {
-          const cd = countdownBadge(daysUntil(ev.date));
-          const useStg = hasEventStages(ev);
-          const stgList = useStg ? getEventStagesWithSongs(ev, songsById) : [];
-          const evSongs = getEventSongs(ev, songsById);
-          const fromGcal = typeof isGcalImportedEvent === 'function' && isGcalImportedEvent(ev);
-          return `
-            <article class="p-3.5 rounded-2xl border ${editingEv?.id === ev.id ? 'bg-amber-50/70 border-amber-400' : (isPast ? 'bg-slate-50 border-slate-200 opacity-85' : 'bg-slate-50 border-slate-200')} space-y-2">
-              <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${cd.cls}">${cd.text}</span>
-                    <span class="text-[10px] font-bold text-slate-500">${esc(formatJPDate(ev.date))}</span>
-                    ${fromGcal ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">📅 カレンダー取込</span>' : ''}
-                    ${useStg ? `<span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[9px] font-extrabold">${stgList.length}ステージ制</span>` : ''}
-                  </div>
-                  <p class="text-sm font-extrabold text-slate-900 mt-1 break-words">${esc(ev.name)}</p>
-                  ${(() => {
-                    const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
-                    const vName = vObj?.name || ev.venue || '';
-                    if (!vName) return '';
-                    return `<p class="text-[10px] text-slate-600 break-words">📍 ${esc(vName)}${vObj ? ' <span class="px-1 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[9px] font-extrabold">会場DB連携済</span>' : ''}</p>`;
-                  })()}
-                  ${ev.note ? `<p class="text-[10px] text-slate-500 break-words">📝 ${esc(ev.note)}</p>` : ''}
-                </div>
-                <div class="flex items-center gap-1.5 flex-wrap sm:justify-end shrink-0">
-                  <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn min-h-[40px] px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">🗓️ 当日予定</button>
-                  <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-800 text-[11px] font-extrabold">編集・構成</button>
-                  <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn min-h-[40px] px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
-                </div>
-              </div>
-              ${useStg ? `
-                <div class="space-y-1 pt-1.5 border-t border-slate-200/70">
-                  ${stgList.map(st => `
-                    <div class="flex items-center gap-1 flex-wrap text-[10px]">
-                      <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-extrabold">${esc(st.label)}</span>
-                      ${st.title ? `<span class="font-extrabold text-slate-700 mr-1">${esc(st.title)}：</span>` : ''}
-                      ${st.songs.length
-                        ? st.songs.map((s, i) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-800 font-bold">${i + 1}. ${esc(s.title)}</span>`).join('')
-                        : '<span class="text-slate-500">曲未設定</span>'}
-                    </div>
-                  `).join('')}
-                </div>
-              ` : `
-                <div class="flex flex-wrap gap-1 pt-1 border-t border-slate-200/70">
-                  ${evSongs.length
-                    ? evSongs.map((s, i) => `<span class="px-2 py-0.5 rounded-lg bg-white border border-indigo-200 text-indigo-900 text-[10px] font-extrabold">${i + 1}. ${esc(s.title)}</span>`).join('')
-                    : '<span class="text-[10px] text-slate-500">※演奏曲はまだ未選択です</span>'}
-                </div>
-              `}
-            </article>
-          `;
-        };
+        const isPartialEv = ev => typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev);
+        const editingIsPartial = Boolean(editingEv && isPartialEv(editingEv));
+        const activeListTab = ui.manageEvListTab || (editingIsPartial ? 'partial' : 'stage');
+        const typeFilter = ui.manageEvTypeFilter || 'all';
+        const searchQ = String(ui.manageEvSearch || '');
+        const upcomingStageCount = events.filter(ev => !isPartialEv(ev) && daysUntil(ev.date) >= 0).length;
+        const upcomingPartialCount = events.filter(ev => isPartialEv(ev) && daysUntil(ev.date) >= 0).length;
+        const typeChips = [
+          { id: 'all', label: 'すべて' },
+          { id: 'concert', label: '🎤 演奏会' },
+          { id: 'festival', label: '🎶 合唱祭' },
+          { id: 'competition', label: '🏆 コンクール' }
+        ];
         return `
-          <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 space-y-2.5 shadow-sm">
-            <div class="flex items-center justify-between gap-2 flex-wrap">
-              <h3 class="text-xs font-extrabold text-slate-900">📅 今後の本番一覧（${upcomingEvents.length}件）</h3>
-              <div class="flex items-center gap-1.5 flex-wrap">
+          <section class="lg:col-span-5 lg:sticky lg:top-20 bg-white rounded-3xl border border-slate-200 p-4 md:p-5 flex flex-col gap-3 shadow-sm lg:max-h-[calc(100vh-6rem)]">
+            <div class="shrink-0 space-y-2.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <button type="button" data-mg-list-tab="stage"
+                    class="mg-ev-list-tab-btn px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${activeListTab === 'stage' ? 'bg-navy-900 border-navy-900 text-white shadow-sm' : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'}">
+                    🎤 今後の本番（${upcomingStageCount}）
+                  </button>
+                  <button type="button" data-mg-list-tab="partial"
+                    class="mg-ev-list-tab-btn px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${activeListTab === 'partial' ? 'bg-violet-700 border-violet-700 text-white shadow-sm' : 'bg-violet-50 hover:bg-violet-100 border-violet-200 text-violet-900'}">
+                    👥 一部部員（${upcomingPartialCount}）
+                  </button>
+                </div>
+                <button type="button" data-jump-tab="stageHistory" class="jump-tab-btn px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition shrink-0">
+                  🏛️ 履歴 ›
+                </button>
+              </div>
+
+              <div class="relative">
+                <input id="mg-ev-search" type="search" value="${esc(searchQ)}" placeholder="名前・会場・メモで検索…"
+                  class="w-full min-h-[38px] pl-3 pr-9 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800 placeholder:text-slate-400">
+                ${searchQ ? `<button type="button" id="mg-ev-search-clear" aria-label="検索をクリア" class="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-extrabold flex items-center justify-center">×</button>` : ''}
+              </div>
+
+              <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                ${activeListTab === 'stage' ? `
+                  <div class="flex items-center gap-1 flex-wrap">
+                    ${typeChips.map(ch => `
+                      <button type="button" data-mg-type-filter="${ch.id}"
+                        class="mg-ev-type-filter-btn px-2 py-1 rounded-lg border text-[10px] font-extrabold transition ${typeFilter === ch.id ? 'bg-indigo-600 border-indigo-700 text-white' : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-600'}">
+                        ${esc(ch.label)}
+                      </button>
+                    `).join('')}
+                  </div>
+                ` : '<span class="text-[10px] font-bold text-violet-800">練習カウント外・ホームに紫枠で表示</span>'}
                 ${typeof isGcalImportedEvent === 'function' && events.some(isGcalImportedEvent) ? `
-                  <button type="button" id="mg-open-gcal-cleanup-btn" class="px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold">
-                    🧹 カレンダー取込を整理
+                  <button type="button" id="mg-open-gcal-cleanup-btn" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[10px] font-extrabold shrink-0">
+                    🧹 取込整理
                   </button>
                 ` : ''}
-                <button type="button" data-jump-tab="stageHistory" class="jump-tab-btn px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-extrabold transition">
-                  🏛️ 過去ステージ履歴 ›
-                </button>
               </div>
             </div>
-            <div class="space-y-2.5">
-              ${upcomingEvents.length
-                ? upcomingEvents.map(ev => renderManageEventCard(ev, false)).join('')
-                : `<p class="text-center text-xs text-slate-500 py-4">${pastEvents.length ? '予定されている今後の本番はありません' : '本番はまだ登録されていません'}</p>`}
+
+            <div id="mg-ev-list-body" class="space-y-3 lg:overflow-y-auto lg:pr-1 lg:min-h-0">
+              ${buildManageEventsListBodyHTML(events, editingEv?.id || '')}
             </div>
-            ${pastEvents.length ? `
-              <div class="pt-2 border-t border-slate-200/70 space-y-2">
-                <button type="button" id="mg-toggle-past-ev-btn" class="w-full py-2 rounded-2xl bg-slate-200/80 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
-                  ${isManagePastOpen ? `▲ 終了した本番を閉じる（${pastEvents.length}件）` : `▼ 終了した本番を表示（${pastEvents.length}件）`}
-                </button>
-                ${isManagePastOpen ? `
-                  <div class="space-y-2.5">
-                    ${pastEvents.map(ev => renderManageEventCard(ev, true)).join('')}
-                  </div>
-                ` : ''}
-              </div>
-            ` : ''}
           </section>
         `;
       })()}
     </div>
+  `;
+}
+
+function buildManageEventsListBodyHTML(events, editingEventId = '') {
+  const isPartialEv = ev => typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev);
+  const editingEv = editingEventId ? events.find(e => e.id === editingEventId) : null;
+  const activeListTab = ui.manageEvListTab || (editingEv && isPartialEv(editingEv) ? 'partial' : 'stage');
+  const typeFilter = activeListTab === 'stage' ? (ui.manageEvTypeFilter || 'all') : 'all';
+  const q = String(ui.manageEvSearch || '').trim().toLowerCase();
+  const expandedMap = ui.manageEvExpandedIds || {};
+  const eventByIdMap = new Map(events.map(e => [String(e.id), e]));
+  const songsById = typeof getSongByIdMap === 'function'
+    ? getSongByIdMap()
+    : new Map((db.songs || []).map(s => [String(s.id), s]));
+
+  const tabFiltered = events.filter(ev => activeListTab === 'partial' ? isPartialEv(ev) : !isPartialEv(ev));
+  const matchesFilter = ev => {
+    if (typeFilter !== 'all') {
+      const et = typeof resolveEventType === 'function' ? resolveEventType(ev) : (ev.eventType || 'concert');
+      if (et !== typeFilter) return false;
+    }
+    if (!q) return true;
+    const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+    const vName = vObj?.name || ev.venue || '';
+    const hay = `${ev.name || ''} ${vName} ${ev.seriesKey || ''} ${ev.note || ''}`.toLowerCase();
+    return hay.includes(q);
+  };
+
+  const upcomingEvents = tabFiltered.filter(ev => daysUntil(ev.date) >= 0 && matchesFilter(ev));
+  const pastEvents = tabFiltered.filter(ev => daysUntil(ev.date) < 0 && matchesFilter(ev)).reverse();
+  const editingIsPast = Boolean(editingEv && pastEvents.some(ev => ev.id === editingEv.id));
+  const isManagePastOpen = ui.showManagePastEvents === undefined ? editingIsPast : Boolean(ui.showManagePastEvents);
+
+  const parseParts = iso => {
+    const clean = String(iso || '').slice(0, 10);
+    const p = clean.split('-').map(Number);
+    const wd = typeof getWeekdayJP === 'function' ? getWeekdayJP(clean) : '';
+    if (p.length !== 3 || !p[1] || !p[2]) return { groupKey: '未設定', monthLabel: '日程', dayText: '—' };
+    return { groupKey: `${p[0]}年${p[1]}月`, monthLabel: `${p[1]}月`, dayText: `${p[2]}${wd ? `(${wd})` : ''}` };
+  };
+
+  const renderCard = (ev, isPast = false) => {
+    const dLeft = daysUntil(ev.date);
+    const cd = countdownBadge(dLeft);
+    const cal = parseParts(ev.date);
+    const isPartial = isPartialEv(ev);
+    const isEditing = editingEventId === ev.id;
+    const evMeta = typeof getEventTypeMeta === 'function'
+      ? getEventTypeMeta(ev)
+      : { icon: '🎤', shortLabel: '演奏会', badgeCls: 'bg-indigo-50 border-indigo-200 text-indigo-900' };
+    const useStg = !isPartial && hasEventStages(ev);
+    const stgList = useStg ? getEventStagesWithSongs(ev, songsById) : [];
+    const evSongs = isPartial ? [] : getEventSongs(ev, songsById);
+    const fromGcal = typeof isGcalImportedEvent === 'function' && isGcalImportedEvent(ev);
+    const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+    const vName = vObj?.name || ev.venue || '';
+    const parentEvObj = ev.parentEventId ? (eventByIdMap.get(String(ev.parentEventId)) || null) : null;
+    const parentOffLabel = parentEvObj && typeof formatParentEventOffsetLabel === 'function'
+      ? formatParentEventOffsetLabel(ev.parentOffsetDays)
+      : '';
+    const cleanNote = String(ev.note || '').replace(/^\[Googleカレンダー連携\]\s*/, '').trim();
+    const hasDetail = Boolean(cleanNote || evSongs.length || stgList.length || vObj);
+    const isDetailOpen = Boolean(expandedMap[ev.id]);
+
+    const chipTopCls = isPast
+      ? 'bg-slate-200 text-slate-700'
+      : (isPartial
+        ? 'bg-violet-600 text-white'
+        : (dLeft <= 7 ? 'bg-rose-600 text-white' : (dLeft <= 21 ? 'bg-amber-400 text-navy-950' : 'bg-navy-900 text-white')));
+    const chipBorderCls = isPast
+      ? 'border-slate-200 bg-white'
+      : (isPartial ? 'border-violet-200 bg-violet-50/60' : (dLeft <= 7 ? 'border-rose-200 bg-rose-50/40' : 'border-slate-200 bg-white'));
+
+    const summaryParts = [];
+    summaryParts.push(vName ? `📍 ${vName}` : '📍 会場未定');
+    if (!isPartial) {
+      if (useStg) summaryParts.push(`🎼 ${evSongs.length}曲(${stgList.length}ステ)`);
+      else if (evSongs.length > 0) summaryParts.push(`🎼 ${evSongs.length}曲`);
+    }
+
+    return `
+      <article class="p-3 rounded-2xl border transition ${isEditing ? 'bg-amber-50/80 border-amber-400 ring-1 ring-amber-300' : (isPast ? 'bg-slate-50 border-slate-200 opacity-85' : (isPartial ? 'bg-violet-50/35 border-violet-200 hover:border-violet-300' : 'bg-slate-50/80 border-slate-200 hover:border-slate-300'))} space-y-2">
+        <div class="flex items-start gap-2.5">
+          <div class="w-12 shrink-0 rounded-xl border ${chipBorderCls} overflow-hidden text-center">
+            <div class="py-0.5 text-[9px] font-extrabold leading-tight ${chipTopCls}">${esc(cal.monthLabel)}</div>
+            <div class="py-1 px-0.5">
+              <p class="text-[11px] font-extrabold text-slate-900 leading-none">${esc(cal.dayText)}</p>
+              <p class="text-[8px] font-extrabold mt-0.5 leading-tight ${dLeft >= 0 && dLeft <= 7 ? 'text-rose-600' : 'text-slate-500'}">${esc(cd.text)}</p>
+            </div>
+          </div>
+
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex items-center gap-1 flex-wrap">
+              <span class="px-1.5 py-0.5 rounded border text-[9px] font-extrabold ${evMeta.badgeCls}">${evMeta.icon} ${esc(evMeta.shortLabel)}</span>
+              ${parentEvObj ? `<span class="px-1.5 py-0.5 rounded bg-violet-100 border border-violet-200 text-violet-900 text-[9px] font-extrabold max-w-full truncate">🔗 ${esc(parentEvObj.name)}の${esc(parentOffLabel)}</span>` : ''}
+              ${fromGcal ? '<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">📅 取込</span>' : ''}
+              ${isEditing ? '<span class="px-1.5 py-0.5 rounded bg-amber-400 text-navy-950 text-[9px] font-extrabold">編集中</span>' : ''}
+            </div>
+            <p class="text-[13px] font-extrabold text-slate-900 leading-snug break-words">${esc(ev.name)}</p>
+            <p class="text-[11px] font-bold text-slate-500 truncate">${esc(summaryParts.join(' ・ '))}</p>
+          </div>
+        </div>
+
+        ${(isDetailOpen && hasDetail) ? `
+          <div class="pt-2 border-t border-slate-200/70 space-y-1.5 text-[10px]">
+            ${vObj ? `<p class="font-bold text-indigo-700">📍 ${esc(vObj.name)} <span class="px-1 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[9px] font-extrabold">会場DB連携済</span></p>` : ''}
+            ${cleanNote ? `<p class="text-slate-600 whitespace-pre-wrap break-words leading-relaxed">📝 ${esc(cleanNote)}</p>` : ''}
+            ${!isPartial ? (useStg ? `
+              <div class="space-y-1">
+                ${stgList.map(st => `
+                  <div class="flex items-center gap-1 flex-wrap">
+                    <span class="px-1.5 py-0.5 rounded bg-indigo-600 text-white font-extrabold">${esc(st.label)}</span>
+                    ${st.title ? `<span class="font-extrabold text-slate-700">${esc(st.title)}：</span>` : ''}
+                    ${st.songs.length
+                      ? st.songs.map((s, i) => `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-800 font-bold">${i + 1}. ${esc(s.title)}</span>`).join('')
+                      : '<span class="text-slate-500">曲未設定</span>'}
+                  </div>
+                `).join('')}
+              </div>
+            ` : (evSongs.length ? `
+              <div class="flex flex-wrap gap-1">
+                ${evSongs.map((s, i) => `<span class="px-1.5 py-0.5 rounded bg-white border border-indigo-200 text-indigo-900 font-extrabold">${i + 1}. ${esc(s.title)}</span>`).join('')}
+              </div>
+            ` : '')) : ''}
+          </div>
+        ` : ''}
+
+        <div class="flex items-center gap-1.5 flex-wrap pt-1.5 border-t border-slate-200/70">
+          <button type="button" data-edit-ev="${esc(ev.id)}" class="edit-ev-btn min-h-[36px] px-2.5 py-1 rounded-xl bg-white hover:bg-amber-50 border border-slate-300 text-slate-800 text-[11px] font-extrabold">✏️ 編集</button>
+          <button type="button" data-mg-day-ev="${esc(ev.id)}" class="mg-day-ev-btn min-h-[36px] px-2.5 py-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-[11px] font-extrabold">🗓️ 当日予定</button>
+          ${hasDetail ? `<button type="button" data-mg-toggle-detail="${esc(ev.id)}" class="mg-toggle-detail-btn min-h-[36px] px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-extrabold">${isDetailOpen ? '詳細 ▲' : '詳細 ▼'}</button>` : ''}
+          <button type="button" data-del-ev="${esc(ev.id)}" class="del-ev-btn ml-auto min-h-[36px] px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-extrabold">削除</button>
+        </div>
+      </article>
+    `;
+  };
+
+  const renderGrouped = (list, isPast = false) => {
+    const groups = [];
+    list.forEach(ev => {
+      const { groupKey } = parseParts(ev.date);
+      const last = groups[groups.length - 1];
+      if (last && last.key === groupKey) last.items.push(ev);
+      else groups.push({ key: groupKey, items: [ev] });
+    });
+    return groups.map(grp => `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between px-1">
+          <span class="text-[11px] font-extrabold text-slate-600">${esc(grp.key)}</span>
+          <span class="text-[10px] font-bold text-slate-400">${grp.items.length}件</span>
+        </div>
+        <div class="space-y-2">
+          ${grp.items.map(ev => renderCard(ev, isPast)).join('')}
+        </div>
+      </div>
+    `).join('');
+  };
+
+  const emptyMsg = q || typeFilter !== 'all'
+    ? '条件に一致する予定はありません'
+    : (activeListTab === 'partial'
+      ? (pastEvents.length ? '今後の「一部部員の予定」はありません' : '「一部部員の予定」はまだ登録されていません')
+      : (pastEvents.length ? '予定されている今後の本番はありません' : '本番はまだ登録されていません'));
+
+  return `
+    ${upcomingEvents.length ? renderGrouped(upcomingEvents, false) : `<p class="text-center text-xs text-slate-500 py-5">${esc(emptyMsg)}</p>`}
+    ${pastEvents.length ? `
+      <div class="pt-2 border-t border-slate-200/70 space-y-2">
+        <button type="button" id="mg-toggle-past-ev-btn" class="w-full py-2 rounded-2xl bg-slate-200/80 hover:bg-slate-200 text-slate-700 text-xs font-extrabold">
+          ${isManagePastOpen
+            ? `▲ ${activeListTab === 'partial' ? '終了した一部部員の予定' : '終了した本番'}を閉じる（${pastEvents.length}件）`
+            : `▼ ${activeListTab === 'partial' ? '終了した一部部員の予定' : '終了した本番'}を表示（${pastEvents.length}件）`}
+        </button>
+        ${isManagePastOpen ? `<div class="space-y-3">${renderGrouped(pastEvents, true)}</div>` : ''}
+      </div>
+    ` : ''}
   `;
 }
 
@@ -1745,13 +1893,57 @@ function bindManageEventsEvents() {
     if (typeof openGcalEventsCleanupModal === 'function') openGcalEventsCleanupModal();
   });
 
-  document.getElementById('mg-toggle-past-ev-btn')?.addEventListener('click', () => {
+  document.querySelectorAll('.mg-ev-list-tab-btn').forEach(b => b.addEventListener('click', () => {
     syncEventDraftInputs();
-    const curOpen = ui.showManagePastEvents === undefined
-      ? Boolean(ui.editingEventId && getEventsList().some(ev => ev.id === ui.editingEventId && daysUntil(ev.date) < 0))
-      : Boolean(ui.showManagePastEvents);
-    ui.showManagePastEvents = !curOpen;
+    ui.manageEvListTab = b.dataset.mgListTab || 'stage';
+    ui.showManagePastEvents = undefined;
     renderView();
+  }));
+
+  document.querySelectorAll('.mg-ev-type-filter-btn').forEach(b => b.addEventListener('click', () => {
+    syncEventDraftInputs();
+    ui.manageEvTypeFilter = b.dataset.mgTypeFilter || 'all';
+    renderView();
+  }));
+
+  document.getElementById('mg-ev-search')?.addEventListener('input', e => {
+    ui.manageEvSearch = String(e.target?.value || '');
+    const listBody = document.getElementById('mg-ev-list-body');
+    if (listBody) {
+      listBody.innerHTML = buildManageEventsListBodyHTML(getEventsList(), ui.editingEventId || '');
+    }
+    const clearBtn = document.getElementById('mg-ev-search-clear');
+    if (ui.manageEvSearch && !clearBtn) {
+      const wrap = e.target.parentElement;
+      if (wrap) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'mg-ev-search-clear';
+        btn.setAttribute('aria-label', '検索をクリア');
+        btn.className = 'absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-extrabold flex items-center justify-center';
+        btn.textContent = '×';
+        btn.addEventListener('click', () => {
+          ui.manageEvSearch = '';
+          const inp = document.getElementById('mg-ev-search');
+          if (inp) inp.value = '';
+          btn.remove();
+          const lb = document.getElementById('mg-ev-list-body');
+          if (lb) lb.innerHTML = buildManageEventsListBodyHTML(getEventsList(), ui.editingEventId || '');
+        });
+        wrap.appendChild(btn);
+      }
+    } else if (!ui.manageEvSearch && clearBtn) {
+      clearBtn.remove();
+    }
+  });
+
+  document.getElementById('mg-ev-search-clear')?.addEventListener('click', e => {
+    ui.manageEvSearch = '';
+    const inp = document.getElementById('mg-ev-search');
+    if (inp) inp.value = '';
+    e.currentTarget.remove();
+    const lb = document.getElementById('mg-ev-list-body');
+    if (lb) lb.innerHTML = buildManageEventsListBodyHTML(getEventsList(), ui.editingEventId || '');
   });
 
   ensureEventDraftBeforeUnload();
@@ -2472,77 +2664,115 @@ function bindManageEventsEvents() {
     }
   });
 
-  document.querySelectorAll('.mg-day-ev-btn').forEach(b => b.addEventListener('click', () => {
-    const eid = b.dataset.mgDayEv;
-    if (eid && typeof openEventDayScheduleBuilderModal === 'function') {
-      openEventDayScheduleBuilderModal(eid);
+  document.getElementById('mg-ev-list-body')?.addEventListener('click', async e => {
+    const pastBtn = e.target.closest('#mg-toggle-past-ev-btn');
+    if (pastBtn) {
+      syncEventDraftInputs();
+      const allEvs = getEventsList();
+      const isPartialEv = ev => typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev);
+      const editingEv = ui.editingEventId ? allEvs.find(x => x.id === ui.editingEventId) : null;
+      const curTab = ui.manageEvListTab || (editingEv && isPartialEv(editingEv) ? 'partial' : 'stage');
+      const curOpen = ui.showManagePastEvents === undefined
+        ? Boolean(editingEv && (curTab === 'partial' ? isPartialEv(editingEv) : !isPartialEv(editingEv)) && daysUntil(editingEv.date) < 0)
+        : Boolean(ui.showManagePastEvents);
+      ui.showManagePastEvents = !curOpen;
+      const lb = document.getElementById('mg-ev-list-body');
+      if (lb) lb.innerHTML = buildManageEventsListBodyHTML(allEvs, ui.editingEventId || '');
+      return;
     }
-  }));
 
-  document.querySelectorAll('.edit-ev-btn').forEach(b => b.addEventListener('click', async () => {
-    const nextId = b.dataset.editEv;
-    if (ui.editingEventId !== nextId && isEventDraftDirty(ui.evDraft)) {
-      const ok = await openConfirmDialog({
-        title: '未保存の変更があります',
-        message: '編集中の内容を破棄して別の本番の編集に切り替えますか？',
-        confirmLabel: '切り替える',
-        cancelLabel: '編集を続ける',
-        tone: 'danger',
-        stackButtons: true
-      });
-      if (!ok) return;
+    const detailBtn = e.target.closest('.mg-toggle-detail-btn');
+    if (detailBtn) {
+      const eid = detailBtn.dataset.mgToggleDetail;
+      if (!eid) return;
+      if (!ui.manageEvExpandedIds) ui.manageEvExpandedIds = {};
+      ui.manageEvExpandedIds[eid] = !ui.manageEvExpandedIds[eid];
+      const lb = document.getElementById('mg-ev-list-body');
+      if (lb) lb.innerHTML = buildManageEventsListBodyHTML(getEventsList(), ui.editingEventId || '');
+      return;
     }
-    ui.editingEventId = nextId;
-    ui.evDraft = null;
-    clearEventDraftSession();
-    renderView();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }));
 
-  document.querySelectorAll('.del-ev-btn').forEach(b => b.addEventListener('click', async () => {
-    const id = b.dataset.delEv;
-    const current = getEventsList();
-    const target = current.find(ev => ev.id === id);
-    if (!target) return;
-    const linkedRecCount = (db.memos || []).filter(m => String(m.event_id || '') === String(id)).length;
-    const linkedPostLinks = (db.postEventLinks || []).filter(l => String(l.event_id || '') === String(id)).length;
-    const linkedJudgeCount = (db.competitionJudges || []).filter(j => String(j.event_id || '') === String(id)).length;
-    const linkedNoteCount = (db.competitionNotes || []).filter(n => String(n.event_id || '') === String(id)).length;
-    const hasResult = (db.competitionRecords || []).some(r => String(r.event_id || '') === String(id));
-    const totalMemoLinks = linkedRecCount + linkedPostLinks;
-    const details = [];
-    if (hasResult) details.push('大会結果');
-    if (linkedJudgeCount) details.push(`審査講評 ${linkedJudgeCount}件`);
-    if (linkedNoteCount) details.push(`大会メモ ${linkedNoteCount}件`);
-    if (totalMemoLinks) details.push(`紐付けつぶやき ${totalMemoLinks}件`);
-    const confirmMsg = details.length
-      ? `本番「${target.name}」には関連データ（${details.join('・')}）があります。\n\n削除すると大会結果・審査講評・大会メモは削除され、つぶやき本体は紐付け解除として残ります。本当に削除しますか？`
-      : `本番「${target.name}」（${formatJPDate(target.date)}）を削除しますか？`;
-    const ok = await openConfirmDialog({ title: '🗑️ 本番予定の削除', message: confirmMsg, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
-    if (!ok) return;
-    b.disabled = true;
-    try {
-      if (typeof deleteSingleEventInSupabase === 'function') {
-        await deleteSingleEventInSupabase(id);
-      } else {
-        if (typeof markGcalSyncItemsIgnoredForEvents === 'function') {
-          await markGcalSyncItemsIgnoredForEvents([target]);
-        }
-        await mutateEventInSupabase(list => list.filter(ev => ev.id !== id));
+    const dayBtn = e.target.closest('.mg-day-ev-btn');
+    if (dayBtn) {
+      const eid = dayBtn.dataset.mgDayEv;
+      if (eid && typeof openEventDayScheduleBuilderModal === 'function') {
+        openEventDayScheduleBuilderModal(eid);
       }
-      if (ui.editingEventId === id) {
-        ui.editingEventId = '';
-        ui.evDraft = null;
+      return;
+    }
+
+    const editBtn = e.target.closest('.edit-ev-btn');
+    if (editBtn) {
+      const nextId = editBtn.dataset.editEv;
+      if (ui.editingEventId !== nextId && isEventDraftDirty(ui.evDraft)) {
+        const ok = await openConfirmDialog({
+          title: '未保存の変更があります',
+          message: '編集中の内容を破棄して別の本番の編集に切り替えますか？',
+          confirmLabel: '切り替える',
+          cancelLabel: '編集を続ける',
+          tone: 'danger',
+          stackButtons: true
+        });
+        if (!ok) return;
+      }
+      ui.editingEventId = nextId;
+      ui.evDraft = null;
+      const targetEv = getEventsList().find(ev => ev.id === nextId);
+      if (targetEv && typeof isPartialMemberEvent === 'function') {
+        ui.manageEvListTab = isPartialMemberEvent(targetEv) ? 'partial' : 'stage';
+      }
       clearEventDraftSession();
-      }
-      if (ui.selectedEventId === id) ui.selectedEventId = '';
       renderView();
-      showToast(`本番「${target.name}」を削除しました`, 'info');
-    } catch (err) {
-      b.disabled = false;
-      showToast(`削除エラー: ${err?.message || err}`, 'error');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
     }
-  }));
+
+    const delBtn = e.target.closest('.del-ev-btn');
+    if (delBtn) {
+      const id = delBtn.dataset.delEv;
+      const current = getEventsList();
+      const target = current.find(ev => ev.id === id);
+      if (!target) return;
+      const linkedRecCount = (db.memos || []).filter(m => String(m.event_id || '') === String(id)).length;
+      const linkedPostLinks = (db.postEventLinks || []).filter(l => String(l.event_id || '') === String(id)).length;
+      const linkedJudgeCount = (db.competitionJudges || []).filter(j => String(j.event_id || '') === String(id)).length;
+      const linkedNoteCount = (db.competitionNotes || []).filter(n => String(n.event_id || '') === String(id)).length;
+      const hasResult = (db.competitionRecords || []).some(r => String(r.event_id || '') === String(id));
+      const totalMemoLinks = linkedRecCount + linkedPostLinks;
+      const details = [];
+      if (hasResult) details.push('大会結果');
+      if (linkedJudgeCount) details.push(`審査講評 ${linkedJudgeCount}件`);
+      if (linkedNoteCount) details.push(`大会メモ ${linkedNoteCount}件`);
+      if (totalMemoLinks) details.push(`紐付けつぶやき ${totalMemoLinks}件`);
+      const confirmMsg = details.length
+        ? `本番「${target.name}」には関連データ（${details.join('・')}）があります。\n\n削除すると大会結果・審査講評・大会メモは削除され、つぶやき本体は紐付け解除として残ります。本当に削除しますか？`
+        : `本番「${target.name}」（${formatJPDate(target.date)}）を削除しますか？`;
+      const ok = await openConfirmDialog({ title: '🗑️ 本番予定の削除', message: confirmMsg, confirmLabel: '削除する', cancelLabel: 'キャンセル', tone: 'danger', stackButtons: true });
+      if (!ok) return;
+      delBtn.disabled = true;
+      try {
+        if (typeof deleteSingleEventInSupabase === 'function') {
+          await deleteSingleEventInSupabase(id);
+        } else {
+          if (typeof markGcalSyncItemsIgnoredForEvents === 'function') {
+            await markGcalSyncItemsIgnoredForEvents([target]);
+          }
+          await mutateEventInSupabase(list => list.filter(ev => ev.id !== id));
+        }
+        if (ui.editingEventId === id) {
+          ui.editingEventId = '';
+          ui.evDraft = null;
+          clearEventDraftSession();
+        }
+        if (ui.selectedEventId === id) ui.selectedEventId = '';
+        renderView();
+        showToast(`「${target.name}」を削除しました`, 'info');
+      } catch (err) {
+        delBtn.disabled = false;
+        showToast(`削除エラー: ${err?.message || err}`, 'error');
+      }
+    }
+  });
 }
 
 // ----------------------------------------------------------------------------

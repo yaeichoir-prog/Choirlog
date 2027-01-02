@@ -509,3 +509,11 @@
 - 次: 日程確定後に本番日を編集して紐づくタスク期限を一括同期（必要に応じて愛唱歌のレパートリー棚卸し・選曲を実施）。
 - 完了(2027-01-02 v20.176 / 未commit・未push): 本番に連動する関連予定機能（`choir_events.parent_event_id`/`parent_offset_days`・`event_type='meeting'`・`save_choir_event_atomic`更新・`sync_child_events_for_parent_date_atomic` RPC・親子UI＆日付変更時一括同期・高文連テンプレ「顧問1名必須/前回会場：柏陽高校」追記）を実装し版数`20.176`同期・CSS再ビルド・`npm test` 99/99 PASS。
 - 次: Supabase SQL Editor で `supabase/migrations/20270102030000_v20_176_linked_event_schedules.sql` を適用 → `git commit & push` 後に公開アプリへ `高文連 生徒委員会議・説明会（未確定）`（`2027-12-11`・`高文連（未確定）` の `-7日` 連動・仮会場 `柏陽高校`）を登録し、既存高文連タスクの該当サブタスクも補足。
+- 反映・登録確認済(2027-01-02 v20.176 / `aea4f13`): 本番SQL適用＆`origin/main` push・Pages配信確認後、公開アプリへ連動予定 `高文連 生徒委員会議・説明会（未確定）`（`2027-12-11`・`高文連（未確定）` `-7日` 連動・`柏陽高校`・`meeting`）を登録し、既存高文連タスクの生徒委員打合せサブタスクへ「顧問1名必須／前回会場：柏陽高校」を追記・リロード永続確認済（今後17件・HTTPエラー0件）。
+- 次: 日程確定後に `高文連（未確定）` の本番日を変更すれば、連動予定（生徒委員会議）と双方の未完了事務タスク期限が一括同期される。
+- 完了(2027-01-02 / 未commit・未push): 本番予定管理の「今後の本番一覧」をタブ分離（本番／一部部員）・年月グループ・検索/種別絞込・コンパクトカード（横潰れ解消・詳細折りたたみ・PC内部スクロール）へ刷新し、`event_type='meeting'` を既存の「👥 一部部員の予定（練習カウント外）」へ統合（`js/core.js`, `js/events.js`, `js/annual_plan.js`, `js/stage_history.js`, `js/app.js`, `css/tailwind.css`, `tests/pure.test.mjs`、`npm test` 100/100 PASS・DB変更なし）。
+- 次: 実機またはローカルで一覧の視認性・高文連会議の一部部員表示を確認後、問題なければ版数同期・`git commit & push` で公開反映する。
+- 修正(2027-01-02 / 未commit・未push): `js/core.js` の `openModal` で `[data-close-modal="1"]` クリックを `#modal-body` へイベント委譲し、`aria-label="閉じる"` 付与を `onReady(body)` 後へ移動。カレンダー取込履歴など動的描画モーダルの✕ボタン無反応を解消（`tests/pure.test.mjs` 回帰テスト追加、`npm test` 101/101 PASS・DB変更なし）。
+- 次: 実機でカレンダー取込履歴モーダルの✕ボタン動作を確認し、他未commit分と合わせて版数同期・`git commit & push` で公開反映する。
+- 完了(2027-01-02 / 未commit・未push): 会計ブック切替UIをプルダウン（`#acc-book-sel`、`#acc-all-books-tab` 併設）へ変更し、`sortAccountingBooksParentsFirst` 導入と `ACCOUNTING_BOOK_TEMPLATES` 並び替えで「保護者会費」を先頭・初期表示化（`js/accounting.js`, `tests/pure.test.mjs`、`npm test` 102/102 PASS・DB変更なし）。
+- 次: 実機またはローカルで会計ブックプルダウン・保護者会費初期表示を確認し、問題なければ版数同期・`git commit & push` で公開反映する。

@@ -587,10 +587,11 @@ function computeFiscalYearStats(fy) {
   const y = Number(fy) || getCurrentFiscalYear();
   const { startIso, endIso } = getFiscalYearDateRange(y);
 
-  // 本番一覧（該当年度）
+  // 本番一覧（該当年度：一部部員予定 meeting は syncByDate 側へ合流）
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const isPartialEv = ev => typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev);
   const fyEvents = allEvents
-    .filter(ev => ev?.date && ev.date >= startIso && ev.date <= endIso)
+    .filter(ev => ev?.date && ev.date >= startIso && ev.date <= endIso && !isPartialEv(ev))
     .map(resolveEventSummaryForAnnualPlan);
 
   const eventsByDate = new Map();
@@ -604,7 +605,7 @@ function computeFiscalYearStats(fy) {
     if (eventsByMonth[String(mo)]) eventsByMonth[String(mo)].push(ev);
   });
 
-  // カレンダー同期アイテム索引
+  // カレンダー同期アイテム索引（一部部員予定 meeting を item_kind: 'partial' として重複除外しつつ合流）
   const syncByDate = new Map();
   (db.calendarSyncItems || []).forEach(it => {
     if (!it || !it.target_date) return;
@@ -613,6 +614,29 @@ function computeFiscalYearStats(fy) {
     if (it.sync_state === 'ignored' || it.sync_state === 'calendar_deleted') return;
     if (!syncByDate.has(d)) syncByDate.set(d, []);
     syncByDate.get(d).push(it);
+  });
+  allEvents.forEach(ev => {
+    if (!ev?.date || ev.date < startIso || ev.date > endIso || !isPartialEv(ev)) return;
+    const d = String(ev.date).slice(0, 10);
+    const list = syncByDate.get(d) || [];
+    const evIdStr = String(ev.id || '');
+    const evNameTrim = String(ev.name || '').trim();
+    const dup = list.some(it =>
+      (it.linked_event_id && String(it.linked_event_id) === evIdStr) ||
+      (evNameTrim && String(it.summary || '').trim() === evNameTrim)
+    );
+    if (dup) return;
+    const resolved = resolveEventSummaryForAnnualPlan(ev);
+    list.push({
+      id: `ev_partial::${evIdStr}`,
+      target_date: d,
+      item_kind: 'partial',
+      summary: evNameTrim || '一部部員の予定',
+      location: resolved.venueName || '',
+      is_all_day: true,
+      sync_state: 'synced'
+    });
+    syncByDate.set(d, list);
   });
 
   const monthlyStats = {};
@@ -2605,10 +2629,11 @@ function buildMonthlyDailyScheduleData(fy, month, plan) {
   const defaultPlace = String(cell.default_place || '音楽室').trim() || '音楽室';
 
   const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const isPartialEv = ev => typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev);
   const eventsByDate = new Map();
   allEvents.forEach(ev => {
     const d = String(ev?.date || '').slice(0, 10);
-    if (!d || !d.startsWith(`${y}-${mStr}-`)) return;
+    if (!d || !d.startsWith(`${y}-${mStr}-`) || isPartialEv(ev)) return;
     if (!eventsByDate.has(d)) eventsByDate.set(d, []);
     eventsByDate.get(d).push(resolveEventSummaryForAnnualPlan(ev));
   });
@@ -2621,6 +2646,29 @@ function buildMonthlyDailyScheduleData(fy, month, plan) {
     if (it.sync_state === 'ignored' || it.sync_state === 'calendar_deleted') return;
     if (!syncByDate.has(d)) syncByDate.set(d, []);
     syncByDate.get(d).push(it);
+  });
+  allEvents.forEach(ev => {
+    const d = String(ev?.date || '').slice(0, 10);
+    if (!d || !d.startsWith(`${y}-${mStr}-`) || !isPartialEv(ev)) return;
+    const list = syncByDate.get(d) || [];
+    const evIdStr = String(ev.id || '');
+    const evNameTrim = String(ev.name || '').trim();
+    const dup = list.some(it =>
+      (it.linked_event_id && String(it.linked_event_id) === evIdStr) ||
+      (evNameTrim && String(it.summary || '').trim() === evNameTrim)
+    );
+    if (dup) return;
+    const resolved = resolveEventSummaryForAnnualPlan(ev);
+    list.push({
+      id: `ev_partial::${evIdStr}`,
+      target_date: d,
+      item_kind: 'partial',
+      summary: evNameTrim || '一部部員の予定',
+      location: resolved.venueName || '',
+      is_all_day: true,
+      sync_state: 'synced'
+    });
+    syncByDate.set(d, list);
   });
 
   const rows = [];

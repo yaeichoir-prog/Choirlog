@@ -31,6 +31,16 @@ const ACCOUNTING_STUDENT_COUNCIL_BOOK_TYPES = new Set([
 
 const ACCOUNTING_BOOK_TEMPLATES = [
   {
+    key: 'parents',
+    label: '保護者会費（学校活動費）',
+    bookType: 'parents',
+    defaultName: '保護者会費',
+    shortCode: '保護',
+    defaultNote: '',
+    income: ['学校活動費（保護者会費）', '生徒会費等補助', 'チケット代', '雑収入'],
+    expense: ['定期演奏会会場費', '定期演奏会経費', '練習会場費', '会費・参加費', '交流費', '楽譜費', '交通・通信費', '謝礼', '雑費']
+  },
+  {
     key: 'student_council',
     label: '生徒会費（通常部費・備品）',
     bookType: 'student_council',
@@ -69,16 +79,6 @@ const ACCOUNTING_BOOK_TEMPLATES = [
     defaultNote: '年によって増減あり（目安1.5万円）',
     income: [{ name: '文化祭配当金', budget_amount: 15000, note: '年により増減' }, '文化祭関連収入'],
     expense: [{ name: '装飾・設営費', budget_amount: 15000 }, '衣装・小道具費', '印刷・広報費', '消耗品費', '雑費']
-  },
-  {
-    key: 'parents',
-    label: '保護者会費（学校活動費）',
-    bookType: 'parents',
-    defaultName: '保護者会費',
-    shortCode: '保護',
-    defaultNote: '',
-    income: ['学校活動費（保護者会費）', '生徒会費等補助', 'チケット代', '雑収入'],
-    expense: ['定期演奏会会場費', '定期演奏会経費', '練習会場費', '会費・参加費', '交流費', '楽譜費', '交通・通信費', '謝礼', '雑費']
   },
   {
     key: 'student_council_competition',
@@ -218,6 +218,18 @@ function requiresAccountingVoucherDocument(bookOrType) {
   return ACCOUNTING_STUDENT_COUNCIL_BOOK_TYPES.has(bt);
 }
 
+function sortAccountingBooksParentsFirst(books = []) {
+  const rank = b => {
+    if (String(b?.book_type || '').trim() === 'parents') return 0;
+    if (String(b?.name || '').includes('保護者会')) return 1;
+    return 2;
+  };
+  return (Array.isArray(books) ? books : [])
+    .map((b, i) => ({ b, i, r: rank(b) }))
+    .sort((a, b) => (a.r - b.r) || (a.i - b.i))
+    .map(x => x.b);
+}
+
 const ACCOUNTING_VOUCHER_LABELS = {
   voucher_7: '支出7号（伺票＋決定票）',
   voucher_8: '支出8号（立替事前承認）',
@@ -280,7 +292,7 @@ function resolveAccountingProposalAction({
 function buildAccountingProposalWalletOptions(books = [], categories = [], transactions = [], fiscalYear = null) {
   const hasFy = fiscalYear !== null && fiscalYear !== undefined && fiscalYear !== '';
   const targetFy = hasFy ? Number(fiscalYear) : null;
-  return (Array.isArray(books) ? books : [])
+  return sortAccountingBooksParentsFirst(books)
     .filter(b => b && !b.is_closed && (!hasFy || Number(b.fiscal_year) === targetFy))
     .map(book => {
       const bookCats = (Array.isArray(categories) ? categories : []).filter(c => c && c.book_id === book.id && !c.is_archived);
@@ -986,7 +998,7 @@ async function loadAccountingData(force = false, opts = {}) {
       if (seq !== _accLoadSeq) return;
       if (booksRes.error) throw booksRes.error;
       if (!ensureAdvisorAccessForAccounting()) { resetAccountingState(); return; }
-      ACC_STATE.books = Array.isArray(booksRes.data) ? booksRes.data : [];
+      ACC_STATE.books = sortAccountingBooksParentsFirst(Array.isArray(booksRes.data) ? booksRes.data : []);
     }
 
     const years = getAvailableAccountingYears();
@@ -2152,7 +2164,9 @@ function openAccountingTransactionModal(book, existingTx = null) {
   }
   const isEdit = Boolean(existingTx);
   const modalFy = Number(book?.fiscal_year) || Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
-  const selectableBooks = ACC_STATE.books.filter(b => b && Number(b.fiscal_year) === modalFy && (!b.is_closed || b.id === book?.id));
+  const selectableBooks = sortAccountingBooksParentsFirst(
+    ACC_STATE.books.filter(b => b && Number(b.fiscal_year) === modalFy && (!b.is_closed || b.id === book?.id))
+  );
   if (!selectableBooks.some(b => b.id === book.id)) selectableBooks.unshift(book);
   let activeBook = book;
   const bookTxs = getTransactionsForBook(activeBook.id);
@@ -3072,7 +3086,7 @@ function renderAccountingView() {
 
   const years = getAvailableAccountingYears();
   const curYear = Number(ACC_STATE.selectedYear) || getDefaultAccountingFiscalYear();
-  const booksInYear = ACC_STATE.books.filter(b => Number(b.fiscal_year) === curYear);
+  const booksInYear = sortAccountingBooksParentsFirst(ACC_STATE.books.filter(b => Number(b.fiscal_year) === curYear));
   const book = getCurrentAccountingBook();
   const cats = book ? getCategoriesForBook(book.id) : [];
   const txs = book ? getTransactionsForBook(book.id) : [];
@@ -3159,20 +3173,26 @@ function renderAccountingView() {
           </div>
         </div>
 
-        <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div class="flex items-center gap-2 flex-wrap">
           ${booksInYear.length === 0
             ? '<div class="text-xs text-indigo-200">この年度の会計ブックがありません。「＋ 新規会計ブック」から作成してください。</div>'
             : `
+              <label for="acc-book-sel" class="sr-only">会計ブックを切り替え</label>
+              <select id="acc-book-sel" aria-label="会計ブックを切り替え"
+                class="flex-1 min-w-0 max-w-md px-3 py-1.5 rounded-xl text-xs font-extrabold border border-white/20 shadow-sm ${isAllBooksView ? 'bg-white/15 text-white' : 'bg-white text-navy-900'}">
+                ${booksInYear.map(b => `
+                  <option value="${esc(b.id)}" class="text-slate-900" ${!isAllBooksView && b.id === ACC_STATE.selectedBookId ? 'selected' : ''}>
+                    ${b.is_closed ? '🔒 ' : ''}${esc(b.name)}
+                  </option>
+                `).join('')}
+                <option value="__all__" class="text-slate-900" ${isAllBooksView ? 'selected' : ''}>
+                  📚 全会計一覧 (${yearTxs.length})
+                </option>
+              </select>
               <button type="button" id="acc-all-books-tab"
-                class="px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${isAllBooksView ? 'bg-amber-400 text-navy-950 shadow-sm' : 'bg-white/10 text-indigo-100 hover:bg-white/20'}">
+                class="px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${isAllBooksView ? 'bg-amber-400 text-navy-950 shadow-sm' : 'bg-white/15 text-white hover:bg-white/20'}">
                 📚 全会計一覧 (${yearTxs.length})
               </button>
-              ${booksInYear.map(b => `
-                <button type="button" data-acc-book="${esc(b.id)}"
-                  class="acc-book-tab px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition ${!isAllBooksView && b.id === ACC_STATE.selectedBookId ? 'bg-white text-navy-900 shadow-sm' : 'bg-white/10 text-indigo-100 hover:bg-white/20'}">
-                  ${b.is_closed ? '🔒 ' : ''}${esc(b.name)}
-                </button>
-              `).join('')}
             `}
         </div>
       </section>
@@ -3930,7 +3950,7 @@ function bindAccountingView() {
   document.getElementById('acc-year-sel')?.addEventListener('change', async e => {
     const nextYear = parseInt(e.target.value, 10) || getDefaultAccountingFiscalYear();
     ACC_STATE.selectedYear = nextYear;
-    const booksInYear = ACC_STATE.books.filter(b => Number(b.fiscal_year) === nextYear);
+    const booksInYear = sortAccountingBooksParentsFirst(ACC_STATE.books.filter(b => Number(b.fiscal_year) === nextYear));
     ACC_STATE.selectedBookId = booksInYear[0]?.id || '';
     ACC_STATE.filterMonth = 'all';
     ACC_STATE.filterCategoryId = 'all';
@@ -3952,16 +3972,20 @@ function bindAccountingView() {
     renderView();
   });
 
-  document.querySelectorAll('.acc-book-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
+  document.getElementById('acc-book-sel')?.addEventListener('change', e => {
+    const val = String(e.target.value || '');
+    if (val === '__all__') {
+      ACC_STATE.allBooksView = true;
+      ACC_STATE.subTab = 'ledger';
+    } else {
       ACC_STATE.allBooksView = false;
-      ACC_STATE.selectedBookId = btn.dataset.accBook || '';
-      ACC_STATE.filterMonth = 'all';
-      ACC_STATE.filterCategoryId = 'all';
-      ACC_STATE.filterPayment = 'all';
-      ACC_STATE.filterKeyword = '';
-      renderView();
-    });
+      ACC_STATE.selectedBookId = val;
+    }
+    ACC_STATE.filterMonth = 'all';
+    ACC_STATE.filterCategoryId = 'all';
+    ACC_STATE.filterPayment = 'all';
+    ACC_STATE.filterKeyword = '';
+    renderView();
   });
 
   document.querySelectorAll('.acc-jump-book-btn').forEach(btn => {
@@ -5948,6 +5972,7 @@ if (typeof globalThis !== 'undefined') {
     reconcileAdvisorAutoWorkflowTask,
     normalizeAccountingTemplateCategory,
     requiresAccountingVoucherDocument,
+    sortAccountingBooksParentsFirst,
     resolveAccountingProposalAction,
     buildAccountingProposalWalletOptions,
     getAvailableAccountingYears,

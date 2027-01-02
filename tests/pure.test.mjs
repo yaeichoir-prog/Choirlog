@@ -6353,13 +6353,16 @@ test('v20.165: 合唱部6テンプレ整理・大会登録補助費・案件起�
     2026
   );
   assert.equal(wallets.length, 2, '指定年度の未締めブックのみ返す');
-  assert.equal(wallets[0].balance, 70000);
-  assert.equal(wallets[0].projectedBalance, 50000);
-  assert.equal(wallets[0].expenseBudgetTotal, 100000);
-  assert.equal(wallets[0].expenseRemaining, 50000);
-  assert.equal(wallets[0].needsVoucher, true);
-  assert.equal(wallets[1].expenseBudgetTotal, null);
-  assert.equal(wallets[1].needsVoucher, false);
+  assert.equal(wallets[0].book.id, 'b2');
+  assert.equal(wallets[0].balance, 50000);
+  assert.equal(wallets[0].expenseBudgetTotal, null);
+  assert.equal(wallets[0].needsVoucher, false);
+  assert.equal(wallets[1].book.id, 'b1');
+  assert.equal(wallets[1].balance, 70000);
+  assert.equal(wallets[1].projectedBalance, 50000);
+  assert.equal(wallets[1].expenseBudgetTotal, 100000);
+  assert.equal(wallets[1].expenseRemaining, 50000);
+  assert.equal(wallets[1].needsVoucher, true);
 
   const avJs = fs.readFileSync(path.join(ROOT, 'js/accounting_vouchers.js'), 'utf8');
   const avBox = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-01' };
@@ -7250,4 +7253,315 @@ test('v20.176: 本番連動の関連予定（meeting・親子リンク・日付�
   // 6. 高文連テンプレ補足
   const tplJs = fs.readFileSync(path.join(ROOT, 'js/admin_task_templates.js'), 'utf8');
   assert.ok(tplJs.includes('生徒委員＋顧問1名の出席必須') && tplJs.includes('柏陽高校'), '高文連テンプレに顧問1名必須と柏陽高校が追記されていること');
+});
+
+test('今後の本番一覧UI刷新 & meeting の「一部部員の予定」統合', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const box = {
+    console,
+    Date,
+    Math,
+    Object,
+    Array,
+    Map,
+    Set,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    JSON,
+    Error,
+    window: {},
+    globalThis: {},
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: { getElementById: () => null, querySelectorAll: () => [], addEventListener: () => {} },
+    navigator: {}
+  };
+  box.globalThis = box;
+  box.window = box;
+  vm.createContext(box);
+  vm.runInContext(coreJs, box);
+
+  const P = box.ChoirPure;
+  // meeting メタは一部部員表記で isRelatedSchedule: true を維持
+  assert.equal(P.EVENT_TYPE_META.meeting.isRelatedSchedule, true);
+  assert.equal(P.EVENT_TYPE_META.meeting.icon, '👥');
+  assert.equal(P.EVENT_TYPE_META.meeting.shortLabel, '一部部員');
+
+  const futureBase = P.offsetDateISO(10);
+  const futureParent = P.offsetDateISO(17);
+  const vmDb = vm.runInContext('db', box);
+  vmDb.eventsInitialized = true;
+  vmDb.events = [
+    {
+      id: 'ev_mtg_1',
+      name: '高文連 生徒委員会議・説明会（未確定）',
+      date: futureBase,
+      venue: '柏陽高校',
+      note: '[Googleカレンダー連携] 顧問1名必須',
+      eventType: 'meeting',
+      parentEventId: 'ev_kobu_1',
+      parentOffsetDays: -7,
+      songIds: [],
+      stages: [],
+      daySchedule: { gatherTime: '14:00', dismissTime: '16:00' }
+    },
+    {
+      id: 'ev_kobu_1',
+      name: '高文連（未確定）',
+      date: futureParent,
+      venue: '県立音楽堂',
+      eventType: 'competition',
+      songIds: ['s1'],
+      stages: []
+    },
+    {
+      id: 'ev_mtg_dup',
+      name: '重複チェック会議',
+      date: futureBase,
+      venue: '音楽室',
+      eventType: 'meeting',
+      songIds: [],
+      stages: []
+    }
+  ];
+  vmDb.calendarSyncItems = [
+    {
+      id: 'gcal_1',
+      target_date: futureBase,
+      item_kind: 'partial',
+      summary: '重複チェック会議',
+      sync_state: 'synced',
+      is_all_day: true,
+      start_time: '',
+      end_time: ''
+    }
+  ];
+
+  // 1. isPartialMemberEvent & 本番系ヘルパーからの除外
+  assert.equal(P.isPartialMemberEvent(vmDb.events[0]), true);
+  assert.equal(P.isPartialMemberEvent(vmDb.events[1]), false);
+  assert.equal(P.getNextEvent().id, 'ev_kobu_1', 'meeting は次回本番から除外されること');
+  assert.deepEqual(Array.from(P.getNextEvents().map(e => e.id)), ['ev_kobu_1']);
+  assert.equal(P.getNextEventForSong('s1').id, 'ev_kobu_1');
+  assert.equal(P.getEventsOnDate(futureBase).length, 0, 'meeting は当日イベント判定から除外されること');
+  assert.equal(P.getEventsOnDate(futureParent).length, 1);
+
+  // 2. resolvePlanLinkedEvents は自動検出で meeting を除外し、明示 event_id は保持
+  assert.equal(P.resolvePlanLinkedEvents({}, futureBase).length, 0);
+  assert.equal(P.resolvePlanLinkedEvents({ event_id: 'ev_mtg_1' }, futureBase).length, 1);
+
+  // 3. getCalendarSyncActivitiesOnDate は meeting を partial として合流し、同名重複は除外
+  const mergedOnBase = P.getCalendarSyncActivitiesOnDate(futureBase, ['partial']);
+  assert.equal(mergedOnBase.length, 2, '既存gcal 1件 + 合成 meeting 1件（重複1件除外）');
+  const synth = mergedOnBase.find(x => x._source === 'choir_event_partial');
+  assert.ok(synth, '合成 partial アイテムが含まれること');
+  assert.equal(synth._eventId, 'ev_mtg_1');
+  assert.equal(synth.location, '柏陽高校');
+  assert.equal(synth.start_time, '14:00');
+  assert.equal(synth.end_time, '16:00');
+  assert.equal(synth.is_all_day, false);
+  assert.equal(synth.description, '顧問1名必須');
+  assert.equal(synth._parentBadge, '高文連（未確定）の7日前');
+  assert.equal(P.getCalendarSyncActivitiesOnDate(futureBase, ['practice']).length, 0, 'practice 指定時は合流しないこと');
+
+  // 4. UI / 集計ファイル契約確認
+  const eventsJs = fs.readFileSync(path.join(ROOT, 'js/events.js'), 'utf8');
+  const mgListStart = eventsJs.indexOf('function buildManageEventsListBodyHTML');
+  assert.ok(mgListStart !== -1, 'buildManageEventsListBodyHTML が存在すること');
+  const mgListBody = eventsJs.slice(mgListStart, eventsJs.indexOf('function bindManageEventsEvents', mgListStart));
+  assert.doesNotMatch(mgListBody, /sm:flex-row/, '管理カードから sm:flex-row の横潰れレイアウトが廃止されていること');
+  assert.ok(eventsJs.includes('data-mg-list-tab="stage"') && eventsJs.includes('data-mg-list-tab="partial"'), '管理画面に本番/一部部員タブがあること');
+  assert.ok(eventsJs.includes('id="mg-ev-search"') && eventsJs.includes('data-mg-type-filter='), '検索・種別絞込があること');
+  assert.ok(eventsJs.includes('lg:overflow-y-auto') && eventsJs.includes('lg:max-h-[calc(100vh-6rem)]'), 'PC右カラム内部スクロールが設定されていること');
+  assert.ok(eventsJs.includes('ev-jump-date-btn'), '親本番カードの連動一部部員予定に「その日を見る」導線があること');
+
+  const annualJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+  const partialMergeMatches = annualJs.match(/ev_partial::\$\{evIdStr\}/g) || [];
+  assert.ok(partialMergeMatches.length >= 2, 'annual_plan.js の年度集計と月別活動計画の両方で meeting を一部部員として合流していること');
+
+  const stageHistJs = fs.readFileSync(path.join(ROOT, 'js/stage_history.js'), 'utf8');
+  assert.ok(stageHistJs.includes('isPartialMemberEvent'), 'stage_history.js が一部部員予定を除外していること');
+});
+
+test('openModal delegates [data-close-modal="1"] clicks for dynamically rendered modals', () => {
+  const coreJs = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  const annualJs = fs.readFileSync(path.join(ROOT, 'js/annual_plan.js'), 'utf8');
+
+  // Static contracts
+  assert.ok(coreJs.includes('body.dataset.closeModalDelegated'), 'openModal が closeModalDelegated フラグで委譲を一度だけ登録すること');
+  const openModalStart = coreJs.indexOf('function openModal(');
+  const closeModalStart = coreJs.indexOf('function closeModal(', openModalStart);
+  assert.ok(openModalStart !== -1 && closeModalStart > openModalStart);
+  const openModalSrc = coreJs.slice(openModalStart, closeModalStart);
+  const onReadyIdx = openModalSrc.indexOf("onReady(body)");
+  const ariaIdx = openModalSrc.indexOf("setAttribute('aria-label', '閉じる')");
+  assert.ok(onReadyIdx !== -1 && ariaIdx > onReadyIdx, 'aria-label="閉じる" は onReady(body) の後に付与すること');
+
+  const reviewStart = annualJs.indexOf('function openCalendarSyncReviewModal(');
+  const reviewEnd = annualJs.indexOf('window.openCalendarSyncReviewModal =', reviewStart);
+  assert.ok(reviewStart !== -1 && reviewEnd > reviewStart);
+  const reviewSrc = annualJs.slice(reviewStart, reviewEnd);
+  assert.ok(reviewSrc.includes('data-close-modal="1"'), 'openCalendarSyncReviewModal が data-close-modal="1" ボタンを描画すること');
+
+  // Behavior test via isolated VM execution of openModal + closeModal
+  const overlayClasses = new Set(['hidden']);
+  let listeners = {};
+  let currentBtn = null;
+  const makeBtn = (opts = {}) => {
+    const attrs = new Map(opts.ariaLabel ? [['aria-label', opts.ariaLabel]] : []);
+    return {
+      disabled: Boolean(opts.disabled),
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      setAttribute(k, v) { attrs.set(k, v); },
+      closest(sel) { return sel === '[data-close-modal="1"]' ? this : null; }
+    };
+  };
+  const body = {
+    dataset: {},
+    innerHTML: '',
+    addEventListener(type, fn) {
+      listeners[type] = listeners[type] || [];
+      listeners[type].push(fn);
+    },
+    contains(el) { return el === currentBtn; },
+    querySelector() { return null; },
+    querySelectorAll(sel) {
+      if (sel === '[data-close-modal="1"]') return currentBtn ? [currentBtn] : [];
+      return [];
+    }
+  };
+  const box = {
+    className: '',
+    scrollTop: 0,
+    classList: { remove() {}, add() {}, toggle() {} },
+    setAttribute() {},
+    removeAttribute() {},
+    contains() { return false; },
+    focus() {}
+  };
+  const overlay = {
+    classList: {
+      add(...cs) { cs.forEach(c => overlayClasses.add(c)); },
+      remove(...cs) { cs.forEach(c => overlayClasses.delete(c)); },
+      toggle(c, force) {
+        if (force === true) overlayClasses.add(c);
+        else if (force === false) overlayClasses.delete(c);
+        else if (overlayClasses.has(c)) overlayClasses.delete(c);
+        else overlayClasses.add(c);
+      },
+      contains(c) { return overlayClasses.has(c); }
+    }
+  };
+  let closeCalls = 0;
+  const ctx = {
+    console,
+    Array,
+    Number,
+    Boolean,
+    AbortController: class { abort() {} },
+    ui: {},
+    _modalDirtyAbort: null,
+    _modalClosingConfirmPending: false,
+    ensureModalA11yKeyListener() {},
+    lockBodyScroll() {},
+    unlockBodyScroll() {},
+    requestAnimationFrame() {},
+    _markModalAutoDirtyIfEditable() {},
+    openConfirmDialog() { return Promise.resolve(true); },
+    isSafeForAutoRender() { return false; },
+    renderView() {},
+    window: { matchMedia: () => ({ matches: false }) },
+    document: {
+      activeElement: null,
+      body: {},
+      contains() { return false; },
+      getElementById(id) {
+        if (id === 'modal-overlay') return overlay;
+        if (id === 'modal-box') return box;
+        if (id === 'modal-body') return body;
+        return null;
+      }
+    }
+  };
+  const closeModalFnSrc = coreJs.slice(closeModalStart, coreJs.indexOf('/**\n * クリップボード', closeModalStart) > 0
+    ? coreJs.indexOf('/**\n * クリップボード', closeModalStart)
+    : coreJs.indexOf('async function copyTextToClipboard', closeModalStart));
+  vm.createContext(ctx);
+  vm.runInContext(
+    `${openModalSrc}\n${closeModalFnSrc}\nconst _origClose = closeModal;\ncloseModal = (...args) => { _closeCount++; return _origClose(...args); };\nvar _closeCount = 0;`,
+    ctx
+  );
+
+  // 1) Dynamic button inserted in onReady gets aria-label and closes modal on click
+  ctx.openModal('<div id="gcal-review-wrap"></div>', root => {
+    currentBtn = makeBtn();
+    root.innerHTML = '<button type="button" data-close-modal="1">×</button>';
+  });
+  assert.equal(overlayClasses.has('hidden'), false);
+  assert.equal(currentBtn.getAttribute('aria-label'), '閉じる');
+  assert.equal((listeners.click || []).length, 1);
+
+  // Simulate re-render replacing button with a new one (no re-bind needed)
+  const replacedBtn = makeBtn();
+  currentBtn = replacedBtn;
+  listeners.click[0]({ defaultPrevented: false, target: replacedBtn });
+  closeCalls = ctx._closeCount;
+  assert.equal(closeCalls, 1, '再描画後の動的 ✕ ボタンでも closeModal が1回呼ばれること');
+  assert.equal(overlayClasses.has('hidden'), true, 'モーダルが閉じること');
+
+  // 2) Re-opening does not register duplicate delegated listeners
+  ctx.openModal('<div id="gcal-review-wrap"></div>', () => { currentBtn = makeBtn(); });
+  assert.equal((listeners.click || []).length, 1, '委譲リスナーは多重登録されないこと');
+
+  // 3) Detached button does not trigger closeModal
+  const detachedBtn = makeBtn();
+  listeners.click[0]({ defaultPrevented: false, target: detachedBtn });
+  assert.equal(ctx._closeCount, 1, 'detach 済みのボタンでは closeModal を呼ばないこと');
+
+  // 4) Already-hidden overlay does not trigger second closeModal
+  overlayClasses.add('hidden');
+  listeners.click[0]({ defaultPrevented: false, target: currentBtn });
+  assert.equal(ctx._closeCount, 1, '既に閉じているモーダルでは closeModal を呼ばないこと');
+
+  // 5) Active open modal closes again cleanly; disabled/preventDefault do not
+  overlayClasses.delete('hidden');
+  listeners.click[0]({ defaultPrevented: true, target: currentBtn });
+  assert.equal(ctx._closeCount, 1);
+  currentBtn.disabled = true;
+  listeners.click[0]({ defaultPrevented: false, target: currentBtn });
+  assert.equal(ctx._closeCount, 1);
+  currentBtn.disabled = false;
+  listeners.click[0]({ defaultPrevented: false, target: currentBtn });
+  assert.equal(ctx._closeCount, 2);
+});
+
+test('会計ブック切替プルダウン＆保護者会費優先ソート', () => {
+  const accJs = fs.readFileSync(path.join(ROOT, 'js/accounting.js'), 'utf8');
+  const box = { globalThis: {}, esc: s => String(s ?? ''), getTodayISO: () => '2027-01-02' };
+  box.globalThis = box;
+  vm.createContext(box);
+  vm.runInContext(accJs, box);
+  const P = box.ChoirPure;
+
+  const input = [
+    { id: 'b1', name: '生徒会費', book_type: 'student_council', fiscal_year: 2026, is_closed: false },
+    { id: 'b2', name: '文化祭で使えるお金', book_type: 'cultural_festival', fiscal_year: 2026, is_closed: false },
+    { id: 'b3', name: '保護者会別枠', book_type: 'general', fiscal_year: 2026, is_closed: false },
+    { id: 'b4', name: '保護者会費', book_type: 'parents', fiscal_year: 2026, is_closed: false },
+    { id: 'b5', name: '生徒会費（講師用）', book_type: 'student_council_lecturer', fiscal_year: 2026, is_closed: false }
+  ];
+  const sorted = P.sortAccountingBooksParentsFirst(input);
+  assert.deepEqual(sorted.map(b => b.id), ['b4', 'b3', 'b1', 'b2', 'b5'], 'parents→名前に保護者会を含むブック→その他の元順');
+  assert.deepEqual(input.map(b => b.id), ['b1', 'b2', 'b3', 'b4', 'b5'], '入力配列を変更しない');
+
+  assert.equal(P.ACCOUNTING_BOOK_TEMPLATES[0].key, 'parents', '新規テンプレート先頭が保護者会費');
+
+  const wallets = P.buildAccountingProposalWalletOptions(input, [], [], 2026);
+  assert.equal(wallets[0].book.id, 'b4', '会計起案の財布選択肢先頭が保護者会費');
+
+  assert.ok(accJs.includes('id="acc-book-sel"'), '会計ブック切替プルダウンが存在する');
+  assert.ok(!accJs.includes('class="acc-book-tab'), '旧横並びブックタブが残っていない');
+  assert.ok(accJs.includes('id="acc-all-books-tab"'), '全会計一覧ボタンが維持されている');
 });

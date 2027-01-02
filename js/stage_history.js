@@ -666,7 +666,8 @@ function renderStageHistoryResultsHTML(pastEventsArg) {
 }
 
 function renderStageHistoryView() {
-  const allEvents = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+  const allEvents = (typeof getEventsList === 'function' ? getEventsList() : (db.events || []))
+    .filter(ev => !(typeof isPartialMemberEvent === 'function' && isPartialMemberEvent(ev)));
   const pastEvents = allEvents.filter(ev => ev?.date && daysUntil(ev.date) < 0).reverse();
   const canEdit = canManageStageHistory();
   const fyFilter = ui.stageHistoryFyFilter || 'all';

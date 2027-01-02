@@ -581,12 +581,12 @@ const EVENT_TYPE_META = {
   },
   meeting: {
     id: 'meeting',
-    icon: '📋',
-    label: '会議・説明会・関連予定（本番連動可）',
-    shortLabel: '会議・予定',
-    recordTitle: '📋 会議・説明会メモ',
+    icon: '👥',
+    label: '一部部員の予定（会議・説明会・本番連動可）',
+    shortLabel: '一部部員',
+    recordTitle: '👥 一部部員の予定メモ',
     noteLabel: '記録',
-    badgeCls: 'bg-teal-50 border-teal-300 text-teal-900',
+    badgeCls: 'bg-violet-100 border-violet-300 text-violet-900',
     hasRanking: false,
     hasJudges: false,
     hasJudgeScores: false,
@@ -646,6 +646,12 @@ function getEventTypeMeta(typeOrEvent) {
     : resolveEventType(typeOrEvent);
   return EVENT_TYPE_META[key] || EVENT_TYPE_META.concert;
 }
+
+function isPartialMemberEvent(ev) {
+  if (!ev) return false;
+  return resolveEventType(ev) === 'meeting';
+}
+if (typeof window !== 'undefined') window.isPartialMemberEvent = isPartialMemberEvent;
 
 function mapEventRowToApp(r) {
   return {
@@ -4256,7 +4262,7 @@ function getEventsList() {
 }
 
 function getNextEvent() {
-  const list = getEventsList();
+  const list = getEventsList().filter(ev => !isPartialMemberEvent(ev));
   if (!list.length) return null;
   const upcoming = list.filter(ev => daysUntil(ev.date) >= 0);
   return upcoming[0] || list[list.length - 1];
@@ -4266,7 +4272,7 @@ function getNextEvent() {
  * 直近の次回本番日に同日開催の本番が複数ある場合も含め、次回本番一覧をすべて返す
  */
 function getNextEvents() {
-  const list = getEventsList();
+  const list = getEventsList().filter(ev => !isPartialMemberEvent(ev));
   if (!list.length) return [];
   const upcoming = list.filter(ev => daysUntil(ev.date) >= 0);
   if (!upcoming.length) return [];
@@ -4275,7 +4281,7 @@ function getNextEvents() {
 }
 
 function getNextEventForSong(songId) {
-  const upcoming = getEventsList().filter(ev => ev?.date && daysUntil(ev.date) >= 0);
+  const upcoming = getEventsList().filter(ev => ev?.date && !isPartialMemberEvent(ev) && daysUntil(ev.date) >= 0);
   if (!upcoming.length) return null;
   if (songId) {
     const hit = upcoming.find(ev =>
@@ -4802,7 +4808,7 @@ function getEventsOnDate(dateISO) {
   const d = String(dateISO || '').slice(0, 10);
   if (!d) return [];
   const list = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
-  return list.filter(ev => ev && String(ev.date || '').slice(0, 10) === d);
+  return list.filter(ev => ev && !isPartialMemberEvent(ev) && String(ev.date || '').slice(0, 10) === d);
 }
 
 /**
@@ -4825,18 +4831,59 @@ function getCalendarSyncActivitiesOnDate(dateISO, kinds = null) {
   const d = String(dateISO || '').slice(0, 10);
   if (!d) return [];
   const kindSet = Array.isArray(kinds) && kinds.length ? new Set(kinds) : null;
-  return (db.calendarSyncItems || [])
+  const activeOnDate = (db.calendarSyncItems || [])
     .filter(it => {
       if (!it || String(it.target_date || '').slice(0, 10) !== d) return false;
       if (it.sync_state === 'ignored' || it.sync_state === 'calendar_deleted') return false;
-      if (kindSet && !kindSet.has(it.item_kind)) return false;
       return true;
-    })
-    .sort((a, b) => {
-      const ta = a.is_all_day ? '00:00' : String(a.start_time || '99:99');
-      const tb = b.is_all_day ? '00:00' : String(b.start_time || '99:99');
-      return ta.localeCompare(tb) || String(a.summary || '').localeCompare(String(b.summary || ''), 'ja');
     });
+  const base = activeOnDate.filter(it => !kindSet || kindSet.has(it.item_kind));
+
+  const merged = [...base];
+  if (!kindSet || kindSet.has('partial')) {
+    const allEvs = typeof getEventsList === 'function' ? getEventsList() : (db.events || []);
+    const evById = new Map(allEvs.map(e => [String(e?.id || ''), e]));
+    allEvs.forEach(ev => {
+      if (!ev || !isPartialMemberEvent(ev) || String(ev.date || '').slice(0, 10) !== d) return;
+      const evIdStr = String(ev.id || '');
+      const evNameTrim = String(ev.name || '').trim();
+      const dup = activeOnDate.some(it =>
+        (it.linked_event_id && String(it.linked_event_id) === evIdStr) ||
+        (evNameTrim && String(it.summary || '').trim() === evNameTrim)
+      );
+      if (dup) return;
+      const vObj = ev.venueId && typeof getVenueById === 'function' ? getVenueById(ev.venueId) : null;
+      const location = String(vObj?.name || ev.venue || '').trim();
+      const parentEv = ev.parentEventId ? (evById.get(String(ev.parentEventId)) || null) : null;
+      const parentOff = parentEv
+        ? (typeof formatParentEventOffsetLabel === 'function' ? formatParentEventOffsetLabel(ev.parentOffsetDays) : '連動')
+        : '';
+      const ds = (ev.daySchedule && typeof ev.daySchedule === 'object' && !Array.isArray(ev.daySchedule)) ? ev.daySchedule : {};
+      const startTime = String(ds.gatherTime || '').trim();
+      const endTime = String(ds.dismissTime || '').trim();
+      merged.push({
+        id: `ev_partial::${evIdStr}`,
+        _source: 'choir_event_partial',
+        _eventId: evIdStr,
+        _parentBadge: parentEv ? `${parentEv.name}の${parentOff}` : '',
+        target_date: d,
+        item_kind: 'partial',
+        summary: evNameTrim || '一部部員の予定',
+        description: String(ev.note || '').replace(/^\[Googleカレンダー連携\]\s*/, '').trim(),
+        location,
+        start_time: startTime,
+        end_time: endTime,
+        is_all_day: !startTime,
+        sync_state: 'synced'
+      });
+    });
+  }
+
+  return merged.sort((a, b) => {
+    const ta = a.is_all_day ? '00:00' : String(a.start_time || '99:99');
+    const tb = b.is_all_day ? '00:00' : String(b.start_time || '99:99');
+    return ta.localeCompare(tb) || String(a.summary || '').localeCompare(String(b.summary || ''), 'ja');
+  });
 }
 window.getCalendarSyncActivitiesOnDate = getCalendarSyncActivitiesOnDate;
 
@@ -4927,25 +4974,37 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
         ? `🎉 ${formatShortDate(d)} の企画予定（${items.length}件）`
         : `👥 ${formatShortDate(d)} の一部部員・個別予定（${items.length}件・練習カウント外）`);
 
+  const hasGcalItem = items.some(x => x._source !== 'choir_event_partial');
+  const sourceBadgeText = hasGcalItem ? '📅 Googleカレンダー連携' : '📅 予定連動';
+
   return `
     <section class="p-3.5 sm:p-4 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-2.5">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <h3 class="text-xs font-extrabold text-slate-900">${esc(heading)}</h3>
-        <span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">📅 Googleカレンダー連携</span>
+        <span class="px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[10px] font-extrabold">${esc(sourceBadgeText)}</span>
       </div>
       <div class="${items.length > 1 ? 'grid grid-cols-1 sm:grid-cols-2 gap-2' : 'space-y-2'}">
         ${items.map(it => {
           const meta = CALENDAR_ITEM_KIND_META[it.item_kind] || CALENDAR_ITEM_KIND_META.other;
+          const isSyntheticPartial = it._source === 'choir_event_partial';
           const timeText = (!it.is_all_day && it.start_time)
             ? `${it.start_time}${it.end_time ? `〜${it.end_time}` : ''}`
             : '終日・時間未定';
           return `
             <div class="p-3 rounded-2xl border ${meta.cardCls} space-y-1.5">
               <div class="flex items-center justify-between gap-1.5 flex-wrap">
-                <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.badgeCls}">${meta.icon} ${esc(meta.label)}</span>
+                <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                  <span class="px-2 py-0.5 rounded-lg border text-[10px] font-extrabold ${meta.badgeCls}">${meta.icon} ${esc(meta.label)}</span>
+                  ${isSyntheticPartial && it._parentBadge ? `<span class="px-2 py-0.5 rounded-lg bg-white border border-violet-200 text-violet-800 text-[10px] font-extrabold">🔗 ${esc(it._parentBadge)}</span>` : ''}
+                </div>
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="text-[11px] font-extrabold text-slate-700">🕒 ${esc(timeText)}</span>
-                  ${canChangeKind ? `
+                  ${canChangeKind ? (isSyntheticPartial ? `
+                    <button type="button" data-ev-jump-edit="${esc(it._eventId)}"
+                      class="ev-jump-edit-btn px-2 py-1 rounded-lg bg-white hover:bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold">
+                      ✏️ 編集
+                    </button>
+                  ` : `
                     <select data-quick-cal-kind="${esc(it.id)}" aria-label="カレンダー予定の種別を変更"
                       class="quick-cal-kind-sel min-h-[44px] max-w-full min-w-0 truncate px-2 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-extrabold text-slate-700">
                       <option value="practice" ${it.item_kind === 'practice' ? 'selected' : ''}>🎵 練習</option>
@@ -4955,7 +5014,7 @@ function renderDateCalendarExtraActivitiesHTML(dateISO) {
                       <option value="off" ${it.item_kind === 'off' ? 'selected' : ''}>🌿 休み</option>
                       <option value="other" ${it.item_kind === 'other' ? 'selected' : ''}>📢 お知らせ・外部演奏会</option>
                     </select>
-                  ` : ''}
+                  `) : ''}
                 </div>
               </div>
               <p class="text-xs sm:text-base font-extrabold text-slate-900 break-words">${esc(it.summary || '予定')}</p>
@@ -5053,7 +5112,7 @@ function resolvePlanLinkedEvents(dp, dateISO) {
   }
 
   list.forEach(e => {
-    if (!e || !e.id || seen.has(e.id)) return;
+    if (!e || !e.id || seen.has(e.id) || isPartialMemberEvent(e)) return;
     if (String(e.date || '').slice(0, 10) === d) {
       seen.add(e.id);
       out.push({ event: e, isSameDay: true, isExplicit: false });
@@ -5992,11 +6051,21 @@ function openModal(html, onReady, options = {}) {
   overlay.classList.add('flex');
   lockBodyScroll('modal');
 
+  if (!body.dataset.closeModalDelegated) {
+    body.dataset.closeModalDelegated = '1';
+    body.addEventListener('click', e => {
+      if (e.defaultPrevented) return;
+      const btn = e.target?.closest?.('[data-close-modal="1"]');
+      if (!btn || !body.contains(btn) || btn.disabled) return;
+      const curOverlay = document.getElementById('modal-overlay');
+      if (!curOverlay || curOverlay.classList.contains('hidden')) return;
+      closeModal();
+    });
+  }
+  if (typeof onReady === 'function') onReady(body);
   body.querySelectorAll('[data-close-modal="1"]').forEach(btn => {
     if (!btn.getAttribute('aria-label')) btn.setAttribute('aria-label', '閉じる');
-    btn.addEventListener('click', () => closeModal());
   });
-  if (typeof onReady === 'function') onReady(body);
 
   if (options.dirtyGuard !== false) {
     _modalDirtyAbort = new AbortController();
@@ -6555,6 +6624,14 @@ if (typeof globalThis !== 'undefined') {
     needsExternalLecturerSymbolSetup,
     EVENT_TYPE_META,
     inferEventTypeFromName,
+    resolveEventType,
+    isPartialMemberEvent,
+    getNextEvent,
+    getNextEvents,
+    getNextEventForSong,
+    getEventsOnDate,
+    getCalendarSyncActivitiesOnDate,
+    resolvePlanLinkedEvents,
     computeEventDateOffsetDays,
     shiftEventDateISO,
     formatParentEventOffsetLabel,
